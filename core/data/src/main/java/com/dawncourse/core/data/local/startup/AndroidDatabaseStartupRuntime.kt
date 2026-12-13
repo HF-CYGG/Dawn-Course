@@ -111,6 +111,9 @@ class DatabaseStartupRuntime @Inject constructor(
     /** DataModule 只取得 Runtime 已完成首次连接和条件化同步门禁的同一 Room 实例。 */
     fun requireReadyDatabase(): AppDatabase = controller.requireReadyHandle()
 
+    /** 首个数据库依赖 ViewModel 的同步构造与在线恢复状态转换互斥。 */
+    fun <R : Any> runWhileReady(factory: () -> R): R? = controller.runWhileReady(factory)
+
     /** Worker/Widget/Receiver 的无阻塞启动守卫。 */
     override fun readiness(): OperationalDataReadiness = controller.readiness()
 

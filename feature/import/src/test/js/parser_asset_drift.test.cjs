@@ -30,12 +30,15 @@ const pairs = [
 const norm = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 
 let failures = 0;
+let comparisons = 0;
 for (const [label, a, b] of pairs) {
-    // server 为独立发布仓，独立检出中可能没有对侧；缺失则跳过而非失败。
     if (!fs.existsSync(a) || !fs.existsSync(b)) {
-        console.error('WARN 跳过（一侧缺失）：' + label);
+        failures++;
+        console.error('FAIL 缺少脚本：' + label + '\n     assets/app: ' + a +
+            '\n     server: ' + b);
         continue;
     }
+    comparisons++;
     if (norm(a) !== norm(b)) {
         failures++;
         console.error('FAIL 漂移：' + label + '\n     ' + a + '\n     ' + b +
@@ -46,7 +49,8 @@ for (const [label, a, b] of pairs) {
 }
 
 if (failures > 0) {
-    console.error('\n解析器脚本漂移守卫：' + failures + ' 处不一致');
+    console.error('\n解析器脚本漂移守卫：已比较 ' + comparisons + '/' + pairs.length +
+        ' 组，失败 ' + failures + ' 组');
     process.exit(1);
 }
-console.log('\n解析器脚本漂移守卫：两侧一致');
+console.log('\n解析器脚本漂移守卫：已比较 ' + comparisons + '/' + pairs.length + ' 组，两侧一致');

@@ -198,6 +198,11 @@ class DatabaseStartupRuntimeController<T : Any>(
         if (allowed) mutableState.value = DatabaseRuntimeState.RecoveryRequired(reason, entryMode)
     }
 
+    /** 仅供同步创建首个数据库依赖 ViewModel；与在线恢复共用锁，避免检查后状态被撤销。 */
+    fun <R : Any> runWhileReady(factory: () -> R): R? = synchronized(handleLock) {
+        if (mutableState.value == DatabaseRuntimeState.Ready) factory() else null
+    }
+
     /** 只允许 DataModule 在 Runtime 已发布 Ready 后取同一个已验证句柄。 */
     fun requireReadyHandle(): T = synchronized(handleLock) {
         check(mutableState.value == DatabaseRuntimeState.Ready) { "数据库已停止业务访问" }

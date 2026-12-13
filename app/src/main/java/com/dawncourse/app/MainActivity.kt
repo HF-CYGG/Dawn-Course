@@ -1,5 +1,6 @@
 package com.dawncourse.app
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.app.NotificationManager
 import android.os.Bundle
@@ -105,7 +106,7 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var startupSnapshotRuntime: StartupSnapshotRuntime
 
-    /** 只有数据库 Ready 后才允许创建，RecoveryRequired 时始终为 null。 */
+    /** 仅在数据库 Ready 期间首次创建；恢复状态下不再使用已创建实例。 */
     private var mainViewModel: MainViewModel? = null
 
     /** 仅由 Activity 主线程读写；onStop 只记录事实，下一次 onStart 才改变 Compose key。 */
@@ -184,8 +185,10 @@ class MainActivity : ComponentActivity() {
             )
             val databaseViewModel = if (preparationDecision.createDatabaseViewModels) {
                 remember {
-                    ViewModelProvider(this@MainActivity)[MainViewModel::class.java].also {
-                        mainViewModel = it
+                    databaseStartupRuntime.runWhileReady {
+                        ViewModelProvider(this@MainActivity)[MainViewModel::class.java].also {
+                            mainViewModel = it
+                        }
                     }
                 }
             } else {
@@ -196,8 +199,10 @@ class MainActivity : ComponentActivity() {
             } else {
                 databaseViewModel.uiState.collectAsState().value
             }
+            // collectAsState 驱动重组；构造 ViewModel 后再次读取即时状态，避免旧 Ready 快照覆盖恢复态。
+            @SuppressLint("StateFlowValueCalledInComposition")
             val decision = DatabaseStartupUiPolicy.decide(
-                databaseState = databaseState,
+                databaseState = databaseStartupRuntime.state.value,
                 snapshotState = snapshotState,
                 liveRootReady = liveUiState is MainUiState.Success,
                 liveRootFailed = liveUiState is MainUiState.Error,

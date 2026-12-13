@@ -1,12 +1,18 @@
 package com.dawncourse.core.data.local.startup
 
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
+import java.lang.management.ManagementFactory
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Runtime 外层锁、状态和句柄发布的纯 JVM 测试。 */
@@ -128,6 +134,90 @@ class DatabaseStartupRuntimeControllerTest {
         )
         assertEquals(OperationalDataReadiness.RECOVERY_REQUIRED, controller.readiness())
         assertThrows(IllegalStateException::class.java) { controller.requireReadyHandle() }
+    }
+
+    @Test
+    fun recoveryBeforeCreationSkipsFactoryWithoutWeakeningHandleGuard() {
+        val controller = readyController(Any())
+        controller.enterRuntimeRecovery(
+            DatabaseRecoveryReason.RestoreFailed,
+            DatabaseRecoveryEntryMode.RESTART_REQUIRED,
+        )
+        var calls = 0
+
+        val created = controller.runWhileReady {
+            calls += 1
+            Any()
+        }
+
+        assertEquals(null, created)
+        assertEquals(0, calls)
+        assertThrows(IllegalStateException::class.java) { controller.requireReadyHandle() }
+    }
+
+    @Test
+    fun creationBeforeRecoveryCompletesBeforeRecoveryIsPublished() {
+        val controller = readyController(Any())
+        val factoryEntered = CountDownLatch(1)
+        val finishFactory = CountDownLatch(1)
+        val recoveryAttempted = CountDownLatch(1)
+        val factoryThread = AtomicReference<Thread>()
+        val recoveryThread = AtomicReference<Thread>()
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val creation = executor.submit<String?> {
+                controller.runWhileReady {
+                    factoryThread.set(Thread.currentThread())
+                    factoryEntered.countDown()
+                    check(finishFactory.await(10, TimeUnit.SECONDS))
+                    "created"
+                }
+            }
+            assertTrue(factoryEntered.await(5, TimeUnit.SECONDS))
+            val recovery = executor.submit {
+                recoveryThread.set(Thread.currentThread())
+                recoveryAttempted.countDown()
+                controller.enterRuntimeRecovery(
+                    DatabaseRecoveryReason.RestoreFailed,
+                    DatabaseRecoveryEntryMode.RESTART_REQUIRED,
+                )
+            }
+            assertTrue(recoveryAttempted.await(5, TimeUnit.SECONDS))
+            val waitingThread = requireNotNull(recoveryThread.get())
+            assertTrue("恢复线程必须已阻塞在同步锁上", awaitBlocked(waitingThread))
+            val blockedInfo = requireNotNull(
+                ManagementFactory.getThreadMXBean().dumpAllThreads(false, false)
+                    .singleOrNull { it.threadName == waitingThread.name },
+            )
+            assertEquals(
+                "恢复线程必须等待工厂线程持有的锁",
+                requireNotNull(factoryThread.get()).name,
+                blockedInfo.lockOwnerName,
+            )
+            assertEquals(DatabaseRuntimeState.Ready, controller.state.value)
+
+            finishFactory.countDown()
+            assertEquals("created", creation.get(5, TimeUnit.SECONDS))
+            recovery.get(5, TimeUnit.SECONDS)
+            assertTrue(controller.state.value is DatabaseRuntimeState.RecoveryRequired)
+            assertThrows(IllegalStateException::class.java) { controller.requireReadyHandle() }
+        } finally {
+            finishFactory.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun readyFactoryFailurePropagatesItsOriginalException() {
+        val controller = readyController(Any())
+        val failure = IllegalArgumentException("真实工厂错误")
+
+        val caught = assertThrows(IllegalArgumentException::class.java) {
+            controller.runWhileReady<Any> { throw failure }
+        }
+
+        assertSame(failure, caught)
+        assertEquals(DatabaseRuntimeState.Ready, controller.state.value)
     }
 
     @Test
@@ -276,5 +366,15 @@ class DatabaseStartupRuntimeControllerTest {
         )
         controller.start(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
         return controller
+    }
+
+    /** 等到线程真正进入 monitor 等待，而非以一次 Future 超时推断竞态顺序。 */
+    private fun awaitBlocked(thread: Thread): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            if (thread.state == Thread.State.BLOCKED) return true
+            Thread.sleep(1)
+        }
+        return thread.state == Thread.State.BLOCKED
     }
 }

@@ -78,6 +78,7 @@ val jsParserTestScripts = listOf(
     "src/test/js/parse_weeks.test.cjs",
     "src/test/js/dedupe_courses.test.cjs",
     "src/test/js/parser_asset_drift.test.cjs",
+    "src/test/js/parser_asset_drift_regression.test.cjs",
 )
 val jsParserTestTasks = jsParserTestScripts.mapIndexed { index, script ->
     tasks.register<Exec>("jsParserTest${index}") {

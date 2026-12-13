@@ -63,6 +63,15 @@ jobs:
     if: github.event_name == 'pull_request' || !contains(github.event.head_commit.message, 'Merge pull request')
     steps:
     - uses: actions/checkout@v4
+    - name: Checkout server scripts
+      uses: actions/checkout@v4
+      with:
+        repository: HF-CYGG/DawnCourse-server
+        ref: main
+        path: server
+        persist-credentials: false
+    - name: Record server commit
+      run: git -C server rev-parse HEAD
     - uses: actions/setup-java@v4
       with:
         java-version: '17'

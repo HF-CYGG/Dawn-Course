@@ -20,6 +20,24 @@ class StartupSnapshotRootContractTest {
     }
 
     @Test
+    fun `MainActivity creates first database ViewModel under runtime guard and uses current state for rendering`() {
+        val source = File("src/main/java/com/dawncourse/app/MainActivity.kt").readText()
+        val creation = source.substring(
+            source.indexOf("val databaseViewModel ="),
+            source.indexOf("val liveUiState ="),
+        )
+        val finalDecision = source.substring(
+            source.indexOf("val decision = DatabaseStartupUiPolicy.decide("),
+            source.indexOf("var automaticRecoveryRestartAttempted"),
+        )
+
+        assertTrue(creation.contains("databaseStartupRuntime.runWhileReady"))
+        assertTrue(creation.contains("ViewModelProvider(this@MainActivity)[MainViewModel::class.java]"))
+        assertTrue(creation.contains("mainViewModel = it"))
+        assertTrue(finalDecision.contains("databaseState = databaseStartupRuntime.state.value"))
+    }
+
+    @Test
     fun `live success refreshes the complete snapshot after root replacement`() {
         val source = File("src/main/java/com/dawncourse/app/MainActivity.kt").readText()
 
