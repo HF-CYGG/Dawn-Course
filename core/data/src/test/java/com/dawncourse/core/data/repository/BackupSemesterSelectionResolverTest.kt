@@ -5,7 +5,6 @@ import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.LocalBackupData
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.WebDavBackup
-import com.google.gson.Gson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -14,7 +13,7 @@ import org.junit.Test
  * 备份格式兼容与当前学期恢复策略测试。
  */
 class BackupSemesterSelectionResolverTest {
-    private val gson = Gson()
+    private val gson = calendarGson
 
     @Test
     fun legacyLocalV1WithoutSelectionStillParsesAndUsesSmallestLegacyCurrentId() {
@@ -48,7 +47,7 @@ class BackupSemesterSelectionResolverTest {
 
         val restored = gson.fromJson(gson.toJson(backup), LocalBackupData::class.java)
 
-        assertEquals(4, LocalBackupData.CURRENT_VERSION)
+        assertEquals(5, LocalBackupData.CURRENT_VERSION)
         assertEquals(2, restored.version)
         assertEquals(9L, restored.selectedSemesterId)
         assertEquals(

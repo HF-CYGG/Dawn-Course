@@ -7,6 +7,7 @@ import com.dawncourse.core.data.local.entity.toDomain
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SemesterCalendarPolicy
 import com.dawncourse.core.domain.model.SyncSourceBinding
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.repository.SettingsRepository
@@ -23,6 +24,7 @@ internal data class BackupSnapshot(
     val profiles: List<TimetableProfile>,
     val sourceBindings: List<SyncSourceBinding>,
     val activeProfileId: Long,
+    val calendarPolicies: List<SemesterCalendarPolicy>,
 )
 
 @Singleton
@@ -32,7 +34,8 @@ internal class BackupSnapshotBuilder @Inject constructor(
     private val profileSelectionCoordinator: ProfileSelectionCoordinator,
 ) {
     suspend fun build(): BackupSnapshot = profileSelectionCoordinator.withResolvedActiveContext { activeContext ->
-        val settings = settingsRepository.settings.first()
+        // 导入地址可能携带登录查询参数，不能进入可分享的备份。
+        val settings = settingsRepository.settings.first().copy(lastImportUrl = null)
         val snapshot = database.withTransaction {
             val semesters = database.semesterDao().getAllSemestersOnce().map {
                 it.toDomain().copy(isCurrent = false)
@@ -46,6 +49,9 @@ internal class BackupSnapshotBuilder @Inject constructor(
                 courses = courses,
                 sourceBindings = bindingProjection.bindings,
                 invalidBindingCount = bindingProjection.invalidBindingCount,
+                calendarPolicies = database.courseCalendarDao().getAll().map {
+                    SemesterCalendarPolicy(it.semesterId, it.decodePolicy())
+                },
             )
         }
         if (snapshot.invalidBindingCount > 0) {
@@ -64,6 +70,7 @@ internal class BackupSnapshotBuilder @Inject constructor(
             profiles = snapshot.profiles,
             sourceBindings = snapshot.sourceBindings,
             activeProfileId = activeContext.profile.id,
+            calendarPolicies = snapshot.calendarPolicies,
         )
     }
 
@@ -73,6 +80,7 @@ internal class BackupSnapshotBuilder @Inject constructor(
         val courses: List<Course>,
         val sourceBindings: List<SyncSourceBinding>,
         val invalidBindingCount: Int,
+        val calendarPolicies: List<SemesterCalendarPolicy>,
     )
 
     private companion object {

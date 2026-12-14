@@ -79,6 +79,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import javax.inject.Inject
 import com.dawncourse.core.data.local.startup.DatabaseRuntimeState
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
@@ -390,9 +391,11 @@ class MainActivity : ComponentActivity() {
 
                 // 只在实时 Root 已取得完整稳定聚合后替换整包快照；不和快照 UI 合并状态。
                 LaunchedEffect(successState) {
-                    viewModel.refreshStartupSnapshot(successState)
-                    // 释放 Runtime 中的首帧大对象，不删除刚刚提交的加密快照文件。
-                    startupSnapshotRuntime.releaseVisibleSnapshot()
+                    startupSnapshotRuntime.scheduleMutationRevision.collectLatest {
+                        viewModel.refreshStartupSnapshot(successState)
+                        // 释放 Runtime 中的首帧大对象，不删除刚刚提交的加密快照文件。
+                        startupSnapshotRuntime.releaseVisibleSnapshot()
+                    }
                 }
 
                 // 监听设置变化，调度每日闹钟计算任务（WorkManager）

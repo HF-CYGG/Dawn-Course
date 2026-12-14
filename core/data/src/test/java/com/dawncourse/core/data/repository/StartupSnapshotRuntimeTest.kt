@@ -3,17 +3,25 @@ package com.dawncourse.core.data.repository
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
+import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.StartupSnapshot
 import com.dawncourse.core.domain.model.StartupSnapshotDividerType
 import com.dawncourse.core.domain.model.StartupSnapshotFontStyle
 import com.dawncourse.core.domain.model.StartupSnapshotProfile
+import com.dawncourse.core.domain.model.StartupSnapshotCourse
 import com.dawncourse.core.domain.model.StartupSnapshotRevision
 import com.dawncourse.core.domain.model.StartupSnapshotThemeMode
+import com.dawncourse.core.domain.model.StartupSnapshotSemester
 import com.dawncourse.core.domain.model.StartupSnapshotVisualSettings
 import com.dawncourse.core.domain.model.StartupSnapshotWallpaperMode
+import com.dawncourse.core.domain.model.StartupSnapshotWeekType
+import com.dawncourse.core.domain.model.supportsRecurringStartupSnapshot
 import com.dawncourse.core.domain.repository.StartupSnapshotRepository
 import com.dawncourse.core.domain.repository.StartupSnapshotReadResult
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -24,6 +32,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -101,6 +110,67 @@ class StartupSnapshotRuntimeTest {
         delay(100)
 
         assertEquals(StartupSnapshotRuntimeState.Missing, runtime.state.value)
+    }
+
+    @Test
+    fun calendarCancellationRemovesPreviousArtifactAndRejectsInflightRecurringSnapshotOnColdStart() = runBlocking {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val base = signedSnapshot()
+        val date = Instant.ofEpochMilli(base.createdAtEpochMillis).atZone(zone).toLocalDate()
+        val course = StartupSnapshotCourse(
+            31, "晚课", "", "A301", date.dayOfWeek.value, 1, 1, 1, 16, StartupSnapshotWeekType.ALL, "#123456",
+        )
+        val before = resign(base.copy(
+            semester = StartupSnapshotSemester(13, 7, "秋季", date.atStartOfDay(zone).toInstant().toEpochMilli(), 16),
+            courses = listOf(course),
+        ))
+        val persisted = MutableStateFlow<StartupSnapshot?>(before)
+        val disk = object : StartupSnapshotRepository {
+            override suspend fun read(expectedProfileId: Long?, nowEpochMillis: Long, expectedZoneId: String): StartupSnapshotReadResult =
+                persisted.value?.let { StartupSnapshotReadResult.Available(it) } ?: StartupSnapshotReadResult.Missing
+
+            override suspend fun replace(snapshot: StartupSnapshot): Boolean {
+                persisted.value = snapshot
+                return true
+            }
+
+            override suspend fun invalidate() { persisted.value = null }
+        }
+        val liveRuntime = runtime(disk)
+        liveRuntime.start()
+        val visible = withTimeout(5_000) { liveRuntime.state.first { it is StartupSnapshotRuntimeState.Available } }
+        assertEquals(StartupSnapshotRuntimeState.Available(before), visible)
+        val building = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val previousRequest = async(start = CoroutineStart.UNDISPATCHED) {
+            liveRuntime.replaceLatest {
+                building.complete(Unit)
+                release.await()
+                before
+            }
+        }
+        building.await()
+
+        val cancelled = liveRuntime.withScheduleMutation {
+            assertEquals(null, persisted.value)
+            assertEquals(StartupSnapshotRuntimeState.Missing, liveRuntime.state.value)
+            CourseCalendarPolicy(occurrenceOverrides = listOf(
+                CourseOccurrenceOverride("stop", course.id, date, cancelled = true),
+            ))
+        }
+        release.complete(Unit)
+        assertFalse(previousRequest.await())
+        assertFalse(cancelled.supportsRecurringStartupSnapshot())
+        assertFalse(CourseCalendarPolicy(defaultSectionTimes = emptyList()).supportsRecurringStartupSnapshot())
+
+        val coldStart = runtime(disk)
+        coldStart.start()
+        assertEquals(StartupSnapshotRuntimeState.Missing, withTimeout(5_000) {
+            coldStart.state.first { it != StartupSnapshotRuntimeState.Loading }
+        })
+        assertTrue(CourseCalendarPolicy().supportsRecurringStartupSnapshot())
+        assertTrue(coldStart.replaceLatest(before))
+        assertEquals(before, persisted.value)
     }
 
     @Test

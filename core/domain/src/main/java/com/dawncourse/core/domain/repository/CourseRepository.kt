@@ -1,6 +1,7 @@
 package com.dawncourse.core.domain.repository
 
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -15,6 +16,14 @@ interface CourseRepository {
         data object Success : AtomicSaveResult()
         data class Rejected(val message: String) : AtomicSaveResult()
     }
+
+    /** 删除事务返回的实际课程与关联课次规则，可用于原子撤销。 */
+    data class DeletedCoursesSnapshot(
+        val courses: List<Course>,
+        val occurrenceOverrides: List<CourseOccurrenceOverride>,
+        /** 通过目标课表的稳定身份抵御备份还原后的数值 ID 重用。 */
+        val profileUuid: String,
+    )
     /**
      * 获取所有课程列表
      *
@@ -70,18 +79,19 @@ interface CourseRepository {
         editingCourseId: Long,
     ): AtomicSaveResult
 
-    /** 在活动作用域锁和同一事务内删除一组课程。 */
+    /** 在活动作用域内核对课表身份后删除课程和所属课次规则，取消继续传播。 */
     suspend fun deleteCoursesIfScopeActive(
         profileId: Long,
         semesterId: Long,
+        expectedProfileUuid: String,
         courseIds: Set<Long>,
-    ): AtomicSaveResult
+    ): Result<DeletedCoursesSnapshot>
 
-    /** 在活动作用域锁和同一事务内恢复刚删除的一组课程。 */
+    /** 在活动作用域内恢复课程并将其课次规则合入当前策略。 */
     suspend fun restoreCoursesIfScopeActive(
         profileId: Long,
         semesterId: Long,
-        courses: List<Course>,
+        snapshot: DeletedCoursesSnapshot,
     ): AtomicSaveResult
 
     /** 只在活动学期内原子撤销一个调课课程族，绝不跨 Profile 查询 originId。 */

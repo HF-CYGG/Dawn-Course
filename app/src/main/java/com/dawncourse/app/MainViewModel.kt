@@ -8,10 +8,13 @@ import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.repository.CourseRepository
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
+import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
 import com.dawncourse.core.domain.model.createStartupSnapshot
+import com.dawncourse.core.domain.model.supportsRecurringStartupSnapshot
 import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.feature.timetable.notification.MuteRecoveryUserActionController
 import com.dawncourse.feature.timetable.notification.MuteSessionRecord
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -124,7 +128,9 @@ data class ScheduleRevision(
     val profileId: Long?,
     val settings: ScheduleSettingsRevision,
     val semester: ScheduleSemesterRevision?,
-    val courses: List<ScheduleCourseRevision>
+    val courses: List<ScheduleCourseRevision>,
+    /** 恢复可复用数字 ID，仍须按真实活动 UUID 撤下旧关注。 */
+    val profileUuid: String? = null,
 ) {
     /** 任一系统课程功能是否开启。 */
     val hasEnabledSystemSchedule: Boolean
@@ -140,9 +146,11 @@ data class ScheduleRevision(
             settings: AppSettings,
             semester: Semester?,
             courses: List<Course>,
-            profileId: Long? = semester?.profileId
+            profileId: Long? = semester?.profileId,
+            profileUuid: String? = null,
         ): ScheduleRevision = ScheduleRevision(
             profileId = profileId,
+            profileUuid = profileUuid,
             settings = ScheduleSettingsRevision(
                 enableClassReminder = settings.enableClassReminder,
                 reminderMinutes = settings.reminderMinutes,
@@ -237,6 +245,7 @@ internal fun scheduleRevisionFlow(
             semester = activeSchedule.semester,
             courses = activeSchedule.courses,
             profileId = activeSchedule.profileId,
+            profileUuid = activeSchedule.activeTimetableContext?.profile?.uuid,
         ),
         activeTimetableContext = activeSchedule.activeTimetableContext,
         activeCourses = activeSchedule.courses,
@@ -260,8 +269,10 @@ internal fun scheduleRevisionFlow(
 @HiltViewModel
 class MainViewModel @Inject constructor(
     settingsRepository: SettingsRepository,
-    profileRepository: TimetableProfileRepository,
-    courseRepository: CourseRepository,
+    private val profileRepository: TimetableProfileRepository,
+    private val courseRepository: CourseRepository,
+    private val calendarRepository: CourseCalendarRepository,
+    private val activeTimetableActionGate: ActiveTimetableActionGate,
     private val muteRecoveryController: MuteRecoveryUserActionController,
     private val startupSnapshotRuntime: StartupSnapshotRuntime,
 ) : ViewModel() {
@@ -339,19 +350,35 @@ class MainViewModel @Inject constructor(
      * 冷启动文件。失败仅放弃下一次加速，绝不影响当前 UI 或数据库状态。
      */
     suspend fun refreshStartupSnapshot(successState: MainUiState.Success) {
-        val context = successState.activeTimetableContext ?: return
-        val snapshot = runSuspendCatching {
-            withContext(Dispatchers.Default) {
-                createStartupSnapshot(
-                    activeContext = context,
-                    courses = successState.activeCourses,
-                    settings = successState.settings,
-                    createdAtEpochMillis = System.currentTimeMillis(),
-                    zoneId = java.time.ZoneId.systemDefault().id,
-                )
+        val expected = successState.activeTimetableContext ?: return
+        runSuspendCatching {
+            // 先领取缓存代际，再读取当前选择和规则。恢复或日期写入之后不能用旧 Flow replay 回填。
+            startupSnapshotRuntime.replaceLatest snapshot@{
+                val current = profileRepository.getActiveContext()?.takeIf {
+                    it.profile.id == expected.profile.id && it.profile.uuid == expected.profile.uuid &&
+                        it.semester?.id == expected.semester?.id
+                } ?: return@snapshot null
+                val semester = current.semester
+                val input = if (semester == null) {
+                    current to emptyList()
+                } else {
+                    activeTimetableActionGate.executeIfActive(current.profile.id, semester.id) currentScope@{ active ->
+                        if (active.profile.uuid != current.profile.uuid ||
+                            !calendarRepository.observePolicy(semester.id).first().supportsRecurringStartupSnapshot()
+                        ) return@currentScope null
+                        active to courseRepository.getCoursesBySemester(semester.id).first()
+                    } ?: return@snapshot null
+                }
+                withContext(Dispatchers.Default) {
+                    createStartupSnapshot(
+                        activeContext = input.first,
+                        courses = input.second,
+                        settings = successState.settings,
+                        createdAtEpochMillis = System.currentTimeMillis(),
+                        zoneId = java.time.ZoneId.systemDefault().id,
+                    )
+                }
             }
-        }.getOrNull() ?: return
-        // Widget 仅由 MainActivity 的 scheduleRevision effect 对账，快照成功或失败均不广播。
-        runSuspendCatching { startupSnapshotRuntime.replaceLatest(snapshot) }
+        }
     }
 }

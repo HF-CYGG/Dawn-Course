@@ -13,6 +13,7 @@ import androidx.work.WorkerParameters
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
+import com.dawncourse.core.domain.model.WebDavUploadRequest
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.WebDavSyncRepository
 import com.dawncourse.core.domain.repository.OperationalDataGate
@@ -44,7 +45,7 @@ class WebDavAutoSyncWorker @AssistedInject constructor(
                 settingsRepository.get().settings.first().enableWebDavAutoSync
             },
             upload = {
-                webDavSyncRepository.get().uploadBackup(forceUpload = false)
+                webDavSyncRepository.get().uploadBackup(WebDavUploadRequest.Automatic)
             },
         )
         return when (outcome) {

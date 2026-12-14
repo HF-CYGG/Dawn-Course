@@ -114,7 +114,7 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun migrate4To7_compatibilityFixtureDedupesAndPreservesSequence() {
+    fun migrate4To8_compatibilityFixturePreservesDistinctCoursesAndSequence() {
         val fixtureHelper = FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(
                 InstrumentationRegistry.getInstrumentation().targetContext,
@@ -196,9 +196,10 @@ class AppDatabaseMigrationTest {
                 assertEquals(16, cursor.getInt(cursor.getColumnIndexOrThrow("endWeek")))
                 assertEquals(1, cursor.getInt(cursor.getColumnIndexOrThrow("weekType")))
                 assertEquals("#123456", cursor.getString(cursor.getColumnIndexOrThrow("color")))
-                assertEquals(0L, cursor.getLong(cursor.getColumnIndexOrThrow("originId")))
+                assertEquals(99L, cursor.getLong(cursor.getColumnIndexOrThrow("originId")))
                 assertEquals(0, cursor.getInt(cursor.getColumnIndexOrThrow("isModified")))
                 assertEquals("", cursor.getString(cursor.getColumnIndexOrThrow("note")))
+                assertEquals(0, cursor.getInt(cursor.getColumnIndexOrThrow("locallyEdited")))
             }
             query("SELECT name, startDate, weekCount, profileId FROM semesters WHERE id = 7").use { cursor ->
                 assertTrue(cursor.moveToFirst())
@@ -216,17 +217,25 @@ class AppDatabaseMigrationTest {
             }
             query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(7, cursor.getInt(0))
+                assertEquals(8, cursor.getInt(0))
             }
-            query("SELECT COUNT(*) FROM courses WHERE name = '离散数学'").use { cursor ->
+            query("SELECT id, teacher, location, color, locallyEdited, originId FROM courses WHERE name = '离散数学' ORDER BY id").use { cursor ->
+                assertEquals(2, cursor.count)
                 assertTrue(cursor.moveToFirst())
-                assertEquals(1, cursor.getInt(0))
+                assertEquals(99L, cursor.getLong(0))
+                assertTrue(cursor.moveToNext())
+                assertEquals(100L, cursor.getLong(0))
+                assertEquals("另一位老师", cursor.getString(1))
+                assertEquals("C303", cursor.getString(2))
+                assertEquals("#654321", cursor.getString(3))
+                assertEquals(0, cursor.getInt(4))
+                assertEquals(100L, cursor.getLong(5))
             }
             query("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('index_courses_semesterId', 'index_courses_dayOfWeek', 'index_courses_originId')").use { cursor ->
                 assertEquals(3, cursor.count)
             }
             query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'index_courses_dedupe'").use { cursor ->
-                assertEquals(1, cursor.count)
+                assertEquals(0, cursor.count)
             }
             query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'courses_v5_new'").use { cursor ->
                 assertFalse(cursor.moveToFirst())
@@ -313,7 +322,7 @@ class AppDatabaseMigrationTest {
         database.openHelper.writableDatabase.apply {
             query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(7, cursor.getInt(0))
+                assertEquals(8, cursor.getInt(0))
             }
             query("SELECT id, activeSemesterId FROM timetable_profiles").use { cursor ->
                 assertEquals(1, cursor.count)
@@ -345,98 +354,74 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun migrate6To7_dedupesCoursesAndKeepsAdjustmentRecordsAndUniqueIndex() {
-        helper.createDatabase(DEDUPE_V7_DATABASE, 6).apply {
-            execSQL(
+    fun migrate6To8_preservesDifferentCoursesAndCollapsesOnlyExactCopies() {
+        helper.createDatabase(DEDUPE_V6_DATABASE, 6).use { db ->
+            seedV6OrV7(db)
+            db.execSQL(
                 """
-                INSERT INTO timetable_profiles (id, uuid, name, activeSemesterId, lastUsedAt, sortOrder, archived)
-                VALUES (1, 'uuid-1', '默认课表', 5, 0, 0, 0)
+                INSERT INTO courses VALUES
+                  (11, 5, '检测技术', '李老师', 'B202', 2, 7, 2, 1, 16, 0, '#222222', 0, '另一个教学班', 11),
+                  (12, 5, '检测技术', '张老师', 'A101', 2, 7, 2, 1, 16, 0, '#111111', 0, '保留备注', 12)
                 """.trimIndent(),
             )
-            execSQL(
-                """
-                INSERT INTO semesters (id, profileId, name, startDate, weekCount)
-                VALUES (5, 1, '2026 春季', 1700000000000, 20)
-                """.trimIndent(),
-            )
-            // v3/v4→v5 的历史形态：普通行 originId=id；迁移后应归零并只保留 MIN(id)=10。
-            execSQL(
-                """
-                INSERT INTO courses (
-                    id, semesterId, name, teacher, location, dayOfWeek, startSection, duration,
-                    startWeek, endWeek, weekType, color, isModified, note, originId
-                ) VALUES
-                    (10, 5, '传感器与检测技术', '张磊', 'A101', 2, 7, 2, 1, 16, 0, '#111111', 0, '', 10),
-                    (11, 5, '传感器与检测技术', '张磊 教学班:X 学分:3.0', 'A101', 2, 7, 2, 1, 16, 0, '#222222', 0, '', 11)
-                """.trimIndent(),
-            )
-            // 被 sibling 引用的 self-origin 锚点属于真实调课家族，不能归零或删除。
-            execSQL(
-                """
-                INSERT INTO courses (
-                    id, semesterId, name, teacher, location, dayOfWeek, startSection, duration,
-                    startWeek, endWeek, weekType, color, isModified, note, originId
-                ) VALUES
-                    (20, 5, '调课家族', '张磊', 'A101', 3, 3, 2, 1, 8, 0, '#333333', 0, '', 20),
-                    (21, 5, '调课家族', '张磊', 'B202', 4, 3, 2, 1, 8, 0, '#444444', 1, '调课', 20)
-                """.trimIndent(),
-            )
-            close()
         }
+        helper.runMigrationsAndValidate(DEDUPE_V6_DATABASE, 8, true, *AppDatabaseMigrations.ALL).use { db ->
+            db.query("SELECT id, originId, teacher, location, color, note, isModified, locallyEdited FROM courses ORDER BY id").use { cursor ->
+                assertEquals(5, cursor.count)
+                assertTrue(cursor.moveToNext())
+                assertEquals(10L, cursor.getLong(0))
+                assertEquals(10L, cursor.getLong(1))
+                assertEquals("保留备注", cursor.getString(5))
+                assertEquals(0, cursor.getInt(7))
+                assertTrue(cursor.moveToNext())
+                assertEquals(11L, cursor.getLong(0))
+                assertEquals("李老师", cursor.getString(2))
+                assertEquals("B202", cursor.getString(3))
+                assertEquals("#222222", cursor.getString(4))
+                assertTrue(cursor.moveToNext())
+                assertEquals(20L, cursor.getLong(1))
+                assertTrue(cursor.moveToNext())
+                assertEquals(20L, cursor.getLong(1))
+                assertEquals(1, cursor.getInt(6))
+                assertTrue(cursor.moveToNext())
+                assertEquals(30L, cursor.getLong(0))
+            }
+        }
+    }
 
-        val database = Room.databaseBuilder(
-            InstrumentationRegistry.getInstrumentation().targetContext,
-            appDatabaseClass(),
-            DEDUPE_V7_DATABASE,
+    @Test
+    fun migrate7To8_keepsExistingRowsAndAllowsDifferentTeachersAtSameSlot() {
+        helper.createDatabase(DEDUPE_V7_DATABASE, 7).use(::seedV6OrV7)
+        helper.runMigrationsAndValidate(DEDUPE_V7_DATABASE, 8, true, *AppDatabaseMigrations.ALL).use { db ->
+            db.execSQL(
+                """INSERT INTO courses (id, semesterId, name, teacher, location, dayOfWeek, startSection,
+                    duration, startWeek, endWeek, weekType, color, isModified, note, originId)
+                    VALUES (11, 5, '检测技术', '李老师', 'B202', 2, 7, 2, 1, 16, 0, '#222222', 0, '', 10)""",
+            )
+            db.query("SELECT id, locallyEdited FROM courses ORDER BY id").use { cursor ->
+                val ids = buildList {
+                    while (cursor.moveToNext()) {
+                        assertEquals(0, cursor.getInt(1))
+                        add(cursor.getLong(0))
+                    }
+                }
+                assertEquals(listOf(10L, 11L, 20L, 21L, 30L), ids)
+            }
+        }
+    }
+
+    private fun seedV6OrV7(db: SupportSQLiteDatabase) {
+        db.execSQL("INSERT INTO timetable_profiles VALUES (1, 'uuid-1', '主课表', 5, 0, 0, 0), (2, 'uuid-2', '另一课表', 6, 0, 1, 0)")
+        db.execSQL("INSERT INTO semesters VALUES (5, 1, '2026 春季', 1700000000000, 20), (6, 2, '2026 春季', 1700000000000, 20)")
+        db.execSQL(
+            """
+            INSERT INTO courses VALUES
+              (10, 5, '检测技术', '张老师', 'A101', 2, 7, 2, 1, 16, 0, '#111111', 0, '保留备注', 10),
+              (20, 5, '调课家族', '张老师', 'A101', 3, 3, 2, 1, 8, 0, '#333333', 0, '', 20),
+              (21, 5, '调课家族', '张老师', 'B202', 4, 3, 2, 1, 8, 0, '#444444', 1, '调课', 20),
+              (30, 6, '检测技术', '张老师', 'A101', 2, 7, 2, 1, 16, 0, '#111111', 0, '保留备注', 30)
+            """.trimIndent(),
         )
-            .addMigrations(*AppDatabaseMigrations.ALL)
-            .allowMainThreadQueries()
-            .build()
-
-        database.openHelper.writableDatabase.apply {
-            query("PRAGMA user_version").use { cursor ->
-                assertTrue(cursor.moveToFirst())
-                assertEquals(7, cursor.getInt(0))
-            }
-            query("SELECT id FROM courses ORDER BY id").use { cursor ->
-                assertEquals(3, cursor.count)
-                assertTrue(cursor.moveToFirst())
-                assertEquals(10L, cursor.getLong(0))
-                assertTrue(cursor.moveToNext())
-                assertEquals(20L, cursor.getLong(0))
-                assertTrue(cursor.moveToNext())
-                assertEquals(21L, cursor.getLong(0))
-            }
-            query("SELECT id, originId FROM courses ORDER BY id").use { cursor ->
-                assertTrue(cursor.moveToFirst())
-                assertEquals(10L, cursor.getLong(0))
-                assertEquals(0L, cursor.getLong(1))
-                assertTrue(cursor.moveToNext())
-                assertEquals(20L, cursor.getLong(0))
-                assertEquals(20L, cursor.getLong(1))
-                assertTrue(cursor.moveToNext())
-                assertEquals(21L, cursor.getLong(0))
-                assertEquals(20L, cursor.getLong(1))
-            }
-            query("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'index_courses_dedupe'").use { cursor ->
-                assertTrue(cursor.moveToFirst())
-                assertTrue(cursor.getString(0).contains("UNIQUE"))
-            }
-            // 再插入同业务键的一行应被唯一索引忽略（INSERT OR IGNORE）。
-            execSQL(
-                """
-                INSERT OR IGNORE INTO courses (
-                    semesterId, name, teacher, location, dayOfWeek, startSection, duration,
-                    startWeek, endWeek, weekType, color, isModified, note, originId
-                ) VALUES (5, '传感器与检测技术', '别的老师', 'B202', 2, 7, 2, 1, 16, 0, '#444444', 0, '', 0)
-                """.trimIndent(),
-            )
-            query("SELECT COUNT(*) FROM courses").use { cursor ->
-                assertTrue(cursor.moveToFirst())
-                assertEquals(3, cursor.getInt(0))
-            }
-        }
-        database.close()
     }
 
     private fun insertV5CourseWithoutId(db: SupportSQLiteDatabase, name: String) {
@@ -489,13 +474,15 @@ class AppDatabaseMigrationTest {
         const val MISSING_SEQUENCE_DATABASE = "app-database-missing-sequence-test"
         const val EMPTY_SEQUENCE_DATABASE = "app-database-empty-sequence-test"
         const val PROFILE_V6_DATABASE = "app-database-profile-v6-test"
-        const val DEDUPE_V7_DATABASE = "app-database-dedupe-v7-test"
+        const val DEDUPE_V6_DATABASE = "app-database-dedupe-v6-test"
+        const val DEDUPE_V7_DATABASE = "app-database-existing-v7-test"
         val TEST_DATABASE_NAMES = listOf(
             TEST_DATABASE,
             COMPATIBILITY_DATABASE,
             MISSING_SEQUENCE_DATABASE,
             EMPTY_SEQUENCE_DATABASE,
             PROFILE_V6_DATABASE,
+            DEDUPE_V6_DATABASE,
             DEDUPE_V7_DATABASE,
         )
         const val APP_DATABASE_CLASS_NAME = "com.dawncourse.core.data.local.AppDatabase"

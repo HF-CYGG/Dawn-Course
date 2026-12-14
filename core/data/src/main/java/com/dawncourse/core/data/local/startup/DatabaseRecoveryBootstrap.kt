@@ -6,6 +6,8 @@ import androidx.room.withTransaction
 import com.dawncourse.core.data.local.entity.toEntity
 import com.dawncourse.core.data.repository.BackupPayloadValidator
 import com.dawncourse.core.data.repository.ValidatedBackupRestore
+import com.dawncourse.core.data.repository.calendarGson
+import com.dawncourse.core.data.repository.encodePolicy
 import com.dawncourse.core.data.repository.toRestorePayload
 import com.dawncourse.core.domain.model.LocalBackupData
 import com.dawncourse.core.domain.model.WebDavBackup
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -59,8 +62,10 @@ enum class DatabaseRecoveryActionFailure {
 /** 不依赖 AppDatabase 的恢复输入读取器。 */
 internal class DatabaseRecoveryBackupReader(
     private val context: Context,
-    private val clientFactory: () -> OkHttpClient = ::OkHttpClient,
-    private val gsonFactory: () -> Gson = { GsonBuilder().create() },
+    private val clientFactory: () -> OkHttpClient = {
+        OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+    },
+    private val gsonFactory: () -> Gson = { calendarGson },
 ) {
     /** 恢复页仅在用户实际选择 WebDAV 恢复时创建网络客户端。 */
     private val client: OkHttpClient by lazy(clientFactory)
@@ -80,16 +85,13 @@ internal class DatabaseRecoveryBackupReader(
     fun readWebDav(credentials: WebDavCredentials): Result<ValidatedBackupRestore> = runCatching {
         val base = credentials.serverUrl.toHttpUrlOrNull() ?: error("WebDAV 地址无效")
         require(base.scheme == "https" || base.scheme == "http") { "WebDAV 协议无效" }
-        val normalizedBase = base.newBuilder().apply {
-            if (!base.encodedPath.endsWith('/')) addPathSegment("")
-        }.build()
+        require(base.username.isEmpty() && base.password.isEmpty() && base.query == null && base.fragment == null) {
+            "WebDAV 地址无效"
+        }
+        val candidates = DatabaseRecoveryWebDavPathPolicy.recoveryUrls(base)
         var downloaded: String? = null
-        DatabaseRecoveryWebDavPathPolicy.CANDIDATES.forEachIndexed { index, relativePath ->
+        candidates.forEachIndexed { index, backupUrl ->
             if (downloaded != null) return@forEachIndexed
-            val segments = relativePath.split('/').filter(String::isNotBlank)
-            val backupUrl = normalizedBase.newBuilder().apply {
-                segments.forEach(::addPathSegment)
-            }.build()
             val request = Request.Builder()
                 .url(backupUrl)
                 .header("Authorization", Credentials.basic(credentials.username, credentials.password))
@@ -97,7 +99,7 @@ internal class DatabaseRecoveryBackupReader(
                 .build()
             client.newCall(request).execute().use { response ->
                 if (response.code == 401 || response.code == 403) error("WebDAV 认证失败")
-                if (response.code == 404 && index < DatabaseRecoveryWebDavPathPolicy.CANDIDATES.lastIndex) {
+                if (response.code == 404 && index < candidates.lastIndex) {
                     return@use
                 }
                 require(response.isSuccessful) { "WebDAV 下载失败" }
@@ -130,14 +132,26 @@ internal class DatabaseRecoveryBackupReader(
     }
 }
 
-/** P0 兼容 WebDavBackup v2 与历史 v1 文件名；Profile manifest 在 P1-6 接入。 */
+/** 常规同步和启动恢复使用同一组文件名。完整备份文件地址固定恢复对象。 */
 internal object DatabaseRecoveryWebDavPathPolicy {
-    val CANDIDATES = listOf(
-        "DawnCourseBackup/backup_v4.json",
-        "DawnCourseBackup/backup_v3.json",
-        "DawnCourseBackup/backup_v2.json",
-        "DawnCourseBackup/backup_v1.json"
-    )
+    const val DIRECTORY = "DawnCourseBackup"
+    val VERSIONS = WebDavBackup.CURRENT_VERSION downTo 1
+    val CANDIDATES = VERSIONS.map { "$DIRECTORY/${fileName(it)}" }
+
+    fun fileName(version: Int): String {
+        require(version in VERSIONS) { "WebDAV 备份版本无效" }
+        return "backup_v$version.json"
+    }
+
+    fun directory(base: HttpUrl): HttpUrl =
+        base.newBuilder().addPathSegment(DIRECTORY).addPathSegment("").build()
+
+    fun recoveryUrls(input: HttpUrl): List<HttpUrl> {
+        val requestedPath = input.pathSegments.takeLast(2).joinToString("/")
+        if (requestedPath in CANDIDATES) return listOf(input)
+        val directory = directory(input)
+        return VERSIONS.map { directory.newBuilder().addPathSegment(fileName(it)).build() }
+    }
 }
 
 /** 恢复安装 journal 阶段；任一阶段都可在下一冷启动机械收敛。 */
@@ -399,6 +413,9 @@ internal class DatabaseRecoveryBootstrapInstaller(
                             validated.sourceBindings.forEach {
                                 staging.syncSourceBindingDao().insert(it.toEntity())
                             }
+                            validated.calendarPolicies.forEach {
+                                staging.courseCalendarDao().save(it.policy.encodePolicy(it.semesterId))
+                            }
                         }
                     }
                 }
@@ -413,11 +430,13 @@ internal class DatabaseRecoveryBootstrapInstaller(
             val expectedSemesters = validated?.semesters?.size?.toLong() ?: 0L
             val expectedCourses = validated?.courses?.size?.toLong() ?: 0L
             val expectedBindings = validated?.sourceBindings?.size?.toLong() ?: 0L
+            val expectedCalendars = validated?.calendarPolicies?.size?.toLong() ?: 0L
             require(
                 verification.snapshot.userTableRowCounts["timetable_profiles"] == expectedProfiles &&
                     verification.snapshot.userTableRowCounts["semesters"] == expectedSemesters &&
                     verification.snapshot.userTableRowCounts["courses"] == expectedCourses &&
-                    verification.snapshot.userTableRowCounts["sync_source_bindings"] == expectedBindings
+                    verification.snapshot.userTableRowCounts["sync_source_bindings"] == expectedBindings &&
+                    verification.snapshot.userTableRowCounts["course_calendar_policies"] == expectedCalendars
             ) { "恢复数据量校验失败" }
             requireNoSidecars(stagingFile)
             record(DatabaseRecoveryInstallStage.STAGING_VERIFIED)

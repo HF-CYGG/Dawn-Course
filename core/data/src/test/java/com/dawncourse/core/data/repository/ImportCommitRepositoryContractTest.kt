@@ -14,10 +14,9 @@ class ImportCommitRepositoryContractTest {
             "src/main/java/com/dawncourse/core/data/repository/ImportCommitRepositoryImpl.kt",
         ).readText()
 
-        assertTrue(source.contains("database.withTransaction { commitInTransaction(request) }"))
-        assertTrue(source.contains("courseDao.deleteCoursesBySemester(oldSemester.id)"))
+        assertTrue(source.contains("val (mutation, batchId) = database.withTransaction"))
+        assertTrue(source.contains("applyChanges(destination.semesterId, selected)"))
         assertTrue(source.contains("semesterId = semesterId"))
-        assertTrue(source.contains("originId = 0L"))
         assertFalse(source.contains("deleteAllCourses()"))
         assertFalse(source.contains("deleteAllSemesters()"))
     }

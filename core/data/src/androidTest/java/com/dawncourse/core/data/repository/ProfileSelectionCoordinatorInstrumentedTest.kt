@@ -13,20 +13,35 @@ import com.dawncourse.core.data.local.entity.CourseEntity
 import com.dawncourse.core.data.local.entity.toDomain
 import com.dawncourse.core.data.local.entity.SemesterEntity
 import com.dawncourse.core.data.local.entity.TimetableProfileEntity
+import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.domain.model.ActiveTimetableContext
+import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
+import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.ImportCommitRequest
 import com.dawncourse.core.domain.model.ImportCommitResult
+import com.dawncourse.core.domain.model.ImportApplyMode
+import com.dawncourse.core.domain.model.ImportChangeResult
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.ProfileCreationRequest
 import com.dawncourse.core.domain.model.ProfileMutationResult
+import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.SemesterCalendarPolicy
 import com.dawncourse.core.domain.model.SyncCredentials
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.repository.CredentialsRepository
+import com.dawncourse.core.domain.repository.CourseRepository
+import com.dawncourse.core.domain.repository.SettingsRepository
+import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
+import javax.inject.Provider
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +52,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -62,10 +78,25 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     private lateinit var coordinator: ProfileSelectionCoordinator
     private lateinit var mutationGate: OperationalDataMutationGate
     private lateinit var repairTransactionRunner: CountingProfileSelectionRepairTransactionRunner
+    private lateinit var settingsRepository: SettingsRepository
+    private lateinit var startupSnapshotRuntime: StartupSnapshotRuntime
 
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        settingsRepository = object : SettingsRepository by SettingsRepositoryImpl(context) {
+            override val settings = MutableStateFlow(AppSettings(sectionTimes = listOf(SectionTime("07:00", "08:00"))))
+            override val selectedSemesterId = MutableStateFlow<Long?>(null)
+
+            override suspend fun restoreAllSettingsAndSelection(settings: AppSettings, selectedSemesterId: Long?) {
+                this.settings.value = settings
+                this.selectedSemesterId.value = selectedSemesterId
+            }
+
+            override suspend fun setSectionTimes(times: List<SectionTime>) {
+                settings.value = settings.value.copy(sectionTimes = times)
+            }
+        }
         database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
@@ -74,6 +105,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         val delegate = PreferenceDataStoreFactory.create(scope = scope) { preferencesFile }
         failingDataStore = WriteThenThrowDataStore(delegate)
         activeStore = ActiveProfileSelectionStore(failingDataStore)
+        startupSnapshotRuntime = scheduleMutationTestRuntime(activeStore)
         repairTransactionRunner = CountingProfileSelectionRepairTransactionRunner(database)
         coordinator = ProfileSelectionCoordinator(
             database = database,
@@ -85,6 +117,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             legacySemesterSelectionStore = SemesterSelectionStore(failingDataStore),
             credentialsRepository = FakeCredentialsRepository(),
             mutationGate = OperationalDataMutationGate().also { mutationGate = it },
+            startupSnapshotRuntime = startupSnapshotRuntime,
             repairTransactionRunner = repairTransactionRunner,
         )
     }
@@ -332,16 +365,19 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun cloneRejectsDanglingOriginWithoutCreatingPartialProfile() = runBlocking {
+    fun cloneRemapsLegacyFamilyWhoseOriginalAnchorWasRemoved() = runBlocking {
         val source = insertProfile("来源", 0)
         val sourceSemester = insertSemester(source)
         database.timetableProfileDao().updateActiveSemesterId(source, sourceSemester)
-        database.courseDao().insertCourse(course(sourceSemester, originId = 777L, modified = true))
+        database.courseDao().insertCourse(course(sourceSemester, originId = 777L, modified = false))
+        database.courseDao().insertCourse(course(sourceSemester, originId = 777L, modified = true).copy(location = "调课教室"))
 
-        val before = database.timetableProfileDao().countProfiles()
-        val rejected = coordinator.create(ProfileCreationRequest.Clone("非法副本", source))
-        assertTrue(rejected is ProfileMutationResult.Rejected)
-        assertEquals(before, database.timetableProfileDao().countProfiles())
+        val cloned = coordinator.create(ProfileCreationRequest.Clone("副本", source)) as ProfileMutationResult.Success
+        val sourceRows = database.courseDao().getCoursesByProfileOnce(source)
+        val clonedRows = database.courseDao().getCoursesByProfileOnce(cloned.activeContext.profile.id)
+        assertEquals(listOf(777L, 777L), sourceRows.map { it.originId })
+        assertEquals(listOf(clonedRows.first().id, clonedRows.first().id), clonedRows.map { it.originId })
+        assertEquals("调课教室", clonedRows.single { it.isModified }.location)
     }
 
     @Test
@@ -413,7 +449,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
                 semesterId = firstSemester,
                 provider = SyncProviderType.WAKEUP,
                 sourceBindingId = oldBinding,
-                courses = emptyList(),
+                courses = listOf(course(firstSemester, originId = 0, modified = false).toDomain()),
             ),
         )
         assertEquals(second, activeStore.activeProfileId.first())
@@ -511,6 +547,73 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun queuedProfileSwitchInvalidatesCalendarUpdateAfterCallerPrecheck() = runBlocking {
+        val first = insertProfile("A", 0)
+        val second = insertProfile("B", 1)
+        val semester = insertSemester(first)
+        database.timetableProfileDao().updateActiveSemesterId(first, semester)
+        activeStore.selectProfile(first)
+        val observed = requireNotNull(coordinator.getActiveContext())
+        val calendar = calendarRepository()
+        val initial = CourseCalendarPolicy(defaultSectionTimes = listOf(SectionTime("07:00", "08:00")))
+        calendar.savePolicy(semester, initial).getOrThrow()
+
+        val (switching, saving) = mutationGate.withMutation {
+            val switching = async(start = CoroutineStart.UNDISPATCHED) { coordinator.switch(second) }
+            val saving = async(start = CoroutineStart.UNDISPATCHED) {
+                calendar.updatePolicyIfScopeActive(first, semester, observed.profile.uuid) {
+                    it.copy(defaultSectionTimes = emptyList())
+                }
+            }
+            switching to saving
+        }
+        assertTrue(switching.await() is ProfileMutationResult.Success)
+        assertTrue(saving.await().isFailure)
+        assertEquals(initial, calendar.observePolicy(semester).first())
+    }
+
+    @Test
+    fun wakeUpSyncKeepsLocalRowsAndNeverReintroducesMovedOriginal() = runBlocking {
+        val profile = insertProfile("A", 0)
+        val semester = insertSemester(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        activeStore.selectProfile(profile)
+        val binding = requireNotNull(coordinator.ensureSourceBindingIfStillActive(profile, semester, SyncProviderType.WAKEUP))
+        val source = course(semester, 0L, false).copy(name = "实验", teacher = "张老师", location = "旧教室")
+        val existing = listOf(
+            course(semester, 0L, false).copy(name = "手工课", color = ""),
+            course(semester, 0L, false).copy(name = "自选颜色", color = "#AA1133"),
+            source.copy(dayOfWeek = 3, location = "移动后的教室", isModified = true, originId = 900L),
+        )
+        val ids = database.courseDao().insertCourses(existing)
+        val differentClass = source.copy(teacher = "李老师", location = "独立教学班")
+        val original = course(semester, 0L, false).copy(name = "专题课", teacher = "原教师")
+        val editedId = database.courseDao().insertCourse(original)
+        val edited = original.toDomain().copy(id = editedId, teacher = "新教师", startSection = 4)
+        assertEquals(
+            CourseRepository.AtomicSaveResult.Success,
+            courseRepository().saveCoursesIfScopeActive(profile, semester, listOf(edited), editedId),
+        )
+        repeat(2) {
+            assertTrue(coordinator.replaceCoursesForCapturedBinding(
+                profile, semester, SyncProviderType.WAKEUP, binding,
+                listOf(source.toDomain(), differentClass.toDomain(), original.toDomain()),
+            ))
+        }
+        val current = database.courseDao().getCoursesBySemesterOnce(semester)
+        assertEquals(existing.zip(ids) { row, id -> row.copy(id = id) }, current.filter { it.id in ids })
+        assertEquals(edited.copy(locallyEdited = true), current.single { it.id == editedId }.toDomain())
+        assertEquals(listOf(differentClass), current.filterNot { it.id in ids || it.id == editedId }.map { it.copy(id = 0L) })
+
+        val request = ImportCommitRequest(
+            ImportDestination.OverwriteSemester(profile, semester), NewSemesterSpec("学期", 1L, 20),
+            listOf(original.toDomain()),
+        )
+        val preview = importCommitRepository().previewChanges(request, ImportApplyMode.MERGE).getOrThrow()
+        assertEquals(original.toDomain(), preview.changes.single().after)
+    }
+
+    @Test
     fun automaticImportCommitsCapturedProfileWithoutChangingCurrentSelection() = runBlocking {
         val first = insertProfile("A", 0)
         val second = insertProfile("B", 1)
@@ -538,7 +641,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     }
 
     @Test
-    fun importCommitReportsOnlyRowsAcceptedByIgnore() = runBlocking {
+    fun importCommitReportsOnlyExactDistinctRows() = runBlocking {
         val profileId = insertProfile("A", 0)
         val semesterId = insertSemester(profileId)
         database.timetableProfileDao().updateActiveSemesterId(profileId, semesterId)
@@ -561,6 +664,12 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     @Test
     fun importSelectionWriteThenThrowRestoresSelectionAndRoomPreimage() = runBlocking {
         val original = insertProfile("A", 0)
+        val other = insertProfile("B", 1)
+        val otherSemester = insertSemester(other)
+        val existingTimes = listOf(SectionTime("06:00", "07:00"))
+        val calendar = calendarRepository()
+        calendar.savePolicy(otherSemester, CourseCalendarPolicy(defaultSectionTimes = existingTimes)).getOrThrow()
+        val initialGlobalTimes = settingsRepository.settings.first().sectionTimes
         activeStore.selectProfile(original)
         val before = database.timetableProfileDao().countProfiles()
         failingDataStore.failNextWrite = IOException("after write")
@@ -571,12 +680,251 @@ class ProfileSelectionCoordinatorInstrumentedTest {
                 newProfileName = "临时课表",
                 semester = NewSemesterSpec("学期", 1L, 20),
                 courses = emptyList(),
+                initialSectionTimes = listOf(SectionTime("10:00", "11:00")),
             ),
         )
 
         assertTrue(result is ImportCommitResult.Rejected)
         assertEquals(original, activeStore.rawActiveProfileId.first())
         assertEquals(before, database.timetableProfileDao().countProfiles())
+        assertEquals(listOf(otherSemester), database.courseCalendarDao().getAll().map { it.semesterId })
+        assertEquals(existingTimes, calendar.observePolicy(otherSemester).first().defaultSectionTimes)
+        assertEquals(initialGlobalTimes, settingsRepository.settings.first().sectionTimes)
+    }
+
+    @Test
+    fun importUndoSurvivesRepositoryRecreationAndRestoresNewTargetsAndSelection() = runBlocking {
+        val profileId = insertProfile("A", 0)
+        val oldSemester = insertSemester(profileId)
+        val calendar = calendarRepository()
+        val oldTimes = listOf(SectionTime("06:00", "07:00"))
+        val importTimes = listOf(SectionTime("10:00", "11:00"))
+        val initialGlobalTimes = settingsRepository.settings.first().sectionTimes
+        calendar.savePolicy(oldSemester, CourseCalendarPolicy(defaultSectionTimes = oldTimes)).getOrThrow()
+        activeStore.selectProfile(profileId)
+        database.timetableProfileDao().updateActiveSemesterId(profileId, oldSemester)
+        for (destination in listOf(ImportDestination.NewProfile, ImportDestination.NewSemester(profileId))) {
+            val request = ImportCommitRequest(
+                destination, NewSemesterSpec("导入学期", 1L, 20),
+                listOf(course(oldSemester, 0, false).toDomain()), newProfileName = "导入课表",
+                initialSectionTimes = importTimes,
+            )
+            val committed = importCommitRepository().commit(request) as ImportCommitResult.Success
+            val targetSemesterId = requireNotNull(committed.activeContext.semester).id
+            val batchId = requireNotNull(committed.batchId)
+            assertEquals(importTimes, calendar.observePolicy(targetSemesterId).first().defaultSectionTimes)
+            assertEquals(oldTimes, calendar.observePolicy(oldSemester).first().defaultSectionTimes)
+            assertTrue(importCommitRepository().undo(batchId) is ImportChangeResult.Committed)
+            assertEquals(null, database.semesterDao().getSemesterById(targetSemesterId))
+            assertEquals(null, database.courseCalendarDao().get(targetSemesterId))
+            assertEquals(initialGlobalTimes, settingsRepository.settings.first().sectionTimes)
+            assertEquals(profileId, activeStore.activeProfileId.first())
+            assertEquals(oldSemester, database.timetableProfileDao().getProfileById(profileId)?.activeSemesterId)
+            assertEquals(ImportChangeResult.NoChanges, importCommitRepository().undo(batchId))
+        }
+    }
+
+    @Test
+    fun importDiffRejectsStalePreviewAndUndoAfterLaterEdits() = runBlocking {
+        val profileId = insertProfile("A", 0)
+        val semesterId = insertSemester(profileId)
+        val base = course(semesterId, 0L, false)
+        val retainedId = database.courseDao().insertCourse(base.copy(note = "我的备注"))
+        val imported = base.copy(teacher = "另一教师", location = "另一个教室").toDomain()
+        val request = ImportCommitRequest(
+            ImportDestination.OverwriteSemester(profileId, semesterId), NewSemesterSpec("学期", 1L, 20),
+            listOf(base.toDomain(), imported, imported),
+            initialSectionTimes = listOf(SectionTime("10:00", "11:00")),
+        )
+        val repository = importCommitRepository()
+        val calendar = calendarRepository()
+        val existingTimes = listOf(SectionTime("07:30", "08:30"))
+        calendar.savePolicy(semesterId, CourseCalendarPolicy(defaultSectionTimes = existingTimes)).getOrThrow()
+        val stale = repository.previewChanges(request, ImportApplyMode.REPLACE).getOrThrow()
+        assertEquals(1, stale.changes.size)
+        val retained = requireNotNull(database.courseDao().getCourseById(retainedId))
+        database.courseDao().updateCourse(retained.copy(note = "预览后编辑"))
+        assertTrue(repository.commitChanges(stale, setOf(stale.changes.single().id)) is ImportChangeResult.Rejected)
+        val fresh = repository.previewChanges(request, ImportApplyMode.REPLACE).getOrThrow()
+        val completed = repository.commitChanges(fresh, setOf(fresh.changes.single().id)) as ImportChangeResult.Committed
+        assertEquals(existingTimes, calendar.observePolicy(semesterId).first().defaultSectionTimes)
+        assertEquals(2, database.courseDao().getCoursesBySemesterOnce(semesterId).size)
+        assertEquals("预览后编辑", database.courseDao().getCourseById(retainedId)?.note)
+        val added = database.courseDao().getCoursesBySemesterOnce(semesterId).first { it.id != retainedId }
+        database.courseDao().updateCourse(added.copy(note = "提交后编辑"))
+        assertTrue(importCommitRepository().undo(completed.batchId) is ImportChangeResult.Rejected)
+        assertEquals("提交后编辑", database.courseDao().getCourseById(added.id)?.note)
+    }
+
+    @Test
+    fun ordinaryRoomAndColorEditsProtectCoursesFromExplicitReplacement() = runBlocking {
+        val profile = insertProfile("A", 0)
+        val semester = insertSemester(profile)
+        val base = course(semester, 0L, false)
+        val ids = database.courseDao().insertCourses(listOf(base.copy(name = "改教室"), base.copy(name = "改颜色")))
+        val repository = courseRepository()
+        val room = requireNotNull(repository.getCourseById(ids[0]))
+        val color = requireNotNull(repository.getCourseById(ids[1]))
+        assertEquals(CourseRepository.AtomicSaveResult.Success,
+            repository.saveCoursesAtomically(listOf(room), room.id))
+        assertFalse(requireNotNull(repository.getCourseById(room.id)).locallyEdited)
+        assertEquals(CourseRepository.AtomicSaveResult.Success,
+            repository.saveCoursesAtomically(listOf(room.copy(location = "新教室")), room.id))
+        repository.updateCourse(color.copy(color = "#FF00FF"))
+        assertTrue(ids.map { requireNotNull(repository.getCourseById(it)) }.all { it.locallyEdited && !it.isModified })
+
+        val import = importCommitRepository()
+        val replacement = ImportCommitRequest(
+            ImportDestination.OverwriteSemester(profile, semester), NewSemesterSpec("学期", 1L, 20),
+            listOf(base.copy(name = "导入课程", locallyEdited = true).toDomain()),
+        )
+        val preview = import.previewChanges(replacement, ImportApplyMode.REPLACE).getOrThrow()
+        assertEquals(null, preview.changes.single().before)
+        assertTrue(import.commitChanges(preview, setOf(preview.changes.single().id)) is ImportChangeResult.Committed)
+        val rows = database.courseDao().getCoursesBySemesterOnce(semester)
+        assertEquals(3, rows.size)
+        assertFalse(rows.single { it.id !in ids }.locallyEdited)
+    }
+
+    @Test
+    fun scopedCourseDeleteRestoresSnapshotIntoLatestPolicyAndRejectsConflicts() = runBlocking {
+        val profile = insertProfile("A", 0)
+        val semester = insertSemester(profile)
+        activeStore.selectProfile(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        val repository = courseRepository()
+        val calendar = calendarRepository()
+        val date = LocalDate.parse("2026-09-07")
+        val target = repository.insertCourse(course(semester, 0L, false).toDomain().copy(note = "当前备注"))
+        val other = repository.insertCourse(course(semester, 0L, false).toDomain().copy(name = "其他课程"))
+        val stopped = CourseOccurrenceOverride("stop", target, date, cancelled = true)
+        val retained = CourseOccurrenceOverride("other", other, date, location = "保留教室")
+        calendar.savePolicy(semester, CourseCalendarPolicy(occurrenceOverrides = listOf(stopped, retained))).getOrThrow()
+
+        val profileUuid = requireNotNull(coordinator.getActiveContext()).profile.uuid
+        assertTrue(repository.deleteCoursesIfScopeActive(profile, semester + 1, profileUuid, setOf(target)).isFailure)
+        assertTrue(repository.deleteCoursesIfScopeActive(profile, semester, profileUuid, setOf(target, Long.MAX_VALUE)).isFailure)
+        val deleted = repository.deleteCoursesIfScopeActive(profile, semester, profileUuid, setOf(target)).getOrThrow()
+        assertEquals("当前备注", deleted.courses.single().note)
+        assertEquals(coordinator.getActiveContext()?.profile?.uuid, deleted.profileUuid)
+        assertEquals(listOf(stopped), deleted.occurrenceOverrides)
+        assertEquals(listOf(retained), calendar.observePolicy(semester).first().occurrenceOverrides)
+        assertEquals(null, repository.getCourseById(target))
+
+        val defaults = listOf(SectionTime("09:00", "10:00"))
+        calendar.updatePolicy(semester) {
+            it.copy(defaultSectionTimes = defaults, occurrenceOverrides = listOf(retained.copy(id = stopped.id)))
+        }.getOrThrow()
+        val conflict = repository.restoreCoursesIfScopeActive(profile, semester, deleted)
+        assertTrue(conflict is CourseRepository.AtomicSaveResult.Rejected)
+        assertEquals(null, repository.getCourseById(target))
+        assertEquals(listOf(retained.copy(id = stopped.id)), calendar.observePolicy(semester).first().occurrenceOverrides)
+
+        calendar.updatePolicy(semester) { it.copy(occurrenceOverrides = listOf(retained)) }.getOrThrow()
+        assertEquals(CourseRepository.AtomicSaveResult.Success, repository.restoreCoursesIfScopeActive(profile, semester, deleted))
+        assertEquals(deleted.courses.single(), repository.getCourseById(target))
+        assertEquals(CourseCalendarPolicy(defaultSectionTimes = defaults, occurrenceOverrides = listOf(retained, stopped)),
+            calendar.observePolicy(semester).first())
+        assertTrue(repository.restoreCoursesIfScopeActive(profile, semester, deleted) is CourseRepository.AtomicSaveResult.Rejected)
+    }
+
+    @Test
+    fun backupWithSameNumericScopeCannotReuseDeleteSnapshotAndDropsDanglingRules() = runBlocking {
+        val profile = insertProfile("A", 0)
+        val semester = insertSemester(profile)
+        activeStore.selectProfile(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        val repository = courseRepository()
+        val calendar = calendarRepository()
+        val original = repository.insertCourse(course(semester, 0L, false).toDomain())
+        val pendingDelete = repository.insertCourse(course(semester, 0L, false).toDomain().copy(name = "旧课表待删除"))
+        val date = LocalDate.parse("2026-09-07")
+        val originalRule = CourseOccurrenceOverride("original", original, date)
+        calendar.savePolicy(semester, CourseCalendarPolicy(occurrenceOverrides = listOf(originalRule))).getOrThrow()
+        val profileUuid = requireNotNull(coordinator.getActiveContext()).profile.uuid
+        val snapshot = repository.deleteCoursesIfScopeActive(profile, semester, profileUuid, setOf(original)).getOrThrow()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val marker = BackupRecoveryRequiredStore(AndroidBackupRecoveryRequiredMarker(File(context.cacheDir, "backup-${UUID.randomUUID()}")))
+        val runtime = DatabaseStartupRuntime(context, settingsRepository, activeStore, marker, mutationGate)
+        val restore = BackupRestoreCoordinator(database, settingsRepository, activeStore, coordinator, runtime, marker,
+            mutationGate, startupSnapshotRuntime)
+        val current = requireNotNull(coordinator.getActiveContext())
+        val newProfile = current.profile.copy(uuid = UUID.randomUUID().toString())
+        val newCourse = course(semester, 0L, false).copy(id = pendingDelete, name = "恢复的课程", endWeek = 21).toDomain()
+        val kept = originalRule.copy(id = "kept", courseId = newCourse.id)
+        val payload = BackupRestorePayload(
+            version = 5, timestamp = 1L, settings = settingsRepository.settings.first(),
+            semesters = listOf(requireNotNull(current.semester)), courses = listOf(newCourse), selectedSemesterId = null,
+            profiles = listOf(newProfile), sourceBindings = emptyList(), activeProfileId = profile,
+            calendarPolicies = listOf(SemesterCalendarPolicy(semester, CourseCalendarPolicy(occurrenceOverrides = listOf(originalRule, kept)))),
+        )
+        val restored = BackupRestoreGate.validateThenCommit(payload) { restore.restore(it).getOrThrow() }.getOrThrow()
+        assertEquals(1, restored.droppedOccurrenceOverrideCount)
+        val staleDelete = repository.deleteCoursesIfScopeActive(profile, semester, profileUuid, setOf(pendingDelete))
+        assertTrue(staleDelete.exceptionOrNull()?.message?.contains("原课表已被替换") == true)
+        assertTrue(repository.restoreCoursesIfScopeActive(profile, semester, snapshot) is CourseRepository.AtomicSaveResult.Rejected)
+        assertEquals(listOf(newCourse), repository.getCoursesBySemester(semester).first())
+        assertTrue(calendar.updatePolicyIfScopeActive(profile, semester, snapshot.profileUuid) { CourseCalendarPolicy() }.isFailure)
+        assertEquals(listOf(kept), calendar.observePolicy(semester).first().occurrenceOverrides)
+        val times = listOf(SectionTime("11:00", "12:00"))
+        calendar.updatePolicyIfScopeActive(profile, semester, newProfile.uuid) { it.copy(defaultSectionTimes = times) }.getOrThrow()
+        assertEquals(CourseCalendarPolicy(defaultSectionTimes = times, occurrenceOverrides = listOf(kept)),
+            calendar.observePolicy(semester).first())
+    }
+
+    @Test
+    fun splitMapsOriginalTeachingDateAndRejectsEditingAwayThatDate() = runBlocking {
+        val profile = insertProfile("A", 0)
+        val monday = LocalDate.parse("2026-09-07")
+        val start = monday.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val semester = database.semesterDao().insertSemester(SemesterEntity(profileId = profile, name = "学期", startDate = start, weekCount = 16))
+        val repository = courseRepository()
+        val calendar = calendarRepository()
+        val original = course(semester, 0L, false).toDomain()
+        val id = repository.insertCourse(original)
+        val stopped = CourseOccurrenceOverride("stop", id, monday, cancelled = true)
+        calendar.savePolicy(semester, CourseCalendarPolicy(occurrenceOverrides = listOf(stopped))).getOrThrow()
+
+        val split = repository.saveCoursesAtomically(listOf(original.copy(endWeek = 4), original.copy(startWeek = 5)), id)
+        assertEquals(CourseRepository.AtomicSaveResult.Success, split)
+        val first = repository.getCoursesBySemester(semester).first().single { it.startWeek == 1 }
+        val expected = stopped.copy(courseId = first.id)
+        assertEquals(expected, calendar.observePolicy(semester).first().occurrenceOverrides.single())
+        val rejected = repository.saveCoursesAtomically(listOf(first.copy(dayOfWeek = 2)), first.id)
+        assertTrue(rejected is CourseRepository.AtomicSaveResult.Rejected && rejected.message.contains("日期规则"))
+        assertEquals(first, repository.getCourseById(first.id))
+        assertEquals(expected, calendar.observePolicy(semester).first().occurrenceOverrides.single())
+        assertEquals(CourseRepository.AtomicSaveResult.Success,
+            repository.saveCoursesAtomically(listOf(first.copy(note = "保留调整", color = "#FF00FF")), first.id))
+        assertEquals(expected, calendar.observePolicy(semester).first().occurrenceOverrides.single())
+    }
+
+    @Test
+    fun undoLegacyRescheduleRejectsCollidingRulesBeforeAllowingUniqueMapping() = runBlocking {
+        val profile = insertProfile("A", 0)
+        val monday = LocalDate.parse("2026-09-07")
+        val start = monday.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val semester = database.semesterDao().insertSemester(SemesterEntity(profileId = profile, name = "学期", startDate = start, weekCount = 16))
+        activeStore.selectProfile(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        val repository = courseRepository()
+        val calendar = calendarRepository()
+        val origin = 900L
+        val original = repository.insertCourse(course(semester, origin, false).toDomain())
+        val modified = repository.insertCourse(course(semester, origin, true).toDomain().copy(location = "已调课"))
+        val first = CourseOccurrenceOverride("first", original, monday, cancelled = true)
+        val second = CourseOccurrenceOverride("second", modified, monday, location = "临时教室")
+        calendar.savePolicy(semester, CourseCalendarPolicy(occurrenceOverrides = listOf(first, second))).getOrThrow()
+
+        assertTrue(repository.undoRescheduleIfScopeActive(profile, semester, origin) is CourseRepository.AtomicSaveResult.Rejected)
+        assertEquals(setOf(original, modified), repository.getCoursesBySemester(semester).first().map { it.id }.toSet())
+        assertEquals(listOf(first, second), calendar.observePolicy(semester).first().occurrenceOverrides)
+
+        calendar.updatePolicy(semester) { it.copy(occurrenceOverrides = listOf(first)) }.getOrThrow()
+        assertEquals(CourseRepository.AtomicSaveResult.Success, repository.undoRescheduleIfScopeActive(profile, semester, origin))
+        val restored = repository.getCoursesBySemester(semester).first().single()
+        assertEquals(listOf(first.copy(courseId = restored.id)), calendar.observePolicy(semester).first().occurrenceOverrides)
     }
 
     private suspend fun insertProfile(name: String, order: Int): Long = database.timetableProfileDao().insert(
@@ -603,8 +951,16 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         bindingDao = database.syncSourceBindingDao(),
         activeSelectionStore = activeStore,
         profileSelectionCoordinator = coordinator,
-        mutationGate = OperationalDataMutationGate(),
+        mutationGate = mutationGate,
+        settingsRepository = settingsRepository,
+        startupSnapshotRuntime = startupSnapshotRuntime,
     )
+
+    private fun calendarRepository() =
+        CourseCalendarRepositoryImpl(database, mutationGate, ResolveCourseOccurrencesUseCase(), Provider { coordinator }, startupSnapshotRuntime)
+
+    private fun courseRepository() =
+        CourseRepositoryImpl(database.courseDao(), database, Provider { coordinator }, mutationGate, startupSnapshotRuntime)
 
     private fun createCoordinator(
         activeStore: ActiveProfileSelectionStore,
@@ -620,6 +976,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         legacySemesterSelectionStore = SemesterSelectionStore(dataStore),
         credentialsRepository = FakeCredentialsRepository(),
         mutationGate = mutationGate,
+        startupSnapshotRuntime = scheduleMutationTestRuntime(activeStore),
         repairTransactionRunner = CountingProfileSelectionRepairTransactionRunner(database),
     )
 

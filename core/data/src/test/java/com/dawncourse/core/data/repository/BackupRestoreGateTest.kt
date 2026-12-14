@@ -21,7 +21,7 @@ class BackupRestoreGateTest {
 
     @Test
     fun jsonNullSettingsFailsBeforeCommit() = runBlocking {
-        val backup = gson.fromJson(
+        val backup = calendarGson.fromJson(
             """
                 {
                   "version":2,
@@ -99,7 +99,7 @@ class BackupRestoreGateTest {
     }
 
     @Test
-    fun v4DuplicateCourseBusinessKeyUsesSameDeterministicCleanup() = runBlocking {
+    fun v4BackupRetainsDifferentTeacherLocationAndTheOriginalSelfOrigin() = runBlocking {
         val profile = TimetableProfile(
             id = 7L,
             uuid = "d8b80996-3127-4a4f-a348-ae9110805f56",
@@ -115,6 +115,8 @@ class BackupRestoreGateTest {
                 courses = listOf(
                     course(id = 42L, semesterId = 11L, originId = 42L, name = "重复课程"),
                     course(id = 40L, semesterId = 11L, originId = 40L, name = "重复课程"),
+                    course(id = 41L, semesterId = 11L, originId = 41L, name = "重复课程")
+                        .copy(teacher = "李老师", location = "B202", color = "#223344", note = "实验班"),
                 ),
                 selectedSemesterId = null,
                 profiles = listOf(profile),
@@ -126,8 +128,9 @@ class BackupRestoreGateTest {
         }
 
         assertTrue(result.isSuccess)
-        assertEquals(listOf(40L), committedCourses?.map(Course::id))
-        assertEquals(listOf(0L), committedCourses?.map(Course::originId))
+        assertEquals(listOf(40L, 41L), committedCourses?.map(Course::id))
+        assertEquals(listOf(40L, 41L), committedCourses?.map(Course::originId))
+        assertEquals("实验班", committedCourses?.last()?.note)
     }
 
     @Test
@@ -152,6 +155,69 @@ class BackupRestoreGateTest {
 
         assertTrue(result.isSuccess)
         assertEquals(listOf(40L, 40L), committedCourses?.map(Course::originId))
+    }
+
+    @Test
+    fun v5JsonRoundTripPreservesCourseWithCalendarOverrideAndRejectsCrossSemesterReference() {
+        val date = java.time.LocalDate.parse("2026-09-07")
+        val profile = TimetableProfile(7L, "d8b80996-3127-4a4f-a348-ae9110805f56", "主课表", 11L)
+        val policy = com.dawncourse.core.domain.model.CourseCalendarPolicy(
+            occurrenceOverrides = listOf(com.dawncourse.core.domain.model.CourseOccurrenceOverride(
+                id = "change-room", courseId = 22L, originalDate = date, actualDate = date.plusDays(1),
+                startTime = java.time.LocalTime.NOON, endTime = java.time.LocalTime.of(13, 0), location = "A101",
+            )),
+        )
+        val backup = com.dawncourse.core.domain.model.LocalBackupData(
+            exportTime = 1L, appVersionName = "2.0.0.00",
+            settings = AppSettings(courseShortNames = mapOf(22L to "  数学:甲  ", 99L to "已删除课程")),
+            semesters = listOf(semester(11L, profileId = 7L), semester(12L, profileId = 7L)),
+            courses = listOf(course(21L, 11L, name = "数学"), course(22L, 11L, name = "数学").copy(locallyEdited = true)),
+            sourceBindings = emptyList(), profiles = listOf(profile), activeProfileId = 7L,
+            calendarPolicies = listOf(com.dawncourse.core.domain.model.SemesterCalendarPolicy(11L, policy)),
+        )
+        val json = calendarGson.toJson(backup)
+        val decoded = calendarGson.fromJson(json, com.dawncourse.core.domain.model.LocalBackupData::class.java)
+        val validated = BackupPayloadValidator.validate(decoded.toRestorePayload())
+        assertEquals(mapOf(22L to "数学:甲"), validated.settings.courseShortNames)
+        assertEquals(backup.calendarPolicies, validated.calendarPolicies)
+        assertEquals(listOf(21L, 22L), validated.courses.map { it.id })
+        assertTrue(validated.courses.single { it.id == 22L }.locallyEdited)
+        val wrongSemester = decoded.copy(
+            calendarPolicies = listOf(com.dawncourse.core.domain.model.SemesterCalendarPolicy(12L, policy)),
+        )
+        assertTrue(runCatching { BackupPayloadValidator.validate(wrongSemester.toRestorePayload()) }.isFailure)
+        val dangling = policy.occurrenceOverrides.single().copy(id = "orphan", courseId = 99L)
+        val recoverable = decoded.copy(calendarPolicies = listOf(com.dawncourse.core.domain.model.SemesterCalendarPolicy(
+            11L, policy.copy(occurrenceOverrides = policy.occurrenceOverrides + dangling),
+        )))
+        val cleaned = BackupPayloadValidator.validate(recoverable.toRestorePayload())
+        assertEquals(1, cleaned.droppedOccurrenceOverrideCount)
+        assertEquals(backup.calendarPolicies, cleaned.calendarPolicies)
+        assertEquals(backup.courses, cleaned.courses)
+    }
+
+    @Test
+    fun oldBackupSettingsWithoutShortNamesUsesOriginalCourseNames() {
+        val settings = gson.fromJson("{}", AppSettings::class.java)
+        assertEquals(emptyMap<Long, String>(), settings.courseShortNames)
+    }
+
+    @Test
+    fun calendarJsonKeepsOriginalAndCopiedOccurrenceRulesIndependent() {
+        val date = java.time.LocalDate.parse("2026-09-07")
+        val original = com.dawncourse.core.domain.model.CourseOccurrenceOverride("original", 21L, date)
+        val variant = "day-${date.plusDays(1)}"
+        val copy = original.copy(id = "copy", actualDate = date.plusDays(1), sourceVariant = variant)
+        val policy = com.dawncourse.core.domain.model.CourseCalendarPolicy(occurrenceOverrides = listOf(original, copy))
+        val json = calendarGson.toJson(policy)
+        assertTrue(!json.contains("\"sourceVariant\":null"))
+        val decoded = calendarGson.fromJson(json, com.dawncourse.core.domain.model.CourseCalendarPolicy::class.java)
+        assertEquals(listOf(null, variant), decoded.occurrenceOverrides.map { it.sourceVariant })
+        validateCalendarPolicy(decoded) { it == 21L }
+        val duplicate = decoded.copy(occurrenceOverrides = listOf(original, copy, copy.copy(id = "duplicate")))
+        assertTrue(runCatching { validateCalendarPolicy(duplicate) { it == 21L } }.isFailure)
+        val invalid = decoded.copy(occurrenceOverrides = listOf(copy.copy(additional = true)))
+        assertTrue(runCatching { validateCalendarPolicy(invalid) { it == 21L } }.isFailure)
     }
 
     @Test

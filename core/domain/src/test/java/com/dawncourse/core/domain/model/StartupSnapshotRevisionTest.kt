@@ -66,7 +66,7 @@ class StartupSnapshotRevisionTest {
     fun revisionChangesForEveryPersistedSnapshotField() {
         val baseline = StartupSnapshotRevision.create(snapshot)
         val variants = listOf(
-            snapshot.copy(protocolVersion = 2),
+            snapshot.copy(protocolVersion = snapshot.protocolVersion + 1),
             snapshot.copy(profile = snapshot.profile.copy(id = 12L)),
             snapshot.copy(profile = snapshot.profile.copy(uuid = "other-profile")),
             snapshot.copy(semester = snapshot.semester?.copy(id = 8L)),
@@ -95,7 +95,8 @@ class StartupSnapshotRevisionTest {
             snapshot.copy(visualSettings = snapshot.visualSettings.copy(dividerAlpha = 0.6f)),
             snapshot.copy(visualSettings = snapshot.visualSettings.copy(courseItemHeightDp = 65)),
             snapshot.copy(visualSettings = snapshot.visualSettings.copy(maxDailySections = 13)),
-            snapshot.copy(visualSettings = snapshot.visualSettings.copy(sectionTimes = listOf(StartupSnapshotSectionTime("09:00", "09:45")))),
+            snapshot.copy(visualSettings = snapshot.visualSettings.copy(sectionTimes = listOf(StartupSnapshotSectionTime("08:10", "08:45")))),
+            snapshot.copy(visualSettings = snapshot.visualSettings.copy(sectionTimes = listOf(StartupSnapshotSectionTime("08:00", "08:50")))),
             snapshot.copy(visualSettings = snapshot.visualSettings.copy(cardCornerRadius = 17)),
             snapshot.copy(visualSettings = snapshot.visualSettings.copy(cardAlpha = 0.8f)),
             snapshot.copy(visualSettings = snapshot.visualSettings.copy(showCourseIcons = false)),
@@ -113,8 +114,8 @@ class StartupSnapshotRevisionTest {
             snapshot.copy(zoneId = "UTC"),
         )
 
-        variants.forEach { variant ->
-            assertNotEquals(baseline, StartupSnapshotRevision.create(variant))
+        variants.forEachIndexed { index, variant ->
+            assertNotEquals("快照字段变体 ${index + 1}", baseline, StartupSnapshotRevision.create(variant))
         }
     }
 

@@ -16,6 +16,7 @@ import com.dawncourse.core.data.repository.SyncStateRepositoryImpl
 import com.dawncourse.core.data.repository.TimetableSyncRepositoryImpl
 import com.dawncourse.core.data.repository.TimetableProfileRepositoryImpl
 import com.dawncourse.core.data.repository.ImportCommitRepositoryImpl
+import com.dawncourse.core.data.repository.CourseCalendarRepositoryImpl
 import com.dawncourse.core.data.repository.SyncSourceBindingRepositoryImpl
 import com.dawncourse.core.data.repository.WebDavCredentialsRepositoryImpl
 import com.dawncourse.core.data.repository.WebDavSyncRepositoryImpl
@@ -41,6 +42,7 @@ import com.dawncourse.core.domain.repository.SyncStateRepository
 import com.dawncourse.core.domain.repository.TimetableSyncRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.repository.ImportCommitRepository
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.SyncSourceBindingRepository
 import com.dawncourse.core.domain.repository.WebDavCredentialsRepository
 import com.dawncourse.core.domain.repository.WebDavSyncRepository
@@ -220,6 +222,9 @@ abstract class RepositoryModule {
     abstract fun bindImportCommitRepository(
         impl: ImportCommitRepositoryImpl,
     ): ImportCommitRepository
+
+    @Binds
+    abstract fun bindCourseCalendarRepository(impl: CourseCalendarRepositoryImpl): CourseCalendarRepository
 
     /** 将来源绑定门禁暴露给导入 Feature，避免反向依赖 core:data。 */
     @Binds

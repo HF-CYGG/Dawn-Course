@@ -7,7 +7,14 @@ import com.dawncourse.core.data.local.dao.CourseDao
 import com.dawncourse.core.data.local.entity.toDomain
 import com.dawncourse.core.data.local.entity.toEntity
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
+import com.dawncourse.core.domain.model.CourseOccurrenceOverride
+import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.repository.CourseRepository
+import com.dawncourse.core.domain.repository.CourseRepository.DeletedCoursesSnapshot
+import com.dawncourse.core.domain.usecase.hasTeachingOccurrence
+import com.dawncourse.core.domain.util.runSuspendCatching
+import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -26,6 +33,7 @@ class CourseRepositoryImpl @Inject constructor(
     private val database: AppDatabase,
     private val profileSelectionCoordinator: Provider<ProfileSelectionCoordinator>,
     private val mutationGate: OperationalDataMutationGate,
+    private val startupSnapshotRuntime: StartupSnapshotRuntime,
 ) : CourseRepository {
 
     /**
@@ -57,11 +65,11 @@ class CourseRepositoryImpl @Inject constructor(
      * 将领域模型转换为数据库实体并保存。
      */
     override suspend fun insertCourse(course: Course): Long {
-        return mutationGate.withMutation { courseDao.insertCourse(course.toEntity()) }
+        return mutationGate.withMutation { courseDao.insertCourse(course.copy(locallyEdited = true).toEntity()) }
     }
 
     override suspend fun insertCourses(courses: List<Course>): List<Long> {
-        return mutationGate.withMutation { courseDao.insertCourses(courses.map { it.toEntity() }) }
+        return mutationGate.withMutation { courseDao.insertCourses(courses.map { it.copy(locallyEdited = true).toEntity() }) }
     }
 
     override suspend fun saveCoursesAtomically(
@@ -69,7 +77,9 @@ class CourseRepositoryImpl @Inject constructor(
         editingCourseId: Long
     ): CourseRepository.AtomicSaveResult = saveWithConstraintRejection {
         mutationGate.withMutation {
-            database.withTransaction { saveCoursesLocked(courses, editingCourseId) }
+            val save = suspend { database.withTransaction { saveCoursesLocked(courses, editingCourseId) } }
+            // 仅拆分可能重写日期规则里的原课程 ID，保留普通课程编辑的快照节奏。
+            if (editingCourseId > 0L && courses.size > 1) startupSnapshotRuntime.withScheduleMutation(save) else save()
         }
     }
 
@@ -82,6 +92,7 @@ class CourseRepositoryImpl @Inject constructor(
         profileSelectionCoordinator.get().withActiveScopeTransaction(
             profileId = profileId,
             semesterId = semesterId,
+            invalidateStartupSnapshot = editingCourseId > 0L && courses.size > 1,
         ) {
             saveCoursesLocked(courses, editingCourseId)
         } ?: CourseRepository.AtomicSaveResult.Rejected("活动课表或学期已变化，请重新打开后再试")
@@ -90,42 +101,69 @@ class CourseRepositoryImpl @Inject constructor(
     override suspend fun deleteCoursesIfScopeActive(
         profileId: Long,
         semesterId: Long,
+        expectedProfileUuid: String,
         courseIds: Set<Long>,
-    ): CourseRepository.AtomicSaveResult = profileSelectionCoordinator.get().withActiveScopeTransaction(
-        profileId = profileId,
-        semesterId = semesterId,
-    ) {
-        if (courseIds.isEmpty()) return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Success
-        val current = courseIds.map { id -> courseDao.getCourseById(id) }
-        if (current.any { entity -> entity == null || entity.semesterId != semesterId }) {
-            return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Rejected(
-                "课程已变化或不属于当前学期，请刷新后重试"
-            )
+    ): Result<DeletedCoursesSnapshot> = runSuspendCatching {
+        val deleted = profileSelectionCoordinator.get().withActiveScopeTransaction(
+            profileId, semesterId, invalidateStartupSnapshot = true,
+        ) { profile ->
+            check(profile.uuid == expectedProfileUuid) { "原课表已被替换，请刷新后重新删除" }
+            require(courseIds.isNotEmpty()) { "请选择要删除的课程" }
+            val current = courseIds.map { id ->
+                val row = courseDao.getCourseById(id)
+                require(row != null && row.semesterId == semesterId) { "课程已变化或不属于当前学期，请刷新后重试" }
+                row
+            }
+            courseIds.forEach { id -> courseDao.deleteCourseById(id) }
+            DeletedCoursesSnapshot(current.map { it.toDomain() }, removeCalendarOverrides(semesterId, courseIds), profile.uuid)
         }
-        courseIds.forEach { id -> courseDao.deleteCourseById(id) }
-        CourseRepository.AtomicSaveResult.Success
-    } ?: CourseRepository.AtomicSaveResult.Rejected("活动课表或学期已变化，请重新打开后再试")
+        checkNotNull(deleted) { "活动课表或学期已变化，请重新打开后再试" }
+    }
 
     override suspend fun restoreCoursesIfScopeActive(
         profileId: Long,
         semesterId: Long,
-        courses: List<Course>,
+        snapshot: DeletedCoursesSnapshot,
     ): CourseRepository.AtomicSaveResult = saveWithConstraintRejection {
         profileSelectionCoordinator.get().withActiveScopeTransaction(
             profileId = profileId,
             semesterId = semesterId,
-        ) {
-            if (courses.isEmpty() || courses.any { course -> course.semesterId != semesterId || course.id <= 0L }) {
+            invalidateStartupSnapshot = true,
+        ) { profile ->
+            if (profile.uuid != snapshot.profileUuid) {
+                return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Rejected("原课表已被替换，无法撤销删除")
+            }
+            val courses = snapshot.courses
+            val ids = courses.mapTo(hashSetOf(), Course::id)
+            if (courses.isEmpty() || courses.any { it.semesterId != semesterId || it.id <= 0L }) {
                 return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Rejected(
                     "待恢复课程不属于当前学期"
                 )
             }
-            if (courses.any { course -> courseDao.getCourseById(course.id) != null }) {
+            if (ids.size != courses.size || ids.any { courseDao.getCourseById(it) != null }) {
                 return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Rejected(
                     "课程 ID 已被占用，请刷新后重试"
                 )
             }
+            if (snapshot.occurrenceOverrides.any { it.courseId !in ids }) {
+                return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Rejected("待恢复的课次规则不属于本次删除的课程")
+            }
+            val calendarDao = database.courseCalendarDao()
+            val merged = if (snapshot.occurrenceOverrides.isEmpty()) null else {
+                val latest = calendarDao.get(semesterId)?.decodePolicy() ?: CourseCalendarPolicy()
+                val restored = latest.copy(occurrenceOverrides = latest.occurrenceOverrides + snapshot.occurrenceOverrides)
+                val allowed = courseDao.getCoursesBySemesterOnce(semesterId).mapTo(ids.toMutableSet()) { it.id }
+                try {
+                    validateCalendarPolicy(restored) { it in allowed }
+                } catch (failure: IllegalArgumentException) {
+                    return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Rejected(
+                        "无法恢复课次规则：${failure.message}。请处理日期调整后重试",
+                    )
+                }
+                restored
+            }
             courseDao.insertCourses(courses.map { course -> course.toEntity() })
+            if (merged != null) calendarDao.save(merged.encodePolicy(semesterId))
             CourseRepository.AtomicSaveResult.Success
         } ?: CourseRepository.AtomicSaveResult.Rejected("活动课表或学期已变化，请重新打开后再试")
     }
@@ -138,6 +176,7 @@ class CourseRepositoryImpl @Inject constructor(
         profileSelectionCoordinator.get().withActiveScopeTransaction(
             profileId = profileId,
             semesterId = semesterId,
+            invalidateStartupSnapshot = true,
         ) {
             if (originId <= 0L) {
                 return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Rejected("课程族标识无效")
@@ -173,10 +212,13 @@ class CourseRepositoryImpl @Inject constructor(
                     isModified = false,
                     note = "",
                     originId = 0L,
+                    locallyEdited = siblings.any { it.locallyEdited },
                 )
             }
             siblings.forEach { course -> courseDao.deleteCourseById(course.id) }
-            courseDao.insertCourses(restored.map { course -> course.toEntity() })
+            val ids = courseDao.insertCourses(restored.map { course -> course.toEntity() })
+            val semester = requireNotNull(database.semesterDao().getSemesterById(semesterId)).toDomain()
+            preserveCalendarOverrides(semester, siblings, restored.zip(ids) { course, id -> course.copy(id = id) })
             CourseRepository.AtomicSaveResult.Success
         } ?: CourseRepository.AtomicSaveResult.Rejected("活动课表或学期已变化，请重新打开后再试")
     }
@@ -194,31 +236,50 @@ class CourseRepositoryImpl @Inject constructor(
             return CourseRepository.AtomicSaveResult.Rejected("未选择有效学期，无法保存课程")
         }
         val semesterId = semesterIds.single()
-        if (database.semesterDao().getSemesterById(semesterId) == null) {
+        val semester = database.semesterDao().getSemesterById(semesterId)?.toDomain()
+        if (semester == null) {
             return CourseRepository.AtomicSaveResult.Rejected(
                 "目标学期不存在或已被删除，请重新选择学期"
             )
         }
-        if (editingCourseId > 0L && courseDao.getCourseById(editingCourseId) == null) {
+        val existing = courseDao.getCoursesBySemesterOnce(semesterId)
+        val edited = existing.firstOrNull { it.id == editingCourseId }?.toDomain()
+        if (editingCourseId > 0L && edited == null) {
             return CourseRepository.AtomicSaveResult.Rejected(
                 "原课程已被删除，请刷新后重试"
             )
         }
 
-        if (editingCourseId > 0L && courses.size == 1) {
-            courseDao.updateCourse(courses.single().copy(id = editingCourseId).toEntity())
+        // 只拒绝所有存储字段都相同的副本，同名、同一时段的不同课程仍可保存。
+        val candidates = courses.map { it.copy(id = 0L, locallyEdited = false).toEntity() }
+        val otherRows = existing.asSequence().filter { it.id != editingCourseId }
+            .map { it.copy(id = 0L, locallyEdited = false) }.toSet()
+        if (candidates.size != candidates.toSet().size || candidates.any { it in otherRows }) {
+            return CourseRepository.AtomicSaveResult.Rejected("存在重复课程或课程已变化，请刷新后重试")
+        }
+        if (edited != null && courses.size == 1) {
+            val replacement = candidates.single().copy(id = editingCourseId)
+                .toDomain().withLocalEditMark(edited).toEntity()
+            courseDao.updateCourse(replacement)
+            preserveCalendarOverrides(semester, listOf(edited), listOf(replacement.toDomain()))
         } else {
-            if (editingCourseId > 0L) courseDao.deleteCourseById(editingCourseId)
-            courseDao.insertCourses(courses.map { it.copy(id = 0L).toEntity() })
+            if (edited != null) courseDao.deleteCourseById(editingCourseId)
+            val ids = courseDao.insertCourses(candidates.map { it.copy(locallyEdited = true) })
+            if (edited != null) {
+                val replacements = candidates.zip(ids) { candidate, id -> candidate.copy(id = id, locallyEdited = true).toDomain() }
+                preserveCalendarOverrides(semester, listOf(edited), replacements)
+            }
         }
         return CourseRepository.AtomicSaveResult.Success
     }
 
-    /** 仅把完整 Room 事务抛出的唯一约束异常转换为可恢复的业务拒绝。 */
+    /** 在事务回滚后将可处理的课程与课次冲突返回给调用方。 */
     private suspend fun saveWithConstraintRejection(
         action: suspend () -> CourseRepository.AtomicSaveResult,
     ): CourseRepository.AtomicSaveResult = try {
         action()
+    } catch (failure: CalendarCourseIdentityConflict) {
+        CourseRepository.AtomicSaveResult.Rejected(failure.message.orEmpty())
     } catch (failure: SQLiteConstraintException) {
         CourseRepository.AtomicSaveResult.Rejected("存在重复课程或课程已变化，请刷新后重试")
     }
@@ -250,21 +311,42 @@ class CourseRepositoryImpl @Inject constructor(
      * 更新课程
      */
     override suspend fun updateCourse(course: Course) {
-        mutationGate.withMutation { courseDao.updateCourse(course.toEntity()) }
+        mutationGate.withMutation {
+            database.withTransaction {
+                val previous = courseDao.getCourseById(course.id)?.toDomain() ?: return@withTransaction
+                val semester = database.semesterDao().getSemesterById(previous.semesterId)?.toDomain()
+                val edited = course.withLocalEditMark(previous)
+                courseDao.updateCourse(edited.toEntity())
+                if (semester != null) preserveCalendarOverrides(semester, listOf(previous), listOf(edited))
+            }
+        }
     }
+
+    /** 编辑器可重建领域对象，本地编辑标记以事务内旧值和实际业务字段变化为准。 */
+    private fun Course.withLocalEditMark(previous: Course): Course = copy(
+        locallyEdited = previous.locallyEdited || copy(locallyEdited = previous.locallyEdited) != previous,
+    )
 
     /**
      * 删除课程
      */
     override suspend fun deleteCourse(course: Course) {
-        mutationGate.withMutation { courseDao.deleteCourse(course.toEntity()) }
+        deleteCourseById(course.id)
     }
 
     /**
      * 根据 ID 删除课程
      */
     override suspend fun deleteCourseById(id: Long) {
-        mutationGate.withMutation { courseDao.deleteCourseById(id) }
+        mutationGate.withMutation {
+            startupSnapshotRuntime.withScheduleMutation {
+                database.withTransaction {
+                    val stored = courseDao.getCourseById(id) ?: return@withTransaction
+                    courseDao.deleteCourseById(id)
+                    removeCalendarOverrides(stored.semesterId, setOf(id))
+                }
+            }
+        }
     }
 
     /**
@@ -281,10 +363,75 @@ class CourseRepositoryImpl @Inject constructor(
     }
 
     override suspend fun deleteCoursesBySemester(semesterId: Long) {
-        mutationGate.withMutation { courseDao.deleteCoursesBySemester(semesterId) }
+        mutationGate.withMutation {
+            startupSnapshotRuntime.withScheduleMutation {
+                database.withTransaction {
+                    val deletedIds = courseDao.getCoursesBySemesterOnce(semesterId).mapTo(hashSetOf()) { it.id }
+                    courseDao.deleteCoursesBySemester(semesterId)
+                    removeCalendarOverrides(semesterId, deletedIds)
+                }
+            }
+        }
     }
 
     override suspend fun deleteAllCourses() {
-        mutationGate.withMutation { courseDao.deleteAllCourses() }
+        mutationGate.withMutation {
+            startupSnapshotRuntime.withScheduleMutation {
+                database.withTransaction {
+                    val deletedBySemester = courseDao.getAllCoursesOnce().groupBy({ it.semesterId }, { it.id })
+                    courseDao.deleteAllCourses()
+                    deletedBySemester.forEach { (semesterId, ids) ->
+                        removeCalendarOverrides(semesterId, ids.toSet())
+                    }
+                }
+            }
+        }
     }
+
+    /** 在永久删除事务内，只移除确实删除的课程所拥有的课次规则。 */
+    private suspend fun removeCalendarOverrides(semesterId: Long, deletedIds: Set<Long>): List<CourseOccurrenceOverride> {
+        if (deletedIds.isEmpty()) return emptyList()
+        val calendarDao = database.courseCalendarDao()
+        val policy = calendarDao.get(semesterId)?.decodePolicy() ?: return emptyList()
+        val (removed, remaining) = policy.occurrenceOverrides.partition { it.courseId in deletedIds }
+        if (removed.isNotEmpty()) {
+            calendarDao.save(policy.copy(occurrenceOverrides = remaining).encodePolicy(semesterId))
+        }
+        return removed
+    }
+
+    /** 用原教学日归属映射已确定的课程片段；无法唯一映射时回滚当前课程事务。 */
+    private suspend fun preserveCalendarOverrides(semester: Semester, previous: List<Course>, replacements: List<Course>) {
+        val calendarDao = database.courseCalendarDao()
+        val policy = calendarDao.get(semester.id)?.decodePolicy() ?: return
+        val previousById = previous.associateBy(Course::id)
+        val zone = ZoneId.systemDefault()
+        val inSemester = replacements.filter { it.semesterId == semester.id }
+        val updated = policy.occurrenceOverrides.map { rule ->
+            val before = previousById[rule.courseId] ?: return@map rule
+            val sameRow = inSemester.firstOrNull { it.id == before.id }
+            val unchangedRecurrence = sameRow != null && sameRow.dayOfWeek == before.dayOfWeek &&
+                sameRow.startWeek == before.startWeek && sameRow.endWeek == before.endWeek && sameRow.weekType == before.weekType
+            val target = when {
+                unchangedRecurrence -> sameRow
+                rule.additional && sameRow != null -> sameRow
+                rule.additional && inSemester.size == 1 -> inSemester.single()
+                rule.additional && !semester.hasTeachingOccurrence(before, rule.originalDate, zone) -> null
+                else -> inSemester.singleOrNull { semester.hasTeachingOccurrence(it, rule.originalDate, zone) }
+            } ?: throw CalendarCourseIdentityConflict()
+            rule.copy(courseId = target.id)
+        }
+        if (updated == policy.occurrenceOverrides) return
+        val moved = policy.copy(occurrenceOverrides = updated)
+        val validIds = courseDao.getCoursesBySemesterOnce(semester.id).mapTo(hashSetOf()) { it.id }
+        try {
+            validateCalendarPolicy(moved) { it in validIds }
+        } catch (failure: IllegalArgumentException) {
+            throw CalendarCourseIdentityConflict(failure)
+        }
+        calendarDao.save(moved.encodePolicy(semester.id))
+    }
+
+    private class CalendarCourseIdentityConflict(cause: Throwable? = null) :
+        IllegalArgumentException("此操作会影响课次调整，请先在日期规则中处理相关调整后重试", cause)
 }

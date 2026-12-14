@@ -14,7 +14,7 @@ interface StartupSnapshotRepository {
     /** 用完整的新快照原子替换旧快照；写失败只能影响加速，不影响实时数据。 */
     suspend fun replace(snapshot: StartupSnapshot): Boolean
 
-    /** 尽力删除已失效加速文件。 */
+    /** 确认已删除加速文件，存储失败时抛出，让修改日历的调用方保留原数据。 */
     suspend fun invalidate()
 }
 

@@ -114,7 +114,9 @@ data class AppSettings(
     /** 背景模糊半径 (0 - 100 dp) */
     val backgroundBlur: Float = 0f,
     /** 背景亮度 (0.0 - 1.0) */
-    val backgroundBrightness: Float = 1.0f
+    val backgroundBrightness: Float = 1.0f,
+    /** 已保存的课程显示简称，以课程主键为索引。缺项时显示课程原名。 */
+    val courseShortNames: Map<Long, String> = emptyMap(),
 )
 
 /**

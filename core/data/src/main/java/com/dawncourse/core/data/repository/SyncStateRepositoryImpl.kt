@@ -36,6 +36,7 @@ class SyncStateRepositoryImpl @Inject constructor(
         val LAST_SYNC_SUCCESS = booleanPreferencesKey("dc_sync.last_success")
         val LAST_SYNC_MSG = stringPreferencesKey("dc_sync.last_msg")
         val LAST_SYNC_PROVIDER = stringPreferencesKey("dc_sync.last_provider")
+        val KNOWN_WEBDAV_REVISION = stringPreferencesKey("dc_sync.webdav_revision")
     }
 
     override val lastSyncInfo: Flow<LastSyncInfo> = dataStore.data.map { prefs ->
@@ -45,7 +46,8 @@ class SyncStateRepositoryImpl @Inject constructor(
             timestamp = prefs[Keys.LAST_SYNC_TS] ?: 0L,
             success = prefs[Keys.LAST_SYNC_SUCCESS] ?: false,
             message = prefs[Keys.LAST_SYNC_MSG] ?: "",
-            provider = provider
+            provider = provider,
+            knownWebDavRevision = prefs[Keys.KNOWN_WEBDAV_REVISION],
         )
     }
 
@@ -59,6 +61,11 @@ class SyncStateRepositoryImpl @Inject constructor(
                 prefs.remove(Keys.LAST_SYNC_PROVIDER)
             } else {
                 prefs[Keys.LAST_SYNC_PROVIDER] = provider.name
+            }
+            if (provider == SyncProviderType.WEBDAV && info.success) {
+                val revision = info.knownWebDavRevision
+                if (revision == null) prefs.remove(Keys.KNOWN_WEBDAV_REVISION)
+                else prefs[Keys.KNOWN_WEBDAV_REVISION] = revision
             }
         }
     }

@@ -136,8 +136,74 @@ object AppDatabaseMigrations {
         }
     }
 
+    /** 跳过 v7 的有损迁移。仅收敛完全相同且没有调课关联的普通课副本。 */
+    val MIGRATION_6_8 = object : Migration(6, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                DELETE FROM `courses`
+                WHERE `id` IN (
+                    SELECT candidate.`id`
+                    FROM `courses` AS candidate
+                    WHERE ${ordinaryUnreferenced("candidate")}
+                    EXCEPT
+                    SELECT MIN(original.`id`)
+                    FROM `courses` AS original
+                    WHERE ${ordinaryUnreferenced("original")}
+                    GROUP BY original.`semesterId`, original.`name`, original.`teacher`,
+                        original.`location`, original.`dayOfWeek`, original.`startSection`,
+                        original.`duration`, original.`startWeek`, original.`endWeek`,
+                        original.`weekType`, original.`color`, original.`note`
+                )
+                """.trimIndent(),
+            )
+            upgradeCourseCalendarToV8(db)
+        }
+    }
+
+    /** 已经存进 v7 的数据原样保留，旧版丢失的记录可通过旧备份找回。 */
+    val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP INDEX IF EXISTS `index_courses_dedupe`")
+            upgradeCourseCalendarToV8(db)
+        }
+    }
+
     val ALL: Array<Migration> =
-        arrayOf(MIGRATION_3_5, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+        arrayOf(MIGRATION_3_5, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_8, MIGRATION_7_8)
+
+    private fun ordinaryUnreferenced(alias: String): String =
+        """
+        $alias.`isModified` = 0
+        AND $alias.`originId` IN (0, $alias.`id`)
+        AND NOT EXISTS (
+            SELECT 1 FROM `courses` AS sibling
+            WHERE sibling.`originId` = $alias.`id` AND sibling.`id` <> $alias.`id`
+        )
+        """.trimIndent()
+
+    private fun upgradeCourseCalendarToV8(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `courses` ADD COLUMN `locallyEdited` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `course_calendar_policies` (
+                `semesterId` INTEGER NOT NULL, `payload` TEXT NOT NULL,
+                PRIMARY KEY(`semesterId`),
+                FOREIGN KEY(`semesterId`) REFERENCES `semesters`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `import_batches` (
+                `id` TEXT NOT NULL, `semesterId` INTEGER NOT NULL, `payload` TEXT NOT NULL,
+                PRIMARY KEY(`id`),
+                FOREIGN KEY(`semesterId`) REFERENCES `semesters`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_batches_semesterId` ON `import_batches` (`semesterId`)")
+    }
 
     private fun rebuildCoursesForV5(db: SupportSQLiteDatabase) {
         val historicalSequence = readSequenceHighWater(db)
@@ -187,7 +253,7 @@ object AppDatabaseMigrations {
 
         db.execSQL(
             "UPDATE `sqlite_sequence` SET `seq` = ? WHERE `name` = ?",
-            arrayOf(sequenceHighWater, COURSES_TABLE),
+            arrayOf<Any>(sequenceHighWater, COURSES_TABLE),
         )
         db.execSQL(
             """
@@ -197,7 +263,7 @@ object AppDatabaseMigrations {
                 SELECT 1 FROM `sqlite_sequence` WHERE `name` = ?
             )
             """.trimIndent(),
-            arrayOf(COURSES_TABLE, sequenceHighWater, COURSES_TABLE),
+            arrayOf<Any>(COURSES_TABLE, sequenceHighWater, COURSES_TABLE),
         )
     }
 

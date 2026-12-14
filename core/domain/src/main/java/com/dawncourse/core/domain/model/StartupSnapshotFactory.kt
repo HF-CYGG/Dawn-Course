@@ -1,5 +1,10 @@
 package com.dawncourse.core.domain.model
 
+/** 快照只投影基表，全空的学期规则（继承全局作息）才与该投影等价。 */
+fun CourseCalendarPolicy.supportsRecurringStartupSnapshot(): Boolean =
+    defaultSectionTimes == null && datedSectionTimes.isEmpty() &&
+        teachingDayOverrides.isEmpty() && occurrenceOverrides.isEmpty()
+
 /**
  * 从已稳定的实时课表聚合构造启动快照。
  *

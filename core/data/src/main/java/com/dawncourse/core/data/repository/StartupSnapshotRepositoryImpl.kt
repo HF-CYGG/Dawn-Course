@@ -36,6 +36,6 @@ class StartupSnapshotRepositoryImpl @Inject constructor(
     }
 
     override suspend fun invalidate() {
-        withContext(Dispatchers.IO) { store.invalidate() }
+        withContext(Dispatchers.IO) { store.deleteBeforeScheduleMutation() }
     }
 }

@@ -300,6 +300,9 @@ interface SettingsRepository {
      */
     suspend fun setLastImportUrl(url: String)
 
+    /** 保存指定课程的显示简称。传入空白或 null 时恢复显示原名。 */
+    suspend fun setCourseShortName(courseId: Long, shortName: String?)
+
     /**
      * 设置模糊处理后的壁纸 URI
      *

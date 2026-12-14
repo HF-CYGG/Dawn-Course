@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.dawncourse.core.domain.model.AppFontStyle
 import com.dawncourse.core.domain.model.AppSettings
@@ -91,6 +92,8 @@ class SettingsRepositoryImpl @Inject constructor(
         val CARD_ALPHA = floatPreferencesKey("card_alpha")
         /** 是否显示课程图标 */
         val SHOW_COURSE_ICONS = booleanPreferencesKey("show_course_icons")
+        /** 按课程主键保存的显示简称。 */
+        val COURSE_SHORT_NAMES = stringSetPreferencesKey("course_short_names")
         /** 壁纸缩放模式 */
         val WALLPAPER_MODE = stringPreferencesKey("wallpaper_mode")
         /** 主题模式 */
@@ -272,7 +275,8 @@ class SettingsRepositoryImpl @Inject constructor(
             ignoredUpdateVersion = ignoredUpdateVersion,
             blurredWallpaperUri = blurredWallpaperUri,
             backgroundBlur = backgroundBlur,
-            backgroundBrightness = backgroundBrightness
+            backgroundBrightness = backgroundBrightness,
+            courseShortNames = preferences.readCourseShortNames(),
         )
     }
 
@@ -591,6 +595,38 @@ class SettingsRepositoryImpl @Inject constructor(
         dataStore.edit { it[PreferencesKeys.BACKGROUND_BRIGHTNESS] = brightness }
     }
 
+    override suspend fun setCourseShortName(courseId: Long, shortName: String?) {
+        require(courseId > 0L) { "课程 ID 必须是已保存的主键" }
+        val normalized = shortName?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { preferences ->
+            val names = preferences.readCourseShortNames()
+            preferences.writeCourseShortNames(
+                if (normalized == null) names - courseId else names + (courseId to normalized),
+            )
+        }
+    }
+
+    /** 限制分隔符只匹配一次，简称中的冒号和换行原样保留。 */
+    private fun Preferences.readCourseShortNames(): Map<Long, String> =
+        this[PreferencesKeys.COURSE_SHORT_NAMES].orEmpty().mapNotNull { entry ->
+            val separator = entry.indexOf(':')
+            if (separator <= 0) return@mapNotNull null
+            val courseId = entry.substring(0, separator).toLongOrNull()?.takeIf { it > 0L }
+                ?: return@mapNotNull null
+            val name = entry.substring(separator + 1).trim().takeIf { it.isNotEmpty() }
+                ?: return@mapNotNull null
+            courseId to name
+        }.toMap()
+
+    /** 供单条修改和整包设置恢复共用，清空最后一条后删除偏好键。 */
+    private fun MutablePreferences.writeCourseShortNames(names: Map<Long, String>) {
+        val entries = names.mapNotNull { (courseId, name) ->
+            name.trim().takeIf { courseId > 0L && it.isNotEmpty() }?.let { "$courseId:$it" }
+        }.toSet()
+        if (entries.isEmpty()) remove(PreferencesKeys.COURSE_SHORT_NAMES)
+        else this[PreferencesKeys.COURSE_SHORT_NAMES] = entries
+    }
+
     /**
      * 批量覆盖设置
      *
@@ -639,6 +675,7 @@ class SettingsRepositoryImpl @Inject constructor(
         this[PreferencesKeys.CARD_CORNER_RADIUS] = settings.cardCornerRadius
         this[PreferencesKeys.CARD_ALPHA] = settings.cardAlpha
         this[PreferencesKeys.SHOW_COURSE_ICONS] = settings.showCourseIcons
+        writeCourseShortNames(settings.courseShortNames)
         this[PreferencesKeys.WALLPAPER_MODE] = settings.wallpaperMode.name
         this[PreferencesKeys.THEME_MODE] = settings.themeMode.name
         this[PreferencesKeys.SHOW_WEEKEND] = settings.showWeekend

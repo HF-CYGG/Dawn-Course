@@ -3,10 +3,14 @@ package com.dawncourse.core.data.local
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import com.dawncourse.core.data.local.dao.CourseDao
+import com.dawncourse.core.data.local.dao.CourseCalendarDao
+import com.dawncourse.core.data.local.dao.ImportBatchDao
 import com.dawncourse.core.data.local.dao.SemesterDao
 import com.dawncourse.core.data.local.dao.SyncSourceBindingDao
 import com.dawncourse.core.data.local.dao.TimetableProfileDao
 import com.dawncourse.core.data.local.entity.CourseEntity
+import com.dawncourse.core.data.local.entity.CourseCalendarEntity
+import com.dawncourse.core.data.local.entity.ImportBatchEntity
 import com.dawncourse.core.data.local.entity.SemesterEntity
 import com.dawncourse.core.data.local.entity.SyncSourceBindingEntity
 import com.dawncourse.core.data.local.entity.TimetableProfileEntity
@@ -27,8 +31,10 @@ import com.dawncourse.core.data.local.entity.TimetableProfileEntity
         SemesterEntity::class,
         TimetableProfileEntity::class,
         SyncSourceBindingEntity::class,
+        CourseCalendarEntity::class,
+        ImportBatchEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -41,4 +47,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun semesterDao(): SemesterDao
     abstract fun timetableProfileDao(): TimetableProfileDao
     abstract fun syncSourceBindingDao(): SyncSourceBindingDao
+    abstract fun courseCalendarDao(): CourseCalendarDao
+    abstract fun importBatchDao(): ImportBatchDao
 }

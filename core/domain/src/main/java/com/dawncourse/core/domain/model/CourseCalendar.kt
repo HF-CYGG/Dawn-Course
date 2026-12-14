@@ -1,0 +1,77 @@
+package com.dawncourse.core.domain.model
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+
+/** 在闭区间内使用指定作息，空作息表示该日期待配置。 */
+data class DatedSectionTimes(
+    val firstDate: LocalDate,
+    val lastDate: LocalDate,
+    val sectionTimes: List<SectionTime>,
+)
+
+/** 教学日例外。停课把该实际日期映射为空，套用或移动则映射到原教学日期。 */
+data class TeachingDayOverride(
+    val firstDate: LocalDate,
+    val lastDate: LocalDate = firstDate,
+    val teachingDate: LocalDate? = null,
+    val moveOriginal: Boolean = false,
+)
+
+/** 对一个课次取消、移动或覆盖地点与起止时间，保留原课次身份。 */
+data class CourseOccurrenceOverride(
+    val id: String,
+    val courseId: Long,
+    val originalDate: LocalDate,
+    val actualDate: LocalDate = originalDate,
+    val cancelled: Boolean = false,
+    val additional: Boolean = false,
+    val location: String? = null,
+    val startTime: LocalTime? = null,
+    val endTime: LocalTime? = null,
+    /** 整日套用生成的源副本标识；普通课次、整日移动和独立补课使用空值。 */
+    val sourceVariant: String? = null,
+)
+
+/** 学期独立规则。默认作息为空引用时沿用现有全局设置，空列表表示待配置。 */
+data class CourseCalendarPolicy(
+    val defaultSectionTimes: List<SectionTime>? = null,
+    val datedSectionTimes: List<DatedSectionTimes> = emptyList(),
+    val teachingDayOverrides: List<TeachingDayOverride> = emptyList(),
+    val occurrenceOverrides: List<CourseOccurrenceOverride> = emptyList(),
+)
+
+/** 日期规则在备份里的目标学期。 */
+data class SemesterCalendarPolicy(val semesterId: Long, val policy: CourseCalendarPolicy)
+
+/** 课次身份证明。移动和取消不改变原日期，补课与复制教学日具有独立身份。 */
+data class CourseOccurrenceId(
+    val courseId: Long,
+    val originalDate: LocalDate,
+    val variant: String? = null,
+) {
+    val stableKey: String get() = "$courseId/$originalDate/${variant.orEmpty()}"
+}
+
+/** UI 可以显示待配置课次，调度与导出只消费已确定的起止时间。 */
+enum class CourseOccurrenceTimeStatus { CONFIGURED, NEEDS_CONFIGURATION }
+
+/** 给课表、提醒、静音、冲突检测和导出的统一课次。 */
+data class CourseOccurrence(
+    val id: CourseOccurrenceId,
+    val course: Course,
+    val actualDate: LocalDate,
+    val teachingDate: LocalDate,
+    val teachingWeek: Int,
+    val location: String,
+    val startAt: Instant?,
+    val endAt: Instant?,
+) {
+    val timeStatus: CourseOccurrenceTimeStatus
+        get() = if (startAt != null && endAt != null) {
+            CourseOccurrenceTimeStatus.CONFIGURED
+        } else {
+            CourseOccurrenceTimeStatus.NEEDS_CONFIGURATION
+        }
+}

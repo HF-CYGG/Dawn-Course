@@ -60,7 +60,11 @@ import com.dawncourse.core.domain.model.DividerType
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
 import com.dawncourse.core.domain.model.WebDavCredentials
+import com.dawncourse.core.domain.model.WebDavBackup
+import com.dawncourse.core.domain.model.WebDavBackupSource
 import com.dawncourse.core.domain.model.WebDavSyncResult
+import com.dawncourse.core.domain.model.WebDavUploadRequest
+import com.dawncourse.core.domain.model.WebDavUploadRevision
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
@@ -121,6 +125,9 @@ fun SettingsScreen(
     val webDavCredentials by viewModel.webDavCredentials.collectAsState()
     val webDavRemoteInfo by viewModel.webDavRemoteInfo.collectAsState()
     val webDavActionResult by viewModel.webDavActionResult.collectAsState()
+    val webDavSource by viewModel.webDavSource.collectAsState()
+    val webDavArchiveId by viewModel.webDavLastArchivedId.collectAsState()
+    val webDavBusy by viewModel.webDavBusy.collectAsState()
     // 本地备份弹窗状态
     val localBackupState by viewModel.localBackupState.collectAsState()
     val localBackupPreviewState by viewModel.localBackupPreviewState.collectAsState()
@@ -395,6 +402,9 @@ fun SettingsScreen(
             credentials = webDavCredentials,
             remoteInfo = webDavRemoteInfo,
             actionResult = webDavActionResult,
+            source = webDavSource,
+            archivedId = webDavArchiveId,
+            busy = webDavBusy,
             context = context,
             onDismiss = { showWebDavSheet = false },
             onSave = { serverUrl, username, password ->
@@ -407,8 +417,12 @@ fun SettingsScreen(
             onSetAutoSyncIntervalValue = { viewModel.setWebDavAutoSyncIntervalValue(it) },
             onSetAutoSyncIntervalUnit = { viewModel.setWebDavAutoSyncIntervalUnit(it) },
             onRefreshRemote = { viewModel.refreshWebDavRemoteInfo() },
-            onUpload = { force -> viewModel.uploadWebDavBackup(force) },
-            onDownload = { viewModel.downloadWebDavBackup() }
+            onUpload = viewModel::uploadWebDavBackup,
+            onDismissUpload = viewModel::dismissWebDavUpload,
+            onPreviewCurrent = viewModel::selectCurrentWebDavBackup,
+            onPreviewHistory = viewModel::previewWebDavHistory,
+            onPreviewVersion = viewModel::previewWebDavVersion,
+            onDownload = viewModel::downloadWebDavBackup,
         )
     }
 
@@ -1722,6 +1736,9 @@ private fun WebDavSyncSheet(
     credentials: WebDavCredentials?,
     remoteInfo: WebDavSyncResult?,
     actionResult: WebDavSyncResult?,
+    source: WebDavBackupSource,
+    archivedId: String?,
+    busy: Boolean,
     context: Context,
     onDismiss: () -> Unit,
     onSave: (serverUrl: String, username: String, password: String) -> Unit,
@@ -1732,8 +1749,12 @@ private fun WebDavSyncSheet(
     onSetAutoSyncIntervalValue: (Int) -> Unit,
     onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
     onRefreshRemote: () -> Unit,
-    onUpload: (force: Boolean) -> Unit,
-    onDownload: () -> Unit
+    onUpload: (WebDavUploadRequest) -> Unit,
+    onDismissUpload: (WebDavUploadRevision) -> Unit,
+    onPreviewCurrent: () -> Unit,
+    onPreviewHistory: (String) -> Unit,
+    onPreviewVersion: (Int) -> Unit,
+    onDownload: (WebDavSyncResult) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // 账号录入区的输入状态
@@ -1745,7 +1766,11 @@ private fun WebDavSyncSheet(
     // 防止重复弹 Toast 的消息缓存
     var lastActionMessage by remember { mutableStateOf<String?>(null) }
     // 云端存在更新时的强制覆盖对话框
-    var showForceUploadDialog by remember { mutableStateOf(false) }
+    var uploadConfirmation by remember { mutableStateOf<WebDavSyncResult?>(null) }
+    var showLegacyVersions by remember { mutableStateOf(false) }
+    val historyId = (source as? WebDavBackupSource.History)?.id
+    var historyText by remember(historyId) { mutableStateOf(historyId.orEmpty()) }
+    var restoreConfirmation by remember { mutableStateOf<WebDavSyncResult?>(null) }
     // 日期/时间选择与展示格式
     val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
     val zoneId = remember { ZoneId.systemDefault() }
@@ -1779,9 +1804,7 @@ private fun WebDavSyncSheet(
                 Toast.makeText(context, actionResult.message, Toast.LENGTH_SHORT).show()
                 lastActionMessage = actionResult.message
             }
-            if (actionResult.requiresForceUpload) {
-                showForceUploadDialog = true
-            }
+            if (actionResult.uploadRevision != null) uploadConfirmation = actionResult
         }
     }
 
@@ -1797,12 +1820,6 @@ private fun WebDavSyncSheet(
 
     LaunchedEffect(settings.webDavAutoSyncIntervalValue) {
         intervalValueText = settings.webDavAutoSyncIntervalValue.toString()
-    }
-
-    LaunchedEffect(credentials, showEditPanel) {
-        if (credentials != null && !showEditPanel) {
-            onRefreshRemote()
-        }
     }
 
     ModalBottomSheet(
@@ -2061,10 +2078,12 @@ private fun WebDavSyncSheet(
 
                                 val remoteTimestamp = remoteInfo?.remoteLastModified
                                 val remoteDesc = when {
-                                    remoteInfo == null -> "正在检查云端状态"
+                                    busy -> "正在处理云端备份…"
+                                    remoteInfo == null -> "请先预览要恢复的备份"
                                     remoteInfo.success.not() -> remoteInfo.message
                                     remoteTimestamp == null -> "云端无备份"
-                                    else -> "云端备份：${dateFormatter.format(Date(remoteTimestamp))}"
+                                    else -> "${webDavSourceLabel(remoteInfo.restoreRevision?.source ?: source)} · " +
+                                        dateFormatter.format(Date(remoteTimestamp))
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
@@ -2085,9 +2104,52 @@ private fun WebDavSyncSheet(
                                     )
                                 }
 
+                                archivedId?.let { id ->
+                                    Text("最近保留的历史备份 ID", style = MaterialTheme.typography.labelMedium)
+                                    Text(id, style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = {
+                                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("WebDAV 历史备份 ID", id))
+                                    }) { Text("复制历史 ID") }
+                                }
+                                OutlinedTextField(
+                                    value = historyText,
+                                    onValueChange = { historyText = it.take(128) },
+                                    label = { Text("历史备份 ID") },
+                                    singleLine = true,
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { onPreviewHistory(historyText) }, enabled = !busy && historyText.isNotBlank()) {
+                                        Text("预览历史")
+                                    }
+                                    TextButton(onClick = onPreviewCurrent, enabled = !busy) { Text("预览最新") }
+                                    Box {
+                                        TextButton(onClick = { showLegacyVersions = true }, enabled = !busy) { Text("预览旧版") }
+                                        DropdownMenu(
+                                            expanded = showLegacyVersions,
+                                            onDismissRequest = { showLegacyVersions = false },
+                                        ) {
+                                            for (version in WebDavBackup.CURRENT_VERSION - 1 downTo 1) {
+                                                DropdownMenuItem(
+                                                    text = { Text("备份文件 v$version") },
+                                                    onClick = {
+                                                        showLegacyVersions = false
+                                                        onPreviewVersion(version)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (source != WebDavBackupSource.Latest) {
+                                    TextButton(onClick = onRefreshRemote, enabled = !busy) { Text("刷新所选备份") }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Button(
-                                        onClick = { onUpload(false) },
+                                        onClick = { onUpload(WebDavUploadRequest.Manual) },
+                                        enabled = !busy,
                                         modifier = Modifier.weight(1f).height(48.dp),
                                         shape = RoundedCornerShape(12.dp)
                                     ) {
@@ -2096,13 +2158,14 @@ private fun WebDavSyncSheet(
                                         Text("备份数据")
                                     }
                                     OutlinedButton(
-                                        onClick = onDownload,
+                                        onClick = { restoreConfirmation = remoteInfo },
+                                        enabled = !busy && remoteInfo?.success == true && remoteInfo.restoreRevision != null,
                                         modifier = Modifier.weight(1f).height(48.dp),
                                         shape = RoundedCornerShape(12.dp)
                                     ) {
                                         Icon(Icons.Default.CloudDownload, null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("恢复数据")
+                                        Text("核对后恢复")
                                     }
                                 }
                             }
@@ -2111,6 +2174,38 @@ private fun WebDavSyncSheet(
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+
+    restoreConfirmation?.let { snapshot ->
+        snapshot.preview?.let { preview ->
+            AlertDialog(
+                onDismissRequest = { restoreConfirmation = null },
+                title = { Text("确认恢复云端备份") },
+                text = {
+                    Column(
+                        Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        snapshot.restoreRevision?.let { Text(webDavSourceLabel(it.source)) }
+                        Text("备份于 ${dateFormatter.format(Date(preview.exportTime))} · 格式 v${preview.version}")
+                        Text("${preview.profileCount} 个课表 · ${preview.semesterCount} 个学期 · ${preview.courseCount} 条课程")
+                        Text("${preview.calendarPolicyCount} 份学期规则 · ${preview.dateExceptionCount} 项日期例外")
+                        if (preview.semesterNames.isNotEmpty()) Text(preview.semesterNames.joinToString("、"))
+                        Text("恢复会用这份备份替换本地课表和应用设置。", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !busy && snapshot === remoteInfo && snapshot.restoreRevision != null,
+                        onClick = {
+                            restoreConfirmation = null
+                            onDownload(snapshot)
+                        },
+                    ) { Text("确认下载并恢复") }
+                },
+                dismissButton = { TextButton(onClick = { restoreConfirmation = null }) { Text("取消") } },
+            )
         }
     }
 
@@ -2158,24 +2253,46 @@ private fun WebDavSyncSheet(
         )
     }
 
-    if (showForceUploadDialog) {
+    val uploadConflict = uploadConfirmation
+    val uploadRevision = uploadConflict?.uploadRevision
+    if (uploadConflict != null && uploadRevision != null) {
+        val dismiss = {
+            uploadConfirmation = null
+            onDismissUpload(uploadRevision)
+        }
         AlertDialog(
-            onDismissRequest = { showForceUploadDialog = false },
-            title = { Text("云端有更新") },
-            text = { Text("云端备份更新时间晚于本地记录，是否强制覆盖上传？") },
+            onDismissRequest = dismiss,
+            title = { Text("确认替换这份云端备份") },
+            text = {
+                val timestamp = uploadConflict.remoteLastModified?.let { dateFormatter.format(Date(it)) }
+                Text(
+                    listOfNotNull(
+                        timestamp?.let { "云端备份生成于 $it。" },
+                        "将先保留这份备份的历史副本，再写入本地备份。云端内容变化后须重新确认。",
+                    ).joinToString("\n"),
+                )
+            },
             confirmButton = {
                 TextButton(
+                    enabled = !busy,
                     onClick = {
-                        showForceUploadDialog = false
-                        onUpload(true)
+                        uploadConfirmation = null
+                        onUpload(WebDavUploadRequest.Confirm(uploadRevision))
                     }
                 ) { Text("强制上传") }
             },
             dismissButton = {
-                TextButton(onClick = { showForceUploadDialog = false }) { Text("取消") }
+                TextButton(onClick = dismiss) { Text("取消") }
             }
         )
     }
+}
+
+/** 显示本次预览命中的实际文件或历史 ID。 */
+private fun webDavSourceLabel(source: WebDavBackupSource): String = when (source) {
+    WebDavBackupSource.Latest -> "最新备份"
+    is WebDavBackupSource.Version -> "备份文件 v${source.version}"
+    is WebDavBackupSource.History -> "历史备份 ${source.id}"
 }
 
 /**

@@ -3,7 +3,9 @@ package com.dawncourse.core.data.repository
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.LocalBackupData
+import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SemesterCalendarPolicy
 import com.dawncourse.core.domain.model.SyncSourceBinding
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.WebDavBackup
@@ -22,6 +24,7 @@ internal data class BackupRestorePayload(
     val profiles: List<TimetableProfile>? = null,
     val sourceBindings: List<SyncSourceBinding>? = null,
     val activeProfileId: Long? = null,
+    val calendarPolicies: List<SemesterCalendarPolicy>? = null,
 )
 
 /** 已完成全部输入校验和选择解析、可以安全提交的数据。 */
@@ -34,12 +37,15 @@ internal data class ValidatedBackupRestore(
     val profiles: List<TimetableProfile> = emptyList(),
     val sourceBindings: List<SyncSourceBinding> = emptyList(),
     val activeProfileId: Long? = null,
+    val calendarPolicies: List<SemesterCalendarPolicy> = emptyList(),
+    /** 旧库实际已删除的课程规则，在预览与恢复中采用同一剔除计数。 */
+    val droppedOccurrenceOverrideCount: Int = 0,
 )
 
 /** Local Backup 与 WebDAV 共用的 fail-closed 校验器。 */
 internal object BackupPayloadValidator {
     private const val MIN_SUPPORTED_VERSION = 1
-    private const val MAX_SUPPORTED_VERSION = 4
+    private const val MAX_SUPPORTED_VERSION = LocalBackupData.CURRENT_VERSION
 
     fun validate(payload: BackupRestorePayload): ValidatedBackupRestore {
         require(payload.version in MIN_SUPPORTED_VERSION..MAX_SUPPORTED_VERSION) {
@@ -62,7 +68,7 @@ internal object BackupPayloadValidator {
                 semesters = rawSemesters,
             )
         } else {
-            require(payload.selectedSemesterId == null) { "v3/v4 不得携带 selectedSemesterId" }
+            require(payload.selectedSemesterId == null) { "v3 起不得携带 selectedSemesterId" }
             null
         }
 
@@ -130,7 +136,7 @@ internal object BackupPayloadValidator {
             require(
                 course.startWeek > 0 &&
                     course.endWeek >= course.startWeek &&
-                    course.endWeek <= semester.weekCount
+                    course.endWeek <= maxOf(semester.weekCount, MAX_WEEKS)
             ) { "课程周次超出所属学期范围" }
             require(course.weekType in Course.WEEK_TYPE_ALL..Course.WEEK_TYPE_EVEN) {
                 "课程单双周类型无效"
@@ -138,14 +144,36 @@ internal object BackupPayloadValidator {
             course.id
         }
         require(courseIds.distinct().size == courseIds.size) { "备份包含重复课程 ID" }
-        val normalizedCourses = normalizeLegacySelfOrigins(courses)
-        // 旧版本允许同一业务键落入多行；恢复时必须与 v6→v7 迁移一致保留最小 ID，
-        // 否则携带历史重复数据的 v1-v4 备份会在唯一索引处被整体拒绝。
-        val deduplicatedCourses = normalizedCourses
-            .groupBy { course -> course.backupBusinessKey() }
-            .values
-            .map { duplicates -> duplicates.minBy(Course::id) }
-            .sortedBy(Course::id)
+        val rawCalendarPolicies = if (payload.version < 5) {
+            require(payload.calendarPolicies == null) { "旧版本备份未定义日期规则" }
+            emptyList()
+        } else {
+            requireNotNull(payload.calendarPolicies) { "新版备份缺少日期规则清单" }
+        }
+        val rawCourseById = courses.associateBy { it.id }
+        val calendarSemesters = hashSetOf<Long>()
+        val calendarCourseIds = hashSetOf<Long>()
+        val calendarPolicies = rawCalendarPolicies.map { entry ->
+            require(entry.semesterId in semesterById && calendarSemesters.add(entry.semesterId)) {
+                "备份中的日期规则学期不存在或重复"
+            }
+            validateCalendarPolicy(entry.policy) { courseId ->
+                // 先按原格式校验，悬空引用可以移除，跨学期引用仍拒绝整个备份。
+                val course = rawCourseById[courseId]
+                course == null || course.semesterId == entry.semesterId
+            }
+            val retained = entry.policy.occurrenceOverrides.filter { it.courseId in rawCourseById }
+            retained.mapTo(calendarCourseIds) { it.courseId }
+            entry.copy(policy = entry.policy.copy(occurrenceOverrides = retained))
+        }
+        val droppedOccurrenceOverrideCount = rawCalendarPolicies.sumOf { it.policy.occurrenceOverrides.size } -
+            calendarPolicies.sumOf { it.policy.occurrenceOverrides.size }
+        // 简称也属于该课程的个人数据，并依赖原主键。同内容的其他行不能替代它。
+        val importedNames: Map<Long, String?> = settings.courseShortNames
+        val courseShortNames = importedNames.mapNotNull { (id, name) ->
+            name?.trim()?.takeIf { id in rawCourseById && it.isNotEmpty() }?.let { id to it }
+        }.toMap()
+        val deduplicatedCourses = collapseUnlinkedCopies(courses, calendarCourseIds + courseShortNames.keys)
         val courseById = deduplicatedCourses.associateBy { it.id }
         deduplicatedCourses.asSequence()
             .filter { course -> course.originId > 0L }
@@ -163,7 +191,7 @@ internal object BackupPayloadValidator {
                 require(payload.sourceBindings == null) { "v1-v3 备份不得携带 sourceBindings" }
                 emptyList()
             }
-            else -> requireNotNull(payload.sourceBindings) { "v4 备份缺少 sourceBindings" }
+            else -> requireNotNull(payload.sourceBindings) { "备份缺少 sourceBindings" }
         }
         val bindingIds = HashSet<String>()
         val boundSemesters = HashSet<Long>()
@@ -192,7 +220,7 @@ internal object BackupPayloadValidator {
                     "selectedSemesterId 引用了不存在的学期"
                 }
             }
-            3, 4 -> Unit
+            else -> Unit
         }
 
         val resolvedSelectedSemesterId = if (payload.version <= 2) {
@@ -202,13 +230,15 @@ internal object BackupPayloadValidator {
         }
 
         return ValidatedBackupRestore(
-            settings = settings,
+            settings = settings.copy(courseShortNames = courseShortNames),
             semesters = semesters,
             courses = deduplicatedCourses,
             selectedSemesterId = resolvedSelectedSemesterId,
             profiles = profiles,
             sourceBindings = sourceBindings,
             activeProfileId = activeProfileId,
+            calendarPolicies = calendarPolicies,
+            droppedOccurrenceOverrideCount = droppedOccurrenceOverrideCount,
         )
     }
 
@@ -240,56 +270,18 @@ internal object BackupPayloadValidator {
 
     private const val LEGACY_PROFILE_ID = 1L
 
-    /**
-     * 复刻 v6→v7 对旧 self-origin 普通课程的保守归一化。
-     *
-     * originId 是调课家族 token，不是可靠外键；只有没有其他片段引用、且自身未修改的
-     * self-origin 行可以安全归零。被 sibling 引用的锚点必须保留，避免拆散调课家族。
-     */
-    private fun normalizeLegacySelfOrigins(courses: List<Course>): List<Course> {
+    /** 保留最早副本的原 ID 和 originId，关联调课或个人数据的记录不参与去重。 */
+    private fun collapseUnlinkedCopies(courses: List<Course>, protectedCourseIds: Set<Long>): List<Course> {
         val referencedOriginIds = courses.asSequence()
             .filter { course -> course.originId > 0L && course.originId != course.id }
             .mapTo(hashSetOf()) { course -> course.originId }
-        return courses.map { course ->
-            if (
-                !course.isModified &&
-                course.originId == course.id &&
-                course.id !in referencedOriginIds
-            ) {
-                course.copy(originId = 0L)
-            } else {
-                course
-            }
+        val keptKeys = hashSetOf<Course>()
+        return courses.sortedBy(Course::id).filter { course ->
+            course.isModified || course.locallyEdited || course.originId !in setOf(0L, course.id) ||
+                course.id in referencedOriginIds || course.id in protectedCourseIds ||
+                keptKeys.add(course.copy(id = 0L, originId = 0L))
         }
     }
-
-    /** 生成与数据库 index_courses_dedupe 完全一致的备份课程业务键。 */
-    private fun Course.backupBusinessKey(): CourseBusinessKey = CourseBusinessKey(
-        semesterId = semesterId,
-        name = name,
-        dayOfWeek = dayOfWeek,
-        startSection = startSection,
-        duration = duration,
-        startWeek = startWeek,
-        endWeek = endWeek,
-        weekType = weekType,
-        originId = originId,
-        isModified = isModified,
-    )
-
-    /** 必须与 CourseEntity.index_courses_dedupe 的列顺序保持同一业务语义。 */
-    private data class CourseBusinessKey(
-        val semesterId: Long,
-        val name: String,
-        val dayOfWeek: Int,
-        val startSection: Int,
-        val duration: Int,
-        val startWeek: Int,
-        val endWeek: Int,
-        val weekType: Int,
-        val originId: Long,
-        val isModified: Boolean,
-    )
 }
 
 /** 先完整验证并解析，再允许调用方进入 Room 替换事务。 */
@@ -326,6 +318,7 @@ internal fun LocalBackupData.toRestorePayload() = BackupRestorePayload(
     profiles = profiles,
     sourceBindings = sourceBindings,
     activeProfileId = activeProfileId,
+    calendarPolicies = calendarPolicies,
 )
 
 internal fun WebDavBackup.toRestorePayload() = BackupRestorePayload(
@@ -338,4 +331,5 @@ internal fun WebDavBackup.toRestorePayload() = BackupRestorePayload(
     profiles = profiles,
     sourceBindings = sourceBindings,
     activeProfileId = activeProfileId,
+    calendarPolicies = calendarPolicies,
 )

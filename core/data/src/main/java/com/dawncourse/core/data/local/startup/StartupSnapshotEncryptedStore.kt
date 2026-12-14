@@ -128,6 +128,11 @@ open class StartupSnapshotEncryptedStore(
 
     fun invalidate() = invalidateBestEffort()
 
+    /** 规则写入前必须确认文件已移除；失败交调用方中止事务。 */
+    fun deleteBeforeScheduleMutation() {
+        artifactStore.withExclusiveLock { artifactStore.deleteAtomically() }
+    }
+
     private fun invalidReadLocked(): StartupSnapshotReadResult {
         runCatching { artifactStore.deleteAtomically() }
         return StartupSnapshotReadResult.Missing

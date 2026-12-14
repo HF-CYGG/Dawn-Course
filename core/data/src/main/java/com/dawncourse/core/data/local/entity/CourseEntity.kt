@@ -1,6 +1,7 @@
 package com.dawncourse.core.data.local.entity
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.dawncourse.core.domain.model.Course
@@ -18,16 +19,6 @@ import com.dawncourse.core.domain.model.Course
         Index(value = ["semesterId"]),
         Index(value = ["dayOfWeek"]),
         Index(value = ["originId"]),
-        // 业务键唯一约束：拦住「解析器/导入把同一门课写两份」这类整体重复。
-        // 纳入 originId / isModified，避免误伤调课拆分出的记录（它们时间段可能相同但 originId 不同）。
-        Index(
-            value = [
-                "semesterId", "name", "dayOfWeek", "startSection", "duration",
-                "startWeek", "endWeek", "weekType", "originId", "isModified",
-            ],
-            unique = true,
-            name = "index_courses_dedupe",
-        ),
     ]
 )
 data class CourseEntity(
@@ -67,7 +58,10 @@ data class CourseEntity(
     /** 调课备注 */
     val note: String = "",
     /** 原始课程 ID */
-    val originId: Long = 0
+    val originId: Long = 0,
+    /** 本地创建或编辑标记；迁移前的资料没有可信来源信息。 */
+    @ColumnInfo(defaultValue = "0")
+    val locallyEdited: Boolean = false,
 )
 
 /**
@@ -89,7 +83,8 @@ fun CourseEntity.toDomain() = Course(
     color = color,
     isModified = isModified,
     note = note,
-    originId = originId
+    originId = originId,
+    locallyEdited = locallyEdited,
 )
 
 /**
@@ -111,5 +106,6 @@ fun Course.toEntity() = CourseEntity(
     color = color,
     isModified = isModified,
     note = note,
-    originId = originId
+    originId = originId,
+    locallyEdited = locallyEdited,
 )

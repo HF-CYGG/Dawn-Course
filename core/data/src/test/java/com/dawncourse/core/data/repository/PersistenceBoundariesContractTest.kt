@@ -54,10 +54,7 @@ class PersistenceBoundariesContractTest {
 
         assertTrue(dao.contains("@Insert(onConflict = OnConflictStrategy.ABORT)\n    suspend fun insertCourse"))
         assertTrue(dao.contains("@Insert(onConflict = OnConflictStrategy.ABORT)\n    suspend fun insertCourses"))
-        assertTrue(
-            dao.substringAfter("@Insert(onConflict = OnConflictStrategy.IGNORE)")
-                .contains("suspend fun insertCoursesIgnoringDuplicates"),
-        )
+        assertTrue(!dao.contains("@Insert(onConflict = OnConflictStrategy.IGNORE)"))
         assertTrue(repository.contains("catch (failure: SQLiteConstraintException)"))
         assertTrue(repository.contains("存在重复课程或课程已变化，请刷新后重试"))
         assertTrue(!repository.contains("catch (failure: Throwable)"))
@@ -88,7 +85,7 @@ class PersistenceBoundariesContractTest {
             File("src/main/java/com/dawncourse/core/data/repository/$name"),
             File("core/data/src/main/java/com/dawncourse/core/data/repository/$name"),
         )
-        return candidates.firstOrNull(File::exists)?.readText()
+        return candidates.firstOrNull(File::exists)?.readText()?.replace("\r\n", "\n")
             ?: error("找不到源码：$name")
     }
 }

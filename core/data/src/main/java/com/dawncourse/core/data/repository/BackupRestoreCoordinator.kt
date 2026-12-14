@@ -8,11 +8,13 @@ import com.dawncourse.core.data.local.entity.toDomain
 import com.dawncourse.core.data.local.entity.toEntity
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SemesterCalendarPolicy
 import com.dawncourse.core.domain.model.SyncSourceBinding
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.repository.SettingsRepository
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 /** 采集 pre-image、应用新状态并在必要时执行补偿恢复。 */
@@ -25,6 +27,7 @@ internal class BackupRestoreCoordinator @Inject constructor(
     private val databaseStartupRuntime: DatabaseStartupRuntime,
     private val backupRecoveryRequiredStore: BackupRecoveryRequiredStore,
     private val mutationGate: OperationalDataMutationGate,
+    private val startupSnapshotRuntime: StartupSnapshotRuntime,
 ) {
     suspend fun restore(replacement: ValidatedBackupRestore): Result<Unit> {
         // 从预置 marker 到补偿完成（或永久阻断）的整个窗口必须独占业务写入，不能让其它
@@ -32,77 +35,89 @@ internal class BackupRestoreCoordinator @Inject constructor(
         val lease = mutationGate.acquireLease()
         return try {
             profileSelectionCoordinator.withProfileMutationLock {
-            val selected = settingsRepository.selectedSemesterId.first()
-            val activeProfileId = activeProfileSelectionStore.activeProfileId.first()
-            val settings = settingsRepository.settings.first()
-            val roomData = database.withTransaction {
-                RoomRestoreSnapshot(
-                    profiles = database.timetableProfileDao().getAllProfilesOnce().map { it.toDomain() },
-                    semesters = database.semesterDao().getAllSemestersOnce().map { it.toDomain() },
-                    courses = database.courseDao().getAllCoursesOnce().map { it.toDomain() },
-                    sourceBindings = database.syncSourceBindingDao().getAllOnce(),
+                val selected = settingsRepository.selectedSemesterId.first()
+                val activeProfileId = activeProfileSelectionStore.activeProfileId.first()
+                val settings = settingsRepository.settings.first()
+                val roomData = database.withTransaction {
+                    RoomRestoreSnapshot(
+                        profiles = database.timetableProfileDao().getAllProfilesOnce().map { it.toDomain() },
+                        semesters = database.semesterDao().getAllSemestersOnce().map { it.toDomain() },
+                        courses = database.courseDao().getAllCoursesOnce().map { it.toDomain() },
+                        sourceBindings = database.syncSourceBindingDao().getAllOnce(),
+                        calendarPolicies = database.courseCalendarDao().getAll(),
+                        importBatches = database.importBatchDao().getAll(),
+                    )
+                }
+                val preImage = BackupRestorePreImage(
+                    settings = settings,
+                    semesters = roomData.semesters,
+                    courses = roomData.courses,
+                    selectedSemesterId = selected?.takeIf { it > 0L && idExists(it, roomData.semesters) },
+                    activeProfileId = activeProfileId?.takeIf { id -> roomData.profiles.any { it.id == id } },
+                    profiles = roomData.profiles,
+                    sourceBindings = roomData.sourceBindings,
+                    calendarPolicies = roomData.calendarPolicies,
+                    importBatches = roomData.importBatches,
                 )
+                startupSnapshotRuntime.withScheduleMutation {
+                    BackupRestoreSafetyProtocol.execute(
+                        // marker 写入或可见性验证失败时，协议不会调用 runRestore，因此不会触达
+                        // deleteAll/insert 等破坏性 Room 写入。
+                        prepareMarker = {
+                            backupRecoveryRequiredStore.markRequired()
+                            check(backupRecoveryRequiredStore.isRequired()) {
+                                "恢复保护标记未能确认写入"
+                            }
+                        },
+                        runRestore = {
+                            CompensatingBackupRestore.execute(
+                                preImage = preImage,
+                                replacement = replacement,
+                                replaceRoom = { profiles, semesters, courses, bindings ->
+                                    replaceRoom(profiles, semesters, courses, bindings, replacement.calendarPolicies)
+                                },
+                                restorePreImageRoom = ::restorePreImageRoom,
+                                replaceSettingsAndSelection = ::restoreSettingsAndSelection,
+                                enterRecoveryRequired = {
+                                    // 补偿不完整时，在释放独占 lease 前先永久阻断业务写入；随后
+                                    // 才发布要求重启的 Runtime 状态，避免任何旧 Repository 继续写库。
+                                    lease.blockPermanently()
+                                    databaseStartupRuntime.enterBackupRestoreRecovery(
+                                        BackupRecoveryActivation.MarkerPersisted,
+                                    )
+                                    BackupRecoveryActivation.MarkerPersisted
+                                },
+                            )
+                        },
+                        clearMarkerAndVerify = {
+                            backupRecoveryRequiredStore.clearRequired()
+                            check(!backupRecoveryRequiredStore.isRequired()) {
+                                "恢复保护标记未能确认清除"
+                            }
+                        },
+                        onMarkerUnavailable = { failure ->
+                            // marker 从未确认存在时，也停止本进程后续写入，只给用户 marker 重试入口。
+                            lease.blockPermanently()
+                            databaseStartupRuntime.enterBackupRestoreRecovery(
+                                BackupRecoveryActivation.MarkerPersistenceFailed(failure),
+                            )
+                        },
+                        onMarkerStillRequired = {
+                            // 替换成功但 marker 无法清除同样必须 fail-closed：冷启动会根据 marker
+                            // 进入恢复流程，不允许当前进程继续把看似成功的状态当作可写数据。
+                            lease.blockPermanently()
+                            databaseStartupRuntime.enterBackupRestoreRecovery(
+                                BackupRecoveryActivation.MarkerPersisted,
+                            )
+                            BackupRecoveryActivation.MarkerPersisted
+                        },
+                    )
+                }
             }
-            val preImage = BackupRestorePreImage(
-                settings = settings,
-                semesters = roomData.semesters,
-                courses = roomData.courses,
-                selectedSemesterId = selected?.takeIf { it > 0L && idExists(it, roomData.semesters) },
-                activeProfileId = activeProfileId?.takeIf { id -> roomData.profiles.any { it.id == id } },
-                profiles = roomData.profiles,
-                sourceBindings = roomData.sourceBindings,
-            )
-                BackupRestoreSafetyProtocol.execute(
-                    // marker 写入或可见性验证失败时，协议不会调用 runRestore，因此不会触达
-                    // deleteAll/insert 等破坏性 Room 写入。
-                    prepareMarker = {
-                        backupRecoveryRequiredStore.markRequired()
-                        check(backupRecoveryRequiredStore.isRequired()) {
-                            "恢复保护标记未能确认写入"
-                        }
-                    },
-                    runRestore = {
-                        CompensatingBackupRestore.execute(
-                            preImage = preImage,
-                            replacement = replacement,
-                            replaceRoom = ::replaceRoom,
-                            restorePreImageRoom = ::restorePreImageRoom,
-                            replaceSettingsAndSelection = ::restoreSettingsAndSelection,
-                            enterRecoveryRequired = {
-                                // 补偿不完整时，在释放独占 lease 前先永久阻断业务写入；随后
-                                // 才发布要求重启的 Runtime 状态，避免任何旧 Repository 继续写库。
-                                lease.blockPermanently()
-                                databaseStartupRuntime.enterBackupRestoreRecovery(
-                                    BackupRecoveryActivation.MarkerPersisted,
-                                )
-                                BackupRecoveryActivation.MarkerPersisted
-                            },
-                        )
-                    },
-                    clearMarkerAndVerify = {
-                        backupRecoveryRequiredStore.clearRequired()
-                        check(!backupRecoveryRequiredStore.isRequired()) {
-                            "恢复保护标记未能确认清除"
-                        }
-                    },
-                    onMarkerUnavailable = { failure ->
-                        // marker 从未确认存在时，也停止本进程后续写入，只给用户 marker 重试入口。
-                        lease.blockPermanently()
-                        databaseStartupRuntime.enterBackupRestoreRecovery(
-                            BackupRecoveryActivation.MarkerPersistenceFailed(failure),
-                        )
-                    },
-                    onMarkerStillRequired = {
-                        // 替换成功但 marker 无法清除同样必须 fail-closed：冷启动会根据 marker
-                        // 进入恢复流程，不允许当前进程继续把看似成功的状态当作可写数据。
-                        lease.blockPermanently()
-                        databaseStartupRuntime.enterBackupRestoreRecovery(
-                            BackupRecoveryActivation.MarkerPersisted,
-                        )
-                        BackupRecoveryActivation.MarkerPersisted
-                    },
-                )
-            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            Result.failure(failure)
         } finally {
             lease.release()
         }
@@ -130,6 +145,7 @@ internal class BackupRestoreCoordinator @Inject constructor(
         semesters: List<Semester>,
         courses: List<Course>,
         sourceBindings: List<SyncSourceBinding>,
+        calendarPolicies: List<SemesterCalendarPolicy>,
     ) {
         database.withTransaction {
             database.syncSourceBindingDao().deleteAll()
@@ -140,6 +156,7 @@ internal class BackupRestoreCoordinator @Inject constructor(
             semesters.forEach { database.semesterDao().insertSemester(it.toEntity()) }
             courses.forEach { database.courseDao().insertCourse(it.toEntity()) }
             sourceBindings.forEach { database.syncSourceBindingDao().insert(it.toEntity()) }
+            calendarPolicies.forEach { database.courseCalendarDao().save(it.policy.encodePolicy(it.semesterId)) }
         }
     }
 
@@ -154,6 +171,8 @@ internal class BackupRestoreCoordinator @Inject constructor(
             preImage.semesters.forEach { database.semesterDao().insertSemester(it.toEntity()) }
             preImage.courses.forEach { database.courseDao().insertCourse(it.toEntity()) }
             preImage.sourceBindings.forEach { database.syncSourceBindingDao().insert(it) }
+            preImage.calendarPolicies.forEach { database.courseCalendarDao().save(it) }
+            preImage.importBatches.forEach { database.importBatchDao().insert(it) }
         }
     }
 
@@ -167,5 +186,7 @@ internal class BackupRestoreCoordinator @Inject constructor(
         val semesters: List<Semester>,
         val courses: List<Course>,
         val sourceBindings: List<com.dawncourse.core.data.local.entity.SyncSourceBindingEntity>,
+        val calendarPolicies: List<com.dawncourse.core.data.local.entity.CourseCalendarEntity>,
+        val importBatches: List<com.dawncourse.core.data.local.entity.ImportBatchEntity>,
     )
 }

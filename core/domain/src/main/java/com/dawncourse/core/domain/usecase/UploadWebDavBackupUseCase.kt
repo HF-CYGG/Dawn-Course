@@ -1,6 +1,7 @@
 package com.dawncourse.core.domain.usecase
 
 import com.dawncourse.core.domain.model.WebDavSyncResult
+import com.dawncourse.core.domain.model.WebDavUploadRequest
 import com.dawncourse.core.domain.repository.WebDavSyncRepository
 import javax.inject.Inject
 
@@ -15,9 +16,9 @@ class UploadWebDavBackupUseCase @Inject constructor(
     /**
      * 执行上传
      *
-     * @param forceUpload 是否强制覆盖云端备份
+     * @param request 本次手动操作或要确认的冲突版本
      */
-    suspend operator fun invoke(forceUpload: Boolean): WebDavSyncResult {
-        return repository.uploadBackup(forceUpload)
+    suspend operator fun invoke(request: WebDavUploadRequest): WebDavSyncResult {
+        return repository.uploadBackup(request)
     }
 }

@@ -33,7 +33,11 @@ class StartupSnapshotEncryptedStoreTest {
     @Test
     fun envelopeRejectsMagicAndProtocolVersion() {
         assertEquals(null, StartupSnapshotPayloadCodec.decode(byteArrayOf(0, 1, 2)))
-        assertEquals(null, StartupSnapshotPayloadCodec.decode(payloadWithUnknownProtocolVersion()))
+        val valid = StartupSnapshotPayloadCodec.encode(signedSnapshot())
+        val formerFormat = valid.copyOf()
+        ByteBuffer.wrap(formerFormat, 4, Int.SIZE_BYTES).putInt(1)
+        assertEquals(signedSnapshot(), StartupSnapshotPayloadCodec.decode(valid))
+        assertEquals(null, StartupSnapshotPayloadCodec.decode(formerFormat))
     }
 
     @Test
@@ -264,11 +268,6 @@ class StartupSnapshotEncryptedStoreTest {
         )
         return unsigned.copy(revision = StartupSnapshotRevision.create(unsigned))
     }
-
-    private fun payloadWithUnknownProtocolVersion(): ByteArray = byteArrayOf(
-        'D'.code.toByte(), 'S'.code.toByte(), 'S'.code.toByte(), 'P'.code.toByte(),
-        0, 0, 0, 2,
-    )
 
     /** 仅解析固定合法样本的前缀，精确定位 visual enum，而非用截断字节伪造未知枚举。 */
     private fun visualEnumOffsets(payload: ByteArray): Map<String, Int> {

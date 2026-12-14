@@ -23,8 +23,8 @@ data class StartupSnapshot(
     val revision: StartupSnapshotRevision,
 ) {
     companion object {
-        /** 当前二进制与领域协议版本。 */
-        const val CURRENT_PROTOCOL_VERSION = 1
+        /** v2 只允许已确认没有独立日历规则的课表；v1 无法证明这一点。 */
+        const val CURRENT_PROTOCOL_VERSION = 2
 
         /** 启动加速最多保留七天，过期后只能回退数据库实时路径。 */
         const val TTL_MILLIS = 7L * 24L * 60L * 60L * 1_000L
@@ -44,7 +44,9 @@ data class StartupSnapshotSemester(
     val name: String,
     val startDateEpochMillis: Long,
     val weekCount: Int,
-)
+) {
+    fun toSemester(): Semester = Semester(id, profileId, name, startDateEpochMillis, weekCount)
+}
 
 /** 首帧网格和 Widget 实际使用的课程投影；故意不包含 note、originId、isModified。 */
 data class StartupSnapshotCourse(

@@ -1,5 +1,6 @@
 package com.dawncourse.core.domain.usecase
 
+import com.dawncourse.core.domain.model.WebDavBackupSource
 import com.dawncourse.core.domain.model.WebDavSyncResult
 import com.dawncourse.core.domain.repository.WebDavSyncRepository
 import javax.inject.Inject
@@ -16,7 +17,6 @@ class FetchWebDavRemoteInfoUseCase @Inject constructor(
     /**
      * 执行获取云端元信息
      */
-    suspend operator fun invoke(): WebDavSyncResult {
-        return repository.fetchRemoteInfo()
-    }
+    suspend operator fun invoke(source: WebDavBackupSource = WebDavBackupSource.Latest): WebDavSyncResult =
+        repository.fetchRemoteInfo(source)
 }

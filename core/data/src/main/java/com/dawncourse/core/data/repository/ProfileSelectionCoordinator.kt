@@ -75,6 +75,7 @@ class ProfileSelectionCoordinator @Inject constructor(
     private val legacySemesterSelectionStore: SemesterSelectionStore,
     private val credentialsRepository: CredentialsRepository,
     private val mutationGate: OperationalDataMutationGate,
+    private val startupSnapshotRuntime: StartupSnapshotRuntime,
     private val repairTransactionRunner: ProfileSelectionRepairTransactionRunner =
         ProfileSelectionRepairTransactionRunner(database),
 ) {
@@ -116,9 +117,14 @@ class ProfileSelectionCoordinator @Inject constructor(
      * [withProfileMutationLock] 仅供已持有 [OperationalDataMutationGate.Lease] 的恢复协议或
      * 已从外层取得 gate 的导入提交复用，普通公开写入口必须使用本方法。
      */
-    private suspend fun <T> withOperationalProfileMutation(block: suspend () -> T): T =
+    private suspend fun <T> withOperationalProfileMutation(
+        invalidateStartupSnapshot: Boolean = false,
+        block: suspend () -> T,
+    ): T =
         mutationGate.withMutation {
-            mutationMutex.withLock { block() }
+            mutationMutex.withLock {
+                if (invalidateStartupSnapshot) startupSnapshotRuntime.withScheduleMutation(block) else block()
+            }
         }
 
     /**
@@ -239,7 +245,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         success(updated, validSemester(updated))
     }
 
-    suspend fun setActiveSemester(profileId: Long, semesterId: Long?): ProfileMutationResult = mutate {
+    suspend fun setActiveSemester(profileId: Long, semesterId: Long?): ProfileMutationResult = mutate(invalidateStartupSnapshot = true) {
         val updated = database.withTransaction {
             val profile = profileDao.getProfileById(profileId) ?: reject("课表不存在")
             val semester = semesterId?.let { semesterDao.getSemesterById(it) }
@@ -252,7 +258,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         success(updated.first, updated.second)
     }
 
-    suspend fun create(request: ProfileCreationRequest): ProfileMutationResult = mutate {
+    suspend fun create(request: ProfileCreationRequest): ProfileMutationResult = mutate(invalidateStartupSnapshot = true) {
         val name = request.name.trim().takeIf { it.isNotEmpty() } ?: reject("课表名称不能为空")
         val selectionPreimage = activeSelectionStore.rawActiveProfileId.first()
         val created = database.withTransaction {
@@ -282,7 +288,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         success(created.first, created.second)
     }
 
-    suspend fun createSemester(profileId: Long, spec: NewSemesterSpec): ProfileMutationResult = mutate {
+    suspend fun createSemester(profileId: Long, spec: NewSemesterSpec): ProfileMutationResult = mutate(invalidateStartupSnapshot = true) {
         val created = database.withTransaction {
             val profile = profileDao.getProfileById(profileId) ?: reject("课表不存在")
             validateSemesterSpec(spec)
@@ -321,12 +327,14 @@ class ProfileSelectionCoordinator @Inject constructor(
         )
     }
 
-    suspend fun delete(profileId: Long): ProfileMutationResult = mutate {
+    suspend fun delete(profileId: Long): ProfileMutationResult = mutate(invalidateStartupSnapshot = true) {
         val profiles = profileDao.getAllProfilesOnce()
         val index = profiles.indexOfFirst { it.id == profileId }
         if (index < 0) reject("课表不存在")
         if (profiles.size <= 1) reject("至少保留一套课表")
-        val currentId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
+        val currentId = resolveAndRepairSelectionLocked(
+            activeSelectionStore.rawActiveProfileId.first(), startupSnapshotAlreadyInvalidated = true,
+        )
         val selectionPreimage = activeSelectionStore.rawActiveProfileId.first()
         val wasActive = currentId == profileId
         val fallback = profiles.getOrNull(index + 1) ?: profiles.getOrNull(index - 1) ?: profiles.minBy { it.id }
@@ -368,7 +376,7 @@ class ProfileSelectionCoordinator @Inject constructor(
     }
 
     /** SemesterRepository 的全部写操作复用同一把锁，且绝不写 selected_semester_id。 */
-    suspend fun insertSemester(semester: Semester): Long = withOperationalProfileMutation {
+    suspend fun insertSemester(semester: Semester): Long = withOperationalProfileMutation(invalidateStartupSnapshot = semester.isCurrent) {
         require(semester.profileId > 0L) { "学期必须显式指定 Profile" }
         database.withTransaction {
             val profile = profileDao.getProfileById(semester.profileId)
@@ -379,7 +387,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
     }
 
-    suspend fun updateSemester(semester: Semester) = withOperationalProfileMutation {
+    suspend fun updateSemester(semester: Semester) = withOperationalProfileMutation(invalidateStartupSnapshot = true) {
         require(semester.profileId > 0L) { "学期必须显式指定 Profile" }
         database.withTransaction {
             val existing = semesterDao.getSemesterById(semester.id)
@@ -389,7 +397,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
     }
 
-    suspend fun deleteSemester(semester: Semester) = withOperationalProfileMutation {
+    suspend fun deleteSemester(semester: Semester) = withOperationalProfileMutation(invalidateStartupSnapshot = true) {
         database.withTransaction {
             val existing = semesterDao.getSemesterById(semester.id)
                 ?: throw IllegalArgumentException("学期不存在")
@@ -402,7 +410,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
     }
 
-    suspend fun deleteAllSemesters() = withOperationalProfileMutation {
+    suspend fun deleteAllSemesters() = withOperationalProfileMutation(invalidateStartupSnapshot = true) {
         database.withTransaction {
             profileDao.clearAllActiveSemesterIds()
             bindingDao.deleteAll()
@@ -411,8 +419,10 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
     }
 
-    suspend fun setCurrentSemester(id: Long) = withOperationalProfileMutation {
-        val activeProfileId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
+    suspend fun setCurrentSemester(id: Long) = withOperationalProfileMutation(invalidateStartupSnapshot = true) {
+        val activeProfileId = resolveAndRepairSelectionLocked(
+            activeSelectionStore.rawActiveProfileId.first(), startupSnapshotAlreadyInvalidated = true,
+        )
         database.withTransaction {
             val semester = semesterDao.getSemesterById(id) ?: return@withTransaction
             require(semester.profileId == activeProfileId) { "禁止通过兼容入口修改非活动 Profile" }
@@ -427,9 +437,12 @@ class ProfileSelectionCoordinator @Inject constructor(
     internal suspend fun <T> withActiveScopeTransaction(
         profileId: Long,
         semesterId: Long,
-        block: suspend () -> T,
-    ): T? = withOperationalProfileMutation {
-        val activeProfileId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
+        invalidateStartupSnapshot: Boolean = false,
+        block: suspend (TimetableProfileEntity) -> T,
+    ): T? = withOperationalProfileMutation(invalidateStartupSnapshot) {
+        val activeProfileId = resolveAndRepairSelectionLocked(
+            activeSelectionStore.rawActiveProfileId.first(), startupSnapshotAlreadyInvalidated = invalidateStartupSnapshot,
+        )
         if (activeProfileId != profileId) return@withOperationalProfileMutation null
         database.withTransaction {
             val profile = profileDao.getProfileById(profileId) ?: return@withTransaction null
@@ -437,7 +450,7 @@ class ProfileSelectionCoordinator @Inject constructor(
             if (profile.activeSemesterId != semesterId || semester.profileId != profileId) {
                 return@withTransaction null
             }
-            block()
+            block(profile)
         }
     }
 
@@ -622,18 +635,20 @@ class ProfileSelectionCoordinator @Inject constructor(
                 binding.profileId != profileId || binding.semesterId != semesterId ||
                 binding.provider != provider.name
             ) return@withTransaction false
-            courseDao.deleteCoursesBySemester(semesterId)
-            if (courses.isNotEmpty()) {
-                // 网络同步写入：命中业务键唯一索引的重复行直接忽略（解析层去重之外的兜底）。
-                courseDao.insertCoursesIgnoringDuplicates(
-                    courses.map { it.copy(id = 0L, semesterId = semesterId).toEntity() },
-                )
-            }
+            if (courses.isEmpty() || courses.any { it.endWeek > semester.weekCount }) return@withTransaction false
+            val additions = automaticImportAdditions(
+                current = courseDao.getCoursesBySemesterOnce(semesterId).map { it.toDomain() },
+                incoming = courses.asImportCandidates(semesterId),
+            )
+            if (additions.isNotEmpty()) courseDao.insertCourses(additions.map { it.toEntity() })
             true
         }
     }
 
-    private suspend fun resolveAndRepairSelectionLocked(rawProfileId: Long?): Long =
+    private suspend fun resolveAndRepairSelectionLocked(
+        rawProfileId: Long?,
+        startupSnapshotAlreadyInvalidated: Boolean = false,
+    ): Long =
         DawnStartupTrace.asyncSection(DawnStartupTrace.RESOLVE_PROFILE_SELECTION) {
         var profiles = profileDao.getAllProfilesOnce()
         if (profiles.isEmpty()) {
@@ -664,15 +679,18 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
         if (profiles.hasInvalidActiveSemester()) {
             // 仅在只读预检发现失配时开启写事务；事务内重新读取，避免预检快照覆盖并发正确值。
-            repairTransactionRunner.run {
-                profileDao.getAllProfilesOnce().forEach { currentProfile ->
-                    val activeSemester = currentProfile.activeSemesterId
-                        ?.let { semesterDao.getSemesterById(it) }
-                    if (currentProfile.activeSemesterId != null && activeSemester?.profileId != currentProfile.id) {
-                        profileDao.updateActiveSemesterId(currentProfile.id, null)
+            val repair = suspend {
+                repairTransactionRunner.run {
+                    profileDao.getAllProfilesOnce().forEach { currentProfile ->
+                        val activeSemester = currentProfile.activeSemesterId
+                            ?.let { semesterDao.getSemesterById(it) }
+                        if (currentProfile.activeSemesterId != null && activeSemester?.profileId != currentProfile.id) {
+                            profileDao.updateActiveSemesterId(currentProfile.id, null)
+                        }
                     }
                 }
             }
+            if (startupSnapshotAlreadyInvalidated) repair() else startupSnapshotRuntime.withScheduleMutation(repair)
         }
         resolved
     }
@@ -722,11 +740,15 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
         val courses = courseDao.getCoursesByProfileOnce(sourceProfileId).sortedBy { it.id }
         if (courses.any { it.semesterId !in semesterIds }) reject("来源课程跨越课表边界")
-        val courseIds = courses.mapTo(linkedSetOf()) { it.id }
+        val courseById = courses.associateBy { it.id }
         courses.forEach { course ->
-            if (course.originId == 0L || course.originId in courseIds) return@forEach
-            if (courseDao.getCourseById(course.originId) != null) reject("课程来源指向其他课表")
-            reject("课程来源记录已悬空")
+            if (course.originId == 0L) return@forEach
+            val anchor = courseById[course.originId] ?: courseDao.getCourseById(course.originId)
+            if (anchor != null && anchor.semesterId != course.semesterId) reject("课程来源指向其他学期")
+        }
+        val originalFamilies = courses.filter { it.originId > 0L }.groupBy { it.originId }
+        if (originalFamilies.values.any { family -> family.any { it.semesterId != family.first().semesterId } }) {
+            reject("课程来源族跨越学期")
         }
         val bindings = bindingDao.getByProfileOnce(sourceProfileId)
         if (bindings.any { it.profileId != sourceProfileId || it.semesterId !in semesterIds }) {
@@ -745,13 +767,23 @@ class ProfileSelectionCoordinator @Inject constructor(
             )
         }
         courses.forEach { old ->
-            val remappedOrigin = if (old.originId == 0L) 0L else courseMap.getValue(old.originId)
+            // 旧版拆分可能已删除原锚点；克隆时用家族首条克隆记录作为新的内部 token。
+            val remappedOrigin = if (old.originId == 0L) 0L else {
+                courseMap[old.originId] ?: courseMap.getValue(originalFamilies.getValue(old.originId).first().id)
+            }
             courseDao.updateCourse(
                 old.copy(
                     id = courseMap.getValue(old.id), semesterId = semesterMap.getValue(old.semesterId),
                     originId = remappedOrigin,
                 ),
             )
+        }
+        semesters.forEach { old ->
+            val calendar = database.courseCalendarDao().get(old.id)?.decodePolicy() ?: return@forEach
+            val copied = calendar.copy(occurrenceOverrides = calendar.occurrenceOverrides.mapNotNull { rule ->
+                courseMap[rule.courseId]?.let { rule.copy(courseId = it) }
+            })
+            database.courseCalendarDao().save(copied.encodePolicy(semesterMap.getValue(old.id)))
         }
         bindings.forEach { old ->
             bindingDao.insert(
@@ -855,9 +887,12 @@ class ProfileSelectionCoordinator @Inject constructor(
         profileDao.deleteById(profileId)
     }
 
-    private suspend fun mutate(block: suspend () -> ProfileMutationResult): ProfileMutationResult = withOperationalProfileMutation {
+    private suspend fun mutate(
+        invalidateStartupSnapshot: Boolean = false,
+        block: suspend () -> ProfileMutationResult,
+    ): ProfileMutationResult = withOperationalProfileMutation {
         try {
-            block()
+            if (invalidateStartupSnapshot) startupSnapshotRuntime.withScheduleMutation(block) else block()
         } catch (failure: BusinessRejection) {
             ProfileMutationResult.Rejected(failure.message ?: "请求被拒绝")
         } catch (failure: ConsistencyFailure) {

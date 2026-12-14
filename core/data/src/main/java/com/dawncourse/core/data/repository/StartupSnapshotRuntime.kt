@@ -51,6 +51,10 @@ class StartupSnapshotRuntime(
     private val mutationGeneration = AtomicLong(0L)
     /** replace 与 Recovery 删除共用同一串行区，删除一定发生在已开始的写入之后。 */
     private val mutationMutex = Mutex()
+    /** 只在快照锁内访问。日历事务期间允许等待实时数据，禁止旧基表发布或重新落盘。 */
+    private var scheduleEpoch = 0L
+    private var activeScheduleMutations = 0
+    private val mutableScheduleMutationRevision = MutableStateFlow(0L)
     @Volatile private var readJob: Job? = null
     /** 只在 [mutationMutex] 内读写；用于跳过内容未变的重复加密写入。 */
     private var lastCommitted: CommittedSnapshot? = null
@@ -58,11 +62,17 @@ class StartupSnapshotRuntime(
 
     /** UI 与 Splash 只订阅这个稳定 StateFlow，不直接访问文件或 Keystore。 */
     val state: StateFlow<StartupSnapshotRuntimeState> = mutableState.asStateFlow()
+    /** 日历事务结束后，实时 Root 可为仍适用快照的活动学期更新缓存。 */
+    val scheduleMutationRevision: StateFlow<Long> = mutableScheduleMutationRevision.asStateFlow()
 
     /** Application 主进程在数据库 Runtime 启动的同时调用一次。 */
     fun start() {
         if (!started.compareAndSet(false, true)) return
         readJob = scope.launch {
+            val epoch = mutationMutex.withLock {
+                if (invalidated.get() || activeScheduleMutations != 0) return@launch
+                scheduleEpoch
+            }
             val result = runCatching {
                 repository.read(
                     expectedProfileId = activeProfileSelectionStore.activeProfileId.first(),
@@ -72,17 +82,19 @@ class StartupSnapshotRuntime(
             }.getOrDefault(StartupSnapshotReadResult.Missing)
             // Recovery/Blocked 可能在 Keystore/文件读取期间到达。此时晚到的可用结果绝不能
             // 重新暴露已撤下的快照，即使底层读取实现没有协作响应 cancel。
-            if (!invalidated.get() && !visibleSnapshotReleased.get()) {
-                mutableState.value = when (result) {
-                    is StartupSnapshotReadResult.Available -> StartupSnapshotRuntimeState.Available(result.snapshot)
-                    StartupSnapshotReadResult.Missing -> StartupSnapshotRuntimeState.Missing
-                }
-            }
-            // 磁盘上已存在的快照同样是"已提交内容"。不播种的话，实时 Root 首次 Success 必然
-            // 触发一次内容完全相同的加密重写。
-            if (result is StartupSnapshotReadResult.Available) {
-                mutationMutex.withLock {
-                    if (lastCommitted == null && !invalidated.get()) {
+            mutationMutex.withLock {
+                if (!invalidated.get() && scheduleEpoch == epoch) {
+                    if (!visibleSnapshotReleased.get()) {
+                        mutableState.value = when (result) {
+                            is StartupSnapshotReadResult.Available -> StartupSnapshotRuntimeState.Available(result.snapshot)
+                            StartupSnapshotReadResult.Missing -> StartupSnapshotRuntimeState.Missing
+                        }
+                        if (invalidated.get() || visibleSnapshotReleased.get()) {
+                            mutableState.value = StartupSnapshotRuntimeState.Missing
+                        }
+                    }
+                    // 播种磁盘快照的指纹，避免首次实时渲染重复加密相同内容。
+                    if (lastCommitted == null && result is StartupSnapshotReadResult.Available) {
                         lastCommitted = CommittedSnapshot.of(result.snapshot)
                     }
                 }
@@ -91,12 +103,17 @@ class StartupSnapshotRuntime(
     }
 
     /** 只提交调用时仍为 latest 的完整快照；副作用由调用方之外的单一实时对账路径负责。 */
-    suspend fun replaceLatest(snapshot: StartupSnapshot): Boolean {
+    suspend fun replaceLatest(snapshot: StartupSnapshot): Boolean = replaceLatest { snapshot }
+
+    /** 在采集数据库前领取代际。采集时不持有快照锁，避免与活动课表锁交叉等待。 */
+    suspend fun replaceLatest(buildSnapshot: suspend () -> StartupSnapshot?): Boolean {
         if (invalidated.get()) return false
         val requestGeneration = mutationGeneration.incrementAndGet()
-        if (invalidated.get()) return false
+        val canBuild = mutationMutex.withLock { canReplace(requestGeneration) }
+        if (!canBuild) return false
+        val snapshot = buildSnapshot() ?: return false
         return mutationMutex.withLock {
-            if (invalidated.get() || mutationGeneration.get() != requestGeneration) {
+            if (!canReplace(requestGeneration)) {
                 return@withLock false
             }
             // 内容未变时不重复付出 Keystore + AES-GCM + 原子写的代价；但仍必须在既有快照
@@ -124,6 +141,35 @@ class StartupSnapshotRuntime(
         }
     }
 
+    /** 只从快照锁内判断是否允许提交该次采集。 */
+    private fun canReplace(requestGeneration: Long): Boolean =
+        !invalidated.get() && activeScheduleMutations == 0 && mutationGeneration.get() == requestGeneration
+
+    /**
+     * 改写日历、替换课表或恢复前，撤下内存快照并确认已删除磁盘文件。
+     * 数据事务执行期间继续阻止重新落盘。调用方可持有数据层锁，本方法不读 Room。
+     */
+    suspend fun <T> withScheduleMutation(block: suspend () -> T): T {
+        mutationMutex.withLock {
+            scheduleEpoch++
+            mutationGeneration.incrementAndGet()
+            mutableState.value = StartupSnapshotRuntimeState.Missing
+            lastCommitted = null
+            repository.invalidate()
+            activeScheduleMutations++
+        }
+        return try {
+            block()
+        } finally {
+            withContext(NonCancellable) {
+                mutationMutex.withLock {
+                    activeScheduleMutations--
+                    mutableScheduleMutationRevision.value += 1
+                }
+            }
+        }
+    }
+
     /**
      * Recovery/Blocked 的写入否决。先同步关闭未来 replace、递增代际并撤下 UI，再在与
      * replace 同一 mutex 中完成删除；已进入 repository.replace 的旧请求也不能在删除后重写。
@@ -137,6 +183,7 @@ class StartupSnapshotRuntime(
         withContext(NonCancellable) {
             mutationMutex.withLock {
                 runCatching { repository.invalidate() }
+                mutableState.value = StartupSnapshotRuntimeState.Missing
                 // 文件已删除；即使后续内容相同也不能再判重跳过。
                 lastCommitted = null
             }

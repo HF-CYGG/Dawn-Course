@@ -7,7 +7,6 @@ import com.dawncourse.core.domain.model.LocalBackupPreview
 import com.dawncourse.core.domain.model.LocalBackupPreviewResult
 import com.dawncourse.core.domain.model.LocalBackupResult
 import com.dawncourse.core.domain.repository.LocalBackupRepository
-import com.google.gson.GsonBuilder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,7 +28,7 @@ class LocalBackupRepositoryImpl @Inject internal constructor(
 ) : LocalBackupRepository {
 
     /** JSON 序列化工具 */
-    private val gson = GsonBuilder().create()
+    private val gson = calendarGson
 
     /**
      * 解析备份文件为结构化数据
@@ -72,6 +71,7 @@ class LocalBackupRepositoryImpl @Inject internal constructor(
                     profiles = snapshot.profiles,
                     sourceBindings = snapshot.sourceBindings,
                     activeProfileId = snapshot.activeProfileId,
+                    calendarPolicies = snapshot.calendarPolicies,
                 )
                 val json = gson.toJson(backup)
                 // 写入 SAF 输出流
@@ -99,7 +99,7 @@ class LocalBackupRepositoryImpl @Inject internal constructor(
                 val backup = parseBackupFromUri(uri).getOrElse { error ->
                     return@runCatching LocalBackupResult(false, "无法读取备份文件：${error.message ?: "未知错误"}")
                 }
-                BackupRestoreGate.validateThenCommit(backup.toRestorePayload()) { snapshot ->
+                val validated = BackupRestoreGate.validateThenCommit(backup.toRestorePayload()) { snapshot ->
                     backupRestoreCoordinator.restore(snapshot).getOrThrow()
                 }.getOrElse { error ->
                     if (error is BackupRecoveryRequiredException) {
@@ -114,7 +114,7 @@ class LocalBackupRepositoryImpl @Inject internal constructor(
                         error.message ?: "备份校验或还原失败"
                     )
                 }
-                LocalBackupResult(true, "已完成数据还原")
+                LocalBackupResult(true, "已完成数据还原${droppedOverridesNotice(validated.droppedOccurrenceOverrideCount)}")
             }.getOrElse { error ->
                 LocalBackupResult(false, "还原失败：${error.message ?: "未知错误"}")
             }
@@ -149,11 +149,19 @@ class LocalBackupRepositoryImpl @Inject internal constructor(
                     semesterCount = validated.semesters.size,
                     courseCount = validated.courses.size,
                     profileCount = validated.profiles.size,
+                    calendarPolicyCount = validated.calendarPolicies.size,
+                    dateExceptionCount = validated.calendarPolicies.sumOf {
+                        it.policy.teachingDayOverrides.size + it.policy.occurrenceOverrides.size
+                    },
+                    droppedOccurrenceOverrideCount = validated.droppedOccurrenceOverrideCount,
                 )
-                LocalBackupPreviewResult(true, "已读取备份信息", preview)
+                LocalBackupPreviewResult(true, "已读取备份信息${droppedOverridesNotice(preview.droppedOccurrenceOverrideCount)}", preview)
             }.getOrElse { error ->
                 LocalBackupPreviewResult(false, "读取备份失败：${error.message ?: "未知错误"}")
             }
         }
     }
+
+    /** 仅报告可安全剔除的悬空规则数量。 */
+    private fun droppedOverridesNotice(count: Int): String = if (count > 0) "，已排除 $count 条缺少课程的日期调整" else ""
 }

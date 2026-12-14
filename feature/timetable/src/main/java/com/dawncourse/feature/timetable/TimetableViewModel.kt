@@ -96,7 +96,7 @@ class TimetableViewModel @Inject constructor(
     private val credentialsRepository: CredentialsRepository
 ) : ViewModel() {
 
-    private var lastActiveScope: Pair<Long?, Long?>? = null
+    private var lastActiveScope: CourseAdjustmentScope? = null
 
     private val _userMessage = MutableStateFlow<String?>(null)
     val userMessage: StateFlow<String?> = _userMessage
@@ -151,7 +151,7 @@ class TimetableViewModel @Inject constructor(
             context
         }
             .onEach { context ->
-                val scope = context?.profile?.id to context?.semester?.id
+                val scope = context?.semester?.let { CourseAdjustmentScope(it.profileId, it.id, context.profile.uuid) }
                 if (scope != lastActiveScope) {
                     lastActiveScope = scope
                     hasScrolledToCurrentWeek = false
@@ -257,9 +257,8 @@ class TimetableViewModel @Inject constructor(
     }
 
     private data class DeletedCoursesUndo(
-        val profileId: Long,
-        val semesterId: Long,
-        val courses: List<Course>,
+        val scope: CourseAdjustmentScope,
+        val snapshot: CourseRepository.DeletedCoursesSnapshot,
     )
 
     // 删除操作的撤销栈，连同触发时的 Profile/学期作用域最多保存 5 步。
@@ -297,29 +296,37 @@ class TimetableViewModel @Inject constructor(
      */
     fun deleteCoursesWithUndo(courses: List<Course>) {
         viewModelScope.launch {
-            val (profileId, semesterId) = captureActiveScope(courses)
+            val scope = captureActiveScope(courses)
                 ?: return@launch showUserMessage("活动课表已变化，请刷新后重试")
-            val result = runSuspendCatching { repository.deleteCoursesIfScopeActive(
-                profileId = profileId,
-                semesterId = semesterId,
-                courseIds = courses.mapTo(linkedSetOf()) { course -> course.id },
-            ) }.getOrElse {
-                reportOperationFailure()
+            val (profileId, semesterId, profileUuid) = scope
+            val snapshot = runSuspendCatching {
+                repository.deleteCoursesIfScopeActive(
+                    profileId = profileId,
+                    semesterId = semesterId,
+                    expectedProfileUuid = profileUuid,
+                    courseIds = courses.mapTo(linkedSetOf()) { course -> course.id },
+                ).getOrThrow()
+            }.getOrElse {
+                val active = runSuspendCatching { timetableProfileRepository.getActiveContext() }.getOrNull()
+                val disappeared = runSuspendCatching {
+                    courses.any { repository.getCourseById(it.id)?.semesterId != semesterId }
+                }.getOrDefault(false)
+                when {
+                    active?.profile?.id != profileId || active.profile.uuid != profileUuid || active.semester?.id != semesterId ->
+                        showUserMessage("活动课表已变化，请刷新后重试")
+                    disappeared -> showUserMessage("待删除的课程已变化，请刷新后重试")
+                    else -> reportOperationFailure()
+                }
                 return@launch
             }
-            when (result) {
-                CourseRepository.AtomicSaveResult.Success -> {
-                    deletedCoursesStack.addFirst(
-                        DeletedCoursesUndo(profileId, semesterId, courses.toList())
-                    )
-                    if (deletedCoursesStack.size > 5) deletedCoursesStack.removeLast()
-                    _userMessage.value = if (courses.size == 1) {
-                        "课程已删除"
-                    } else {
-                        "已删除 ${courses.size} 个课程时段"
-                    }
+            if (lastActiveScope == scope) {
+                deletedCoursesStack.addFirst(DeletedCoursesUndo(scope, snapshot))
+                if (deletedCoursesStack.size > 5) deletedCoursesStack.removeLast()
+                _userMessage.value = if (snapshot.courses.size == 1) {
+                    "课程已删除"
+                } else {
+                    "已删除 ${snapshot.courses.size} 个课程时段"
                 }
-                is CourseRepository.AtomicSaveResult.Rejected -> _userMessage.value = result.message
             }
         }
     }
@@ -327,23 +334,26 @@ class TimetableViewModel @Inject constructor(
     /**
      * 撤销上一次删除操作
      *
-     * 从撤销栈中取出最近一次删除的课程列表，并将其重新插入数据库。
+     * 使用原子删除返回的课程和课次规则快照恢复同一次删除。
      */
     fun undoDelete() {
         val undo = deletedCoursesStack.firstOrNull() ?: return
         viewModelScope.launch {
+            if (lastActiveScope != undo.scope) return@launch
             val result = runSuspendCatching { repository.restoreCoursesIfScopeActive(
-                profileId = undo.profileId,
-                semesterId = undo.semesterId,
-                courses = undo.courses,
+                profileId = undo.scope.profileId,
+                semesterId = undo.scope.semesterId,
+                snapshot = undo.snapshot,
             ) }.getOrElse {
                 reportOperationFailure()
                 return@launch
             }
             when (result) {
                 CourseRepository.AtomicSaveResult.Success -> {
-                    if (deletedCoursesStack.firstOrNull() == undo) deletedCoursesStack.removeFirst()
-                    _userMessage.value = "已撤销删除"
+                    deletedCoursesStack.remove(undo)
+                    if (lastActiveScope == undo.scope) {
+                        _userMessage.value = "已撤销删除"
+                    }
                 }
                 is CourseRepository.AtomicSaveResult.Rejected -> _userMessage.value = result.message
             }
@@ -427,11 +437,10 @@ class TimetableViewModel @Inject constructor(
         }
     }
 
-    private fun captureActiveScope(courses: List<Course>): Pair<Long, Long>? {
+    private fun captureActiveScope(courses: List<Course>): CourseAdjustmentScope? {
         if (courses.isEmpty()) return null
-        val profileId = lastActiveScope?.first ?: return null
-        val semesterId = lastActiveScope?.second ?: return null
-        if (courses.any { course -> course.semesterId != semesterId || course.id <= 0L }) return null
-        return profileId to semesterId
+        val scope = lastActiveScope ?: return null
+        if (courses.any { course -> course.semesterId != scope.semesterId || course.id <= 0L }) return null
+        return scope
     }
 }

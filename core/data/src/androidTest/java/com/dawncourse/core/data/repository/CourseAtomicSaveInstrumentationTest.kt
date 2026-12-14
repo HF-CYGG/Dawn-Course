@@ -39,6 +39,7 @@ class CourseAtomicSaveInstrumentationTest {
             database,
             Provider { error("scope coordinator is not used by these legacy atomic-save tests") },
             OperationalDataMutationGate(),
+            scheduleMutationTestRuntime(ActiveProfileSelectionStore(context.settingsDataStore)),
         )
     }
 
@@ -73,21 +74,18 @@ class CourseAtomicSaveInstrumentationTest {
     }
 
     @Test
-    fun duplicateBusinessKeyReturnsRejectedAndKeepsExistingCourse() = runBlocking {
+    fun sameSlotDifferentTeacherAndLocationKeepsBothCourses() = runBlocking {
         val semesterId = database.semesterDao().insertSemester(semester(1L))
         val existing = course(semesterId, name = "重复课程")
         val existingId = database.courseDao().insertCourse(existing.toEntityForTest())
 
         val result = repository.saveCoursesAtomically(
-            courses = listOf(existing.copy(id = 0L, teacher = "不同教师")),
+            courses = listOf(existing.copy(id = 0L, teacher = "不同教师", location = "另一教室")),
             editingCourseId = 0L,
         )
 
-        assertEquals(
-            CourseRepository.AtomicSaveResult.Rejected("存在重复课程或课程已变化，请刷新后重试"),
-            result,
-        )
-        assertEquals(existingId, database.courseDao().getAllCoursesOnce().single().id)
+        assertEquals(CourseRepository.AtomicSaveResult.Success, result)
+        assertEquals(2, database.courseDao().getAllCoursesOnce().size)
         assertEquals("重复课程", database.courseDao().getCourseById(existingId)?.name)
     }
 

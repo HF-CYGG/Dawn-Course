@@ -1,6 +1,9 @@
 package com.dawncourse.core.domain.repository
 
+import com.dawncourse.core.domain.model.WebDavBackupSource
+import com.dawncourse.core.domain.model.WebDavRestoreRevision
 import com.dawncourse.core.domain.model.WebDavSyncResult
+import com.dawncourse.core.domain.model.WebDavUploadRequest
 
 /**
  * WebDAV 同步仓库接口
@@ -11,17 +14,11 @@ interface WebDavSyncRepository {
     /**
      * 获取云端备份信息
      */
-    suspend fun fetchRemoteInfo(): WebDavSyncResult
+    suspend fun fetchRemoteInfo(source: WebDavBackupSource = WebDavBackupSource.Latest): WebDavSyncResult
 
-    /**
-     * 上传本地备份
-     *
-     * @param forceUpload 是否强制覆盖云端
-     */
-    suspend fun uploadBackup(forceUpload: Boolean): WebDavSyncResult
+    /** 上传本地备份。只有手动操作可取得覆盖确认。 */
+    suspend fun uploadBackup(request: WebDavUploadRequest): WebDavSyncResult
 
-    /**
-     * 下载云端备份并恢复
-     */
-    suspend fun downloadBackup(): WebDavSyncResult
+    /** 下载并恢复已预览的版本。旧调用未提供预览时，仓库会拒绝恢复。 */
+    suspend fun downloadBackup(revision: WebDavRestoreRevision? = null): WebDavSyncResult
 }

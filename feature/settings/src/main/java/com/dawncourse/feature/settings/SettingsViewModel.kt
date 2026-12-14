@@ -16,11 +16,11 @@ import com.dawncourse.core.domain.repository.SyncSourceBindingRepository
 import com.dawncourse.core.domain.repository.CredentialBindingMutationResult
 import com.dawncourse.core.domain.repository.SyncStateRepository
 import com.dawncourse.core.domain.repository.WebDavCredentialsRepository
+import com.dawncourse.core.domain.repository.WebDavSyncRepository
 import com.dawncourse.core.domain.repository.WidgetUpdateRepository
 import com.dawncourse.core.domain.repository.CalendarExportRepository
 import com.dawncourse.core.domain.usecase.FetchWebDavRemoteInfoUseCase
 import com.dawncourse.core.domain.usecase.UploadWebDavBackupUseCase
-import com.dawncourse.core.domain.usecase.DownloadWebDavBackupUseCase
 import com.dawncourse.core.domain.usecase.ExportLocalBackupUseCase
 import com.dawncourse.core.domain.usecase.ImportLocalBackupUseCase
 import com.dawncourse.core.domain.usecase.ReadLocalBackupPreviewUseCase
@@ -31,8 +31,11 @@ import com.dawncourse.core.domain.model.SyncCredentials
 import com.dawncourse.core.domain.model.SyncErrorCode
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
+import com.dawncourse.core.domain.model.WebDavBackupSource
 import com.dawncourse.core.domain.model.WebDavCredentials
 import com.dawncourse.core.domain.model.WebDavSyncResult
+import com.dawncourse.core.domain.model.WebDavUploadRequest
+import com.dawncourse.core.domain.model.WebDavUploadRevision
 import com.dawncourse.core.domain.model.LocalBackupPreview
 import com.dawncourse.core.domain.model.LocalBackupPreviewResult
 import com.dawncourse.core.domain.model.LocalBackupResult
@@ -83,7 +86,7 @@ class SettingsViewModel @Inject constructor(
     private val webDavCredentialsRepository: WebDavCredentialsRepository,
     private val fetchWebDavRemoteInfoUseCase: FetchWebDavRemoteInfoUseCase,
     private val uploadWebDavBackupUseCase: UploadWebDavBackupUseCase,
-    private val downloadWebDavBackupUseCase: DownloadWebDavBackupUseCase,
+    private val webDavSyncRepository: WebDavSyncRepository,
     private val exportLocalBackupUseCase: ExportLocalBackupUseCase,
     private val importLocalBackupUseCase: ImportLocalBackupUseCase,
     private val readLocalBackupPreviewUseCase: ReadLocalBackupPreviewUseCase,
@@ -233,6 +236,12 @@ class SettingsViewModel @Inject constructor(
      */
     private val _webDavRemoteInfo = MutableStateFlow<WebDavSyncResult?>(null)
     val webDavRemoteInfo: StateFlow<WebDavSyncResult?> = _webDavRemoteInfo.asStateFlow()
+    private val _webDavSource = MutableStateFlow<WebDavBackupSource>(WebDavBackupSource.Latest)
+    val webDavSource: StateFlow<WebDavBackupSource> = _webDavSource.asStateFlow()
+    private val _webDavLastArchivedId = MutableStateFlow<String?>(null)
+    val webDavLastArchivedId: StateFlow<String?> = _webDavLastArchivedId.asStateFlow()
+    private val _webDavBusy = MutableStateFlow(false)
+    val webDavBusy: StateFlow<Boolean> = _webDavBusy.asStateFlow()
 
     /**
      * WebDAV 上传/下载操作结果
@@ -761,19 +770,19 @@ class SettingsViewModel @Inject constructor(
      * 会先校验服务器地址与账号密码，再写入加密存储。
      */
     fun saveWebDavCredentials(serverUrl: String, username: String, password: String) {
-        viewModelScope.launch {
+        runWebDavOperation {
             val normalizedUrl = normalizeWebDavUrl(serverUrl)
             if (normalizedUrl.isBlank()) {
                 _webDavActionResult.emit(
                     WebDavSyncResult(false, "服务器地址无效", SyncErrorCode.UNKNOWN)
                 )
-                return@launch
+                return@runWebDavOperation
             }
             if (username.isBlank() || password.isBlank()) {
                 _webDavActionResult.emit(
                     WebDavSyncResult(false, "账号或密码不能为空", SyncErrorCode.UNKNOWN)
                 )
-                return@launch
+                return@runWebDavOperation
             }
             val saved = runSuspendCatching { webDavCredentialsRepository.saveCredentials(
                 WebDavCredentials(
@@ -785,6 +794,10 @@ class SettingsViewModel @Inject constructor(
             _webDavActionResult.emit(
                 if (saved) WebDavSyncResult(true, "已保存 WebDAV 账号") else webDavOperationFailureResult(),
             )
+            if (saved) {
+                _webDavLastArchivedId.value = null
+                loadWebDavPreview(WebDavBackupSource.Latest)
+            }
         }
     }
 
@@ -792,13 +805,18 @@ class SettingsViewModel @Inject constructor(
      * 清除 WebDAV 账号信息
      */
     fun clearWebDavCredentials() {
-        viewModelScope.launch {
+        runWebDavOperation {
             val cleared = runSuspendCatching {
                 webDavCredentialsRepository.clearCredentials()
             }.isSuccess
             _webDavActionResult.emit(
                 if (cleared) WebDavSyncResult(true, "已清除 WebDAV 账号") else webDavOperationFailureResult(),
             )
+            if (cleared) {
+                _webDavSource.value = WebDavBackupSource.Latest
+                _webDavRemoteInfo.value = null
+                _webDavLastArchivedId.value = null
+            }
         }
     }
 
@@ -806,34 +824,76 @@ class SettingsViewModel @Inject constructor(
      * 刷新云端备份信息
      */
     fun refreshWebDavRemoteInfo() {
-        viewModelScope.launch {
-            _webDavRemoteInfo.emit(runSuspendCatching {
-                fetchWebDavRemoteInfoUseCase()
-            }.getOrElse { webDavOperationFailureResult() })
+        runWebDavOperation { loadWebDavPreview(_webDavSource.value) }
+    }
+
+    /** 只有显式切换目标才会把历史预览锁替换为当前备份。 */
+    fun selectCurrentWebDavBackup() = runWebDavOperation { loadWebDavPreview(WebDavBackupSource.Latest) }
+
+    fun previewWebDavVersion(version: Int) =
+        runWebDavOperation { loadWebDavPreview(WebDavBackupSource.Version(version)) }
+
+    fun previewWebDavHistory(historyId: String) {
+        val id = historyId.trim().lowercase()
+        if (!id.matches(Regex("[a-f0-9]{64}"))) {
+            _webDavActionResult.value = WebDavSyncResult(false, "请输入完整的 64 位历史备份 ID")
+            return
         }
+        runWebDavOperation { loadWebDavPreview(WebDavBackupSource.History(id)) }
+    }
+
+    private suspend fun loadWebDavPreview(source: WebDavBackupSource) {
+        _webDavSource.value = source
+        _webDavRemoteInfo.value = null
+        _webDavRemoteInfo.value = runSuspendCatching {
+            fetchWebDavRemoteInfoUseCase(source)
+        }.getOrElse { webDavOperationFailureResult() }
     }
 
     /**
      * 上传本地备份到 WebDAV
      *
-     * @param forceUpload 是否强制覆盖云端
+     * @param request 手动申请或弹窗捕获的确认版本
      */
-    fun uploadWebDavBackup(forceUpload: Boolean) {
-        viewModelScope.launch {
-            _webDavActionResult.emit(runSuspendCatching {
-                uploadWebDavBackupUseCase(forceUpload)
-            }.getOrElse { webDavOperationFailureResult() })
+    fun uploadWebDavBackup(request: WebDavUploadRequest) {
+        runWebDavOperation {
+            _webDavRemoteInfo.value = null
+            val result = runSuspendCatching {
+                uploadWebDavBackupUseCase(request)
+            }.getOrElse { webDavOperationFailureResult() }
+            result.historyId?.let { _webDavLastArchivedId.value = it }
+            _webDavActionResult.value = result
         }
+    }
+
+    fun dismissWebDavUpload(revision: WebDavUploadRevision) {
+        if (_webDavActionResult.value?.uploadRevision == revision) _webDavActionResult.value = null
     }
 
     /**
      * 下载 WebDAV 备份并恢复
      */
-    fun downloadWebDavBackup() {
+    fun downloadWebDavBackup(confirmed: WebDavSyncResult) {
+        if (confirmed !== _webDavRemoteInfo.value || !confirmed.success || confirmed.preview == null) return
+        val revision = confirmed.restoreRevision ?: return
+        runWebDavOperation {
+            _webDavRemoteInfo.value = null
+            _webDavActionResult.value = runSuspendCatching {
+                webDavSyncRepository.downloadBackup(revision)
+            }.getOrElse { webDavOperationFailureResult() }
+        }
+    }
+
+    /** 串行化预览和写入，避免同页操作替换用户正在确认的目标。 */
+    private fun runWebDavOperation(action: suspend () -> Unit) {
+        if (_webDavBusy.value) return
+        _webDavBusy.value = true
         viewModelScope.launch {
-            _webDavActionResult.emit(runSuspendCatching {
-                downloadWebDavBackupUseCase()
-            }.getOrElse { webDavOperationFailureResult() })
+            try {
+                action()
+            } finally {
+                _webDavBusy.value = false
+            }
         }
     }
 
