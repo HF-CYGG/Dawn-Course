@@ -1,0 +1,24 @@
+# 学校上游同步
+
+在仓库根目录运行。工具使用 Node.js、Python 及构建用 PyYAML 6.0.2。
+
+    node feature/import/tools/school-directory.cjs sync --output .codex_tmp/candidate-main
+    node feature/import/tools/school-directory.cjs sync --output .codex_tmp/candidate-pinned --shiguang-input .codex_tmp/shiguang.zip --qingyu-input .codex_tmp/qingyu.zip --export-preview
+    node feature/import/tools/school-directory.cjs sync --output .codex_tmp/candidate-replay --shiguang-input .codex_tmp/shiguang.zip --qingyu-input .codex_tmp/qingyu --replay-lock .codex_tmp/candidate-main/inventory.json
+
+- 在线默认分别锁定两个仓库的 main。可用 --shiguang-commit 和 --qingyu-commit 指定完整 SHA。
+- 每个来源可独立用 GitHub ZIP 或已解包目录重放。本地非基线镜像必须提供 --replay-lock，复用已核实候选的 inventory.json。工具会核对仓库、提交、UTC 日期和全部所选相对路径及内容摘要。基线提交使用内置锁。本地可用 --<来源>-commit 和 --<来源>-date 显式核对期望的提交和日期。
+- 生成重放锁时先在线同步。工具从 GitHub 提交 API 确定提交和日期，再读取固定仓库和 SHA 的官方归档。保留生成的 inventory.json 及相应镜像，后续将该清单直接交给 --replay-lock。重放应使用来自该已核实候选的清单。
+- 输出路径须为新路径。完成双源读取、去重和 V2 校验后才将整份候选移到该路径。日同步在该 ref 有上次成功清单时用 --previous 比较，缓存未命中时用 --compare-pinned 并记录比较来源。仅候选、回归和产物上传均成功的定时运行更新缓存。手动运行以固定基线比较。本地重放需要离线比较时，可通过 --previous 提供已保存的比较清单。
+- --export-preview 要求双源基线和随包人工目录。候选内也含对应预览。V2 的待验证网页入口具备解码所需的 HTTPS 登录字段。客户端合并预览时清除入口授权。
+
+## 签发交接
+
+| 输出 | 用途 |
+| --- | --- |
+| inventory.json | 提交锁、原始索引学校记录、源适配器记录、V2 ID 对照、资产路径及 SHA-256、MIT 许可路径 |
+| assets/&lt;来源&gt;/&lt;相对路径&gt; | 原始 MIT 文件、根索引、正式适配声明及其引用的脚本和作息。浏览器脚本用于查阅或改编 |
+| catalog-draft.json | 兼容现有 V2 校验器的未签草稿，沿用人工基线修订号 |
+| report.json | 比较来源、索引及资产和适配记录的新增、变更与撤回，另含实体冲突与待复核入口 |
+
+可按 identities.json 的格式补充人工对照。来源代码和学校名同时匹配时应用已确认的映射。规范学校、身份、校区、教务类型、名称及可用登录地址一致的记录共享基于展示字段生成的稳定 ID。原始出处全部保留，元数据、脚本或作息有差异的来源标为待复核。草稿中的 entryCheckedOn 记录上游登记的提交日期，实际入口与解析待实测。

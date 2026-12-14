@@ -1,0 +1,22 @@
+{
+  "maintainer": "Dawn Course 教务导入维护组",
+  "origin": "synthetic",
+  "columns": ["课程", "星期", "周次", "节次", "教师", "地点"],
+  "cases": [
+    {
+      "file": "zhengfang-odd-weeks.html", "provider": "zhengfang", "term": "2026-2027-1",
+      "expected": [["合成排程甲", 1, [1, 3, 5, 7, 9], [1, 2], "", ""]]
+    },
+    {
+      "file": "qiangzhi-even-weeks.html", "provider": "qiangzhi", "term": "2026-2027-2",
+      "expected": [["合成排程乙", 7, [2, 4, 6, 8, 10], [5, 6], "", ""]]
+    },
+    {
+      "file": "kingosoft-campus-list.html", "provider": "kingosoft", "term": "2026-2027-1",
+      "expected": [
+        ["合成排程丙", 3, [1, 3, 7], [3, 4], "合成教师甲", "合成甲校区 甲楼101"],
+        ["合成排程丙", 3, [1, 3, 7], [3, 4], "合成教师甲", "合成乙校区 乙楼101"]
+      ]
+    }
+  ]
+}

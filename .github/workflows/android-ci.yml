@@ -94,6 +94,8 @@ jobs:
         ./gradlew testDebugUnitTest
         --build-cache --configuration-cache --configuration-cache-problems=warn --max-workers=4
         -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+    - name: School directory and static timetable replay
+      run: node --test feature/import/tools/school-directory.test.cjs
     - name: Upload Test Reports
       if: always()
       uses: actions/upload-artifact@v4
