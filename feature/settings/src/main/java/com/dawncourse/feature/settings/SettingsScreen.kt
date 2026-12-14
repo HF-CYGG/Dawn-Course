@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.ui.components.TimetableCourseCard
+import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.domain.model.AppThemeMode
 import com.dawncourse.core.domain.model.WallpaperMode
 import com.dawncourse.core.domain.model.SyncProviderType
@@ -120,6 +123,7 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsState()
     val currentSemester by viewModel.currentSemester.collectAsState()
     val activeTimetableContext by viewModel.activeTimetableContext.collectAsState()
+    val activeCalendar by viewModel.activeCalendar.collectAsState()
     val boundProvider by viewModel.boundProvider.collectAsState()
     val lastSyncDesc by viewModel.lastSyncDescription.collectAsState()
     // WebDAV 同步状态
@@ -141,6 +145,8 @@ fun SettingsScreen(
     val resources = LocalResources.current
     var maxCourseWeek by remember { mutableIntStateOf(0) }
     var dialogState by remember { mutableStateOf<SettingsDialogState>(SettingsDialogState.None) }
+    var calendarEditor by remember { mutableStateOf<SettingsCalendarTarget?>(null) }
+    var teachingDayEditor by remember { mutableStateOf<SettingsCalendarTarget?>(null) }
     // WebDAV 底部弹窗显示状态
     var showWebDavSheet by remember { mutableStateOf(false) }
     // 本地备份弹窗显示状态
@@ -303,6 +309,9 @@ fun SettingsScreen(
                 onOpenProfileManager = onOpenProfileManager,
                 onOpenSemester = openSemesterDialog,
                 onOpenSectionTime = { dialogState = SettingsDialogState.SectionTime },
+                calendarTarget = activeCalendar?.takeIf { it.semester.id == currentSemester?.id },
+                onOpenCalendar = { calendarEditor = it },
+                onOpenTeachingDays = { teachingDayEditor = it },
                 onOpenBatchUpdate = { dialogState = SettingsDialogState.BatchUpdateDuration }
             )
             AppearanceSection(
@@ -398,6 +407,23 @@ fun SettingsScreen(
         onChangeDialog = { dialogState = it }
     )
 
+    calendarEditor?.let { target ->
+        SemesterCalendarSettingsDialog(
+            target = target,
+            settings = settings,
+            onDismiss = { calendarEditor = null },
+            onSave = { defaultTimes, dated -> viewModel.saveCalendarTimes(target, defaultTimes, dated) },
+        )
+    }
+
+    teachingDayEditor?.let { target ->
+        TeachingDayRulesDialog(
+            target = target,
+            onDismiss = { teachingDayEditor = null },
+            onSave = { rules -> viewModel.saveTeachingDayRules(target, rules) },
+        )
+    }
+
     if (showWebDavSheet) {
         WebDavSyncSheet(
             settings = settings,
@@ -474,6 +500,9 @@ private fun TimetableSection(
     onOpenProfileManager: () -> Unit,
     onOpenSemester: () -> Unit,
     onOpenSectionTime: () -> Unit,
+    calendarTarget: SettingsCalendarTarget?,
+    onOpenCalendar: (SettingsCalendarTarget) -> Unit,
+    onOpenTeachingDays: (SettingsCalendarTarget) -> Unit,
     onOpenBatchUpdate: () -> Unit
 ) {
     PreferenceCategory(title = "课表管理") {
@@ -528,11 +557,40 @@ private fun TimetableSection(
         }
         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
         SettingRow(
-            title = "节次时间设置",
-            description = "点击配置具体上下课时间",
+            title = "全局节次时间",
+            description = "未设置独立作息的学期沿用此设置",
             icon = { Icon(Icons.Default.AccessTime, null) },
             onClick = onOpenSectionTime,
-            showArrow = true
+            showArrow = true,
+            showDivider = true,
+        )
+        SettingRow(
+            title = "当前学期作息",
+            description = when {
+                calendarTarget == null -> "选择学期后可配置独立作息"
+                calendarTarget.policy.defaultSectionTimes != null ->
+                    "独立作息 · ${calendarTarget.policy.datedSectionTimes.size} 个日期区间"
+                else -> "沿用全局作息 · ${calendarTarget.policy.datedSectionTimes.size} 个日期区间"
+            },
+            icon = { Icon(Icons.Default.DateRange, null) },
+            onClick = calendarTarget?.let { target -> { onOpenCalendar(target) } },
+            showArrow = calendarTarget != null,
+            showDivider = true,
+        )
+        SettingRow(
+            title = "整日教学安排",
+            description = if (calendarTarget == null) "选择学期后可设置停课或调休"
+                else "${calendarTarget.policy.teachingDayOverrides.size} 项安排 · 停课或套用教学日",
+            icon = { Icon(Icons.Default.CalendarToday, null) },
+            onClick = calendarTarget?.let { target -> { onOpenTeachingDays(target) } },
+            showArrow = calendarTarget != null,
+            showDivider = true,
+        )
+        SettingRow(
+            title = "桌面小组件",
+            description = "在支持的桌面长按小组件可选择绑定课表",
+            action = { TextButton(onClick = viewModel::refreshWidgets) { Text("刷新") } },
+            showDivider = false,
         )
     }
 }
@@ -581,31 +639,15 @@ private fun AdvancedCourseCardPreview(settings: AppSettings) {
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = settings.transparency))
             )
 
-            // 3. 上层：真实的课程卡片
-            Box(modifier = Modifier.align(Alignment.Center)) {
-                Surface(
-                    modifier = Modifier
-                        .size(width = 110.dp, height = 130.dp)
-                        .border(
-                            BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                            RoundedCornerShape(settings.cardCornerRadius.dp)
-                        ),
-                    shape = RoundedCornerShape(settings.cardCornerRadius.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.cardAlpha)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        if (settings.showCourseIcons) {
-                            Icon(Icons.Default.Book, null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.height(8.dp))
-                        }
-                        Text("示例课程", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Text("@图书馆", fontSize = 10.sp, modifier = Modifier.alpha(0.8f))
-                    }
-                }
+            CompositionLocalProvider(LocalAppSettings provides settings) {
+                TimetableCourseCard(
+                    course = Course(
+                        name = "示例课程", location = "图书馆", dayOfWeek = 1,
+                        startSection = 1, duration = 2, startWeek = 1, endWeek = 16,
+                    ),
+                    modifier = Modifier.align(Alignment.Center).size(width = 110.dp, height = 130.dp),
+                    isWallpaperSet = settings.wallpaperUri != null,
+                )
             }
         }
     }
@@ -1252,7 +1294,7 @@ private fun SettingsDialogManager(
             SettingsDialogState.SectionTime -> {
                 SectionTimeSettingsDialog(
                     settings = settings,
-                    viewModel = viewModel,
+                    onSaveTimes = viewModel::setSectionTimes,
                     onDismissRequest = onDismiss
                 )
             }

@@ -1,6 +1,8 @@
 package com.dawncourse.feature.timetable
 
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrence
+import java.time.Instant
 import kotlin.math.max
 
 /**
@@ -13,7 +15,12 @@ data class TimetableLayoutItem(
     val safeStartSection: Int,
     val safeEndSection: Int,
     val laneIndex: Int,
-    val laneCount: Int
+    val laneCount: Int,
+    val occurrence: CourseOccurrence? = null,
+    val topDp: Float? = null,
+    val bottomDp: Float? = null,
+    val intervalStart: Instant? = null,
+    val intervalEnd: Instant? = null,
 )
 
 /**
@@ -85,6 +92,16 @@ object TimetableLayoutEngine {
 
         // 2. 生成最终布局列表：补齐边界、防止异常数据导致堆叠，并对节次区间重叠的课程做横向分栏
         return generateLayoutItems(rawDisplayList, maxNodes)
+    }
+
+    /** 实时周表只复用基表的灰色参考课程，实际课次位置由时刻决定。 */
+    internal fun previewCourses(
+        courses: List<Course>,
+        week: Int,
+        dayColumns: List<Int>,
+    ): List<Course> = prepareRawDisplayList(courses, week, false, true).mapNotNull { (course, isCurrent) ->
+        val column = dayColumns.indexOf(course.dayOfWeek) + 1
+        if (isCurrent || column == 0) null else course.copy(dayOfWeek = column)
     }
 
     private fun prepareRawDisplayList(

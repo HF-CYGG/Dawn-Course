@@ -72,9 +72,9 @@ data class AppSettings(
     val sectionTimes: List<SectionTime> = emptyList(),
 
     // 视觉设置
-    val cardCornerRadius: Int = 16,
-    val cardAlpha: Float = 0.9f,
-    val showCourseIcons: Boolean = true,
+    val cardCornerRadius: Int = DEFAULT_CARD_CORNER_RADIUS,
+    val cardAlpha: Float = DEFAULT_CARD_ALPHA,
+    val showCourseIcons: Boolean = DEFAULT_SHOW_COURSE_ICONS,
     val wallpaperMode: WallpaperMode = WallpaperMode.CROP,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
 
@@ -117,7 +117,14 @@ data class AppSettings(
     val backgroundBrightness: Float = 1.0f,
     /** 已保存的课程显示简称，以课程主键为索引。缺项时显示课程原名。 */
     val courseShortNames: Map<Long, String> = emptyMap(),
-)
+) {
+    companion object {
+        /** 与旧版实际显示的课程卡片一致。 */
+        const val DEFAULT_CARD_CORNER_RADIUS = 12
+        const val DEFAULT_CARD_ALPHA = 0.9f
+        const val DEFAULT_SHOW_COURSE_ICONS = false
+    }
+}
 
 /**
  * 节次时间数据类

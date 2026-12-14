@@ -36,7 +36,7 @@ import com.dawncourse.core.domain.model.WallpaperMode
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import kotlin.math.max
+import com.dawncourse.core.domain.usecase.effectiveTeachingWeekCount
 
 /**
  * 数据库尚未 Ready 时的纯首帧课表内容。
@@ -177,10 +177,8 @@ fun StartupSnapshot.toStartupTimetablePresentation(today: LocalDate): StartupTim
     val rawWeek = semesterStart?.let { start ->
         if (today.isBefore(start)) 0 else ChronoUnit.DAYS.between(start, today).div(7).toInt() + 1
     } ?: 0
-    val totalWeeks = max(
-        semester?.weekCount ?: 0,
-        courses.maxOfOrNull { course -> course.endWeek } ?: 0,
-    ).coerceIn(1, 53)
+    val sourceCourses = courses.map { course -> course.toCourse(semester?.id ?: 0L) }
+    val totalWeeks = semester?.toSemester()?.effectiveTeachingWeekCount(sourceCourses) ?: 1
     val daysUntilStart = semesterStart
         ?.takeIf { start -> today.isBefore(start) }
         ?.let { start -> ChronoUnit.DAYS.between(today, start) }
@@ -193,7 +191,7 @@ fun StartupSnapshot.toStartupTimetablePresentation(today: LocalDate): StartupTim
 
     return StartupTimetablePresentation(
         settings = visualSettings.toAppSettings(),
-        courses = courses.map { course -> course.toCourse(semester?.id ?: 0L) },
+        courses = sourceCourses,
         currentWeek = if (mode == StartupTimetablePresentationMode.NoSemester) -1 else rawWeek,
         totalWeeks = totalWeeks,
         semesterStartDate = semesterStart,

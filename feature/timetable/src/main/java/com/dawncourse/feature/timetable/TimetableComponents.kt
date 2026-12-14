@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.rounded.BeachAccess
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,13 +68,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.DividerType
+import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.ui.components.AnimatedDropdownMenu
 import com.dawncourse.core.ui.theme.LocalWallpaperContrastColor
 import com.dawncourse.core.ui.theme.LocalAppSettings
-import com.dawncourse.core.ui.util.CourseColorUtils
+import com.dawncourse.core.ui.components.TimetableCourseCard
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.max
 import kotlin.math.min
@@ -81,6 +88,19 @@ import kotlin.math.roundToInt
 // 常量定义
 const val TIMETABLE_START_HOUR = 8 // 起始时间 8:00
 val TIME_COLUMN_WIDTH = 32.dp // 左侧时间轴宽度
+
+/** 只有配置的较长休息区占独立高度。缺失或无效的时间不会制造空白。 */
+private fun sectionBreaks(sectionTimes: List<SectionTime>, maxNodes: Int): Set<Int> {
+    val clock = DateTimeFormatter.ofPattern("H:mm")
+    return sectionTimes.take(maxNodes).zipWithNext().mapIndexedNotNull { index, (before, after) ->
+        val minutes = runCatching {
+            ChronoUnit.MINUTES.between(LocalTime.parse(before.endTime, clock), LocalTime.parse(after.startTime, clock))
+        }.getOrNull()
+        (index + 1).takeIf { minutes != null && minutes >= 30 }
+    }.toSet()
+}
+
+private val TIMETABLE_BREAK_HEIGHT = 18.dp
 
 /**
  * 课表顶部操作栏
@@ -347,18 +367,15 @@ fun WeekHeader(
     isCurrentWeek: Boolean,
     displayedWeek: Int = 1,
     semesterStartDate: LocalDate? = null,
-    textColor: Color = MaterialTheme.colorScheme.onSurface
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    weekDates: List<LocalDate>? = null,
+    todayDate: LocalDate = LocalDate.now(),
 ) {
     val settings = LocalAppSettings.current
     // 性能优化：将静态列表放入 remember 中，避免每次重组重复创建
-    val days = remember(settings.showWeekend) {
-        if (settings.showWeekend) {
-            listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-        } else {
-            listOf("周一", "周二", "周三", "周四", "周五")
-        }
-    }
-    val today = LocalDate.now().dayOfWeek.value // 1 (Mon) - 7 (Sun)
+    val labels = remember { listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日") }
+    val days = weekDates?.map { it.dayOfWeek.value } ?: (1..if (settings.showWeekend) 7 else 5).toList()
+    val today = todayDate.dayOfWeek.value // 1 (Mon) - 7 (Sun)
     
     Row(
         modifier = modifier
@@ -367,9 +384,8 @@ fun WeekHeader(
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        days.forEachIndexed { index, day ->
-            val dayValue = index + 1
-            val isToday = isCurrentWeek && (dayValue == today)
+        days.forEachIndexed { index, dayValue ->
+            val isToday = weekDates?.get(index)?.let { it == todayDate } ?: (isCurrentWeek && dayValue == today)
             val dotSize by animateDpAsState(
                 targetValue = if (isToday) 4.dp else 0.dp,
                 animationSpec = spring(stiffness = Spring.StiffnessLow),
@@ -382,7 +398,7 @@ fun WeekHeader(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = day,
+                    text = labels[dayValue - 1],
                     color = if (isToday) textColor else textColor.copy(alpha = 0.7f),
                     fontSize = if (isToday) 15.sp else 12.sp,
                     fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.Medium
@@ -392,7 +408,7 @@ fun WeekHeader(
 
                 if (settings.showDateInHeader && semesterStartDate != null) {
                     val baseMonday = semesterStartDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                    val date = baseMonday.plusWeeks((displayedWeek - 1).toLong())
+                    val date = weekDates?.get(index) ?: baseMonday.plusWeeks((displayedWeek - 1).toLong())
                         .plusDays(index.toLong())
                     val dateText = "%02d.%02d".format(date.monthValue, date.dayOfMonth)
 
@@ -426,26 +442,32 @@ fun WeekHeader(
  * @param modifier 修饰符
  */
 @Composable
-fun TimeColumnIndicator(
+internal fun TimeColumnIndicator(
     modifier: Modifier = Modifier,
-    textColor: Color = MaterialTheme.colorScheme.onSurface
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    weekLayout: WeekOccurrenceLayout? = null,
 ) {
     val settings = LocalAppSettings.current
     val maxNodes = settings.maxDailySections
     val nodeHeight = settings.courseItemHeightDp.dp
+    val times = weekLayout?.commonTimes ?: settings.sectionTimes
+    val breaks = remember(times, maxNodes) { sectionBreaks(times, maxNodes) }
 
     Column(
         modifier = modifier
             .width(TIME_COLUMN_WIDTH), // 限制宽度
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        val leading = weekLayout?.rows?.firstOrNull()?.top ?: 0f
+        if (leading > 0f) Spacer(Modifier.height(leading.dp))
         for (i in 1..maxNodes) {
+            val row = weekLayout?.rows?.get(i - 1)
             Column(
-                modifier = Modifier.height(nodeHeight),
+                modifier = Modifier.height(row?.let { (it.bottom - it.top).dp } ?: nodeHeight),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(
+                if (settings.showSidebarIndex) Text(
                     text = i.toString(),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 12.sp,
@@ -455,11 +477,11 @@ fun TimeColumnIndicator(
                     color = textColor
                 )
                 // Show configured time or default
-                val sectionTime = settings.sectionTimes.getOrNull(i - 1)
-                val startTime = sectionTime?.startTime ?: "${TIMETABLE_START_HOUR + i - 1}:00"
+                val sectionTime = times.getOrNull(i - 1)
+                val startTime = sectionTime?.startTime
                 val endTime = sectionTime?.endTime
                 
-                Text(
+                if (settings.showSidebarTime && startTime != null) Text(
                     text = startTime,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 8.sp,
@@ -468,7 +490,7 @@ fun TimeColumnIndicator(
                     color = textColor.copy(alpha = 0.8f)
                 )
                 
-                if (endTime != null) {
+                if (settings.showSidebarTime && endTime != null) {
                     Text(
                         text = endTime,
                         style = MaterialTheme.typography.labelSmall.copy(
@@ -479,7 +501,15 @@ fun TimeColumnIndicator(
                     )
                 }
             }
+            val gap = row?.gapAfter?.dp ?: if (i in breaks) TIMETABLE_BREAK_HEIGHT else 0.dp
+            if (gap > 0.dp) {
+                Box(Modifier.height(gap), contentAlignment = Alignment.Center) {
+                    if (gap >= TIMETABLE_BREAK_HEIGHT) Text("休息", style = MaterialTheme.typography.labelSmall, color = textColor)
+                }
+            }
         }
+        val trailing = weekLayout?.let { it.height - it.rows.last().bottom - it.rows.last().gapAfter } ?: 0f
+        if (trailing > 0f) Spacer(Modifier.height(trailing.dp))
     }
 }
 
@@ -495,17 +525,30 @@ fun TimeColumnIndicator(
  * @param onCourseClick 课程点击回调
  */
 @Composable
-fun TimetableGrid(
+internal fun TimetableGrid(
     courses: List<Course>,
     currentWeek: Int,
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
-    onCourseClick: (Course) -> Unit
+    onCourseClick: (Course) -> Unit,
+    weekDates: List<LocalDate>? = null,
+    onOccurrenceClick: ((CourseOccurrence) -> Unit)? = null,
+    onEmptySlotClick: ((LocalDate, Int) -> Unit)? = null,
+    weekLayout: WeekOccurrenceLayout? = null,
+    emptySlotLabel: ((LocalDate, Int) -> String?)? = null,
 ) {
     val settings = LocalAppSettings.current
     val maxNodes = settings.maxDailySections
     val nodeHeight = settings.courseItemHeightDp.dp
-    val totalHeight = nodeHeight * maxNodes
+    val breaks = remember(settings.sectionTimes, maxNodes) { sectionBreaks(settings.sectionTimes, maxNodes) }
+    val rows = remember(weekLayout, breaks, nodeHeight, maxNodes) {
+        weekLayout?.rows ?: (1..maxNodes).map { section ->
+            val top = nodeHeight.value * (section - 1) + TIMETABLE_BREAK_HEIGHT.value * breaks.count { it < section }
+            val gap = if (section in breaks) TIMETABLE_BREAK_HEIGHT.value else 0f
+            WeekSectionRow(top, top + nodeHeight.value, gap)
+        }
+    }
+    val totalHeight = (weekLayout?.height ?: (rows.last().bottom + rows.last().gapAfter)).dp
     
     val dividerColor = remember(settings.dividerColor, settings.dividerAlpha) {
         runCatching { Color(android.graphics.Color.parseColor(settings.dividerColor)) }
@@ -521,9 +564,8 @@ fun TimetableGrid(
         }
     }
 
-    // 1. 准备显示列表并生成布局项
-    val layoutItems = remember(courses, currentWeek, settings.hideNonThisWeek, settings.showWeekend, maxNodes) {
-        TimetableLayoutEngine.calculateLayoutItems(
+    val layoutItems = remember(weekLayout, courses, currentWeek, settings.hideNonThisWeek, settings.showWeekend, maxNodes) {
+        weekLayout?.items ?: TimetableLayoutEngine.calculateLayoutItems(
             courses = courses,
             currentWeek = currentWeek,
             maxNodes = maxNodes,
@@ -531,27 +573,63 @@ fun TimetableGrid(
             showWeekend = settings.showWeekend
         )
     }
+    var overlapping by remember(layoutItems) { mutableStateOf<List<TimetableLayoutItem>>(emptyList()) }
+    val openCourse: (TimetableLayoutItem) -> Unit = { item ->
+        val occurrence = item.occurrence
+        if (occurrence != null && onOccurrenceClick != null) onOccurrenceClick(occurrence) else onCourseClick(item.course)
+    }
 
     Box(
         modifier = modifier
             .height(totalHeight)
             .drawBehind {
                 val width = size.width
-                val nodeHeightPx = nodeHeight.toPx()
 
-                // Draw horizontal lines
-                for (i in 0..maxNodes) {
+                (rows.map { it.top } + totalHeight.value).forEach { top ->
                     drawLine(
-                        color = dividerColor, // Use color from settings (includes alpha)
-                        start = Offset(0f, i * nodeHeightPx),
-                        end = Offset(width, i * nodeHeightPx),
-                        strokeWidth = settings.dividerWidthDp.dp.toPx(), // Use width from settings (dp)
+                        color = dividerColor,
+                        start = Offset(0f, top.dp.toPx()),
+                        end = Offset(width, top.dp.toPx()),
+                        strokeWidth = settings.dividerWidthDp.dp.toPx(),
                         pathEffect = pathEffect
                     )
                 }
+                rows.forEach { row ->
+                    if (row.gapAfter >= TIMETABLE_BREAK_HEIGHT.value) {
+                        drawRect(
+                            color = dividerColor.copy(alpha = dividerColor.alpha * 0.18f),
+                            topLeft = Offset(0f, row.bottom.dp.toPx()),
+                            size = androidx.compose.ui.geometry.Size(width, row.gapAfter.dp.toPx()),
+                        )
+                    }
+                }
             }
     ) {
-        if (layoutItems.isEmpty()) {
+        if (interactive && weekDates != null && onEmptySlotClick != null) {
+            Column(Modifier.fillMaxSize()) {
+                if (rows.first().top > 0f) Spacer(Modifier.height(rows.first().top.dp))
+                rows.forEachIndexed { index, row ->
+                    val section = index + 1
+                    val rowHeight = (row.bottom - row.top).dp
+                    Row(Modifier.fillMaxWidth().height(rowHeight)) {
+                        weekDates.forEachIndexed { day, date ->
+                            val hasCourse = layoutItems.any { item ->
+                                item.safeDayOfWeek == day + 1 &&
+                                    (item.topDp ?: rows[item.safeStartSection - 1].top) < row.bottom &&
+                                    (item.bottomDp ?: rows[item.safeEndSection - 1].bottom) > row.top
+                            }
+                            val label = if (hasCourse) null else emptySlotLabel?.invoke(date, section)
+                            val slot = Modifier.weight(1f).height(rowHeight)
+                            Spacer(if (label != null) slot.clickable(onClickLabel = label) {
+                                onEmptySlotClick(date, section)
+                            } else slot)
+                        }
+                    }
+                    if (row.gapAfter > 0f) Spacer(Modifier.height(row.gapAfter.dp))
+                }
+            }
+        }
+        if (layoutItems.isEmpty() && onEmptySlotClick == null) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -574,16 +652,19 @@ fun TimetableGrid(
         } else {
             Layout(
                 content = {
-                    layoutItems.forEach { item ->
+                    layoutItems.forEachIndexed { index, item ->
                         val course = item.course
                         val isWallpaperSet = settings.wallpaperUri.isNullOrBlank().not()
-                        androidx.compose.runtime.key(course.id) {
+                        androidx.compose.runtime.key(item.occurrence?.id?.stableKey ?: course.id, index) {
                             CourseCard(
                                 course = course,
                                 isCurrentWeek = item.isCurrentWeek,
                                 isWallpaperSet = isWallpaperSet,
                                 interactive = interactive,
-                                onClick = { onCourseClick(course) }
+                                onClick = {
+                                    val conflicts = layoutItems.filter(item::overlapsInGrid)
+                                    if (conflicts.size > 1) overlapping = conflicts else openCourse(item)
+                                }
                             )
                         }
                     }
@@ -592,15 +673,15 @@ fun TimetableGrid(
             ) { measurables, constraints ->
                 // 1. 计算基础尺寸
                 val width = constraints.maxWidth
-                val daysCount = if (settings.showWeekend) 7 else 5
+                val daysCount = weekDates?.size ?: if (settings.showWeekend) 7 else 5
                 val cellWidth = width / daysCount.toFloat()
-                val nodeHeightPx = nodeHeight.toPx()
                 
                 // 2. 测量所有子元素
                 val placeables = measurables.mapIndexed { index, measurable ->
                     val item = layoutItems[index]
-                    val span = (item.safeEndSection - item.safeStartSection + 1).coerceAtLeast(1)
-                    val height = (span * nodeHeightPx).roundToInt()
+                    val top = (item.topDp ?: rows[item.safeStartSection - 1].top).dp.toPx()
+                    val bottom = (item.bottomDp ?: rows[item.safeEndSection - 1].bottom).dp.toPx()
+                    val height = (bottom.roundToInt() - top.roundToInt()).coerceAtLeast(1)
 
                     // 同一天列内，使用边界切片法分配列宽，避免舍入误差导致的缝隙或重叠
                     val safeLaneCount = item.laneCount.coerceAtLeast(1).coerceAtMost(12)
@@ -620,7 +701,7 @@ fun TimetableGrid(
                     )
                 }
                 
-                layout(width, (maxNodes * nodeHeightPx).roundToInt()) {
+                layout(width, totalHeight.roundToPx()) {
                     placeables.forEachIndexed { index, placeable ->
                         val item = layoutItems[index]
                         
@@ -634,13 +715,33 @@ fun TimetableGrid(
                         val x = dayX + leftF.roundToInt()
                         
                         // Y: (startSection - 1) * nodeHeight
-                        val y = ((item.safeStartSection - 1) * nodeHeightPx).roundToInt()
+                        val y = (item.topDp ?: rows[item.safeStartSection - 1].top).dp.roundToPx()
                         
                         placeable.place(x, y)
                     }
                 }
             }
         }
+    }
+    if (overlapping.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { overlapping = emptyList() },
+            title = { Text("此时段课程") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    overlapping.forEach { item ->
+                        TextButton(onClick = {
+                            overlapping = emptyList()
+                            openCourse(item)
+                        }) {
+                            val name = settings.courseShortNames[item.course.id]?.takeIf(String::isNotBlank) ?: item.course.name
+                            Text(listOf(name, item.course.location).filter(String::isNotBlank).joinToString(" · "))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { overlapping = emptyList() }) { Text("关闭") } },
+        )
     }
 }
 
@@ -659,142 +760,15 @@ fun CourseCard(
     isCurrentWeek: Boolean,
     isWallpaperSet: Boolean,
     interactive: Boolean = true,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
-    // 1. 动态计算背景颜色
-    val rawColor = CourseColorUtils.parseColor(CourseColorUtils.getCourseColor(course))
-    val baseColor = if (isCurrentWeek) {
-        rawColor.copy(alpha = 0.9f)
-    } else {
-        if (isWallpaperSet) {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-        }
-    }
-
-    // 2. 动态计算内容透明度
-    // 非本周课程文字保持更高透明度，避免因卡片降饱和/降亮度导致难以识别
-    val contentAlpha = if (isCurrentWeek) 1f else 0.6f
-    val timetableTextColor = LocalWallpaperContrastColor.current
-    val fallbackTextColor = if (isCurrentWeek) {
-        if (timetableTextColor != Color.Unspecified) {
-            timetableTextColor
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        }
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val resolvedTextColor = resolveCourseTextColor(
-        baseColor = baseColor,
-        surfaceColor = MaterialTheme.colorScheme.surface,
-        fallback = fallbackTextColor
-    ).copy(alpha = contentAlpha)
-
-    // 3. 边框样式（有壁纸时增强识别度）
-    val borderModifier = if (!isCurrentWeek && isWallpaperSet) {
-        Modifier.border(
-            width = 0.6.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
-            shape = RoundedCornerShape(12.dp)
-        )
-    } else {
-        Modifier
-    }
-
-    // 性能优化：使用 BoxWithConstraints 替代 Box 以支持响应式布局
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(2.dp) // 卡片之间的空隙
-            .clip(RoundedCornerShape(12.dp)) // 大圆角
-            .background(baseColor)
-            .then(borderModifier) // 应用边框
-            .then(if (interactive) Modifier.clickable(onClick = onClick) else Modifier)
-    ) {
-        val cardMaxHeight = maxHeight
-        // 宽度检测：如果宽度小于 30dp，则隐藏详细信息以避免拥挤
-        val showDetails = maxWidth >= 30.dp && isCurrentWeek
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 8.dp), // 内部间距
-            verticalArrangement = if (showDetails) Arrangement.SpaceBetween else Arrangement.Center // 根据内容量决定对齐方式
-        ) {
-            val nameMaxHeight = cardMaxHeight / 2
-            // 1. 课程名
-            Text(
-                text = course.name,
-                modifier = Modifier.heightIn(max = nameMaxHeight),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (isCurrentWeek) FontWeight.Bold else FontWeight.Normal,
-                    fontSize = if (isCurrentWeek) 12.sp else 11.sp,
-                    lineHeight = 14.sp, // 稍微紧凑一点
-                    color = resolvedTextColor
-                ),
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis
-            )
-            
-            // 2. 底部信息块 (仅本周且宽度足够时显示)
-            if (showDetails) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(1.dp) // 极小的间距
-                ) {
-                    // 教室
-                    if (course.location.isNotEmpty()) {
-                        Text(
-                            text = course.location,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 10.sp,
-                                lineHeight = 11.sp,
-                                color = resolvedTextColor
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    
-                    // 老师
-                    val teacherText = cleanTeacherText(course.teacher)
-                    if (teacherText.isNotEmpty()) {
-                        Text(
-                            text = teacherText,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 10.sp,
-                                lineHeight = 11.sp,
-                                color = resolvedTextColor
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        // 调课标记 (左上角)
-        if (course.isModified) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .clip(RoundedCornerShape(bottomEnd = 8.dp))
-                    .background(MaterialTheme.colorScheme.errorContainer)
-                    .padding(horizontal = 4.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = "调",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                )
-            }
-        }
-    }
+    TimetableCourseCard(
+        course = course,
+        modifier = Modifier.fillMaxSize(),
+        isCurrentWeek = isCurrentWeek,
+        isWallpaperSet = isWallpaperSet,
+        onClick = onClick.takeIf { interactive },
+    )
 }
 
 /**
@@ -813,19 +787,6 @@ private fun buildNonCurrentCourseColor(rawColor: Color): Color {
     return Color(ColorUtils.HSLToColor(hsl)).copy(alpha = 0.3f)
 }
 
-private fun resolveCourseTextColor(baseColor: Color, surfaceColor: Color, fallback: Color): Color {
-    val baseComposite = Color(
-        ColorUtils.compositeColors(baseColor.toArgb(), surfaceColor.toArgb())
-    )
-    val baseArgb = baseComposite.toArgb()
-    val fallbackContrast = ColorUtils.calculateContrast(fallback.toArgb(), baseArgb)
-    val lightText = Color.White
-    val darkText = Color(0xFF121212)
-    val lightContrast = ColorUtils.calculateContrast(lightText.toArgb(), baseArgb)
-    val darkContrast = ColorUtils.calculateContrast(darkText.toArgb(), baseArgb)
-    val best = if (lightContrast >= darkContrast) lightText else darkText
-    return if (fallbackContrast >= 3.0) fallback else best
-}
 
 /**
  * 假期模式视图
@@ -894,17 +855,4 @@ fun HolidayView(
             )
         }
     }
-}
-
-private fun cleanTeacherText(raw: String): String {
-    if (raw.isBlank()) return ""
-    var cleaned = raw.replace(Regex("\\s+"), " ").trim()
-    cleaned = cleaned.replace(Regex("^(教师|任课教师)\\s*[:：]?\\s*"), "")
-    val stopRegex = Regex("(教学班组成|教学班|考核方式|课程学时组成|课程学时|课程性质|课程属性|课程类别|课程类型|选课备注|备注|人数|班级组成|班级|课序号|课程号|课程代码|开课单位|上课对象|授课对象|授课形式)")
-    val match = stopRegex.find(cleaned)
-    if (match != null && match.range.first > 0) {
-        cleaned = cleaned.substring(0, match.range.first).trim()
-    }
-    cleaned = cleaned.trimEnd { it == '，' || it == ',' || it == ';' || it == '；' || it == '/' }
-    return cleaned
 }

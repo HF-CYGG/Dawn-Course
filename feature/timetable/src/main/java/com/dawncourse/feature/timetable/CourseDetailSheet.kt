@@ -1,6 +1,8 @@
 package com.dawncourse.feature.timetable
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,11 +72,19 @@ fun CourseDetailSheet(
     onEditClick: () -> Unit,
     onRescheduleClick: () -> Unit,
     onUndoRescheduleClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    occurrence: com.dawncourse.core.domain.model.CourseOccurrence? = null,
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    readOnly: Boolean = false,
+    onSaveShortName: ((String) -> Unit)? = null,
+    onFollowCourse: (() -> Unit)? = null,
+    onOpenOccurrenceAdjustments: (() -> Unit)? = null,
 ) {
     // 获取当前主题色，用于图标和按钮着色
     val themePrimary = MaterialTheme.colorScheme.primary
     val settings = LocalAppSettings.current
+    val savedShortName = settings.courseShortNames[course.id].orEmpty()
+    var editingShortName by remember(course.id) { mutableStateOf<String?>(null) }
     // 底部弹窗状态，skipPartiallyExpanded = true 确保直接展开
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     
@@ -85,6 +98,7 @@ fun CourseDetailSheet(
         Column(
             modifier = Modifier
                 .navigationBarsPadding() // 适配导航栏高度
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 56.dp) // 底部留白增加，防止误触
         ) {
@@ -128,16 +142,22 @@ fun CourseDetailSheet(
                 CourseDetailItem(
                     icon = Icons.Default.Schedule,
                     label = "时间",
-                    value = "周${getDayText(course.dayOfWeek)} 第${course.startSection}-${course.startSection + course.duration - 1}节$timeRangeText",
+                    value = if (occurrence != null) {
+                        val time = occurrenceTimeText(occurrence, zone) ?: "第 ${course.startSection} 节 · 待配置时间"
+                        "${occurrence.actualDate} · $time"
+                    } else {
+                        "周${getDayText(course.dayOfWeek)} 第${course.startSection}-${course.startSection + course.duration - 1}节$timeRangeText"
+                    },
                     iconTint = themePrimary
                 )
                 
                 // 地点信息 (非空才显示)
-                if (course.location.isNotEmpty()) {
+                val location = occurrence?.location ?: course.location
+                if (location.isNotEmpty()) {
                     CourseDetailItem(
                         icon = Icons.Default.Place,
                         label = "地点",
-                        value = course.location,
+                        value = location,
                         iconTint = themePrimary
                     )
                 }
@@ -170,12 +190,23 @@ fun CourseDetailSheet(
                         iconTint = MaterialTheme.colorScheme.tertiary
                     )
                 }
+                if (!readOnly && onSaveShortName != null) {
+                    androidx.compose.material3.TextButton(onClick = { editingShortName = savedShortName }) {
+                        Text(if (savedShortName.isBlank()) "设置课程简称" else "简称 · $savedShortName")
+                    }
+                }
+                if (!readOnly && onFollowCourse != null) {
+                    TextButton(onClick = onFollowCourse) { Text("关注本节") }
+                }
+                if (!readOnly && onOpenOccurrenceAdjustments != null) {
+                    TextButton(onClick = onOpenOccurrenceAdjustments) { Text("课次调整") }
+                }
             }
             
             Spacer(modifier = Modifier.height(32.dp))
             
             // 3. 操作区域：调课、删除、编辑
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!readOnly) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // 调课/撤销调课 按钮 (通栏按钮)
                 androidx.compose.material3.Button(
                     onClick = if (course.isModified) onUndoRescheduleClick else onRescheduleClick,
@@ -233,6 +264,31 @@ fun CourseDetailSheet(
                 }
             }
         }
+    }
+    val draftShortName = editingShortName
+    if (draftShortName != null && onSaveShortName != null) {
+        AlertDialog(
+            onDismissRequest = { editingShortName = null },
+            title = { Text("课程简称") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = draftShortName,
+                    onValueChange = { editingShortName = it },
+                    label = { Text("简称") },
+                    supportingText = { Text("留空时显示原课程名") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    onSaveShortName(draftShortName.trim())
+                    editingShortName = null
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { editingShortName = null }) { Text("取消") }
+            },
+        )
     }
 }
 

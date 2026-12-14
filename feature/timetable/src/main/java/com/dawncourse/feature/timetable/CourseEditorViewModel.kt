@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.repository.SemesterRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
+import java.time.LocalDate
 
 /**
  * 课程编辑器 ViewModel
@@ -41,10 +43,13 @@ class CourseEditorViewModel @Inject constructor(
     private val timetableProfileRepository: TimetableProfileRepository,
     private val detectConflictUseCase: DetectConflictUseCase,
     private val widgetUpdateRepository: WidgetUpdateRepository,
+    private val calendarRepository: CourseCalendarRepository,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
     private val courseId: Long = savedStateHandle.get<String>("courseId")?.toLongOrNull() ?: 0L
+    private val quickAddDate = savedStateHandle.get<Long>("slotDay")
+        ?.takeIf { it != Long.MIN_VALUE }?.let(LocalDate::ofEpochDay)
 
     private val _course = MutableStateFlow<Course?>(null)
     val course: StateFlow<Course?> = _course.asStateFlow()
@@ -106,6 +111,31 @@ class CourseEditorViewModel @Inject constructor(
 
     private val _conflictCourses = MutableStateFlow<List<Course>>(emptyList())
     val conflictCourses: StateFlow<List<Course>> = _conflictCourses.asStateFlow()
+    private val _conflictPrompt = MutableStateFlow<String?>(null)
+    val conflictPrompt: StateFlow<String?> = _conflictPrompt.asStateFlow()
+
+    /** 只批准界面展示的这一批提交与冲突，后续捕获到变化时重新确认。 */
+    private data class PendingConflict(
+        val courses: List<Course>,
+        val collisions: Set<Course>,
+        val profileId: Long,
+        val onSaved: () -> Unit,
+        val onConflict: (String) -> Unit,
+    )
+
+    private var pendingConflict: PendingConflict? = null
+
+    fun dismissConflict() {
+        pendingConflict = null
+        _conflictPrompt.value = null
+        _conflictCourses.value = emptyList()
+    }
+
+    fun confirmConflict() {
+        val confirmed = pendingConflict ?: return
+        dismissConflict()
+        saveCoursesInternal(confirmed.courses, confirmed.onSaved, confirmed.onConflict, confirmed)
+    }
 
     init {
         if (courseId != 0L) {
@@ -159,7 +189,17 @@ class CourseEditorViewModel @Inject constructor(
     fun saveCourses(
         courses: List<Course>,
         onSaved: () -> Unit,
-        onConflict: (String) -> Unit
+        onConflict: (String) -> Unit,
+    ) {
+        dismissConflict()
+        saveCoursesInternal(courses.toList(), onSaved, onConflict)
+    }
+
+    private fun saveCoursesInternal(
+        courses: List<Course>,
+        onSaved: () -> Unit,
+        onConflict: (String) -> Unit,
+        confirmed: PendingConflict? = null,
     ) {
         if (courses.isEmpty()) {
             onConflict("未选择任何周次，无法保存课程")
@@ -167,7 +207,7 @@ class CourseEditorViewModel @Inject constructor(
         }
         viewModelScope.launch {
             val semesterId = courses.first().semesterId
-            val capturedProfileId = editingProfileId.value
+            val capturedProfileId = confirmed?.profileId ?: editingProfileId.value
                 ?: runSuspendCatching {
                     timetableProfileRepository.getActiveContext()?.profile?.id
                 }.getOrNull()
@@ -206,9 +246,12 @@ class CourseEditorViewModel @Inject constructor(
                 }
             }
 
-            if (conflictList.isNotEmpty()) {
-                _conflictCourses.value = conflictList.distinctBy { it.id }
-                onConflict(buildConflictMessage(conflictList))
+            val collisions = conflictList.toSet()
+            if (collisions.isNotEmpty() && confirmed?.collisions != collisions) {
+                val message = buildConflictMessage(conflictList)
+                pendingConflict = PendingConflict(courses, collisions, capturedProfileId, onSaved, onConflict)
+                _conflictCourses.value = collisions.toList()
+                _conflictPrompt.value = message
                 return@launch
             }
 
@@ -236,6 +279,18 @@ class CourseEditorViewModel @Inject constructor(
                 return@launch
             }
 
+            if (courseId == 0L && quickAddDate != null) {
+                val exception = runSuspendCatching {
+                    calendarRepository.observePolicy(semesterId).first().isTeachingDayException(quickAddDate)
+                }.getOrElse {
+                    onConflict(EDITOR_OPERATION_FAILURE_MESSAGE)
+                    return@launch
+                }
+                if (exception) {
+                    onConflict("该日期的教学安排已变更，请回到课表，在当天安排单次补课")
+                    return@launch
+                }
+            }
             val result = runSuspendCatching { repository.saveCoursesIfScopeActive(
                 profileId = capturedProfileId,
                 semesterId = semesterId,

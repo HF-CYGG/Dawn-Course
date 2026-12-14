@@ -106,7 +106,11 @@ fun CourseEditorScreen(
     currentSemesterWeekCount: Int = 20,
     hasValidSemester: Boolean = false,
     onBackClick: () -> Unit,
-    onSaveClick: (List<Course>) -> Unit
+    onSaveClick: (List<Course>) -> Unit,
+    quickAdd: TimetableQuickAdd? = null,
+    conflictPrompt: String? = null,
+    onConflictAccepted: () -> Unit = {},
+    onConflictDismissed: () -> Unit = {},
 ) {
     var name by remember(course) { mutableStateOf(course?.name ?: "") }
     var location by remember(course) { mutableStateOf(course?.location ?: "") }
@@ -118,19 +122,21 @@ fun CourseEditorScreen(
     val targetSemesterId = course?.semesterId ?: currentSemesterId
 
     // 初始状态：如果是在编辑现有课程，则加载其时间段；如果是新建，则创建默认时间段
-    val initialSlot = remember(course, defaultDuration, totalWeeks) {
+    val initialSlot = remember(course, defaultDuration, totalWeeks, quickAdd) {
         val startWeek = course?.startWeek ?: 1
         val endWeek = course?.endWeek ?: totalWeeks
         val weekType = course?.weekType ?: Course.WEEK_TYPE_ALL
         TimeSlotState(
-            dayOfWeek = course?.dayOfWeek ?: 1,
-            startSection = course?.startSection ?: 1,
-            duration = course?.duration ?: defaultDuration,
-            selectedWeeks = buildWeeksFromRange(startWeek, endWeek, weekType)
+            dayOfWeek = course?.dayOfWeek ?: quickAdd?.date?.dayOfWeek?.value ?: 1,
+            startSection = course?.startSection ?: quickAdd?.section ?: 1,
+            duration = course?.duration ?: quickAdd?.let { 1 } ?: defaultDuration,
+            selectedWeeks = if (course == null && quickAdd != null && quickAdd.week in 1..totalWeeks) {
+                setOf(quickAdd.week)
+            } else buildWeeksFromRange(startWeek, endWeek, weekType)
         )
     }
     // 使用列表支持多时间段编辑 (目前 UI 仅支持添加，逻辑层已预留)
-    var timeSlots by remember(course, defaultDuration, totalWeeks) { mutableStateOf(listOf(initialSlot)) }
+    var timeSlots by remember(initialSlot) { mutableStateOf(listOf(initialSlot)) }
 
     val initialColor = remember(course) {
         course?.color?.takeIf { it.isNotBlank() } ?: CourseColorUtils.generateColor(course?.name ?: "", course?.teacher)
@@ -139,6 +145,19 @@ fun CourseEditorScreen(
     var isColorLocked by remember(course) { mutableStateOf(course?.color?.isNotBlank() == true) }
 
     val focusManager = LocalFocusManager.current
+    if (conflictPrompt != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = onConflictDismissed,
+            title = { Text("课程时间重叠") },
+            text = { Text(conflictPrompt) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = onConflictAccepted) { Text("仍然保存") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = onConflictDismissed) { Text("返回修改") }
+            },
+        )
+    }
 
     Scaffold(
         topBar = {

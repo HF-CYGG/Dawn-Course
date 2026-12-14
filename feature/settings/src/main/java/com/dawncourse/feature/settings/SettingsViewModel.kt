@@ -8,6 +8,7 @@ import com.dawncourse.core.domain.model.AppFontStyle
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.DividerType
 import com.dawncourse.core.domain.repository.CourseRepository
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.SemesterRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.repository.SettingsRepository
@@ -41,6 +42,9 @@ import com.dawncourse.core.domain.model.LocalBackupPreviewResult
 import com.dawncourse.core.domain.model.LocalBackupResult
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.ActiveTimetableContext
+import com.dawncourse.core.domain.model.DatedSectionTimes
+import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.TeachingDayOverride
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -78,6 +82,7 @@ import java.util.Locale
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val courseRepository: CourseRepository,
+    private val courseCalendarRepository: CourseCalendarRepository,
     private val semesterRepository: SemesterRepository,
     private val timetableProfileRepository: TimetableProfileRepository,
     private val credentialsRepository: CredentialsRepository,
@@ -175,6 +180,50 @@ class SettingsViewModel @Inject constructor(
                 started = SharingStarted.WhileSubscribed(5_000),
                 initialValue = null,
             )
+
+    /** 规则和目标同时发给 UI，避免切换课表时用旧规则编辑新学期。 */
+    internal val activeCalendar = activeTimetableContext.flatMapLatest { context ->
+        val semester = context?.semester
+        if (context == null || semester == null) flowOf(null)
+        else courseCalendarRepository.observePolicy(semester.id).map { policy ->
+            SettingsCalendarTarget(context.profile.id, context.profile.uuid, semester, policy)
+        }
+    }.catch { failure ->
+        if (failure is CancellationException) throw failure
+        if (failure is Exception) {
+            uiEventChannel.send(SettingsUiEvent.OperationFailed)
+            emit(null)
+        } else throw failure
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** 仅保存作息和生效区间，已有停课、调课与补课继续由课次规则管理。 */
+    internal suspend fun saveCalendarTimes(
+        target: SettingsCalendarTarget,
+        defaults: List<SectionTime>?,
+        dated: List<DatedSectionTimes>,
+    ): Result<Unit> = runSuspendCatching {
+        courseCalendarRepository.updatePolicyIfScopeActive(target.profileId, target.semester.id, target.profileUuid) { latest ->
+            require(
+                latest.defaultSectionTimes == target.policy.defaultSectionTimes &&
+                    latest.datedSectionTimes == target.policy.datedSectionTimes,
+            ) { "课表作息已变化，请重新打开设置" }
+            latest.copy(defaultSectionTimes = defaults, datedSectionTimes = dated)
+        }.getOrThrow()
+    }.onSuccess { refreshWidgets() }
+
+    /** 按同一学期快照提交整日安排。作息和单次调整取事务内最新值。 */
+    internal suspend fun saveTeachingDayRules(
+        target: SettingsCalendarTarget,
+        rules: List<TeachingDayOverride>,
+    ): Result<Unit> = runSuspendCatching {
+        courseCalendarRepository.updatePolicyIfScopeActive(target.profileId, target.semester.id, target.profileUuid) { latest ->
+            latest.replaceTeachingDayRules(target.policy.teachingDayOverrides, rules)
+        }.getOrThrow()
+    }.onSuccess { refreshWidgets() }
+
+    fun refreshWidgets() {
+        launchSettingsOperation { sendWidgetUpdateBroadcast() }
+    }
 
     /**
      * 已绑定的自动更新来源（例如 正方教务）
@@ -425,7 +474,8 @@ class SettingsViewModel @Inject constructor(
                     return@launch
                 }
                 val appSettings = settingsRepository.settings.first()
-                val icsContent = generateIcsUseCase(courses, currentSemester, appSettings.sectionTimes)
+                val policy = courseCalendarRepository.observePolicy(currentSemester.id).first()
+                val icsContent = generateIcsUseCase.exportForDeviceCalendar(courses, currentSemester, appSettings.sectionTimes, policy)
                 val success = calendarExportRepository.exportIcsToUri(uri, icsContent)
                 
                 _calendarExportState.value = CalendarExportUiState(

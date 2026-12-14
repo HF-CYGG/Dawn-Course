@@ -33,15 +33,15 @@ private enum class SectionSettingsScreen { List, BatchGenerate }
  * 节次时间设置弹窗
  *
  * @param settings 当前设置
- * @param viewModel 设置 ViewModel
+ * @param onSaveTimes 保存本次编辑的节次作息
  * @param onDismissRequest 关闭回调
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SectionTimeSettingsDialog(
     settings: AppSettings,
-    viewModel: SettingsViewModel,
-    onDismissRequest: () -> Unit
+    onSaveTimes: (List<SectionTime>) -> Unit,
+    onDismissRequest: () -> Unit,
 ) {
     // 正在编辑的节次序号（从 1 开始）
     var showTimePickerDialog by remember { mutableStateOf<Int?>(null) }
@@ -81,7 +81,7 @@ fun SectionTimeSettingsDialog(
                             maxDailySections = settings.maxDailySections,
                             onDismissRequest = { currentScreen = SectionSettingsScreen.List },
                             onConfirm = { newTimes ->
-                                viewModel.setSectionTimes(newTimes)
+                                onSaveTimes(newTimes)
                                 currentScreen = SectionSettingsScreen.List
                             }
                         )
@@ -120,7 +120,7 @@ fun SectionTimeSettingsDialog(
                 onConfirm = { start, end ->
                     val newList = currentList.toMutableList()
                     newList[safeSectionIndex - 1] = SectionTime(start, end)
-                    viewModel.setSectionTimes(newList)
+                    onSaveTimes(newList)
                     showTimePickerDialog = null
                 }
             )

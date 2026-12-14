@@ -200,9 +200,9 @@ class SettingsRepositoryImpl @Inject constructor(
         }
 
         // 视觉与显示相关设置读取
-        val cardCornerRadius = preferences[PreferencesKeys.CARD_CORNER_RADIUS] ?: 16
-        val cardAlpha = preferences[PreferencesKeys.CARD_ALPHA] ?: 0.9f
-        val showCourseIcons = preferences[PreferencesKeys.SHOW_COURSE_ICONS] ?: true
+        val cardCornerRadius = preferences[PreferencesKeys.CARD_CORNER_RADIUS] ?: AppSettings.DEFAULT_CARD_CORNER_RADIUS
+        val cardAlpha = preferences[PreferencesKeys.CARD_ALPHA] ?: AppSettings.DEFAULT_CARD_ALPHA
+        val showCourseIcons = preferences[PreferencesKeys.SHOW_COURSE_ICONS] ?: AppSettings.DEFAULT_SHOW_COURSE_ICONS
         val wallpaperModeName = preferences[PreferencesKeys.WALLPAPER_MODE] ?: com.dawncourse.core.domain.model.WallpaperMode.CROP.name
         val wallpaperMode = try {
             com.dawncourse.core.domain.model.WallpaperMode.valueOf(wallpaperModeName)

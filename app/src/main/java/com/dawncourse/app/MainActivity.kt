@@ -61,6 +61,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.dawncourse.feature.timetable.CourseEditorScreen
 import com.dawncourse.feature.timetable.CourseEditorViewModel
+import com.dawncourse.feature.timetable.TimetableQuickAdd
 import com.dawncourse.feature.timetable.notification.ReminderDiagnosticsRoute
 import com.dawncourse.feature.timetable.notification.ReminderScheduler
 import com.dawncourse.app.sync.WebDavAutoSyncScheduler
@@ -85,6 +86,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collectLatest
 import javax.inject.Inject
 import dagger.Lazy
+import java.time.LocalDate
 import com.dawncourse.core.data.local.startup.DatabaseRuntimeState
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
@@ -525,6 +527,11 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onNavigateToZfSync = {
                                         navController.navigate("zf_sync")
+                                    },
+                                    onQuickAdd = { slot ->
+                                        navController.navigate(
+                                            "course_editor?slotDay=${slot.date.toEpochDay()}&slotWeek=${slot.week}&slotSection=${slot.section}",
+                                        )
                                     }
                                 )
                             }
@@ -598,11 +605,20 @@ class MainActivity : ComponentActivity() {
                             // 课程编辑页面，支持添加新课程和编辑已有课程
                             // 使用可选参数 courseId，如果不传则默认为新建模式
                             composable(
-                                route = "course_editor?courseId={courseId}",
+                                route = "course_editor?courseId={courseId}&slotDay={slotDay}&slotWeek={slotWeek}&slotSection={slotSection}",
                                 arguments = listOf(navArgument("courseId") {
                                     type = NavType.StringType
                                     nullable = true
                                     defaultValue = null
+                                }, navArgument("slotDay") {
+                                    type = NavType.LongType
+                                    defaultValue = Long.MIN_VALUE
+                                }, navArgument("slotWeek") {
+                                    type = NavType.IntType
+                                    defaultValue = 0
+                                }, navArgument("slotSection") {
+                                    type = NavType.IntType
+                                    defaultValue = 0
                                 })
                             ) { backStackEntry ->
                                 val courseId = backStackEntry.arguments?.getString("courseId")
@@ -612,6 +628,15 @@ class MainActivity : ComponentActivity() {
                                 val currentSemesterWeekCount by courseEditorViewModel.currentSemesterWeekCount.collectAsState()
                                 val hasValidTargetSemester by courseEditorViewModel.hasValidTargetSemester.collectAsState()
                                 val editorOperationError by courseEditorViewModel.operationError.collectAsState()
+                                val conflictPrompt by courseEditorViewModel.conflictPrompt.collectAsState()
+                                val quickAdd = backStackEntry.arguments?.let { args ->
+                                    val day = args.getLong("slotDay", Long.MIN_VALUE)
+                                    val week = args.getInt("slotWeek")
+                                    val section = args.getInt("slotSection")
+                                    if (day != Long.MIN_VALUE && week > 0 && section > 0) {
+                                        TimetableQuickAdd(LocalDate.ofEpochDay(day), week, section)
+                                    } else null
+                                }
                                 LaunchedEffect(editorOperationError) {
                                     editorOperationError?.let {
                                         Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show()
@@ -631,6 +656,10 @@ class MainActivity : ComponentActivity() {
                                         currentSemesterId = currentSemesterId,
                                         currentSemesterWeekCount = currentSemesterWeekCount,
                                         hasValidSemester = hasValidTargetSemester,
+                                        quickAdd = quickAdd,
+                                        conflictPrompt = conflictPrompt,
+                                        onConflictAccepted = courseEditorViewModel::confirmConflict,
+                                        onConflictDismissed = courseEditorViewModel::dismissConflict,
                                         onBackClick = { navController.popBackStack() },
                                         onSaveClick = { newCourses ->
                                             courseEditorViewModel.saveCourses(
