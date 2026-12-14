@@ -147,6 +147,10 @@ interface RingerController {
     val supportsAppOwnedDnd: Boolean
         get() = false
 
+    /** 仍有全局勿扰时，铃声模式属于当前系统状态，应用不可覆盖。 */
+    val hasActiveDnd: Boolean
+        get() = false
+
     /** 激活 Dawn Course 自己的隐式规则；不得修改其他应用或用户规则。 */
     fun activateAppOwnedDnd(): Boolean = false
 
@@ -171,12 +175,21 @@ sealed interface MuteRecoveryOutcome {
     /** Key 已不存在，无需执行。 */
     data object NoAction : MuteRecoveryOutcome
 
+    /** 旧 Alarm 或 Work 到达时，持久结束时间已被实时课表推迟。 */
+    data class NotDue(val recoveryAt: Instant) : MuteRecoveryOutcome
+
     /** 仍可安排下一次专用恢复 Worker。 */
     data class RetryRequired(val attempt: Int) : MuteRecoveryOutcome
 
     /** 自动恢复次数耗尽，必须由用户处理。 */
     data object Exhausted : MuteRecoveryOutcome
 }
+
+/** 需要在选择锁外提交的专用恢复 Work，以及被实时日历撤销的旧责任。 */
+internal data class MuteScheduleChanges(
+    val reschedule: List<MuteRecoveryWorkPlan>,
+    val released: List<Pair<TriggerKey, MuteRecoveryOutcome>>,
+)
 
 /**
  * 单例锁内原子执行会话持久化与铃声读改写，避免重叠课程丢失恢复责任。
@@ -288,6 +301,45 @@ class MuteSessionCoordinator @Inject constructor(
         return true
     }
 
+    /**
+     * 用当前确实在上课的课次修订 ACTIVE 责任。先持久化合法的重叠承接者，再释放旧责任。
+     * 只转移已有租约，普通补静音仍由现有 MUTE 路径处理。
+     */
+    @Synchronized
+    internal fun reconcileRunningCourses(
+        running: Map<TriggerKey, Instant>,
+        allowHandoff: Boolean,
+        ringer: RingerController,
+    ): MuteScheduleChanges {
+        val records = persistence.records().associateBy { it.key }
+        val active = records.values.filter { it.status == MuteSessionStatus.ACTIVE }
+        val transferable = active.firstOrNull { it.ownership.mode != MuteApplicationMode.UNKNOWN_QUARANTINED }?.ownership
+        val reschedules = running.mapNotNull { (key, end) ->
+            val existing = records[key]
+            val ownership = when {
+                existing?.status == MuteSessionStatus.ACTIVE && existing.recoveryAt != end -> existing.ownership
+                existing == null && allowHandoff -> transferable
+                else -> null
+            } ?: return@mapNotNull null
+            persistence.add(key, end, ownership)
+            MuteRecoveryWorkPlan(key, end)
+        }
+        val released = active.filter { it.key !in running }.map { record ->
+            record.key to unmute(record.key, ringer)
+        }
+        return MuteScheduleChanges(reschedules, released)
+    }
+
+    /** Alarm 和 Worker 都必须遵守最新持久结束时间，旧系统入口不能提前清理责任。 */
+    @Synchronized
+    fun unmuteWhenDue(unmuteKey: TriggerKey, now: Instant, ringer: RingerController): MuteRecoveryOutcome {
+        val record = persistence.record(unmuteKey) ?: return MuteRecoveryOutcome.NoAction
+        if (record.status == MuteSessionStatus.ACTIVE) {
+            record.recoveryAt?.takeIf { it > now }?.let { return MuteRecoveryOutcome.NotDue(it) }
+        }
+        return unmute(unmuteKey, ringer)
+    }
+
     /** 最后一条活动会话只恢复记录中由应用拥有的系统状态。 */
     @Synchronized
     fun unmute(unmuteKey: TriggerKey, ringer: RingerController): MuteRecoveryOutcome {
@@ -353,6 +405,15 @@ class MuteSessionCoordinator @Inject constructor(
             persistence.consume(key)
             return MuteRecoveryOutcome.ResponsibilityReleased
         }
+        val hasActiveDnd = try {
+            ringer.hasActiveDnd
+        } catch (_: Exception) {
+            return recordFailure(key)
+        }
+        if (hasActiveDnd) {
+            persistence.consume(key)
+            return MuteRecoveryOutcome.ResponsibilityReleased
+        }
         return try {
             when (record.ownership.originalRingerState) {
                 RingerState.NORMAL -> {
@@ -383,6 +444,7 @@ class MuteSessionCoordinator @Inject constructor(
         if (persistence.activeKeys().isNotEmpty()) return false
         if (!ringer.hasPolicyAccess || ringer.state != RingerState.VIBRATE) return false
         return try {
+            if (ringer.hasActiveDnd) return false
             ringer.setNormal()
             true
         } catch (_: Exception) {

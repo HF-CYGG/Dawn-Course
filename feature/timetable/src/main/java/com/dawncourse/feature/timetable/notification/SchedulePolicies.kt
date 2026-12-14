@@ -1,9 +1,12 @@
 package com.dawncourse.feature.timetable.notification
 
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrence
+import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.TriggerKey
 import com.dawncourse.core.domain.model.TriggerKind
+import com.dawncourse.core.domain.usecase.GenerateDailyDesiredTriggersUseCase
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -21,6 +24,35 @@ data class MissedMuteCatchUp(
 
 /** 只补仍位于 `[start, end)` 且尚未建立 UNMUTE 责任的课程。 */
 object MissedMuteCatchUpPolicy {
+    /** 补投沿用真实课次的 UNMUTE 身份，保留已持久化的恢复责任。 */
+    internal fun find(
+        generateDesired: GenerateDailyDesiredTriggersUseCase,
+        profileId: Long,
+        now: Instant,
+        occurrences: List<CourseOccurrence>,
+        settings: AppSettings,
+        protectedUnmuteKeys: Set<TriggerKey>,
+    ): List<MissedMuteCatchUp> {
+        if (!settings.enableAutoMute) return emptyList()
+        return runningUnmuteTimes(generateDesired, profileId, now, occurrences, settings)
+            .filterKeys { it !in protectedUnmuteKeys }
+            .map { (key, end) -> MissedMuteCatchUp(key.copy(kind = TriggerKind.MUTE), end) }
+    }
+
+    /** 已持有的会话即使关闭自动静音，也需要按实际课次更新安全恢复时间。 */
+    internal fun runningUnmuteTimes(
+        generateDesired: GenerateDailyDesiredTriggersUseCase,
+        profileId: Long,
+        now: Instant,
+        occurrences: List<CourseOccurrence>,
+        settings: AppSettings,
+    ): Map<TriggerKey, Instant> {
+        val running = occurrences.filter { TriggerOccurrencePolicy.isInCourseWindow(it, now) }
+        return generateDesired(
+            profileId, now, running, settings.copy(enableClassReminder = false, enableAutoMute = true),
+        ).filter { it.key.kind == TriggerKind.UNMUTE }.associate { it.key to it.triggerAt }
+    }
+
     fun find(
         enabled: Boolean,
         profileId: Long,

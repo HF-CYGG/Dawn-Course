@@ -114,7 +114,8 @@ fun SettingsScreen(
     onBackClick: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenProfileManager: () -> Unit,
-    viewModel: SettingsViewModel = hiltViewModel()
+    viewModel: SettingsViewModel = hiltViewModel(),
+    onOpenReminderDiagnostics: (() -> Unit)? = null,
 ) {
     val settings by viewModel.settings.collectAsState()
     val currentSemester by viewModel.currentSemester.collectAsState()
@@ -326,7 +327,8 @@ fun SettingsScreen(
                 onRequestNotificationPermission = { onGranted ->
                     checkAndRequestNotificationPermission(onGranted)
                 },
-                onRequestAutoMutePermission = { dialogState = SettingsDialogState.Permission }
+                onRequestAutoMutePermission = { dialogState = SettingsDialogState.Permission },
+                onOpenReminderDiagnostics = onOpenReminderDiagnostics,
             )
             DataSyncSection(
                 boundProvider = boundProvider,
@@ -980,7 +982,8 @@ private fun NotificationSection(
     autoMuteDndCapability: AutoMuteDndCapability,
     scheduleReliabilityAvailability: ScheduleReliabilityAvailability,
     onRequestNotificationPermission: ((() -> Unit) -> Unit),
-    onRequestAutoMutePermission: () -> Unit
+    onRequestAutoMutePermission: () -> Unit,
+    onOpenReminderDiagnostics: (() -> Unit)?,
 ) {
     PreferenceCategory(title = "通知与提醒") {
         SwitchSetting(
@@ -1091,6 +1094,16 @@ private fun NotificationSection(
                 description = "未授予；授予后课程期间将使用应用级勿扰而不是仅震动",
                 icon = { Icon(Icons.Default.DoNotDisturb, null) },
                 onClick = onRequestAutoMutePermission,
+                showArrow = true,
+                showDivider = true,
+            )
+        }
+        if (onOpenReminderDiagnostics != null) {
+            SettingRow(
+                title = "提醒诊断",
+                description = "查看课程提醒计划和触发记录",
+                icon = { Icon(Icons.Default.Notifications, null) },
+                onClick = onOpenReminderDiagnostics,
                 showArrow = true,
                 showDivider = true,
             )

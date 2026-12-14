@@ -7,6 +7,11 @@
         android:name="android.permission.USE_EXACT_ALARM"
         tools:targetApi="33" />
 
+    <!-- 官方只读能力查询所需的包可见性。 -->
+    <queries>
+        <provider android:authorities="miui.statusbar.notification.public" />
+    </queries>
+
     <application
         android:name=".DawnApp"
         android:allowBackup="false"
@@ -20,6 +25,15 @@
         android:theme="@style/Theme.DawnCourse"
         android:enableOnBackInvokedCallback="true"
         tools:targetApi="33">
+        <meta-data android:name="com.xiaomi.xms.APP_ID" android:value="@string/dawn_xiaomi_focus_app_id" />
+        <meta-data android:name="com.xiaomi.xms.BUILD_TYPE_DEBUG" android:value="${xiaomiFocusDebug}" />
+        <!-- 应用自有的构建授权门，不代替系统查询或厂商审核。 -->
+        <meta-data android:name="dawn.followed.xiaomi.signingSha256" android:value="${xiaomiFocusSignature}" />
+        <meta-data android:name="dawn.followed.xiaomi.os2Enabled" android:value="${xiaomiFocusOs2Enabled}" />
+        <meta-data android:name="dawn.followed.xiaomi.os2Business" android:value="${xiaomiFocusOs2Business}" />
+        <meta-data android:name="dawn.followed.xiaomi.os3Enabled" android:value="${xiaomiFocusOs3Enabled}" />
+        <meta-data android:name="dawn.followed.xiaomi.os3Business" android:value="${xiaomiFocusOs3Business}" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

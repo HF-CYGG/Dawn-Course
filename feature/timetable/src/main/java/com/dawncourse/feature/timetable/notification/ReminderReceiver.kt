@@ -11,7 +11,7 @@ import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.OperationalDataGate
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
-import com.dawncourse.core.domain.usecase.CalculateWeekUseCase
+import com.dawncourse.core.domain.model.TriggerUriCodec
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -68,7 +68,7 @@ class ReminderReceiver : BroadcastReceiver() {
         /** 与 Profile 切换共用的最终动作线性化门。 */
         fun activeTimetableActionGate(): ActiveTimetableActionGate
         /** 周次计算用例。 */
-        fun calculateWeekUseCase(): CalculateWeekUseCase
+        fun actualTriggerOccurrenceResolver(): ActualTriggerOccurrenceResolver
         /** 设置仓库。 */
         fun settingsRepository(): SettingsRepository
     }
@@ -140,14 +140,11 @@ class ReminderReceiver : BroadcastReceiver() {
             semesterId = candidate.semesterId,
         ) { activeContext ->
             val semester = activeContext.semester ?: return@executeIfActive
-            val course = entryPoint.courseRepository().getCourseById(key.courseId)
-                ?.takeIf { it.semesterId == semester.id } ?: return@executeIfActive
             val settings = entryPoint.settingsRepository().settings.first()
             if (!settings.enableClassReminder) return@executeIfActive
             val zoneId = ZoneId.systemDefault()
-            val occurrenceMillis = key.occurrenceDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-            val currentWeek = entryPoint.calculateWeekUseCase().invoke(semester.startDate, occurrenceMillis)
-            if (currentWeek !in 1..semester.weekCount) return@executeIfActive
+            val occurrence = entryPoint.actualTriggerOccurrenceResolver().find(key, semester.id, zoneId, settings)
+                ?: return@executeIfActive
             val now = Instant.now()
             // 下发时记录为 INEXACT 的触发器可能被系统批处理到课程开始之后，放宽迟到宽限，
             // 避免无精确闹钟权限的用户在 Doze 下稳定漏提醒。优先用补投 extra 里的精度，
@@ -161,23 +158,22 @@ class ReminderReceiver : BroadcastReceiver() {
                 0
             }
             if (!TriggerOccurrencePolicy.isInReminderWindow(
-                    course = course,
-                    occurrenceDate = key.occurrenceDate,
-                    currentWeek = currentWeek,
-                    now = now,
-                    zoneId = zoneId,
-                    reminderMinutes = settings.reminderMinutes,
-                    sectionTimes = settings.sectionTimes,
-                    latenessGraceMinutes = latenessGraceMinutes
+                    occurrence, now, settings.reminderMinutes, latenessGraceMinutes,
                 )
             ) return@executeIfActive
-            val dedupeKey = "${key.profileId}_${key.courseId}_${key.occurrenceDate}_${key.kind.name}"
+            val dedupeKey = if (key.occurrenceVariant == null) {
+                "${key.profileId}_${key.courseId}_${key.occurrenceDate}_${key.kind.name}"
+            } else TriggerUriCodec.encode(key)
             if (shouldSkipDuplicate(context, dedupeKey, now.toEpochMilli())) return@executeIfActive
             NotificationHelper.showCourseReminder(
                 context = context,
-                courseName = course.name,
-                location = course.location,
-                notificationIdSeed = buildStableNotificationSeed(course.id, key.occurrenceDate.toEpochDay())
+                courseName = occurrence.course.name,
+                location = occurrence.location,
+                notificationIdSeed = if (key.occurrenceVariant == null) {
+                    buildStableNotificationSeed(key.courseId, key.occurrenceDate.toEpochDay())
+                } else {
+                    key.occurrenceVariant?.take(15)?.toLongOrNull(16) ?: dedupeKey.hashCode().toLong()
+                },
             )
         }
     }

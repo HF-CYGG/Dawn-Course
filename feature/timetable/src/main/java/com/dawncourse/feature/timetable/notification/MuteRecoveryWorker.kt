@@ -145,6 +145,7 @@ class MuteRecoveryWorker @AssistedInject constructor(
         val key = MuteRecoveryWorkerInputPolicy.decode(inputData) ?: return Result.failure()
         return try {
             when (silenceHelper.unmuteOwnedSession(applicationContext, key)) {
+                is MuteRecoveryOutcome.NotDue -> Result.retry()
                 is MuteRecoveryOutcome.RetryRequired -> {
                     // 同一持久 Work 由 WorkManager 退避重试；显式状态保证第三次后必然收敛为 success。
                     Result.retry()
@@ -169,7 +170,7 @@ class MuteRecoveryWorker @AssistedInject constructor(
             // 收敛成功；持久写入或警示刷新失败都继续重试。
             try {
                 when (coordinator.recordWorkerFailure(key)) {
-                    is MuteRecoveryOutcome.RetryRequired -> Result.retry()
+                    is MuteRecoveryOutcome.RetryRequired, is MuteRecoveryOutcome.NotDue -> Result.retry()
                     MuteRecoveryOutcome.Exhausted,
                     MuteRecoveryOutcome.NoAction -> {
                         notificationHelper.refreshForCurrentState()

@@ -75,6 +75,33 @@ object NotificationHelper {
         }
     }
 
+    /** 通道尚未创建时使用将要创建的默认通道语义。 */
+    internal fun isReminderChannelAllowed(context: Context): Boolean =
+        context.getSystemService(NotificationManager::class.java)
+            ?.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+
+    /** 用户手动验证提醒通道时使用独立的通知标识，避免覆盖任何真实课次。 */
+    internal fun sendTestReminder(context: Context): TestReminderResult {
+        if (!canPostNotifications(context)) return TestReminderResult.PERMISSION_DENIED
+        createNotificationChannel(context)
+        if (!isReminderChannelAllowed(context)) return TestReminderResult.CHANNEL_DISABLED
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("课程提醒测试")
+            .setContentText("这是一条手动发送的测试通知")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify("reminder-diagnostics", 1, notification)
+            TestReminderResult.SUBMITTED
+        } catch (_: SecurityException) {
+            TestReminderResult.PERMISSION_DENIED
+        } catch (_: RuntimeException) {
+            TestReminderResult.FAILED
+        }
+    }
+
     /**
      * 创建低打扰的课程状态通知渠道。
      */

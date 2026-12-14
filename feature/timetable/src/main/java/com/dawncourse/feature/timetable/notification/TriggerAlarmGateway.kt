@@ -17,6 +17,9 @@ import javax.inject.Singleton
 
 /** AlarmManager 的领域边界网关。 */
 interface TriggerAlarmGateway {
+    /** 系统撤销权限会移除已下发的精确闹钟，下一次对账必须重建。 */
+    fun hasExactAlarmAccess(): Boolean = true
+
     /** 下发触发器并返回系统实际采用的精度。 */
     fun schedule(trigger: DesiredTrigger): TriggerPrecision
 
@@ -99,6 +102,9 @@ class AndroidTriggerAlarmGateway @Inject constructor(
 ) : TriggerAlarmGateway {
     private val alarmManager: AlarmManager
         get() = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+    override fun hasExactAlarmAccess(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        runCatching { alarmManager.canScheduleExactAlarms() }.getOrDefault(false)
 
     /** 建立唯一 PendingIntent 并执行 exact 到 inexact 降级。 */
     override fun schedule(trigger: DesiredTrigger): TriggerPrecision {

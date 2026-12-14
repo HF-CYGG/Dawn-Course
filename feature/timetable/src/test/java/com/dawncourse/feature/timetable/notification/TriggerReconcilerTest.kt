@@ -15,6 +15,15 @@ import org.junit.Test
 
 /** Android Adapter 之上的触发器对账流程测试。 */
 class TriggerReconcilerTest {
+    @Test
+    fun `撤销精确闹钟权限时相同的待触发记录也改用非精确重排`() = runBlocking {
+        val alarm = desired(4, TriggerKind.REMINDER)
+        val registry = FakeRegistry(listOf(ScheduledTrigger(alarm.key, alarm.triggerAt, TriggerPrecision.EXACT)))
+        val gateway = FakeGateway(exactAccess = false)
+        TriggerReconciler(registry, gateway).reconcile(listOf(alarm), forceReplay = false)
+        assertEquals(listOf(alarm), gateway.scheduled)
+        assertEquals(TriggerPrecision.INEXACT, registry.written.single().precision)
+    }
 
     @Test
     fun `课程删除后取消 registry 中的旧 key 并提交空快照`() = runBlocking {
@@ -239,7 +248,8 @@ class TriggerReconcilerTest {
     }
 
     private class FakeGateway(
-        private val scheduleFailure: Throwable? = null
+        private val scheduleFailure: Throwable? = null,
+        private val exactAccess: Boolean = true,
     ) : TriggerAlarmGateway {
         val scheduled = mutableListOf<DesiredTrigger>()
         val cancelled = mutableListOf<TriggerKey>()
@@ -247,8 +257,9 @@ class TriggerReconcilerTest {
         override fun schedule(trigger: DesiredTrigger): TriggerPrecision {
             scheduleFailure?.let { failure -> throw failure }
             scheduled += trigger
-            return TriggerPrecision.EXACT
+            return if (exactAccess) TriggerPrecision.EXACT else TriggerPrecision.INEXACT
         }
+        override fun hasExactAlarmAccess(): Boolean = exactAccess
 
         override fun cancel(key: TriggerKey) {
             cancelled += key

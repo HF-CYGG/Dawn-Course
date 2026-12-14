@@ -10,7 +10,8 @@ class ReceiverOccurrenceDateContractTest {
     @Test
     fun `Reminder 支持跨日前提醒且上课后由窗口策略拒绝`() {
         val source = source("ReminderReceiver.kt")
-        assertTrue(source.contains("key.occurrenceDate.atStartOfDay(zoneId)"))
+        assertTrue(source.contains("actualTriggerOccurrenceResolver().find(key"))
+        assertTrue(source("ActualTriggerOccurrenceResolver.kt").contains("key.occurrenceDate, key.occurrenceDate"))
         assertTrue(source.contains("TriggerOccurrencePolicy.isInReminderWindow"))
         assertFalse(source.contains("key.occurrenceDate != today"))
     }
@@ -18,8 +19,8 @@ class ReceiverOccurrenceDateContractTest {
     @Test
     fun `Mute 按 occurrenceDate 校验跨午夜课程窗口`() {
         val source = source("SilenceReceiver.kt")
-        assertTrue(source.contains("key.occurrenceDate.atStartOfDay(zoneId)"))
-        assertTrue(source.contains("occurrenceDate = key.occurrenceDate"))
+        assertTrue(source.contains("actualTriggerOccurrenceResolver().find(key"))
+        assertTrue(source.contains("TriggerOccurrencePolicy.isInCourseWindow(occurrence, now)"))
         assertFalse(source.contains("key.occurrenceDate != today"))
     }
 

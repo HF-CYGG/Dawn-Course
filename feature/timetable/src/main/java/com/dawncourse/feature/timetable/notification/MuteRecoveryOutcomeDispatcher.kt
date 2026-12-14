@@ -15,6 +15,10 @@ class MuteRecoveryOutcomeDispatcher @Inject constructor(
     /** 入队必须等待 Operation.result；失败时责任升级为显式用户处理态。 */
     suspend fun dispatch(key: TriggerKey, outcome: MuteRecoveryOutcome) {
         when (outcome) {
+            is MuteRecoveryOutcome.NotDue -> {
+                // 旧 Alarm 消费后仍保留正确结束时刻的专用 Work。
+                check(scheduler.enqueueAt(key, outcome.recoveryAt)) { "静音恢复任务重排失败" }
+            }
             is MuteRecoveryOutcome.RetryRequired -> {
                 val enqueued = try {
                     scheduler.enqueueRetry(key, outcome.attempt)

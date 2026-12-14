@@ -1,6 +1,7 @@
 package com.dawncourse.feature.timetable.notification
 
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.SectionTime
 import java.time.Instant
 import java.time.LocalDate
@@ -10,6 +11,23 @@ import java.time.ZoneId
 
 /** Receiver 真正执行前的课程 occurrence 防御性校验。 */
 object TriggerOccurrencePolicy {
+
+    /** 使用实际课次的绝对时刻判断是否仍在上课。 */
+    fun isInCourseWindow(occurrence: CourseOccurrence, now: Instant): Boolean =
+        occurrence.startAt?.let { it <= now } == true && occurrence.endAt?.isAfter(now) == true
+
+    /** 保存非精确闹钟的迟到宽限，重排和接收端共用实际开始时间。 */
+    fun isInReminderWindow(
+        occurrence: CourseOccurrence,
+        now: Instant,
+        reminderMinutes: Int,
+        latenessGraceMinutes: Int,
+    ): Boolean {
+        val start = occurrence.startAt ?: return false
+        val earliest = start.minusSeconds(reminderMinutes.coerceAtLeast(0) * 60L)
+        val deadline = start.plusSeconds(latenessGraceMinutes.coerceAtLeast(0) * 60L)
+        return now >= earliest && now <= deadline
+    }
 
     /** 判断课程是否在指定日期与周次发生。 */
     fun occursOn(course: Course, date: LocalDate, currentWeek: Int): Boolean {

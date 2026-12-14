@@ -11,7 +11,6 @@ import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.OperationalDataGate
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
-import com.dawncourse.core.domain.usecase.CalculateWeekUseCase
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -54,7 +53,7 @@ class SilenceReceiver : BroadcastReceiver() {
         /** 与 Profile 切换共用的最终动作线性化门。 */
         fun activeTimetableActionGate(): ActiveTimetableActionGate
         /** 周次计算用例。 */
-        fun calculateWeekUseCase(): CalculateWeekUseCase
+        fun actualTriggerOccurrenceResolver(): ActualTriggerOccurrenceResolver
         /** 进程内唯一静音协调入口，内部持有同一 Singleton Store。 */
         fun silenceHelper(): SilenceHelper
         /** 静音责任持久状态，用于阻止 legacy 恢复覆盖新会话。 */
@@ -157,30 +156,14 @@ class SilenceReceiver : BroadcastReceiver() {
             semesterId = candidate.semesterId,
         ) { activeContext ->
             val semester = activeContext.semester ?: return@executeIfActive null
-            val course = entryPoint.courseRepository().getCourseById(key.courseId)
-                ?.takeIf { it.semesterId == semester.id } ?: return@executeIfActive null
             val settings = entryPoint.settingsRepository().settings.first()
             if (!settings.enableAutoMute) return@executeIfActive null
             val zoneId = ZoneId.systemDefault()
+            val occurrence = entryPoint.actualTriggerOccurrenceResolver().find(key, semester.id, zoneId, settings)
+                ?: return@executeIfActive null
             val now = Instant.now()
-            val occurrenceMillis = key.occurrenceDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-            val currentWeek = entryPoint.calculateWeekUseCase().invoke(semester.startDate, occurrenceMillis)
-            if (currentWeek !in 1..semester.weekCount) return@executeIfActive null
-            if (!TriggerOccurrencePolicy.isInCourseWindow(
-                    course = course,
-                    occurrenceDate = key.occurrenceDate,
-                    currentWeek = currentWeek,
-                    now = now,
-                    zoneId = zoneId,
-                    sectionTimes = settings.sectionTimes
-                )
-            ) return@executeIfActive null
-            val recoveryAt = TriggerOccurrencePolicy.courseEndAt(
-                course = course,
-                occurrenceDate = key.occurrenceDate,
-                zoneId = zoneId,
-                sectionTimes = settings.sectionTimes
-            ) ?: return@executeIfActive null
+            val recoveryAt = occurrence.endAt ?: return@executeIfActive null
+            if (!TriggerOccurrencePolicy.isInCourseWindow(occurrence, now)) return@executeIfActive null
             val unmuteKey = key.copy(kind = TriggerKind.UNMUTE)
             val ownsResponsibility = entryPoint.silenceHelper().muteForSession(
                 context = context,

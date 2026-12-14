@@ -83,6 +83,32 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
+
+        // 厂商联调与正式权限分别绑定构建类型。性能变体和 releaseSmoke 始终用空配置。
+        configureEach {
+            val mode = when {
+                name == "debug" -> "debug"
+                name == "release" && !releaseSmokeEnabled.get() -> "release"
+                else -> null
+            }
+            fun focusSetting(key: String) = mode?.let {
+                providers.gradleProperty("dawn.xiaomiFocus.$it.$key").orNull?.trim()
+            }.orEmpty()
+
+            val appId = focusSetting("appId").takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) }.orEmpty()
+            val signature = focusSetting("signingSha256").replace(":", "")
+                .takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }.orEmpty()
+            resValue("string", "dawn_xiaomi_focus_app_id", appId)
+            manifestPlaceholders["xiaomiFocusDebug"] = mode == "debug"
+            manifestPlaceholders["xiaomiFocusSignature"] = signature
+            for (os in listOf("Os2", "Os3")) {
+                val business = focusSetting("${os.lowercase()}Business")
+                    .takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_.-]{0,63}")) }.orEmpty()
+                manifestPlaceholders["xiaomiFocus${os}Business"] = business
+                manifestPlaceholders["xiaomiFocus${os}Enabled"] = focusSetting("${os.lowercase()}Enabled") == "true" &&
+                    appId.isNotEmpty() && signature.isNotEmpty() && business.isNotEmpty()
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -93,6 +119,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
     packaging {
         resources {

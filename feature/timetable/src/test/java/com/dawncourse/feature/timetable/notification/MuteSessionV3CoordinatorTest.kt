@@ -224,6 +224,66 @@ class MuteSessionV3CoordinatorTest {
         assertTrue(store.record(key(1)) != null)
     }
 
+    @Test
+    fun `停掉当前唯一课程后立即释放应用勿扰但保留手动勿扰`() {
+        val persistence = InMemoryMutePersistence()
+        val coordinator = MuteSessionCoordinator(persistence)
+        val phone = FakeMuteSystemController(RingerState.NORMAL, supportsAppOwnedDnd = true, hasPolicyAccess = true)
+        val stopped = key(1)
+        assertTrue(coordinator.mute(stopped, phone, Instant.parse("2026-09-02T10:00:00Z")))
+        phone.manualDnd = true
+
+        val changes = coordinator.reconcileRunningCourses(emptyMap(), allowHandoff = true, phone)
+
+        assertEquals(listOf(stopped to MuteRecoveryOutcome.Recovered), changes.released)
+        assertTrue(persistence.records().isEmpty())
+        assertFalse(phone.dndActive)
+        assertTrue(phone.hasActiveDnd)
+        assertEquals(0, phone.normalWrites)
+    }
+
+    @Test
+    fun `被停课程先移交给仍在进行的重叠课程且旧时间不能释放它`() {
+        val persistence = InMemoryMutePersistence()
+        val coordinator = MuteSessionCoordinator(persistence)
+        val phone = FakeMuteSystemController(RingerState.NORMAL, supportsAppOwnedDnd = true, hasPolicyAccess = true)
+        val stopped = key(1)
+        val running = key(2)
+        val oldEnd = Instant.parse("2026-09-02T10:00:00Z")
+        val newEnd = oldEnd.plusSeconds(1800)
+        assertTrue(coordinator.mute(stopped, phone, oldEnd))
+
+        val changes = coordinator.reconcileRunningCourses(mapOf(running to newEnd), allowHandoff = true, phone)
+
+        assertEquals(listOf(stopped to MuteRecoveryOutcome.ResponsibilityReleased), changes.released)
+        assertEquals(listOf(MuteRecoveryWorkPlan(running, newEnd)), changes.reschedule)
+        assertEquals(setOf(running), persistence.activeKeys())
+        assertEquals(MuteRecoveryOutcome.NoAction, coordinator.unmuteWhenDue(stopped, oldEnd, phone))
+        assertEquals(MuteRecoveryOutcome.NotDue(newEnd), coordinator.unmuteWhenDue(running, oldEnd, phone))
+        assertEquals(0, phone.dndDeactivations)
+        assertTrue(phone.dndActive)
+        assertEquals(MuteRecoveryOutcome.Recovered, coordinator.unmuteWhenDue(running, newEnd, phone))
+        assertEquals(1, phone.dndDeactivations)
+    }
+
+    @Test
+    fun `改期延长仍在进行的同一课次会更新旧恢复时刻`() {
+        val persistence = InMemoryMutePersistence()
+        val coordinator = MuteSessionCoordinator(persistence)
+        val phone = FakeMuteSystemController(RingerState.NORMAL, supportsAppOwnedDnd = true, hasPolicyAccess = true)
+        val running = key(2)
+        val formerEnd = Instant.parse("2026-09-02T10:00:00Z")
+        val newEnd = formerEnd.plusSeconds(1800)
+        assertTrue(coordinator.mute(running, phone, formerEnd))
+
+        val changes = coordinator.reconcileRunningCourses(mapOf(running to newEnd), allowHandoff = true, phone)
+
+        assertTrue(changes.released.isEmpty())
+        assertEquals(newEnd, persistence.records().single().recoveryAt)
+        assertEquals(MuteRecoveryOutcome.NotDue(newEnd), coordinator.unmuteWhenDue(running, formerEnd, phone))
+        assertEquals(MuteRecoveryOutcome.Recovered, coordinator.unmuteWhenDue(running, newEnd, phone))
+    }
+
     private class InMemoryMutePersistence : MuteSessionPersistence {
         private val values = linkedMapOf<TriggerKey, MuteSessionRecord>()
 
@@ -243,7 +303,13 @@ class MuteSessionV3CoordinatorTest {
             recoveryAt: Instant?,
             ownership: MuteSystemOwnership,
         ): Boolean {
-            if (values.containsKey(key)) return false
+            val existing = values[key]
+            if (existing != null) {
+                if (existing.status == MuteSessionStatus.ACTIVE && recoveryAt != null) {
+                    values[key] = existing.copy(recoveryAt = recoveryAt)
+                }
+                return false
+            }
             values[key] = MuteSessionRecord(
                 key = key,
                 status = MuteSessionStatus.ACTIVE,
@@ -313,6 +379,8 @@ class MuteSessionV3CoordinatorTest {
         var vibrateWrites = 0
         var normalWrites = 0
         var dndActive = false
+        var manualDnd = false
+        override val hasActiveDnd: Boolean get() = dndActive || manualDnd
 
         override fun activateAppOwnedDnd(): Boolean {
             dndActivations += 1

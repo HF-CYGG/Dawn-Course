@@ -27,7 +27,16 @@ class SilenceHelper @Inject constructor(
 
     /** 恢复应用所有会话，失败时返回有限重放决策。 */
     fun unmuteOwnedSession(context: Context, unmuteKey: TriggerKey): MuteRecoveryOutcome =
-        coordinator.unmute(unmuteKey, AndroidRingerController(context.applicationContext))
+        coordinator.unmuteWhenDue(unmuteKey, Instant.now(), AndroidRingerController(context.applicationContext))
+
+    /** 根据刚读取的实际课次对账系统租约。 */
+    internal fun reconcileRunningCourses(
+        context: Context,
+        running: Map<TriggerKey, Instant>,
+        allowHandoff: Boolean,
+    ): MuteScheduleChanges = coordinator.reconcileRunningCourses(
+        running, allowHandoff, AndroidRingerController(context.applicationContext),
+    )
 
     /** 一个发布周期的旧版无 URI UNMUTE 恢复桥。 */
     fun recoverLegacyUnmute(context: Context): Boolean =
@@ -57,6 +66,13 @@ class SilenceHelper @Inject constructor(
 
         override val supportsAppOwnedDnd: Boolean
             get() = appOwnedDndController.isSupported
+
+        override val hasActiveDnd: Boolean
+            get() = when (notificationManager.currentInterruptionFilter) {
+                NotificationManager.INTERRUPTION_FILTER_ALL -> false
+                NotificationManager.INTERRUPTION_FILTER_UNKNOWN -> error("无法读取当前勿扰状态")
+                else -> true
+            }
 
         override fun activateAppOwnedDnd(): Boolean = appOwnedDndController.activate()
 

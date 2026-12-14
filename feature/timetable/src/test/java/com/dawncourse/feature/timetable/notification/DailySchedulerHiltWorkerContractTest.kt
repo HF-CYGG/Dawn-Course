@@ -18,7 +18,7 @@ class DailySchedulerHiltWorkerContractTest {
         assertTrue(source.contains("@AssistedInject constructor"))
         assertTrue(source.contains("@Assisted appContext: Context"))
         assertTrue(source.contains("private val operationalDataGate: OperationalDataGate"))
-        assertTrue(source.contains("private val courseRepository: Lazy<CourseRepository>"))
+        assertTrue(source.contains("private val calendarRepository: Lazy<CourseCalendarRepository>"))
         assertTrue(source.contains("private val settingsRepository: Lazy<SettingsRepository>"))
         assertTrue(source.contains("private val timetableProfileRepository: Lazy<TimetableProfileRepository>"))
         assertTrue(source.contains("private val calculateWeekUseCase: CalculateWeekUseCase"))

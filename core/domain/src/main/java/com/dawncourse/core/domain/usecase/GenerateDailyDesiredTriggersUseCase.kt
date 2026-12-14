@@ -2,21 +2,22 @@ package com.dawncourse.core.domain.usecase
 
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrence
+import com.dawncourse.core.domain.model.CourseOccurrenceId
 import com.dawncourse.core.domain.model.DesiredTrigger
 import com.dawncourse.core.domain.model.TriggerKey
 import com.dawncourse.core.domain.model.TriggerKind
 import com.dawncourse.core.domain.model.TriggerOrdering
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
+import java.util.UUID
 import javax.inject.Inject
 
-/** 将当前学期的今日真实课程生成为领域触发器。 */
+/** 将已确定时刻的课次生成为系统触发器。 */
 class GenerateDailyDesiredTriggersUseCase @Inject constructor() {
 
-    /** 生成未来提醒、静音和恢复触发器，单条异常课程会被隔离。 */
+    /** 兼容仅持有周次与基础作息的旧调用方。 */
     operator fun invoke(
         profileId: Long,
         date: LocalDate,
@@ -24,88 +25,51 @@ class GenerateDailyDesiredTriggersUseCase @Inject constructor() {
         zoneId: ZoneId,
         currentWeek: Int,
         courses: List<Course>,
-        settings: AppSettings
+        settings: AppSettings,
     ): List<DesiredTrigger> {
-        // Profile 0 仅用于识别并清理旧注册表，绝不能再生成新的系统触发器。
-        if (profileId == TriggerKey.LEGACY_PROFILE_ID || currentWeek <= 0) return emptyList()
-        val desired = buildList {
-            courses.forEach { course ->
-                if (!course.occursOn(date, currentWeek)) return@forEach
-                val startTime = settings.sectionTimes.timeAt(course.startSection, useEnd = false)
-                    ?: return@forEach
-                val startAt = LocalDateTime.of(date, startTime).atZone(zoneId).toInstant()
-                val endSectionLong = course.startSection.toLong() + course.duration.toLong() - 1L
-                val endTime = endSectionLong.takeIf { value -> value in 1..Int.MAX_VALUE }
-                    ?.toInt()
-                    ?.let { section -> settings.sectionTimes.timeAt(section, useEnd = true) }
-                val endAt = endTime?.let { value ->
-                    var localEnd = LocalDateTime.of(date, value)
-                    if (!localEnd.isAfter(LocalDateTime.of(date, startTime))) {
-                        localEnd = localEnd.plusDays(1)
-                    }
-                    localEnd.atZone(zoneId).toInstant()
-                }
+        if (currentWeek <= 0) return emptyList()
+        val occurrences = courses.filter { it.dayOfWeek == date.dayOfWeek.value && it.occursInWeek(currentWeek) }
+            .map { course ->
+                val (start, end) = course.resolveTime(date, zoneId, settings.sectionTimes)
+                CourseOccurrence(
+                    CourseOccurrenceId(course.id, date), course, date, date,
+                    currentWeek, course.location, start, end,
+                )
+            }
+        return invoke(profileId, now, occurrences, settings)
+    }
 
-                if (settings.enableClassReminder) {
-                    val reminderAt = startAt.minusSeconds(settings.reminderMinutes.coerceAtLeast(0).toLong() * 60L)
-                    if (reminderAt.isAfter(now)) {
-                        add(course.trigger(profileId, date, TriggerKind.REMINDER, reminderAt))
+    /** 提醒、静音和恢复共用解析结果；缺任一起止时间时三者都不生成。 */
+    operator fun invoke(
+        profileId: Long,
+        now: Instant,
+        occurrences: List<CourseOccurrence>,
+        settings: AppSettings,
+    ): List<DesiredTrigger> {
+        if (profileId <= TriggerKey.LEGACY_PROFILE_ID) return emptyList()
+        return buildList {
+            occurrences.forEach { occurrence ->
+                val start = occurrence.startAt ?: return@forEach
+                val end = occurrence.endAt ?: return@forEach
+                if (occurrence.course.id <= 0) return@forEach
+                val variant = if (occurrence.id.variant != null || occurrence.id.originalDate != occurrence.actualDate) {
+                    UUID.nameUUIDFromBytes(occurrence.id.stableKey.toByteArray(Charsets.UTF_8)).toString().replace("-", "")
+                } else {
+                    null
+                }
+                fun addIfFuture(kind: TriggerKind, at: Instant) {
+                    if (at > now) {
+                        add(DesiredTrigger(TriggerKey(profileId, occurrence.course.id, occurrence.actualDate, kind, variant), at))
                     }
+                }
+                if (settings.enableClassReminder) {
+                    addIfFuture(TriggerKind.REMINDER, start.minusSeconds(settings.reminderMinutes.coerceAtLeast(0) * 60L))
                 }
                 if (settings.enableAutoMute) {
-                    if (startAt.isAfter(now)) {
-                        add(course.trigger(profileId, date, TriggerKind.MUTE, startAt))
-                    }
-                    if (endAt != null && endAt.isAfter(now)) {
-                        add(course.trigger(profileId, date, TriggerKind.UNMUTE, endAt))
-                    }
+                    addIfFuture(TriggerKind.MUTE, start)
+                    addIfFuture(TriggerKind.UNMUTE, end)
                 }
             }
-        }
-        return desired.sortedWith(TriggerOrdering.desiredComparator)
+        }.sortedWith(TriggerOrdering.desiredComparator)
     }
-
-    /** 校验课程在指定日期与周次是否真实发生。 */
-    private fun Course.occursOn(date: LocalDate, currentWeek: Int): Boolean {
-        if (dayOfWeek != date.dayOfWeek.value) return false
-        if (currentWeek !in startWeek..endWeek) return false
-        return when (weekType) {
-            Course.WEEK_TYPE_ODD -> currentWeek % 2 == 1
-            Course.WEEK_TYPE_EVEN -> currentWeek % 2 == 0
-            Course.WEEK_TYPE_ALL -> true
-            else -> false
-        }
-    }
-
-    /** 安全读取节次起止时间。 */
-    private fun List<com.dawncourse.core.domain.model.SectionTime>.timeAt(
-        section: Int,
-        useEnd: Boolean
-    ): LocalTime? {
-        val value = getOrNull(section - 1)?.let { item ->
-            if (useEnd) item.endTime else item.startTime
-        } ?: return null
-        val parts = value.split(':')
-        if (parts.size != 2) return null
-        val hour = parts[0].toIntOrNull() ?: return null
-        val minute = parts[1].toIntOrNull() ?: return null
-        if (hour !in 0..23 || minute !in 0..59) return null
-        return LocalTime.of(hour, minute)
-    }
-
-    /** 构建带真实课表身份的领域触发器。 */
-    private fun Course.trigger(
-        profileId: Long,
-        date: LocalDate,
-        kind: TriggerKind,
-        triggerAt: Instant
-    ): DesiredTrigger = DesiredTrigger(
-        key = TriggerKey(
-            profileId = profileId,
-            courseId = id,
-            occurrenceDate = date,
-            kind = kind
-        ),
-        triggerAt = triggerAt
-    )
 }

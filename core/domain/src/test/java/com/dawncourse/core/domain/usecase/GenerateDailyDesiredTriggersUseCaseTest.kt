@@ -53,7 +53,7 @@ class GenerateDailyDesiredTriggersUseCaseTest {
     }
 
     @Test
-    fun `无效节次与时间只隔离单条课程`() {
+    fun `缺少完整作息不安排任何提醒或静音`() {
         val triggers = GenerateDailyDesiredTriggersUseCase().invoke(
             profileId = 1L,
             date = date,
@@ -67,11 +67,7 @@ class GenerateDailyDesiredTriggersUseCaseTest {
             settings = settings(sectionTimes = listOf(SectionTime("08:00", "bad")))
         )
 
-        assertEquals(listOf(2L, 2L), triggers.map { trigger -> trigger.key.courseId })
-        assertEquals(
-            listOf(TriggerKind.REMINDER, TriggerKind.MUTE),
-            triggers.map { trigger -> trigger.key.kind }
-        )
+        assertTrue(triggers.isEmpty())
     }
 
     @Test

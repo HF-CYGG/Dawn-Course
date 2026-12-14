@@ -7,16 +7,19 @@ import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.ActiveTimetableContext
+import com.dawncourse.core.domain.model.CourseOccurrence
+import com.dawncourse.core.domain.model.DesiredTrigger
 import com.dawncourse.core.domain.model.TriggerUriCodec
 import com.dawncourse.core.domain.model.Semester
-import com.dawncourse.core.domain.repository.CourseRepository
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
+import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.repository.OperationalDataGate
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
 import com.dawncourse.core.domain.usecase.CalculateWeekUseCase
-import com.dawncourse.core.domain.usecase.GenerateTriggerHorizonUseCase
+import com.dawncourse.core.domain.usecase.GenerateDailyDesiredTriggersUseCase
 import com.dawncourse.feature.timetable.R
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -59,14 +62,19 @@ class DailySchedulerWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val operationalDataGate: OperationalDataGate,
-    private val courseRepository: Lazy<CourseRepository>,
     private val settingsRepository: Lazy<SettingsRepository>,
     private val timetableProfileRepository: Lazy<TimetableProfileRepository>,
     private val calculateWeekUseCase: CalculateWeekUseCase,
-    private val generateTriggerHorizonUseCase: GenerateTriggerHorizonUseCase,
+    private val generateDesiredTriggers: GenerateDailyDesiredTriggersUseCase,
+    private val calendarRepository: Lazy<CourseCalendarRepository>,
+    private val activeTimetableActionGate: Lazy<ActiveTimetableActionGate>,
     private val triggerReconciler: TriggerReconciler,
     private val appMuteSessionStore: AppMuteSessionStore,
     private val muteRecoveryController: MuteRecoveryUserActionController,
+    private val silenceHelper: SilenceHelper,
+    private val muteRecoveryOutcomeDispatcher: MuteRecoveryOutcomeDispatcher,
+    private val muteRecoveryWorkScheduler: MuteRecoveryWorkScheduler,
+    private val followedCourseNotification: FollowedCourseNotification,
     private val triggerReadinessRetryScheduler: TriggerReadinessRetryScheduler
 ) : CoroutineWorker(appContext, workerParams) {
 
@@ -80,7 +88,10 @@ class DailySchedulerWorker @AssistedInject constructor(
     private suspend fun doWorkLocked(): Result {
         when (operationalDataGate.readiness()) {
             OperationalDataReadiness.STARTING -> return Result.retry()
-            OperationalDataReadiness.RECOVERY_REQUIRED -> return Result.success()
+            OperationalDataReadiness.RECOVERY_REQUIRED -> {
+                followedCourseNotification.invalidateReal()
+                return Result.success()
+            }
             OperationalDataReadiness.READY -> Unit
         }
         var shouldRetry = false
@@ -106,65 +117,13 @@ class DailySchedulerWorker @AssistedInject constructor(
             Log.w(TAG, "触发就绪补投 journal 对账失败: ${failure.javaClass.simpleName}")
             shouldRetry = true
         }
-        val snapshot = try {
-            val settings = settingsRepository.get().settings.first()
-            val now = Instant.now()
-            val zoneId = ZoneId.systemDefault()
-            // 先在同一选择锁内捕获 Profile + Semester，再读取课程；完成后复核，
-            // Profile 切换竞态时宁可交给下一次 reconcile，也不能注册旧课表的 Desired。
-            val activeContext = timetableProfileRepository.get().getActiveContext()
-            val semester = activeContext?.semester
-            val courses = semester?.let { value ->
-                courseRepository.get().getCoursesBySemester(value.id).first()
-            }.orEmpty()
-            val verifiedContext = timetableProfileRepository.get().getActiveContext()
-            if (activeContext?.profile?.id != verifiedContext?.profile?.id ||
-                activeContext?.semester?.id != verifiedContext?.semester?.id
-            ) {
-                return Result.retry()
-            }
-            SchedulingSnapshot(
-                settings = settings,
-                now = now,
-                zoneId = zoneId,
-                profileId = activeContext?.profile?.id,
-                semester = semester,
-                courses = courses,
-                currentWeek = semester?.let { value ->
-                    calculateWeekUseCase(value.startDate, now.toEpochMilli())
-                } ?: 0
-            )
+        val snapshotContext = try {
+            timetableProfileRepository.get().getActiveContext()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
             Log.w(TAG, "课程调度快照读取失败: ${failure.javaClass.simpleName}")
             return Result.retry()
-        }
-
-        val desired = try {
-            val profileId = snapshot.profileId
-            val semester = snapshot.semester
-            if (profileId == null || semester == null) {
-                emptyList()
-            } else {
-                generateTriggerHorizonUseCase(
-                    profileId = profileId,
-                    firstDate = snapshot.now.atZone(snapshot.zoneId).toLocalDate(),
-                    dayCount = ScheduleHorizonPolicy.DAY_COUNT,
-                    now = snapshot.now,
-                    zoneId = snapshot.zoneId,
-                    semesterStartDateMillis = semester.startDate,
-                    semesterWeekCount = semester.weekCount,
-                    courses = snapshot.courses,
-                    settings = snapshot.settings
-                )
-            }
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (failure: Exception) {
-            Log.w(TAG, "触发器生成失败: ${failure.javaClass.simpleName}")
-            shouldRetry = true
-            null
         }
         val replayJournal = AppSystemScheduleReplayJournal(applicationContext)
         // 捕获本轮代际；读取异常时仍强制幂等重放，但不允许清除未知或更新后的责任。
@@ -174,46 +133,119 @@ class DailySchedulerWorker @AssistedInject constructor(
             markerPending = replayClaim.isPending,
         )
         var triggerReconciled = false
-        val muteSessionRecords = try {
-            appMuteSessionStore.records()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (failure: Exception) {
-            Log.w(TAG, "静音责任读取失败: ${failure.javaClass.simpleName}")
-            shouldRetry = true
-            null
-        }
-        if (desired != null && muteSessionRecords != null) {
-            try {
-                triggerReconciler.reconcile(
-                    desired = desired,
-                    forceReplay = forceReplay,
-                    protectedUnmuteKeys = muteSessionRecords.mapTo(mutableSetOf()) { record -> record.key },
-                    retainedUnmuteAlarmKeys = muteSessionRecords
-                        .filter { record -> record.status == MuteSessionStatus.ACTIVE }
-                        .mapTo(mutableSetOf()) { record -> record.key }
+        var ownershipChanges: MuteScheduleChanges? = null
+        var muteSessionRecords: Set<MuteSessionRecord>? = null
+        val reconcile: suspend (ActiveTimetableContext?) -> SchedulingSnapshot = { active ->
+            val snapshot = readSchedule(active)
+            val profileId = snapshot.profileId
+            val desired = try {
+                if (profileId == null) emptyList() else generateDesiredTriggers(
+                    profileId = profileId,
+                    now = snapshot.now,
+                    occurrences = snapshot.occurrences,
+                    settings = snapshot.settings,
                 )
-                triggerReconciled = true
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Exception) {
-                Log.w(TAG, "系统触发器对账失败: ${failure.javaClass.simpleName}")
+                Log.w(TAG, "触发器生成失败: ${failure.javaClass.simpleName}")
+                shouldRetry = true
+                null
+            }
+            try {
+                val running = if (profileId == null) emptyMap() else MissedMuteCatchUpPolicy.runningUnmuteTimes(
+                    generateDesiredTriggers, profileId, snapshot.now, snapshot.occurrences, snapshot.settings,
+                )
+                // 读取实际课次与修改租约均在活动范围门内。先承接仍有效的重叠责任，再清理旧 Alarm。
+                ownershipChanges = silenceHelper.reconcileRunningCourses(
+                    applicationContext, running, snapshot.settings.enableAutoMute,
+                )
+                muteSessionRecords = appMuteSessionStore.records()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                Log.w(TAG, "静音责任读取或更新失败: ${failure.javaClass.simpleName}")
                 shouldRetry = true
             }
+            val records = muteSessionRecords
+            if (desired != null && records != null) {
+                try {
+                    val activeRecords = records.filter { record -> record.status == MuteSessionStatus.ACTIVE }
+                    val ownedEnds = activeRecords.mapNotNull { record ->
+                        record.recoveryAt?.takeIf { it > snapshot.now }?.let { DesiredTrigger(record.key, it) }
+                    }.associateBy { it.key }
+                    triggerReconciler.reconcile(
+                        desired = desired.filterNot { it.key in ownedEnds } + ownedEnds.values,
+                        forceReplay = forceReplay,
+                        protectedUnmuteKeys = records.mapTo(mutableSetOf()) { it.key },
+                        retainedUnmuteAlarmKeys = activeRecords.mapTo(mutableSetOf()) { it.key },
+                    )
+                    triggerReconciled = true
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (failure: Exception) {
+                    Log.w(TAG, "系统触发器对账失败: ${failure.javaClass.simpleName}")
+                    shouldRetry = true
+                }
+            }
+            // 保留普通提醒对账的优先顺序，并在活动课表门内核实关注的真实课次。
+            try {
+                if (active?.semester != null || timetableProfileRepository.get().getActiveContext() == active) {
+                    followedCourseNotification.reconcile(active?.profile?.uuid, snapshot.occurrences, snapshot.now)
+                } else {
+                    // 空学期分支没有选择门，先确认读取期间未切表。
+                    shouldRetry = true
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                Log.w(TAG, "关注课程对账失败: ${failure.javaClass.simpleName}")
+                shouldRetry = true
+            }
+            snapshot
+        }
+        val snapshot = try {
+            val semester = snapshotContext?.semester
+            if (snapshotContext != null && semester != null) {
+                activeTimetableActionGate.get().executeIfActive(snapshotContext.profile.id, semester.id) { active ->
+                    if (active.profile.uuid == snapshotContext.profile.uuid) reconcile(active) else null
+                } ?: return Result.retry()
+            } else {
+                // 没有活动学期时也复核选择，避免把读取期间切入的新课表误判为空。
+                val current = timetableProfileRepository.get().getActiveContext()
+                if (current != snapshotContext) return Result.retry()
+                reconcile(current)
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            Log.w(TAG, "课程调度快照读取失败: ${failure.javaClass.simpleName}")
+            return Result.retry()
         }
 
-        if (muteSessionRecords != null && snapshot.profileId != null && snapshot.semester != null) {
+        try {
+            // WorkManager 的异步提交不占用活动课表锁。责任已同步持久化，失败后可重建。
+            ownershipChanges?.released?.forEach { (key, outcome) -> muteRecoveryOutcomeDispatcher.dispatch(key, outcome) }
+            ownershipChanges?.reschedule?.forEach { work ->
+                if (!muteRecoveryWorkScheduler.enqueueAt(work.key, work.runAt)) shouldRetry = true
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            Log.w(TAG, "静音恢复任务重排失败: ${failure.javaClass.simpleName}")
+            shouldRetry = true
+        }
+
+        val records = muteSessionRecords
+        if (records != null && snapshot.profileId != null && snapshot.semester != null) {
             try {
                 MissedMuteCatchUpPolicy.find(
-                    enabled = snapshot.settings.enableAutoMute,
+                    generateDesired = generateDesiredTriggers,
                     profileId = snapshot.profileId,
                     now = snapshot.now,
-                    zoneId = snapshot.zoneId,
-                    semesterStartDateMillis = snapshot.semester.startDate,
-                    semesterWeekCount = snapshot.semester.weekCount,
-                    courses = snapshot.courses,
-                    sectionTimes = snapshot.settings.sectionTimes,
-                    protectedUnmuteKeys = muteSessionRecords.mapTo(mutableSetOf()) { it.key },
+                    occurrences = snapshot.occurrences,
+                    settings = snapshot.settings,
+                    protectedUnmuteKeys = records.mapTo(hashSetOf()) { it.key },
                 ).forEach(::deliverMissedMute)
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -244,8 +276,7 @@ class DailySchedulerWorker @AssistedInject constructor(
                 refreshCourseStatusNotification(
                     semester = snapshot.semester,
                     currentWeek = snapshot.currentWeek,
-                    courses = snapshot.courses,
-                    sectionTimes = snapshot.settings.sectionTimes,
+                    occurrences = snapshot.occurrences,
                     now = snapshot.now,
                     zoneId = snapshot.zoneId
                 )
@@ -272,42 +303,53 @@ class DailySchedulerWorker @AssistedInject constructor(
         return if (shouldRetry) Result.retry() else Result.success()
     }
 
+    /** 在活动学期范围内读取一次实际课次，包含昨天跨午夜仍在进行的课程。 */
+    private suspend fun readSchedule(active: ActiveTimetableContext?): SchedulingSnapshot {
+        val settings = settingsRepository.get().settings.first()
+        val now = Instant.now()
+        val zoneId = ZoneId.systemDefault()
+        val semester = active?.semester
+        val today = now.atZone(zoneId).toLocalDate()
+        val occurrences = semester?.let {
+            calendarRepository.get().readOccurrences(
+                it.id, today.minusDays(1), today.plusDays(ScheduleHorizonPolicy.DAY_COUNT - 1L),
+                zoneId, settings.sectionTimes,
+            ).getOrThrow()
+        }.orEmpty()
+        return SchedulingSnapshot(
+            settings = settings,
+            now = now,
+            zoneId = zoneId,
+            profileId = active?.profile?.id,
+            semester = semester,
+            occurrences = occurrences,
+            currentWeek = semester?.let { calculateWeekUseCase(it.startDate, now.toEpochMilli()) } ?: 0,
+        )
+    }
+
     /**
      * 生成课程状态通知，并只在下一真实边界或本地午夜安排一次刷新。
      */
     private fun refreshCourseStatusNotification(
         semester: Semester?,
         currentWeek: Int,
-        courses: List<Course>,
-        sectionTimes: List<com.dawncourse.core.domain.model.SectionTime>,
+        occurrences: List<CourseOccurrence>,
         now: Instant,
         zoneId: ZoneId
     ) {
-        val initialPlan = PersistentNotificationPlanResolver.resolve(
-            now = now,
-            zoneId = zoneId,
-            currentWeek = currentWeek,
-            weekCount = semester?.weekCount ?: 0,
-            courses = courses,
-            sectionTimes = sectionTimes
-        )
+        val initialPlan = PersistentNotificationPlanResolver.resolveActual(now, zoneId, occurrences)
         // 数据读取、格式化与系统调度可能正好跨过课程边界；发布前用新时钟至多重算一次，
         // 避免先展示已过期状态，再因过期 Alarm 被取消后永久失去刷新入口。
-        val plan = PersistentNotificationPlanResolver.recalculateForPublication(
-            initialPlan = initialPlan,
-            publicationNow = Instant.now(),
-            zoneId = zoneId,
-            currentWeek = currentWeek,
-            weekCount = semester?.weekCount ?: 0,
-            courses = courses,
-            sectionTimes = sectionTimes
-        )
+        val publicationNow = Instant.now()
+        val plan = if (publicationNow < initialPlan.nextRefreshAt) initialPlan else {
+            PersistentNotificationPlanResolver.resolveActual(publicationNow, zoneId, occurrences)
+        }
         val titleAndContent = when {
             semester == null -> {
                 applicationContext.getString(R.string.course_status_no_semester_title) to
                     applicationContext.getString(R.string.course_status_no_semester_content)
             }
-            currentWeek !in 1..semester.weekCount -> {
+            currentWeek !in 1..semester.weekCount && plan.status == PersistentCourseStatus.NO_COURSES -> {
                 applicationContext.getString(R.string.course_status_out_of_semester_title) to
                     applicationContext.getString(R.string.course_status_out_of_semester_content)
             }
@@ -411,7 +453,7 @@ class DailySchedulerWorker @AssistedInject constructor(
         val zoneId: ZoneId,
         val profileId: Long?,
         val semester: Semester?,
-        val courses: List<Course>,
+        val occurrences: List<CourseOccurrence>,
         val currentWeek: Int
     )
 }

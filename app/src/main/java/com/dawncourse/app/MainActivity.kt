@@ -61,6 +61,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.dawncourse.feature.timetable.CourseEditorScreen
 import com.dawncourse.feature.timetable.CourseEditorViewModel
+import com.dawncourse.feature.timetable.notification.ReminderDiagnosticsRoute
 import com.dawncourse.feature.timetable.notification.ReminderScheduler
 import com.dawncourse.app.sync.WebDavAutoSyncScheduler
 import androidx.compose.material3.AlertDialog
@@ -71,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.app.crash.CrashReportDialog
 import com.dawncourse.app.crash.CrashReporter
 import kotlinx.coroutines.Dispatchers
@@ -79,8 +81,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collectLatest
 import javax.inject.Inject
+import dagger.Lazy
 import com.dawncourse.core.data.local.startup.DatabaseRuntimeState
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
@@ -107,6 +111,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var startupSnapshotRuntime: StartupSnapshotRuntime
 
+    /** 延迟解析实时 Room 依赖，保持启动快照分支独立。 */
+    @Inject
+    lateinit var courseCalendar: Lazy<CourseCalendarRepository>
     /** 仅在数据库 Ready 期间首次创建；恢复状态下不再使用已创建实例。 */
     private var mainViewModel: MainViewModel? = null
 
@@ -412,6 +419,17 @@ class MainActivity : ComponentActivity() {
                 // - 三者都关闭时，仍先执行一次即时对账以清理旧 Alarm/通知，再取消周期保底任务
                 // - revision 同时包含当前学期及 Widget 显示/筛选字段（含教师、颜色），编辑、导入、还原后都会触发即时收敛
                 if (!isBenchmarkMode) {
+                    val calendarSemesterId = scheduleRevision.semester?.id
+                    LaunchedEffect(calendarSemesterId) {
+                        if (calendarSemesterId == null) return@LaunchedEffect
+                        // 学期选择的首次对账由现有 revision effect 负责。日期规则随后变化也要取消旧触发。
+                        runSuspendCatching {
+                            courseCalendar.get().observePolicy(calendarSemesterId).drop(1).collectLatest {
+                                WidgetSyncManager.updateWidgetNow(applicationContext)
+                                ReminderScheduler.triggerImmediateWorkAndAwait(applicationContext)
+                            }
+                        }.onFailure { android.util.Log.w("MainActivity", "calendar schedule refresh failed") }
+                    }
                     LaunchedEffect(scheduleRevision, widgetForegroundGeneration) {
                         // `updateWidgetNow` 只启动 Widget 自己受 Supervisor/IO 保护的协程；必须在
                         // 任何后台挂起点前同步调用，Compose key 的取消与重启负责相邻版本线性化。
@@ -532,8 +550,14 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onOpenProfileManager = {
                                         navController.navigate("profile_manager")
+                                    },
+                                    onOpenReminderDiagnostics = {
+                                        navController.navigate("reminder_diagnostics")
                                     }
                                 )
+                            }
+                            composable("reminder_diagnostics") {
+                                ReminderDiagnosticsRoute(onBack = { navController.popBackStack() })
                             }
 
                             // 独立多课表管理页面，feature 仅接收导航回调。

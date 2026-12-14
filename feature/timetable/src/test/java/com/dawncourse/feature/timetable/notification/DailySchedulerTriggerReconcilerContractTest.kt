@@ -15,10 +15,10 @@ class DailySchedulerTriggerReconcilerContractTest {
         ).readText()
 
         assertTrue(source.contains("private val triggerReconciler: TriggerReconciler"))
-        assertTrue(source.contains("private val generateTriggerHorizonUseCase"))
+        assertTrue(source.contains("private val generateDesiredTriggers: GenerateDailyDesiredTriggersUseCase"))
         assertTrue(source.contains("profileId = snapshot.profileId"))
         assertTrue(source.contains("getActiveContext()"))
-        assertTrue(source.contains("dayCount = ScheduleHorizonPolicy.DAY_COUNT"))
+        assertTrue(source.contains("today.plusDays(ScheduleHorizonPolicy.DAY_COUNT - 1L)"))
         assertTrue(ScheduleHorizonPolicy.DAY_COUNT == 7)
         assertTrue(source.contains("record.status == MuteSessionStatus.ACTIVE"))
         assertTrue(source.contains("retainedUnmuteAlarmKeys"))

@@ -40,7 +40,9 @@ data class TriggerKey(
     /** 该课程真实发生的本地日期。 */
     val occurrenceDate: LocalDate,
     /** 触发器种类。 */
-    val kind: TriggerKind
+    val kind: TriggerKind,
+    /** 同一实际日期上的额外课次。普通课次沿用四段 URI。 */
+    val occurrenceVariant: String? = null,
 ) {
     companion object {
         /** v6 Profile 迁移前唯一允许的保留 Profile ID。 */
@@ -96,6 +98,7 @@ object TriggerUriCodec {
         append(key.occurrenceDate)
         append('/')
         append(key.kind.name.lowercase(Locale.ROOT))
+        key.occurrenceVariant?.let { append('/').append(it) }
     }
 
     /** 解码并严格校验触发器 URI，任一字段异常时返回 null。 */
@@ -111,7 +114,7 @@ object TriggerUriCodec {
         val rawPath = uri.rawPath ?: return null
         if (rawPath != uri.path) return null
         val segments = rawPath.removePrefix("/").split('/')
-        if (segments.size != 4 || segments.any { segment -> segment.isBlank() }) return null
+        if (segments.size !in 4..5 || segments.any { segment -> segment.isBlank() }) return null
         val profileId = segments[0].toLongOrNull()?.takeIf { id -> id >= 0L } ?: return null
         val courseId = segments[1].toLongOrNull()?.takeIf { id -> id > 0L } ?: return null
         val date = try {
@@ -122,7 +125,9 @@ object TriggerUriCodec {
         val kind = TriggerKind.entries.firstOrNull { candidate ->
             candidate.name.equals(segments[3], ignoreCase = true)
         } ?: return null
-        return TriggerKey(profileId, courseId, date, kind)
+        val variant = segments.getOrNull(4)
+        if (variant != null && !variant.matches(Regex("[0-9a-f]{32}"))) return null
+        return TriggerKey(profileId, courseId, date, kind, variant)
     }
 }
 
@@ -140,7 +145,8 @@ object TriggerOrdering {
         { key -> kindOrder(key.kind) },
         { key -> key.profileId },
         { key -> key.courseId },
-        { key -> key.occurrenceDate }
+        { key -> key.occurrenceDate },
+        { key -> key.occurrenceVariant }
     )
 
     /** Desired 列表的稳定排序器。 */
@@ -149,7 +155,8 @@ object TriggerOrdering {
         { trigger -> trigger.triggerAt },
         { trigger -> trigger.key.profileId },
         { trigger -> trigger.key.courseId },
-        { trigger -> trigger.key.occurrenceDate }
+        { trigger -> trigger.key.occurrenceDate },
+        { trigger -> trigger.key.occurrenceVariant }
     )
 
     /** Scheduled 列表的稳定排序器。 */
@@ -158,6 +165,7 @@ object TriggerOrdering {
         { trigger -> trigger.triggerAt },
         { trigger -> trigger.key.profileId },
         { trigger -> trigger.key.courseId },
-        { trigger -> trigger.key.occurrenceDate }
+        { trigger -> trigger.key.occurrenceDate },
+        { trigger -> trigger.key.occurrenceVariant }
     )
 }

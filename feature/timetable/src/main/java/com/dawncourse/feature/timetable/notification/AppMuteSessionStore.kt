@@ -216,7 +216,7 @@ class AppMuteSessionStore @Inject constructor(
         return add(key, recoveryAt, MuteSystemOwnership.legacyV2())
     }
 
-    /** 新建 v3 责任，并在重复 MUTE 时仅补齐恢复边界。 */
+    /** 新建 v3 责任；ACTIVE 的实际结束时刻变动时保留原系统租约。 */
     @Synchronized
     override fun add(
         key: TriggerKey,
@@ -227,7 +227,7 @@ class AppMuteSessionStore @Inject constructor(
         ensureLegacyMigrated()
         val current = record(key)
         if (current != null) {
-            if (current.recoveryAt == null && recoveryAt != null) {
+            if (current.status == MuteSessionStatus.ACTIVE && recoveryAt != null && current.recoveryAt != recoveryAt) {
                 put(current.copy(recoveryAt = recoveryAt))
             }
             return false
