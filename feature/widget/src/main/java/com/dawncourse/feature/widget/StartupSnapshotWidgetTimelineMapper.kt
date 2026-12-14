@@ -5,6 +5,7 @@ import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.StartupSnapshot
 import com.dawncourse.core.domain.model.StartupSnapshotCourse
 import com.dawncourse.core.domain.model.StartupSnapshotWeekType
+import com.dawncourse.core.domain.usecase.effectiveTeachingWeekCount
 import com.dawncourse.feature.widget.policy.WidgetTimelineBoundaryPolicy
 import java.time.Instant
 import java.time.LocalDate
@@ -57,8 +58,9 @@ class StartupSnapshotWidgetTimelineMapper {
         } else {
             (ChronoUnit.DAYS.between(semesterStart, today) / DAYS_PER_WEEK).toInt() + 1
         }
-        val isSemesterEnded = !isBeforeSemesterStart && currentWeek > semester.weekCount
         val sourceCourses = snapshot.courses.map { course -> course.toCourse(semester.id) }
+        val teachingWeeks = semester.toSemester().effectiveTeachingWeekCount(sourceCourses)
+        val isSemesterEnded = !isBeforeSemesterStart && currentWeek > teachingWeeks
         val todayCourses = if (isBeforeSemesterStart || isSemesterEnded) {
             emptyList()
         } else {

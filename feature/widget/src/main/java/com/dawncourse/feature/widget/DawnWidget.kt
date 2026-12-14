@@ -1,6 +1,10 @@
 package com.dawncourse.feature.widget
 
 import android.content.Context
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -12,16 +16,26 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalContext
+import androidx.glance.currentState
 import androidx.glance.LocalSize
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.itemsIndexed
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity as actionStartIntent
+import androidx.glance.appwidget.state.getAppWidgetState
+import androidx.glance.action.ActionParameters
+import androidx.glance.state.PreferencesGlanceStateDefinition
+import androidx.datastore.preferences.core.Preferences
 import androidx.glance.background
 import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
@@ -48,6 +62,7 @@ import com.dawncourse.feature.widget.R
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
 import com.dawncourse.core.data.repository.StartupSnapshotRuntimeState
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.StartupSnapshotRevision
 import com.dawncourse.feature.widget.policy.WidgetContentSource
 import com.dawncourse.feature.widget.policy.WidgetContentDecision
 import com.dawncourse.feature.widget.policy.WidgetContentSourcePolicy
@@ -62,6 +77,8 @@ import java.time.ZoneId
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.repository.OperationalDataGate
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
+import com.dawncourse.core.domain.repository.SettingsRepository
+import com.dawncourse.core.domain.util.runSuspendCatching
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
@@ -123,6 +140,28 @@ internal data class WidgetTimelineResolution(
     val source: WidgetContentSource,
 )
 
+/** 一次刷新只发布当前实例与当前绑定匹配的数据。Recovery 统一覆盖所有实例。 */
+internal data class WidgetContentBatch(
+    val instances: Map<Int, Pair<WidgetBinding, WidgetTimelineResolution>> = emptyMap(),
+    val fallback: WidgetTimelineResolution? = null,
+    val startupRevision: StartupSnapshotRevision? = null,
+) {
+    fun resolve(
+        id: Int,
+        binding: WidgetBinding,
+        availableStartupRevision: StartupSnapshotRevision? = null,
+    ): WidgetTimelineResolution? = fallback ?: instances[id]?.takeIf { it.first == binding }?.second?.takeIf {
+        it.source != WidgetContentSource.STARTUP_SNAPSHOT ||
+            startupRevision != null && startupRevision == availableStartupRevision
+    }
+
+    val nextUpdateMillis: Long?
+        get() = instances.values.mapNotNull { it.second.timeline.nextUpdateMillis }.minOrNull()
+
+    val usedStartupSnapshot: Boolean
+        get() = instances.values.any { it.second.source == WidgetContentSource.STARTUP_SNAPSHOT }
+}
+
 class DawnWidget : GlanceAppWidget() {
 
     companion object {
@@ -136,33 +175,30 @@ class DawnWidget : GlanceAppWidget() {
     }
 
     override val sizeMode = SizeMode.Exact
+    override val stateDefinition = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
+        val startupRuntime = EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
+            .startupSnapshotRuntime()
         refreshTimeline(context)
-        // 若本请求在解析期间已被更高代际取代，绝不能把它自己的旧结果作为 composition fallback。
-        val initialTimeline = WidgetSyncManager.widgetTimelineState.value
-            ?: safeTimeline("正在准备课表数据")
-
         provideContent {
             // Glance 1.1.x 的活跃 session 不会在 updateAll 时重跑 provideGlance 外层；
             // 共享 StateFlow 让新 snapshot/live 结果进入现有 composition。
-            val latestTimeline by WidgetSyncManager.widgetTimelineState.collectAsState()
-            val timeline = latestTimeline ?: initialTimeline
+            val latestContent by WidgetSyncManager.widgetTimelineState.collectAsState()
+            val startupState by startupRuntime.state.collectAsState()
+            val startupRevision = (startupState as? StartupSnapshotRuntimeState.Available)?.snapshot?.revision
+            val binding = WidgetBinding.readFrom(currentState<Preferences>())
+            // 新绑定等待下一次刷新时，即使旧实例仍在活跃也不能显示错误课表。
+            val resolved = latestContent?.resolve(appWidgetId, binding, startupRevision)
             GlanceTheme {
-                TimetableWidgetContent(
-                    courses = timeline.displayCourses,
-                    today = timeline.today,
-                    currentWeek = timeline.currentWeek,
-                    sectionTimes = timeline.sectionTimes,
-                    emptyMessage = timeline.emptyMessage,
-                    isBeforeSemesterStart = timeline.isBeforeSemesterStart
-                )
+                InstanceContent(appWidgetId, binding, resolved)
             }
         }
     }
 
     /** 重新解析并发布内容；供活跃 Glance session、Worker 与 Receiver 共享。 */
-    internal suspend fun refreshTimeline(context: Context): WidgetTimelineResolution {
+    internal suspend fun refreshTimeline(context: Context): WidgetContentBatch {
         val appContext = context.applicationContext
         // 在任何快照/Room 解析前登记代际，较晚开始的 live 更新必须压过较早的旧快照。
         val nextUpdateRequest = WidgetSyncManager.registerNextCourseUpdateRequest()
@@ -171,45 +207,49 @@ class DawnWidget : GlanceAppWidget() {
                 appContext,
                 WidgetEntryPoint::class.java,
             )
-            resolveTimeline(appContext, entryPoint)
+            resolveTimelines(appContext, entryPoint)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Throwable) {
             Log.w(TAG, "resolve Widget content failed", failure)
             WidgetSyncManager.scheduleStartupRetry(appContext)
-            WidgetTimelineResolution(
-                timeline = safeTimeline("课表暂时不可用，请稍后重试"),
-                source = WidgetContentSource.STARTING_RETRY,
+            WidgetContentBatch(
+                fallback = WidgetTimelineResolution(
+                    timeline = safeTimeline("课表暂时不可用，请稍后重试"),
+                    source = WidgetContentSource.STARTING_RETRY,
+                ),
             )
         }
-        WidgetSyncManager.publishWidgetTimeline(nextUpdateRequest, resolution.timeline)
+        WidgetSyncManager.publishWidgetTimeline(nextUpdateRequest, resolution)
         WidgetSyncManager.scheduleNextCourseUpdate(
             context = appContext,
             request = nextUpdateRequest,
-            triggerAtMillis = resolution.timeline.nextUpdateMillis,
+            triggerAtMillis = resolution.nextUpdateMillis,
         )
         return resolution
     }
 
     /** 不接触 Room/快照的 Recovery 安全投影，可同步发布为更高代际。 */
-    internal fun recoverySafeTimeline(): WidgetTimeline =
-        safeTimeline("请打开应用恢复课表数据")
+    internal fun recoverySafeTimeline(): WidgetContentBatch = WidgetContentBatch(
+        fallback = WidgetTimelineResolution(
+            safeTimeline("请打开应用恢复课表数据"),
+            WidgetContentSource.RECOVERY_SAFE_UI,
+        ),
+    )
 
     /** 快照缺失时只在有限窗口内等待数据库，禁止 Widget 更新无限占住系统任务。 */
-    private suspend fun resolveTimeline(
+    private suspend fun resolveTimelines(
         context: Context,
         entryPoint: WidgetEntryPoint,
-    ): WidgetTimelineResolution {
+    ): WidgetContentBatch {
         val operationalDataGate = entryPoint.operationalDataGate()
         if (operationalDataGate.readiness() == OperationalDataReadiness.RECOVERY_REQUIRED) {
             Log.w(TAG, "operational data gate is closed; rendering recovery-safe Widget")
-            return WidgetTimelineResolution(
-                safeTimeline("请打开应用恢复课表数据"),
-                WidgetContentSource.RECOVERY_SAFE_UI,
-            )
+            return recoverySafeTimeline()
         }
 
-        val snapshotState = entryPoint.startupSnapshotRuntime().awaitSettledSnapshot()
+        val startupRuntime = entryPoint.startupSnapshotRuntime()
+        val snapshotState = startupRuntime.awaitSettledSnapshot()
         val snapshot = (snapshotState as? StartupSnapshotRuntimeState.Available)?.snapshot
         val afterSnapshotReadiness = operationalDataGate.readiness()
         val readiness = when {
@@ -222,29 +262,84 @@ class DawnWidget : GlanceAppWidget() {
             // 快照首帧和准备态都需要有限次重试，数据库/Recovery 分支不应额外调度。
             WidgetSyncManager.scheduleStartupRetry(context)
         }
-        val timeline = when (decision) {
-            is WidgetContentDecision.StartupSnapshotContent -> {
-                StartupSnapshotWidgetTimelineMapper().map(decision.snapshot, System.currentTimeMillis())
+        if (decision == WidgetContentDecision.RecoverySafeUi) return recoverySafeTimeline()
+
+        val platform = AppWidgetManager.getInstance(context)
+        val manager = GlanceAppWidgetManager(context)
+        val component = ComponentName(context, DawnWidgetReceiver::class.java)
+        val bindings = mutableMapOf<Int, WidgetBinding>()
+        for (id in platform.getAppWidgetIds(component)) {
+            if (platform.getAppWidgetInfo(id)?.provider != component) continue
+            val glanceId = try {
+                manager.getGlanceIdBy(id)
+            } catch (_: IllegalArgumentException) {
+                // 启动器可能在枚举后移除一个实例，其余组件仍需正常刷新。
+                continue
             }
-            WidgetContentDecision.Database -> entryPoint.widgetTimelineBuilder().build()
-            WidgetContentDecision.StartingRetry -> {
-                safeTimeline("正在准备课表数据")
-            }
-            WidgetContentDecision.RecoverySafeUi -> {
-                Log.w(TAG, "operational data gate closed while resolving Widget content")
-                safeTimeline("请打开应用恢复课表数据")
+            val preferences = getAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId)
+            bindings[id] = WidgetBinding.readFrom(preferences)
+        }
+        val starting = WidgetTimelineResolution(
+            safeTimeline("正在准备课表数据"),
+            WidgetContentSource.STARTING_RETRY,
+        )
+        val nowMillis = System.currentTimeMillis()
+        val now = java.time.Instant.ofEpochMilli(nowMillis)
+        val zone = ZoneId.systemDefault()
+        // 相同用途和绑定只解析一次，保持同类型桌面实例对同一刷新时刻的观察一致。
+        val contentByBinding = bindings.values.distinct().associateWith { binding ->
+            when (decision) {
+                is WidgetContentDecision.StartupSnapshotContent -> {
+                    if (binding.purpose == WidgetPurpose.REMAINING &&
+                        binding.acceptsSnapshot(decision.snapshot.profile.id)
+                    ) {
+                        WidgetTimelineResolution(
+                            StartupSnapshotWidgetTimelineMapper().map(decision.snapshot, nowMillis).let { cached ->
+                                // DataStore 仅附加显示简称，保持快照首帧路径独立于 Room。
+                                val shortNames = runSuspendCatching {
+                                    withTimeoutOrNull(80L) {
+                                        entryPoint.settingsRepository().settings.first().courseShortNames
+                                    }
+                                }.getOrNull().orEmpty()
+                                cached.copy(rows = cached.rows.map { row ->
+                                    row.copy(displayName = shortNames[row.course.id]?.takeIf(String::isNotBlank) ?: row.course.name)
+                                })
+                            },
+                            decision.source,
+                        )
+                    } else {
+                        starting
+                    }
+                }
+                WidgetContentDecision.Database -> WidgetTimelineResolution(
+                    entryPoint.widgetTimelineBuilder().build(binding, now, zone),
+                    decision.source,
+                )
+                else -> starting
             }
         }
-        if (decision.source != WidgetContentSource.RECOVERY_SAFE_UI &&
-            operationalDataGate.readiness() == OperationalDataReadiness.RECOVERY_REQUIRED
-        ) {
+        if (operationalDataGate.readiness() == OperationalDataReadiness.RECOVERY_REQUIRED) {
             Log.w(TAG, "operational data gate closed after Widget content resolution")
-            return WidgetTimelineResolution(
-                safeTimeline("请打开应用恢复课表数据"),
-                WidgetContentSource.RECOVERY_SAFE_UI,
-            )
+            return recoverySafeTimeline()
         }
-        return WidgetTimelineResolution(timeline, decision.source)
+        val startupRevision = (decision as? WidgetContentDecision.StartupSnapshotContent)?.snapshot?.revision
+        val visibleStartupRevision = (startupRuntime.state.value as? StartupSnapshotRuntimeState.Available)?.snapshot?.revision
+        val verified = if (decision == WidgetContentDecision.Database) {
+            contentByBinding.mapValues { (binding, result) ->
+                if (entryPoint.widgetTimelineBuilder().matchesBinding(binding, result.timeline)) {
+                    result
+                } else {
+                    WidgetSyncManager.scheduleStartupRetry(context)
+                    starting
+                }
+            }
+        } else if (startupRevision != null && startupRevision != visibleStartupRevision) {
+            contentByBinding.mapValues { starting }
+        } else contentByBinding
+        return WidgetContentBatch(
+            instances = bindings.mapValues { (_, binding) -> binding to verified.getValue(binding) },
+            startupRevision = startupRevision,
+        )
     }
 
     private suspend fun StartupSnapshotRuntime.awaitSettledSnapshot(): StartupSnapshotRuntimeState {
@@ -277,6 +372,110 @@ class DawnWidget : GlanceAppWidget() {
         fun operationalDataGate(): OperationalDataGate
         fun startupSnapshotRuntime(): StartupSnapshotRuntime
         fun widgetTimelineBuilder(): WidgetTimelineBuilder
+        fun settingsRepository(): SettingsRepository
+        fun timetableProfileRepository(): com.dawncourse.core.domain.repository.TimetableProfileRepository
+    }
+
+    /** Glance 紧凑卡片与可滚动列表共用实例范围、课次身份和桌面刷新动作。 */
+    @Composable
+    private fun InstanceContent(id: Int, binding: WidgetBinding, resolved: WidgetTimelineResolution?) {
+        val context = LocalContext.current
+        val timeline = resolved?.timeline
+        val rows = timeline?.rows.orEmpty()
+        val compact = LocalSize.current.height < 110.dp
+        val now = System.currentTimeMillis()
+        val status = when {
+            resolved?.source == WidgetContentSource.STARTUP_SNAPSHOT -> "正在同步"
+            timeline?.nextUpdateMillis?.let { it <= now } == true ||
+                timeline?.resolvedAtMillis?.let { now - it >= 30 * 60_000L } == true -> "内容已过期"
+            timeline?.resolvedAtMillis != null -> {
+                val time = java.time.Instant.ofEpochMilli(timeline.resolvedAtMillis)
+                    .atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+                "更新于 $time"
+            }
+            else -> ""
+        }
+        Column(
+            modifier = GlanceModifier.fillMaxSize().background(WidgetColors.Background)
+                .appWidgetBackground().cornerRadius(16.dp)
+                .padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
+        ) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val title = listOfNotNull(timeline?.profileName?.takeIf { binding.profileId != null }, binding.purpose.label)
+                    .joinToString(" · ")
+                Text(title, modifier = GlanceModifier.defaultWeight(), maxLines = 1,
+                    style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WidgetColors.TextPrimary))
+                Text("刷新", modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgetAction>())
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                    style = TextStyle(fontSize = 12.sp, color = WidgetColors.Primary))
+                Text("设置", modifier = GlanceModifier.clickable(
+                    actionStartIntent(WidgetConfigurationActivity.intentFor(context, id)),
+                ).padding(horizontal = 5.dp, vertical = 3.dp),
+                    style = TextStyle(fontSize = 12.sp, color = WidgetColors.Primary))
+            }
+            if (rows.isEmpty()) {
+                Text(
+                    timeline?.emptyMessage ?: "正在准备课表数据",
+                    modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(top = 3.dp)
+                        .clickable(actionStartActivity(ComponentName(context.packageName, MAIN_ACTIVITY))),
+                    maxLines = if (compact) 1 else 3,
+                    style = TextStyle(fontSize = 14.sp, color = WidgetColors.TextSecondary),
+                )
+            } else if (compact) {
+                InstanceCourseRow(id, rows.first(), timeline, binding.purpose, highlight = true, compact = true)
+            } else {
+                LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+                    itemsIndexed(rows) { index, row ->
+                        InstanceCourseRow(id, row, timeline, binding.purpose, highlight = index == 0, compact = false)
+                    }
+                }
+            }
+            if (status.isNotEmpty() && (!compact || status == "内容已过期" || status == "正在同步")) {
+                Text(status, style = TextStyle(fontSize = 10.sp, color = WidgetColors.TextSecondary), maxLines = 1)
+            }
+        }
+    }
+
+    /** 保存真实课次范围并区分 PendingIntent，避免多行的点击参数串用。 */
+    @Composable
+    private fun InstanceCourseRow(
+        widgetId: Int,
+        row: WidgetCourseRow,
+        timeline: WidgetTimeline?,
+        purpose: WidgetPurpose,
+        highlight: Boolean,
+        compact: Boolean,
+    ) {
+        val context = LocalContext.current
+        val profileId = timeline?.profileId
+        val rowAction = if (profileId != null) {
+            actionStartIntent(WidgetCourseLink.intentFor(context, widgetId, profileId, row))
+        } else {
+            actionStartActivity(ComponentName(context.packageName, MAIN_ACTIVITY))
+        }
+        val showDate = purpose in listOf(WidgetPurpose.TWO_DAYS, WidgetPurpose.WEEK, WidgetPurpose.NEXT) ||
+            row.date != timeline?.today
+        val time = row.startAt?.atZone(ZoneId.systemDefault())?.format(DateTimeFormatter.ofPattern("HH:mm"))
+            ?: "第 ${row.course.startSection} 节"
+        val detail = listOfNotNull(
+            "${row.date.monthValue}/${row.date.dayOfMonth}".takeIf { showDate },
+            time,
+            row.course.location.takeIf(String::isNotBlank),
+        ).joinToString(" · ")
+        Column(
+            modifier = GlanceModifier.fillMaxWidth()
+                .background(if (highlight) WidgetColors.PrimaryContainer else WidgetColors.Surface)
+                .cornerRadius(10.dp).clickable(rowAction)
+                .padding(horizontal = 8.dp, vertical = if (compact) 1.dp else 6.dp),
+        ) {
+            val color = if (highlight) WidgetColors.OnPrimaryContainer else WidgetColors.TextPrimary
+            Text(row.displayName, maxLines = if (compact) 1 else 2,
+                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = color))
+            Text(detail, maxLines = if (compact) 1 else 2, style = TextStyle(fontSize = 11.sp, color = color))
+        }
     }
 
     @Composable
@@ -849,5 +1048,71 @@ class DawnWidget : GlanceAppWidget() {
     
     private fun getMainActivityClassName(): android.content.ComponentName {
          return android.content.ComponentName("com.dawncourse.app", "com.dawncourse.app.MainActivity")
+    }
+}
+
+private const val MAIN_ACTIVITY = "com.dawncourse.app.MainActivity"
+
+/** Widget 只发出详情导航请求，宿主须在当前可读数据中重新确认目标身份。 */
+object WidgetCourseLink {
+    const val ACTION_OPEN_COURSE = "com.dawncourse.action.OPEN_WIDGET_COURSE"
+    const val EXTRA_WIDGET_ID = AppWidgetManager.EXTRA_APPWIDGET_ID
+    const val EXTRA_PROFILE_ID = "com.dawncourse.widget.extra.PROFILE_ID"
+    const val EXTRA_SEMESTER_ID = "com.dawncourse.widget.extra.SEMESTER_ID"
+    const val EXTRA_COURSE_ID = "com.dawncourse.widget.extra.COURSE_ID"
+    const val EXTRA_ORIGINAL_EPOCH_DAY = "com.dawncourse.widget.extra.ORIGINAL_EPOCH_DAY"
+    const val EXTRA_ACTUAL_EPOCH_DAY = "com.dawncourse.widget.extra.ACTUAL_EPOCH_DAY"
+    const val EXTRA_OCCURRENCE_VARIANT = "com.dawncourse.widget.extra.OCCURRENCE_VARIANT"
+
+    /** 宿主用完整范围查询实际课次，无需切换全局活动课表。 */
+    data class Request(
+        val widgetId: Int,
+        val profileId: Long,
+        val semesterId: Long,
+        val courseId: Long,
+        val originalDate: LocalDate,
+        val actualDate: LocalDate,
+        val variant: String?,
+    )
+
+    internal fun intentFor(context: Context, widgetId: Int, profileId: Long, row: WidgetCourseRow): Intent =
+        Intent(ACTION_OPEN_COURSE, Uri.Builder().scheme("dawncourse").authority("widget-course")
+            .appendPath(profileId.toString()).appendPath(row.course.semesterId.toString())
+            .appendPath(row.course.id.toString()).appendPath(row.originalDate.toString())
+            .appendQueryParameter("date", row.date.toString())
+            .appendQueryParameter("widget", widgetId.toString())
+            .apply { row.variant?.let { appendQueryParameter("variant", it) } }
+            .build(),
+        ).setClassName(context.packageName, MAIN_ACTIVITY)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(EXTRA_WIDGET_ID, widgetId)
+            .putExtra(EXTRA_PROFILE_ID, profileId)
+            .putExtra(EXTRA_SEMESTER_ID, row.course.semesterId)
+            .putExtra(EXTRA_COURSE_ID, row.course.id)
+            .putExtra(EXTRA_ORIGINAL_EPOCH_DAY, row.originalDate.toEpochDay())
+            .putExtra(EXTRA_ACTUAL_EPOCH_DAY, row.date.toEpochDay())
+            .putExtra(EXTRA_OCCURRENCE_VARIANT, row.variant)
+
+    /** 对外部 Intent 做结构校验。应用层仍需核实学期、课程与课次归属。 */
+    fun read(intent: Intent?): Request? {
+        if (intent?.action != ACTION_OPEN_COURSE) return null
+        return runCatching {
+            Request(
+                widgetId = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID),
+                profileId = intent.getLongExtra(EXTRA_PROFILE_ID, 0L).also { require(it > 0L) },
+                semesterId = intent.getLongExtra(EXTRA_SEMESTER_ID, 0L).also { require(it > 0L) },
+                courseId = intent.getLongExtra(EXTRA_COURSE_ID, 0L).also { require(it > 0L) },
+                originalDate = LocalDate.ofEpochDay(intent.getLongExtra(EXTRA_ORIGINAL_EPOCH_DAY, Long.MIN_VALUE)),
+                actualDate = LocalDate.ofEpochDay(intent.getLongExtra(EXTRA_ACTUAL_EPOCH_DAY, Long.MIN_VALUE)),
+                variant = intent.getStringExtra(EXTRA_OCCURRENCE_VARIANT),
+            )
+        }.getOrNull()
+    }
+}
+
+/** 手动刷新沿用原有可靠调度，对全局课程提醒没有写入。 */
+class RefreshWidgetAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        WidgetSyncManager.enqueueImmediateWidgetUpdateAndAwait(context.applicationContext)
     }
 }

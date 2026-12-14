@@ -1,17 +1,21 @@
 package com.dawncourse.feature.widget
 
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.ActiveTimetableContext
+import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
-import com.dawncourse.feature.widget.policy.WidgetTimelineBoundaryPolicy
+import com.dawncourse.core.domain.usecase.effectiveTeachingWeekCount
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +33,12 @@ data class WidgetTimeline(
     val emptyMessage: String,
     val isBeforeSemesterStart: Boolean,
     val nextUpdateMillis: Long?,
-    val sourceCourseCount: Int
+    val sourceCourseCount: Int,
+    /** 课次原始日期随课程 ID 保存，供桌面详情入口校验。 */
+    internal val rows: List<WidgetCourseRow> = displayCourses.map { WidgetCourseRow(it, today) },
+    internal val profileName: String? = null,
+    internal val resolvedAtMillis: Long? = null,
+    internal val semesterId: Long? = null,
 )
 
 /**
@@ -42,24 +51,38 @@ data class WidgetTimeline(
 class WidgetTimelineBuilder @Inject constructor(
     private val courseRepository: CourseRepository,
     private val timetableProfileRepository: TimetableProfileRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val calendarRepository: CourseCalendarRepository,
 ) {
     suspend fun build(
         today: LocalDate = LocalDate.now(),
         now: LocalTime = LocalTime.now()
+    ): WidgetTimeline {
+        val zone = ZoneId.systemDefault()
+        return build(WidgetBinding(), today.atTime(now).atZone(zone).toInstant(), zone)
+    }
+
+    /** 固定实例只读取目标课表自己的活动学期。 */
+    internal suspend fun build(
+        binding: WidgetBinding,
+        now: Instant,
+        zone: ZoneId,
     ): WidgetTimeline = withContext(Dispatchers.IO) {
         // 读取课程期间可能切换 Profile；只重试一次，第二次仍变化时安全降级为空，
         // 绝不把旧 Profile 的课程绘制到新 Profile 的 Widget 上。
-        val first = buildOnce(today, now)
-        if (isStillCurrent(first.contextKey)) return@withContext first.timeline
-        val second = buildOnce(today, now)
-        if (isStillCurrent(second.contextKey)) {
+        val first = buildOnce(binding, now, zone)
+        if (isStillCurrent(binding, first.contextKey)) return@withContext first.timeline
+        val second = buildOnce(binding, now, zone)
+        if (isStillCurrent(binding, second.contextKey)) {
             second.timeline
         } else {
-            val latest = timetableProfileRepository.getActiveContext()
+            val latest = readContext(binding)
             second.timeline.copy(
                 profileId = latest?.profile?.id,
                 displayCourses = emptyList(),
+                rows = emptyList(),
+                profileName = latest?.profile?.name,
+                semesterId = latest?.semester?.id,
                 emptyMessage = "课表已切换，正在刷新",
                 nextUpdateMillis = null,
                 sourceCourseCount = 0
@@ -69,17 +92,19 @@ class WidgetTimelineBuilder @Inject constructor(
 
     /** 单次读取必须由 [build] 在完成后复核活动上下文。 */
     private suspend fun buildOnce(
-        today: LocalDate,
-        now: LocalTime
+        binding: WidgetBinding,
+        now: Instant,
+        zone: ZoneId,
     ): WidgetTimelineAttempt {
+        val today = now.atZone(zone).toLocalDate()
         // Profile 与其活动学期由领域层在同一选择锁内解析，禁止分别读取旧选择状态。
-        val activeContext = timetableProfileRepository.getActiveContext()
+        val activeContext = readContext(binding)
         val semester = activeContext?.semester
         val settings = settingsRepository.settings.first()
         val sectionTimes = settings.sectionTimes
         val termStartDate = semester?.let {
             Instant.ofEpochMilli(it.startDate)
-                .atZone(ZoneId.systemDefault())
+                .atZone(zone)
                 .toLocalDate()
         }
         val daysUntilSemesterStart = termStartDate
@@ -92,26 +117,48 @@ class WidgetTimelineBuilder @Inject constructor(
         } else {
             0
         }
-        val isSemesterEnded = semester != null && !isBeforeSemesterStart &&
-            currentWeek > semester.weekCount
         val allCourses = semester?.let { currentSemester ->
             courseRepository.getCoursesBySemester(currentSemester.id).first()
         }.orEmpty()
-        val courses = if (isSemesterEnded || isBeforeSemesterStart) {
-            emptyList()
-        } else {
-            filterCoursesForTimeline(allCourses, today, currentWeek)
+        val teachingWeekCount = semester?.effectiveTeachingWeekCount(allCourses) ?: 0
+        val isSemesterEnded = semester != null && !isBeforeSemesterStart && currentWeek > teachingWeekCount
+        val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val firstDate = if (binding.purpose == WidgetPurpose.WEEK) monday else today.minusDays(1)
+        val policy = semester?.let { calendarRepository.observePolicy(it.id).first() }
+        val lastDate = when (binding.purpose) {
+            WidgetPurpose.TWO_DAYS -> today.plusDays(1)
+            WidgetPurpose.WEEK -> monday.plusDays(6)
+            WidgetPurpose.NEXT -> maxOf(today, termStartDate
+                ?.plusWeeks(teachingWeekCount.toLong())?.minusDays(1) ?: today)
+            else -> today
         }
-        val emptyMessage = emptyMessage(
-            courses = courses,
-            allCourses = allCourses,
-            currentWeek = currentWeek,
-            isBeforeSemesterStart = isBeforeSemesterStart,
-            isSemesterEnded = isSemesterEnded,
-            daysUntilSemesterStart = daysUntilSemesterStart
-        )
-        val displayCourses = courses.filter { course ->
-            isCourseCurrentOrFuture(course, sectionTimes, now)
+        val occurrences = if (semester != null) {
+            val datesOutsideTerm = if (binding.purpose == WidgetPurpose.NEXT && policy != null) {
+                // 跨越学期的调课日期单独读取，无需查询之间的每一个自然日。
+                (policy.occurrenceOverrides.map { it.actualDate } + policy.teachingDayOverrides.map { it.firstDate })
+                    .filter { it > lastDate }.distinct().sorted()
+            } else {
+                emptyList()
+            }
+            val regular = calendarRepository.readOccurrences(semester.id, firstDate, lastDate, zone, sectionTimes)
+                .getOrThrow()
+            regular + if (regular.any { it.startAt?.isAfter(now) == true }) emptyList() else {
+                findNextOutsideTerm(semester.id, datesOutsideTerm, zone, sectionTimes, now)
+            }
+        } else {
+            emptyList()
+        }
+        val rows = selectWidgetOccurrences(binding.purpose, occurrences, today, now).map { occurrence ->
+            WidgetCourseRow(
+                course = occurrence.course.copy(location = occurrence.location),
+                date = occurrence.actualDate,
+                originalDate = occurrence.id.originalDate,
+                variant = occurrence.id.variant,
+                startAt = occurrence.startAt,
+                endAt = occurrence.endAt,
+                displayName = settings.courseShortNames[occurrence.id.courseId]?.takeIf(String::isNotBlank)
+                    ?: occurrence.course.name,
+            )
         }
         return WidgetTimelineAttempt(
             contextKey = WidgetContextKey(
@@ -120,31 +167,71 @@ class WidgetTimelineBuilder @Inject constructor(
             ),
             timeline = WidgetTimeline(
             profileId = activeContext?.profile?.id,
-            displayCourses = displayCourses,
+            displayCourses = rows.map(WidgetCourseRow::course),
             today = today,
             currentWeek = currentWeek,
             sectionTimes = sectionTimes,
-            emptyMessage = if (displayCourses.isNotEmpty()) {
+            emptyMessage = if (rows.isNotEmpty()) {
                 ""
-            } else if (courses.isNotEmpty()) {
+            } else if (activeContext == null && binding.profileId != null) {
+                "绑定的课表已不可用，请重新选择"
+            } else if (semester == null) {
+                "暂无当前学期"
+            } else if (binding.purpose == WidgetPurpose.CURRENT) {
+                "当前没有课程"
+            } else if (binding.purpose == WidgetPurpose.NEXT) {
+                "暂无下一节课"
+            } else if (binding.purpose == WidgetPurpose.REMAINING && occurrences.any { it.actualDate == today }) {
                 "今日课程已结束 🌙"
             } else {
-                emptyMessage
+                emptyMessage(allCourses, currentWeek, isBeforeSemesterStart, isSemesterEnded, daysUntilSemesterStart)
             },
             isBeforeSemesterStart = isBeforeSemesterStart,
-            nextUpdateMillis = computeNextCourseBoundaryMillis(courses, sectionTimes, today, now),
-            sourceCourseCount = allCourses.size
+            nextUpdateMillis = nextOccurrenceBoundaryMillis(occurrences, now),
+            sourceCourseCount = allCourses.size,
+            rows = rows,
+            profileName = activeContext?.profile?.name,
+            resolvedAtMillis = now.toEpochMilli(),
+            semesterId = semester?.id,
             )
         )
     }
 
     /** 构建完成后确认 Profile 与学期仍未切换。 */
-    private suspend fun isStillCurrent(expected: WidgetContextKey): Boolean {
-        val current = timetableProfileRepository.getActiveContext()
+    private suspend fun isStillCurrent(binding: WidgetBinding, expected: WidgetContextKey): Boolean {
+        val current = readContext(binding)
         return expected == WidgetContextKey(
             profileId = current?.profile?.id,
             semesterId = current?.semester?.id
         )
+    }
+
+    /** 多个实例共用一次发布时，复核最先完成的实例仍然属于原范围。 */
+    internal suspend fun matchesBinding(binding: WidgetBinding, timeline: WidgetTimeline): Boolean =
+        isStillCurrent(binding, WidgetContextKey(timeline.profileId, timeline.semesterId))
+
+    /** 只读解析 Widget 的范围，无需改变全局活动课表。 */
+    private suspend fun readContext(binding: WidgetBinding): ActiveTimetableContext? {
+        val profileId = binding.profileId ?: return timetableProfileRepository.getActiveContext()
+        val summary = timetableProfileRepository.observeProfileSummaries().first()
+            .firstOrNull { it.profile.id == profileId } ?: return null
+        return ActiveTimetableContext(summary.profile, summary.activeSemester)
+    }
+
+    /** 只读取最近还有已配置课次的一个跨学期日期。 */
+    private suspend fun findNextOutsideTerm(
+        semesterId: Long,
+        dates: List<LocalDate>,
+        zone: ZoneId,
+        sectionTimes: List<SectionTime>,
+        now: Instant,
+    ): List<CourseOccurrence> {
+        for (date in dates) {
+            val occurrences = calendarRepository.readOccurrences(semesterId, date, date, zone, sectionTimes)
+                .getOrThrow()
+            if (occurrences.any { it.startAt?.isAfter(now) == true }) return occurrences
+        }
+        return emptyList()
     }
 
     /** Widget 读取事务外的轻量上下文版本，防止交叉 Profile 的瞬时组合。 */
@@ -159,35 +246,13 @@ class WidgetTimelineBuilder @Inject constructor(
         val timeline: WidgetTimeline
     )
 
-    private fun filterCoursesForTimeline(
-        courses: List<Course>,
-        today: LocalDate,
-        currentWeek: Int
-    ): List<Course> = courses
-        .filter { course ->
-            course.dayOfWeek == today.dayOfWeek.value &&
-                currentWeek in course.startWeek..course.endWeek &&
-                course.matchesWeekType(currentWeek)
-        }
-        // 小组件侧按「起始节-课程名」折叠同一时段重复课，取信息最全的一条。
-        // 注意：这只是独立兜底，不再是主要防线——「课表整体重复」的根因修复在解析层
-        // (parsers/qiangzhi.js 双采集收敛 + common_parser_utils.js 去重键) 与数据库业务键唯一索引。
-        .groupBy { "${it.startSection}-${it.name}" }
-        .map { (_, coursesAtTime) ->
-            coursesAtTime.maxByOrNull { if (it.location.isNotBlank()) 1 else 0 }
-                ?: coursesAtTime.first()
-        }
-        .sortedBy { it.startSection }
-
     private fun emptyMessage(
-        courses: List<Course>,
         allCourses: List<Course>,
         currentWeek: Int,
         isBeforeSemesterStart: Boolean,
         isSemesterEnded: Boolean,
         daysUntilSemesterStart: Long?
     ): String {
-        if (courses.isNotEmpty()) return ""
         if (isBeforeSemesterStart) {
             return when (daysUntilSemesterStart) {
                 0L -> "明天就要接受知识的洗礼了"
@@ -216,51 +281,30 @@ class WidgetTimelineBuilder @Inject constructor(
         else -> true
     }
 
-    private fun isCourseCurrentOrFuture(
-        course: Course,
-        sectionTimes: List<SectionTime>,
-        now: LocalTime
-    ): Boolean {
-        if (sectionTimes.isEmpty()) return true
-        val endSectionIndex = course.startSection + course.duration - 2
-        val endTime = sectionTimes.getOrNull(endSectionIndex)?.endTime
-            ?.let(::parseSectionTime)
-            ?: return true
-        return now.isBefore(endTime)
-    }
+}
 
-    private fun computeNextCourseBoundaryMillis(
-        courses: List<Course>,
-        sectionTimes: List<SectionTime>,
-        today: LocalDate,
-        now: LocalTime
-    ): Long? = ZoneId.systemDefault().let { zoneId ->
-        WidgetTimelineBoundaryPolicy.nextFutureBoundaryMillis(
-            courses = courses,
-            sectionTimes = sectionTimes,
-            today = today,
-            zoneId = zoneId,
-            nowMillis = today.atTime(now).atZone(zoneId).toInstant().toEpochMilli(),
-        )
-    }
+internal fun nextOccurrenceBoundaryMillis(occurrences: List<CourseOccurrence>, now: Instant): Long? =
+    occurrences.asSequence().flatMap { sequenceOf(it.startAt, it.endAt) }
+        .filterNotNull().filter { it > now }.minOrNull()?.toEpochMilli()
 
-    private fun parseSectionTime(value: String): LocalTime? {
-        if (value.isBlank()) return null
-        val trimmed = value.trim()
-        val parts = trimmed.split(":")
-        if (parts.size == 2) {
-            val hour = parts[0].toIntOrNull()
-            val minute = parts[1].toIntOrNull()
-            if (hour == 24) {
-                return if (minute == 0) LocalTime.MAX else null
-            }
-        }
-        val formatters = listOf(
-            DateTimeFormatter.ofPattern("H:mm"),
-            DateTimeFormatter.ofPattern("HH:mm")
-        )
-        return formatters.firstNotNullOfOrNull { formatter ->
-            runCatching { LocalTime.parse(trimmed, formatter) }.getOrNull()
-        }
+/** 选择展示范围时保留实际课次身份、地点和作息，待配置课次仍可在日列表里查看。 */
+internal fun selectWidgetOccurrences(
+    purpose: WidgetPurpose,
+    occurrences: List<CourseOccurrence>,
+    today: LocalDate,
+    now: Instant,
+): List<CourseOccurrence> = when (purpose) {
+    WidgetPurpose.REMAINING -> occurrences.filter {
+        val endAt = it.endAt
+        (it.actualDate == today && (endAt == null || endAt > now)) ||
+            (it.actualDate < today && endAt?.isAfter(now) == true)
     }
+    WidgetPurpose.CURRENT -> occurrences.filter {
+        it.startAt?.let { start -> start <= now } == true && it.endAt?.isAfter(now) == true
+    }
+    WidgetPurpose.NEXT -> listOfNotNull(occurrences.asSequence()
+        .filter { it.startAt?.isAfter(now) == true }.minByOrNull { it.startAt ?: Instant.MAX })
+    WidgetPurpose.TODAY -> occurrences.filter { it.actualDate == today }
+    WidgetPurpose.TWO_DAYS -> occurrences.filter { it.actualDate >= today }
+    WidgetPurpose.WEEK -> occurrences
 }

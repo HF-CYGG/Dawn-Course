@@ -7,6 +7,8 @@ import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.createStartupSnapshot
+import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -90,7 +92,7 @@ class StartupSnapshotWidgetTimelineMapperTest {
         val afterSnapshot = snapshot(
             semesterStart = LocalDate.of(2026, 8, 31),
             weekCount = 1,
-            courses = listOf(course(id = 1L, name = "课程", startSection = 2)),
+            courses = listOf(course(id = 1L, name = "课程", startSection = 2, endWeek = 1)),
         )
 
         val before = StartupSnapshotWidgetTimelineMapper().map(beforeSnapshot, instantAt(beforeToday, "08:00"))
@@ -140,6 +142,26 @@ class StartupSnapshotWidgetTimelineMapperTest {
             today.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli(),
             timeline.nextUpdateMillis,
         )
+    }
+
+    @Test
+    fun `第十七周晚课在快照和实时 Widget 都保留至午夜`() {
+        val start = LocalDate.of(2026, 8, 31)
+        val date = start.plusWeeks(16).plusDays(2)
+        val times = listOf(SectionTime("23:00", "24:00"))
+        val course = course(id = 30L, name = "晚课", startSection = 1, startWeek = 17, endWeek = 17)
+        val snapshot = snapshot(semesterStart = start, weekCount = 16, courses = listOf(course), snapshotSectionTimes = times)
+        val now = Instant.ofEpochMilli(instantAt(date, "23:30"))
+        val midnight = date.plusDays(1).atStartOfDay(zoneId).toInstant()
+
+        val cached = StartupSnapshotWidgetTimelineMapper().map(snapshot, now.toEpochMilli())
+        val actual = ResolveCourseOccurrencesUseCase()(checkNotNull(snapshot.semester).toSemester(), listOf(course), date, date, zoneId, times)
+        assertEquals(listOf(course.id), cached.displayCourses.map(Course::id))
+        assertEquals(listOf(course.id), selectWidgetOccurrences(WidgetPurpose.CURRENT, actual, date, now).map { it.id.courseId })
+        assertEquals(midnight.toEpochMilli(), cached.nextUpdateMillis)
+        assertEquals(midnight.toEpochMilli(), nextOccurrenceBoundaryMillis(actual, now))
+        assertTrue(selectWidgetOccurrences(WidgetPurpose.CURRENT, actual, date.plusDays(1), midnight).isEmpty())
+        assertNull(nextOccurrenceBoundaryMillis(actual, midnight))
     }
 
     @Test

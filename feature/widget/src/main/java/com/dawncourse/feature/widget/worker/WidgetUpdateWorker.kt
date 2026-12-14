@@ -27,10 +27,8 @@ import com.dawncourse.feature.widget.DawnWidget
 import com.dawncourse.feature.widget.DawnWidgetForceUpdateReceiver
 import com.dawncourse.feature.widget.DawnWidgetReceiver
 import com.dawncourse.feature.widget.MidnightUpdateReceiver
-import com.dawncourse.feature.widget.WidgetTimeline
-import com.dawncourse.feature.widget.WidgetTimelineResolution
+import com.dawncourse.feature.widget.WidgetContentBatch
 import com.dawncourse.feature.widget.policy.SerializedWidgetRefreshCoordinator
-import com.dawncourse.feature.widget.policy.WidgetContentSource
 import com.dawncourse.feature.widget.policy.WidgetInstanceCleanupPolicy
 import com.dawncourse.feature.widget.policy.WidgetInstanceTopologyCoordinator
 import com.dawncourse.feature.widget.policy.WidgetNextUpdateOperations
@@ -77,7 +75,7 @@ class WidgetUpdateWorker @AssistedInject constructor(
                 WidgetStartupRetryPolicy.shouldRetry(
                     readiness = operationalDataGate.readiness(),
                     runAttemptCount = runAttemptCount,
-                    usedStartupSnapshot = refresh.source == WidgetContentSource.STARTUP_SNAPSHOT,
+                    usedStartupSnapshot = refresh.usedStartupSnapshot,
                 )
             ) {
                 Result.retry()
@@ -142,7 +140,7 @@ object WidgetSyncManager {
     internal const val STARTUP_RETRY_DELAY_MILLIS = 2_000L
     internal val STARTUP_RETRY_WORK_POLICY: ExistingWorkPolicy = ExistingWorkPolicy.KEEP
     private const val NEXT_UPDATE_REQUEST_CODE = 10001
-    private val refreshCoordinator = SerializedWidgetRefreshCoordinator<WidgetTimeline> { operation, failure ->
+    private val refreshCoordinator = SerializedWidgetRefreshCoordinator<WidgetContentBatch> { operation, failure ->
         Log.w(TAG, "compensating $operation cleanup failed", failure)
     }
     private val instanceTopologyCoordinator = WidgetInstanceTopologyCoordinator()
@@ -309,7 +307,7 @@ object WidgetSyncManager {
     }
 
     /** 先解析并发布最新内容，再唤醒/启动 Glance session。 */
-    internal suspend fun refreshWidgetContent(context: Context): WidgetTimelineResolution {
+    internal suspend fun refreshWidgetContent(context: Context): WidgetContentBatch {
         val appContext = context.applicationContext
         val widget = DawnWidget()
         val resolution = widget.refreshTimeline(appContext)
@@ -334,7 +332,7 @@ object WidgetSyncManager {
 
     internal fun publishWidgetTimeline(
         request: WidgetNextUpdateRequest,
-        timeline: WidgetTimeline,
+        timeline: WidgetContentBatch,
     ): Boolean = refreshCoordinator.publish(request, timeline)
 
     internal suspend fun scheduleNextCourseUpdate(

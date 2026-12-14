@@ -61,6 +61,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.dawncourse.feature.timetable.CourseEditorScreen
 import com.dawncourse.feature.timetable.CourseEditorViewModel
+import com.dawncourse.feature.timetable.CourseDetailSheet
+import com.dawncourse.feature.timetable.ScopedCourseDetailLoader
 import com.dawncourse.feature.timetable.TimetableQuickAdd
 import com.dawncourse.feature.timetable.notification.ReminderDiagnosticsRoute
 import com.dawncourse.feature.timetable.notification.ReminderScheduler
@@ -73,6 +75,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
+import com.dawncourse.feature.widget.WidgetCourseLink
+import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.app.crash.CrashReportDialog
 import com.dawncourse.app.crash.CrashReporter
@@ -115,7 +119,16 @@ class MainActivity : ComponentActivity() {
 
     /** 延迟解析实时 Room 依赖，保持启动快照分支独立。 */
     @Inject
+    lateinit var scopedCourseDetails: Lazy<ScopedCourseDetailLoader>
+    @Inject
     lateinit var courseCalendar: Lazy<CourseCalendarRepository>
+    private var pendingWidgetCourse by mutableStateOf<WidgetCourseLink.Request?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        WidgetCourseLink.read(intent)?.let { pendingWidgetCourse = it }
+    }
     /** 仅在数据库 Ready 期间首次创建；恢复状态下不再使用已创建实例。 */
     private var mainViewModel: MainViewModel? = null
 
@@ -147,6 +160,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) pendingWidgetCourse = WidgetCourseLink.read(intent)
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
 
@@ -502,6 +516,22 @@ class MainActivity : ComponentActivity() {
                         // Navigation Host 导航主机
                         // 管理应用内的页面跳转
                         val navController = rememberNavController()
+                        var widgetCourse by remember { mutableStateOf<CourseOccurrence?>(null) }
+                        val widgetRequest = pendingWidgetCourse
+                        LaunchedEffect(widgetRequest) {
+                            if (widgetRequest == null) return@LaunchedEffect
+                            widgetCourse = null
+                            widgetCourse = runSuspendCatching {
+                                scopedCourseDetails.get().load(
+                                    widgetRequest.profileId, widgetRequest.semesterId, widgetRequest.courseId,
+                                    widgetRequest.originalDate, widgetRequest.actualDate, widgetRequest.variant,
+                                )
+                            }.getOrNull()
+                            if (widgetCourse == null) {
+                                Toast.makeText(this@MainActivity, "这节课已不可用，请刷新桌面组件", Toast.LENGTH_LONG).show()
+                            }
+                            pendingWidgetCourse = null
+                        }
                         NavHost(
                             navController = navController,
                             startDestination = "timetable"
@@ -673,6 +703,18 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                        }
+                        widgetCourse?.let { occurrence ->
+                            CourseDetailSheet(
+                                course = occurrence.course,
+                                occurrence = occurrence,
+                                readOnly = true,
+                                onDismissRequest = { widgetCourse = null },
+                                onEditClick = {},
+                                onRescheduleClick = {},
+                                onUndoRescheduleClick = {},
+                                onDeleteClick = {},
+                            )
                         }
 
                         // 恢复责任需要用户立即决策时，不与普通版本更新弹窗叠加。
