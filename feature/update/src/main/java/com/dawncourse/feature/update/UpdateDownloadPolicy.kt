@@ -24,15 +24,20 @@ internal const val INCOMPLETE_UPDATE_TTL_MILLIS = 24L * 60L * 60L * 1000L
 internal const val OLD_UPDATE_APK_TTL_MILLIS = 7L * 24L * 60L * 60L * 1000L
 
 /**
- * 已收敛的下载请求。
+ * 已收敛的下载请求（支持多镜像容灾、分 ABI 轻量包与断点续传）。
  *
  * 文件名由应用生成，绝不采用 URL 或 Content-Disposition 提供的名称。
  */
 internal data class ApkDownloadRequest(
     val url: String,
+    val urls: List<String> = listOf(url),
+    val mirrorLabels: Map<String, String> = emptyMap(),
     val fileName: String,
     val expectedSha256: String,
-    val expectedVersionCode: Long
+    val expectedVersionCode: Long,
+    val expectedFileSize: Long = 0L,
+    val abiTag: String = "universal",
+    val downloadPageUrl: String? = null
 )
 
 /** 将高频字节读取进度压缩为不同的百分比值，未知长度也只通知一次。 */
@@ -50,26 +55,118 @@ internal class DownloadProgressDeduplicator(
     }
 }
 
-/** 将更新元数据转换为可执行下载请求；缺少强校验信息时拒绝下载。 */
-internal fun UpdateInfo.toApkDownloadRequest(): ApkDownloadRequest? {
-    if (!isValidUpdateDownloadUrl(downloadUrl)) return null
-    val normalizedSha256 = sha256
-        ?.trim()
-        ?.lowercase(Locale.ROOT)
-        ?.takeIf(::isValidUpdateSha256)
+/** 构造与单版本单架构绑定的固定断点续传临时文件路径。 */
+internal fun resolveResumablePartFile(updateDirectory: File, finalFileName: String): File {
+    return File(updateDirectory, "$finalFileName.part")
+}
+
+/**
+ * 解析 HTTP 206 响应头中的 Content-Range（格式：bytes <start>-<end>/<total>），
+ * 仅当服务端确认的起始偏移与本地已下载字节一致时，才允许安全续传追加写入。
+ */
+internal fun parseValidatedContentRangeTotal(
+    contentRangeHeader: String?,
+    expectedStartOffset: Long
+): Long? {
+    if (expectedStartOffset <= 0L || contentRangeHeader.isNullOrBlank()) return null
+    val match = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+)$", RegexOption.IGNORE_CASE)
+        .find(contentRangeHeader.trim())
         ?: return null
+    val start = match.groupValues[1].toLongOrNull() ?: return null
+    val end = match.groupValues[2].toLongOrNull() ?: return null
+    val total = match.groupValues[3].toLongOrNull() ?: return null
+    if (start != expectedStartOffset || end < start || total <= end || total > MAX_UPDATE_PACKAGE_BYTES) {
+        return null
+    }
+    return total
+}
+
+/**
+ * 将更新元数据转换为可执行下载请求；缺少强校验信息时拒绝下载。
+ *
+ * 优先按设备支持的 ABI（如 arm64-v8a）匹配瘦身专包；未匹配或专包缺少有效校验时，
+ * 自动回退至通用包并保留全部有效 HTTPS 镜像列表（CNB → GitCode → GitHub）按序容灾。
+ */
+internal fun UpdateInfo.toApkDownloadRequest(
+    supportedAbis: List<String> = emptyList()
+): ApkDownloadRequest? {
     val normalizedVersion = Regex("^[vV]?[0-9]+(?:\\.[0-9]+){1,3}")
         .find(versionName.trim())
         ?.value
         ?.removePrefix("v")
         ?.removePrefix("V")
         ?: versionCode.toString()
+    val safeDownloadPageUrl = downloadPageUrl?.trim()?.takeIf(::isValidUpdateDownloadUrl)
+
+    // 1. 优先尝试匹配设备 ABI 专包（例如 arm64-v8a）
+    for (candidateAbi in supportedAbis) {
+        val abi = candidateAbi.trim()
+        if (abi.isEmpty() || abi.equals("universal", ignoreCase = true)) continue
+        val abiPkg = abiPackages?.get(abi) ?: continue
+        val abiSha = abiPkg.sha256
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf(::isValidUpdateSha256)
+            ?: continue
+        val abiMirrors = collectValidMirrorEntries(abiPkg.mirrors, fallbackUrl = null)
+        if (abiMirrors.isEmpty()) continue
+        val urls = abiMirrors.map { it.first }
+        return ApkDownloadRequest(
+            url = urls.first(),
+            urls = urls,
+            mirrorLabels = abiMirrors.toMap(),
+            fileName = "Dawn-Course-v$normalizedVersion-$abi.apk",
+            expectedSha256 = abiSha,
+            expectedVersionCode = versionCode.toLong(),
+            expectedFileSize = abiPkg.fileSize.coerceAtLeast(0L),
+            abiTag = abi,
+            downloadPageUrl = safeDownloadPageUrl
+        )
+    }
+
+    // 2. 回退至全架构通用包（保留全部有效 HTTPS 镜像并去重）
+    val universalMirrors = collectValidMirrorEntries(mirrors, fallbackUrl = downloadUrl)
+    if (universalMirrors.isEmpty()) return null
+    val normalizedSha256 = sha256
+        ?.trim()
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf(::isValidUpdateSha256)
+        ?: return null
+    val urls = universalMirrors.map { it.first }
     return ApkDownloadRequest(
-        url = downloadUrl,
+        url = urls.first(),
+        urls = urls,
+        mirrorLabels = universalMirrors.toMap(),
         fileName = "Dawn-Course-v$normalizedVersion.apk",
         expectedSha256 = normalizedSha256,
-        expectedVersionCode = versionCode.toLong()
+        expectedVersionCode = versionCode.toLong(),
+        expectedFileSize = fileSize.coerceAtLeast(0L),
+        abiTag = "universal",
+        downloadPageUrl = safeDownloadPageUrl
     )
+}
+
+/** 提取、排序并去重全部合法 HTTPS 镜像地址，禁止任何非 HTTPS 或含 userInfo 链接进入下载链。 */
+private fun collectValidMirrorEntries(
+    mirrors: List<UpdateMirror>?,
+    fallbackUrl: String?
+): List<Pair<String, String>> {
+    val result = mutableListOf<Pair<String, String>>()
+    val seen = linkedSetOf<String>()
+    mirrors.orEmpty()
+        .sortedBy { it.priority }
+        .forEach { mirror ->
+            val trimmedUrl = mirror.url.trim()
+            if (isValidUpdateDownloadUrl(trimmedUrl) && seen.add(trimmedUrl)) {
+                val label = mirror.label?.trim().orEmpty().ifEmpty { mirror.provider?.trim().orEmpty() }
+                result += trimmedUrl to label
+            }
+        }
+    val fallback = fallbackUrl?.trim().orEmpty()
+    if (fallback.isNotEmpty() && isValidUpdateDownloadUrl(fallback) && seen.add(fallback)) {
+        result += fallback to ""
+    }
+    return result
 }
 
 /**

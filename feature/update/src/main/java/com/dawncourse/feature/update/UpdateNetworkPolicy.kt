@@ -75,6 +75,33 @@ fun buildUpdateEndpointConfigs(): List<UpdateEndpointConfig> {
 }
 
 /**
+ * 构建包含动态灰度与精准强更能力的更新检查节点列表：
+ * 1. 优先请求自建动态更新接口（支持灰度放量、线路热切与 minSupportedVersionCode）；
+ * 2. 若动态后端暂不可用，立即无缝跌落至原有 4 节点静态容灾链（自建静态 → GitHub Raw → GitHub API → jsDelivr）。
+ */
+fun buildDynamicUpdateEndpointConfigs(
+    currentVersionCode: Long = 0L,
+    channel: String = "stable",
+    abi: String? = null
+): List<UpdateEndpointConfig> {
+    val safeChannel = if (channel.equals("beta", ignoreCase = true)) "beta" else "stable"
+    val queryParts = buildList {
+        add("channel=$safeChannel")
+        if (currentVersionCode > 0L) add("versionCode=$currentVersionCode")
+        val normalizedAbi = abi?.trim()?.takeIf { it.matches(Regex("^[a-zA-Z0-9_-]{2,24}$")) }
+        if (normalizedAbi != null) add("abi=$normalizedAbi")
+    }.joinToString("&")
+
+    val dynamicEndpoint = UpdateEndpointConfig(
+        label = "Dawn Server Dynamic",
+        baseUrl = SELF_HOSTED_UPDATE_BASE_URL,
+        versionInfoPath = "api/v1/app/update/check?$queryParts",
+        requestTimeoutSeconds = SELF_HOSTED_UPDATE_TIMEOUT_SECONDS
+    )
+    return listOf(dynamicEndpoint) + buildUpdateEndpointConfigs()
+}
+
+/**
  * 检查重定向后的更新元数据响应仍位于配置节点的同一来源和协议。
  *
  * 路径可以由服务端调整，但协议、主机和端口必须保持一致，且预期地址必须是 HTTPS。

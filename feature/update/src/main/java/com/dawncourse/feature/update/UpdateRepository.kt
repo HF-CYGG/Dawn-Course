@@ -93,13 +93,28 @@ class UpdateRepository @Inject constructor(
 
     /**
      * 检查更新
-     * 按顺序请求写死的可信元数据入口；请求成功也必须通过下载链接和哈希校验。
+     * 优先请求自建动态灰度与热切线路接口，失败时按顺序回退静态与 GitHub/CDN 节点；
+     * 请求成功也必须通过下载链接和哈希校验。
      *
+     * @param currentVersionCode 当前客户端版本号（用于精准强更判断，可选）
+     * @param channel 更新通道（stable / beta）
      * @return Result<UpdateInfo> 更新信息结果封装
      */
-    suspend fun checkUpdate(): Result<UpdateInfo> = withContext(Dispatchers.IO) {
+    suspend fun checkUpdate(
+        currentVersionCode: Long = 0L,
+        channel: String = "stable"
+    ): Result<UpdateInfo> = withContext(Dispatchers.IO) {
+        val activeEndpoints = if (currentVersionCode > 0L || channel != "stable") {
+            buildDynamicUpdateEndpointConfigs(
+                currentVersionCode = currentVersionCode,
+                channel = channel,
+                abi = android.os.Build.SUPPORTED_ABIS?.firstOrNull()
+            )
+        } else {
+            buildDynamicUpdateEndpointConfigs()
+        }
         try {
-            val body = resolveUpdateInfoFromEndpoints(endpointConfigs) { endpoint ->
+            val body = resolveUpdateInfoFromEndpoints(activeEndpoints) { endpoint ->
                 requestUpdateInfo(
                     api = createApi(endpoint),
                     endpointLabel = endpoint.label,
@@ -117,7 +132,7 @@ class UpdateRepository @Inject constructor(
             )
             return@withContext Result.failure(exception)
         } catch (failure: Exception) {
-            val endpoint = endpointConfigs.first()
+            val endpoint = activeEndpoints.first()
             val endpointFailure = UpdateEndpointRequestException(
                 endpointLabel = endpoint.label,
                 endpointUrl = endpoint.versionInfoUrl,

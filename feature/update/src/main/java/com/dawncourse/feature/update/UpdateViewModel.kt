@@ -27,10 +27,11 @@ sealed class UpdateUiState {
     data object Checking : UpdateUiState()
     /** 发现新版本可用 */
     data class Available(val updateInfo: UpdateInfo) : UpdateUiState()
-    /** 正在应用内下载更新包 */
+    /** 正在应用内下载更新包（支持用户将弹窗收起到后台继续下载） */
     data class Downloading(
         val updateInfo: UpdateInfo,
-        val progressPercent: Int?
+        val progressPercent: Int?,
+        val isBackgrounded: Boolean = false
     ) : UpdateUiState()
     /** 更新包已完成全部校验，可以交给系统安装器 */
     data class ReadyToInstall(
@@ -48,8 +49,11 @@ sealed class UpdateUiState {
     data class VersionInfo(val updateInfo: UpdateInfo) : UpdateUiState()
     /** 无可用更新（保留状态，暂未使用） */
     data class NoUpdate(val currentVersion: String) : UpdateUiState()
-    /** 检查过程出错 */
-    data class Error(val message: String) : UpdateUiState()
+    /** 检查或下载过程出错（可选携带安全的下载落地页供浏览器兜底） */
+    data class Error(
+        val message: String,
+        val fallbackDownloadPageUrl: String? = null
+    ) : UpdateUiState()
 }
 
 /** 外部安装流程阶段；由 attempt ID 保证过期回调不能推进新流程。 */
@@ -167,7 +171,9 @@ class UpdateViewModel @Inject constructor(
     fun checkUpdate(isManual: Boolean = false, currentVersionCode: Long) {
         viewModelScope.launch {
             _uiState.value = UpdateUiState.Checking
-            val result = runSuspendCatching { repository.checkUpdate() }.getOrElse {
+            val result = runSuspendCatching {
+                repository.checkUpdate(currentVersionCode = currentVersionCode)
+            }.getOrElse {
                 _uiState.value = updateFailureState(isManual)
                 return@launch
             }
@@ -177,11 +183,13 @@ class UpdateViewModel @Inject constructor(
             }
             val ignoredVersion = settings.ignoredUpdateVersion
 
-            result.onSuccess { info ->
+            result.onSuccess { rawInfo ->
+                val effectiveForce = rawInfo.isForceRequiredFor(currentVersionCode)
+                val info = if (effectiveForce == rawInfo.isForce) rawInfo else rawInfo.copy(isForce = true)
                 // 判定逻辑：
                 // 1. 远程版本 > 本地版本
                 // 2. 且 (是手动检查 OR (不是手动检查 且 没被用户跳过))
-                // 3. 强制更新会无视跳过逻辑
+                // 3. 强制更新（含 minSupportedVersionCode 精准强更）会无视跳过逻辑
                 val shouldShow = info.versionCode > currentVersionCode &&
                     (isManual || info.isForce || info.versionCode != ignoredVersion)
 
@@ -228,10 +236,11 @@ class UpdateViewModel @Inject constructor(
                 repository.downloadUpdate(updateInfo) { progressPercent ->
                     // OkHttp 回调位于工作线程；统一投递回 ViewModel 主线程后再读取状态。
                     viewModelScope.launch {
+                        val currentState = _uiState.value
                         if (downloadJob === activeDownloadJob &&
-                            _uiState.value is UpdateUiState.Downloading
+                            currentState is UpdateUiState.Downloading
                         ) {
-                            _uiState.value = UpdateUiState.Downloading(updateInfo, progressPercent)
+                            _uiState.value = currentState.copy(progressPercent = progressPercent)
                         }
                     }
                 }.onSuccess { updatePackage ->
@@ -240,9 +249,15 @@ class UpdateViewModel @Inject constructor(
                     }
                 }.onFailure { failure ->
                     if (downloadJob === activeDownloadJob) {
-                        val message = (failure as? UpdatePackageException)?.userMessage
+                        val packageException = failure as? UpdatePackageException
+                        val message = packageException?.userMessage
                             ?: "安装包下载失败，请稍后重试"
-                        _uiState.value = UpdateUiState.Error(message)
+                        val fallbackUrl = packageException?.fallbackDownloadPageUrl
+                            ?: updateInfo.downloadPageUrl?.takeIf(::isValidUpdateDownloadUrl)
+                        _uiState.value = UpdateUiState.Error(
+                            message = message,
+                            fallbackDownloadPageUrl = fallbackUrl
+                        )
                     }
                 }
             } catch (_: CancellationException) {
@@ -289,8 +304,21 @@ class UpdateViewModel @Inject constructor(
     }
 
     /**
+     * 将进行中的更新下载转入后台，关闭弹窗但不中断传输（下载完成后会自动拉起安装）。
+     */
+    fun minimizeDownloadToBackground() {
+        val currentState = _uiState.value
+        if (currentState is UpdateUiState.Downloading && !currentState.updateInfo.isForce) {
+            _uiState.value = currentState.copy(isBackgrounded = true)
+            viewModelScope.launch {
+                _eventFlow.emit(UpdateEvent.ShowToast("已转入后台下载，完成后将自动提示安装"))
+            }
+        }
+    }
+
+    /**
      * 关闭弹窗
-     * 重置状态为空闲
+     * 重置状态为空闲并取消前台下载任务（保留已下载 .part 以便下次续传）。
      */
     fun dismissDialog() {
         downloadJob?.cancel()

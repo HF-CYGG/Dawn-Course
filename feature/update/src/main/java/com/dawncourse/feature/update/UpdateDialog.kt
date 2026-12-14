@@ -77,13 +77,22 @@ fun UpdateDialog(
     onIgnore: () -> Unit, // 新增：跳过此版本
     isUpdate: Boolean = true, // 新增：是否为更新弹窗（false 为版本详情）
     isDownloading: Boolean = false,
-    progressPercent: Int? = null
+    progressPercent: Int? = null,
+    onBackgroundDownload: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
 
     // 使用 BasicAlertDialog 获取完全的自定义控制权
     BasicAlertDialog(
-        onDismissRequest = { if (!info.isForce) onDismiss() }, // 强制更新不可点击外部关闭
+        onDismissRequest = {
+            if (!info.isForce) {
+                if (isDownloading && onBackgroundDownload != null) {
+                    onBackgroundDownload()
+                } else {
+                    onDismiss()
+                }
+            }
+        }, // 强制更新不可点击外部关闭；下载中点外部优先转入后台下载
         properties = DialogProperties(dismissOnBackPress = !info.isForce)
     ) {
         Card(
@@ -152,9 +161,12 @@ fun UpdateDialog(
 
                     Spacer(modifier = Modifier.height(8.dp))
                     
-                    // 日期
+                    // 日期与安装包体积
+                    val sizeText = info.fileSize.takeIf { it > 0L }?.let { bytes ->
+                        String.format(java.util.Locale.US, " · %.1f MB", bytes / (1024.0 * 1024.0))
+                    }.orEmpty()
                     Text(
-                        text = "发布于 ${info.releaseDate ?: "未知时间"}",
+                        text = "发布于 ${info.releaseDate ?: "未知时间"}$sizeText",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.outline
                     )
@@ -241,6 +253,15 @@ fun UpdateDialog(
                                 shape = CircleShape
                             ) {
                                 Text(stringResource(R.string.update_cancel_download))
+                            }
+                            if (onBackgroundDownload != null) {
+                                OutlinedButton(
+                                    onClick = onBackgroundDownload,
+                                    modifier = Modifier.weight(1f),
+                                    shape = CircleShape
+                                ) {
+                                    Text(stringResource(R.string.update_background_download))
+                                }
                             }
                         }
                         

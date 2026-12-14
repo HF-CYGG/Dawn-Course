@@ -1,0 +1,240 @@
+name: Android Auto Release (CNB + GitCode + GitHub)
+
+# 文件说明：Dawn Course 方案 A 全自动发版流水线。
+# 触发方式：
+# 1. 推送 v* 标签（v2.0.0.00 自动进入 stable 通道，v2.0.1-beta.1 自动进入 beta 通道）；
+# 2. 手动 workflow_dispatch（可指定更新类型、精准强更门槛与灰度放量比例）。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布标签名（例如 v2.0.0.00 或 v2.0.1-beta.1）'
+        required: true
+        type: string
+      update_type:
+        description: '更新类型（严格兼容 1.0.6.x 老客户端枚举）'
+        required: true
+        default: 'standard'
+        type: choice
+        options:
+          - standard
+          - bugfix
+          - security
+          - feature
+          - major
+      min_supported_version_code:
+        description: '精准强更门槛（低于此 versionCode 强制更新，0 表示不强制）'
+        required: false
+        default: '0'
+        type: string
+      rollout_percent:
+        description: '推送到自建运维台时的灰度比例（1-100，100 为全量）'
+        required: false
+        default: '100'
+        type: string
+      auto_activate:
+        description: '验活通过后自动激活上线（false 则在运维台保持草稿待人工确认）'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Sign, Verify & Multi-Mirror Publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cache Android SDK & NDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37.2
+            ${{ env.ANDROID_SDK_ROOT }}/build-tools/36.0.0
+            ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+          key: android-sdk-p37.2-bt36.0.0-ndk27.2.12479018
+
+      - name: Install Android SDK & NDK
+        run: sdkmanager --channel=3 "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018"
+
+      - name: Extract release metadata & validate Secrets
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          KEYSTORE_B64: ${{ secrets.DAWN_KEYSTORE_BASE64 }}
+        run: |
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]//g')
+          VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+            echo "无法从 app/build.gradle.kts 解析 versionCode/versionName" >&2
+            exit 1
+          fi
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "缺少必需 Secret: DAWN_KEYSTORE_BASE64（正式签名证书 Base64）" >&2
+            exit 1
+          fi
+          CHANNEL="stable"
+          PRERELEASE="false"
+          if echo "$TAG" | grep -qiE '-(alpha|beta|rc)'; then
+            CHANNEL="beta"
+            PRERELEASE="true"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: tag=${TAG}, versionCode=${VERSION_CODE}, versionName=${VERSION_NAME}, channel=${CHANNEL}"
+
+      - name: Run release-script & update module gates
+        run: |
+          chmod +x gradlew
+          node --test scripts/release/publish-mirrors.test.mjs
+          ./gradlew :feature:update:testDebugUnitTest :app:releaseSmoke -Pdawn.releaseSmoke=true \
+            --build-cache --max-workers=4 \
+            -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+
+      - name: Build signed universal + ABI split Release APKs
+        env:
+          DAWN_KEYSTORE_BASE64: ${{ secrets.DAWN_KEYSTORE_BASE64 }}
+          DAWN_KEYSTORE_PASSWORD: ${{ secrets.DAWN_KEYSTORE_PASSWORD }}
+          DAWN_KEY_ALIAS: ${{ secrets.DAWN_KEY_ALIAS }}
+          DAWN_KEY_PASSWORD: ${{ secrets.DAWN_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_TMP="$(mktemp /tmp/dawn-release-keystore.XXXXXX.jks)"
+          trap 'rm -f "$KEYSTORE_TMP"' EXIT
+          printf "%s" "$DAWN_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_TMP"
+          export DAWN_KEYSTORE_FILE="$KEYSTORE_TMP"
+
+          ./gradlew :app:clean :app:assembleRelease -Pdawn.abiSplits=true \
+            --build-cache --max-workers=4 \
+            -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+
+          # 验证所有生成的正式包均通过 apksigner 验签
+          APKSIGNER="$(find "${ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          for apk in app/build/outputs/apk/release/*.apk; do
+            echo "Verifying signature: $apk"
+            "$APKSIGNER" verify --verbose "$apk"
+          done
+
+      - name: Prepare canonical filenames & checksums
+        run: |
+          node -e '
+            import("./scripts/release/publish-mirrors.mjs").then(({ prepareReleaseArtifacts }) => {
+              const list = prepareReleaseArtifacts("app/build/outputs/apk/release", "dist-release", process.env.TAG);
+              console.log("Prepared:", list.map(i => i.fileName));
+            });
+          '
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+
+      - name: Resolve release notes
+        id: notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          NOTES_FILE="docs/releases/release_${TAG}.md"
+          if [ -f "$NOTES_FILE" ]; then
+            cp "$NOTES_FILE" dist-release/release-notes.md
+          else
+            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || echo "")
+            if [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" > dist-release/release-notes.md
+            else
+              echo "Dawn Course ${TAG} 正式发布" > dist-release/release-notes.md
+            fi
+          fi
+
+      - name: Publish GitHub Release (Global & Obtainium fallback)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Dawn Course ${{ steps.meta.outputs.tag }}"
+          body_path: dist-release/release-notes.md
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          files: |
+            dist-release/*.apk
+            dist-release/checksums.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Mirror to CNB & GitCode, verify public links, and sync backend
+        env:
+          CNB_REPO: ${{ secrets.CNB_REPO }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          APP_RELEASE_SYNC_URL: ${{ secrets.APP_RELEASE_SYNC_URL }}
+          APP_RELEASE_SYNC_TOKEN: ${{ secrets.APP_RELEASE_SYNC_TOKEN }}
+          APP_DOWNLOAD_PAGE_URL: ${{ secrets.APP_DOWNLOAD_PAGE_URL }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/release/publish-mirrors.mjs \
+            --input-dir dist-release \
+            --output-dir dist-release \
+            --tag "${{ steps.meta.outputs.tag }}" \
+            --version-code "${{ steps.meta.outputs.version_code }}" \
+            --version-name "${{ steps.meta.outputs.tag }}" \
+            --channel "${{ steps.meta.outputs.channel }}" \
+            --update-type "${{ inputs.update_type || 'standard' }}" \
+            --notes-file dist-release/release-notes.md \
+            --min-supported-version-code "${{ inputs.min_supported_version_code || '0' }}" \
+            --rollout-percent "${{ inputs.rollout_percent || '100' }}" \
+            --auto-activate "${{ inputs.auto_activate != false && 'true' || 'false' }}"
+
+      - name: Attach verified version.json to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          files: |
+            dist-release/version.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync version.json to DawnCourse-server fallback repo (stable only)
+        if: ${{ steps.meta.outputs.channel == 'stable' && secrets.SERVER_REPO_TOKEN != '' }}
+        env:
+          SERVER_REPO_TOKEN: ${{ secrets.SERVER_REPO_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          git clone "https://x-access-token:${SERVER_REPO_TOKEN}@github.com/HF-CYGG/DawnCourse-server.git" /tmp/dawn-server-repo
+          cp dist-release/version.json /tmp/dawn-server-repo/version.json
+          cp dist-release/version.json /tmp/dawn-server-repo/html/version.json
+          cd /tmp/dawn-server-repo
+          node --test scripts/version-contract.test.mjs
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "dawn-release-bot"
+            git config user.email "release-bot@users.noreply.github.com"
+            git add version.json html/version.json
+            git commit -m "chore(release): sync app version.json for ${TAG}"
+            git push origin main
+          fi

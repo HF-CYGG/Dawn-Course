@@ -15,6 +15,12 @@ val releaseSmokeEnabled = providers.gradleProperty("dawn.releaseSmoke")
     .map { it.toBooleanStrict() }
     .orElse(false)
 
+// 正式发版流水线通过 -Pdawn.abiSplits=true 按需开启分 ABI 打包（同时生成 universal 兜底包）；
+// 日常开发与 releaseSmoke 门禁默认保持单 universal APK，避免破坏既有体积与四 ABI 门禁。
+val abiSplitsEnabled = providers.gradleProperty("dawn.abiSplits")
+    .map { it.toBooleanStrict() }
+    .orElse(false)
+
 android {
     namespace = "com.dawncourse.app"
     compileSdk = 37
@@ -39,12 +45,30 @@ android {
             if (keystorePropertiesFile.exists()) {
                 keystoreProperties.load(FileInputStream(keystorePropertiesFile))
             }
-            
-            if (keystoreProperties.containsKey("storeFile")) {
-                storeFile = file(keystoreProperties["storeFile"] as String)
-                storePassword = keystoreProperties["storePassword"] as String
-                keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["keyPassword"] as String
+
+            // 优先使用本地 local.properties；CI 全自动发布时支持通过 GitHub Secrets 环境变量注入正式签名。
+            val resolvedStoreFile = (keystoreProperties["storeFile"] as? String)?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: System.getenv("DAWN_KEYSTORE_FILE")?.trim()?.takeIf { it.isNotEmpty() }
+            if (resolvedStoreFile != null) {
+                storeFile = file(resolvedStoreFile)
+                storePassword = (keystoreProperties["storePassword"] as? String)
+                    ?: System.getenv("DAWN_KEYSTORE_PASSWORD").orEmpty()
+                keyAlias = (keystoreProperties["keyAlias"] as? String)
+                    ?: System.getenv("DAWN_KEY_ALIAS").orEmpty()
+                keyPassword = (keystoreProperties["keyPassword"] as? String)
+                    ?: System.getenv("DAWN_KEY_PASSWORD").orEmpty()
+            }
+        }
+    }
+
+    if (abiSplitsEnabled.get()) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a")
+                isUniversalApk = true
             }
         }
     }

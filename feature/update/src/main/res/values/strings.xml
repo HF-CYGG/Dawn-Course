@@ -4,4 +4,5 @@
     <string name="update_downloading">下载中</string>
     <string name="update_downloading_percent">下载中 %1$d%%</string>
     <string name="update_cancel_download">取消下载</string>
+    <string name="update_background_download">后台下载</string>
 </resources>

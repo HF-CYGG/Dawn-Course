@@ -1,5 +1,7 @@
 package com.dawncourse.feature.update
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,10 +42,12 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun UpdateErrorDialog(
     message: String,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    fallbackDownloadPageUrl: String? = null
 ) {
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
+    val safeDownloadUrl = fallbackDownloadPageUrl?.trim()?.takeIf(::isValidUpdateDownloadUrl)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -81,16 +86,32 @@ fun UpdateErrorDialog(
             }
         },
         confirmButton = {
-            // 复制按钮
-            TextButton(
-                onClick = {
-                    clipboardManager.setText(AnnotatedString(message))
-                    android.widget.Toast.makeText(context, "已复制到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
+            if (safeDownloadUrl != null) {
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeDownloadUrl)))
+                        }.onFailure {
+                            android.widget.Toast.makeText(context, "未找到可用浏览器", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("浏览器下载")
                 }
-            ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("复制错误信息")
+            } else {
+                // 复制按钮
+                TextButton(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(message))
+                        android.widget.Toast.makeText(context, "已复制到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("复制错误信息")
+                }
             }
         },
         dismissButton = {

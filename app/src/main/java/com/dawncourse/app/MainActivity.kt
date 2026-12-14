@@ -765,15 +765,20 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 is UpdateUiState.Downloading -> {
-                                    UpdateDialog(
-                                        info = state.updateInfo,
-                                        onDismiss = { updateViewModel.dismissDialog() },
-                                        onUpdate = {},
-                                        onIgnore = {},
-                                        isUpdate = true,
-                                        isDownloading = true,
-                                        progressPercent = state.progressPercent
-                                    )
+                                    if (!state.isBackgrounded) {
+                                        UpdateDialog(
+                                            info = state.updateInfo,
+                                            onDismiss = { updateViewModel.dismissDialog() },
+                                            onUpdate = {},
+                                            onIgnore = {},
+                                            isUpdate = true,
+                                            isDownloading = true,
+                                            progressPercent = state.progressPercent,
+                                            onBackgroundDownload = {
+                                                updateViewModel.minimizeDownloadToBackground()
+                                            }
+                                        )
+                                    }
                                 }
                                 is UpdateUiState.ReadyToInstall -> {
                                     LaunchedEffect(state.updatePackage.filePath) {
@@ -862,7 +867,8 @@ class MainActivity : ComponentActivity() {
                                 is UpdateUiState.Error -> {
                                     UpdateErrorDialog(
                                         message = state.message,
-                                        onDismiss = { updateViewModel.dismissDialog() }
+                                        onDismiss = { updateViewModel.dismissDialog() },
+                                        fallbackDownloadPageUrl = state.fallbackDownloadPageUrl
                                     )
                                 }
                                 else -> {}
