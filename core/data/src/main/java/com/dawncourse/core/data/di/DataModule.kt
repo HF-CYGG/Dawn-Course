@@ -295,6 +295,13 @@ abstract class RepositoryModule {
         impl: com.dawncourse.core.data.repository.ScriptSyncRepositoryImpl
     ): com.dawncourse.core.domain.repository.ScriptSyncRepository
 
+    /** 学校目录使用独立的原子文件缓存，不参与 Room 迁移。 */
+    @Binds
+    @Singleton
+    abstract fun bindSchoolCatalogRepository(
+        impl: com.dawncourse.core.data.repository.SchoolCatalogRepositoryImpl
+    ): com.dawncourse.core.domain.repository.SchoolCatalogRepository
+
     /**
      * 绑定 [LlmParseRepository] 接口到 [LlmParseRepositoryImpl] 实现
      * 负责 LLM 异步解析任务的提交与状态查询

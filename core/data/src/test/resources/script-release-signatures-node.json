@@ -1,0 +1,91 @@
+{
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtNOdRBPv3iRipWf+UJYH\nQKi4UelLcwNTT3RYE1GMGCExIGFfhsor5W2L/q793+pQVeh1dvYwyia2YUOy++2w\np3x4FwVC1lJz0mPJxyQ2NDBtE07txPWU+i20wKGlvr7A4SQKkA6DqJ/vocViJo36\nFRas300xWdCXxUBI4PW/NZ6YZZUukFiQ6DVBZS0pqWYsc/sFP1yOfoCE7IF3duUQ\n8xF6lgq9N4mvkgpcdXxMH6w6ngl4XBb0CqFH0HqTdmiKd3J0LjfOJZpgt0bC62d+\nMmOiU35VpZkL1xZ0FgK2UId5ZVA+wTNnaO1Mq+h/vLGTYG7Vf03t4g7dgFG1iotg\nNwIDAQAB\n-----END PUBLIC KEY-----\n",
+  "origin": "https://example.test:10000",
+  "manifest": {
+    "manifestVersion": 1797206400000,
+    "generatedAt": 1797206400000,
+    "minClientVersionCode": 0,
+    "scripts": [
+      {
+        "releaseId": "rel_fixture_001",
+        "scriptKey": "parser/parsers/zhengfang.js/school/school:zf:示例学院",
+        "targetType": "parser",
+        "category": "parsers",
+        "name": "zhengfang.js",
+        "version": 3,
+        "scopeKind": "school",
+        "scopeId": "school:zf:示例学院",
+        "schoolSystemType": "ZF",
+        "parserApiVersion": 1,
+        "runnerContractVersion": 1,
+        "scriptId": "script_fixture_001",
+        "releaseStage": "active",
+        "channel": "stable",
+        "url": "https://example.test:10000/api/v1/scripts/releases/rel_fixture_001/content",
+        "metaUrl": "https://example.test:10000/api/v1/scripts/releases/rel_fixture_001/meta",
+        "bundleUrl": "https://example.test:10000/api/v1/scripts/releases/rel_fixture_001/bundle",
+        "sha256": "a86f7ec3ed13fb9f0a94dcc22dc93b8ecf373f865eaacb1f272667401b94bd34",
+        "signature": "FSIsLRbNLzc1xdEIzphB3c0tbdWPZG40I2E0X8Ca65w22kSgfJpW3WZNPSPydizqcn7rixdvDYc8f2wwGUHMOyWsdf2dGn9pGm7IWWtL2RZ6h3Iyfqxj/CDar2UK4ZelwZHF4z6xpXpOeVnvdFrvITW7V+RYBU6dDUE1HIatCAS6//BpVCCOxtj4KRGrFnPBzB9erJRfu6BRlYOvsOwstdZ/2vToXv6pBL4c4CfIowubbZd9OYX7VuXJAAk4RAUA0QHI0U8WwjLy2A3Etdd7d7E+4GuKwjN3D7Y3jXs7Nk6DiL0IuR62VWRx4ZpQpYHMeiLDx0yylee8Vbi2Gskp6Q==",
+        "alg": "rsa-sha256",
+        "priority": 10,
+        "schoolSystemTypes": [
+          "ZF"
+        ],
+        "schoolIds": [
+          "school:zf:示例学院"
+        ],
+        "rolloutPercent": 100,
+        "killSwitch": false,
+        "minAppVersionCode": 200,
+        "maxAppVersionCode": null,
+        "schoolBindingId": null,
+        "selectionPolicy": "auto",
+        "dependencies": [
+          {
+            "category": "parsers",
+            "name": "common_parser_utils.js",
+            "version": 1
+          }
+        ],
+        "changelog": "支持中文路径与课表\n示例 🙂"
+      }
+    ],
+    "alg": "rsa-sha256",
+    "signature": "m2Up2p6aLqEuckNUE8ojUdH5qN3Gdf4sPP/MVQYtb4zDOl9udo0Fh5Ac7G7/d0dr5QmKe09gamcJ/UuXpMEh6afTqvj7hXKu7Az9iTTJFzZXROigdf4EaZo04lCPPcW+4EV9Xe9mcB29KaVJ3P5fyhxID+rQcD7US5iYP+hi0qyKohI7usXYKUU86an0J6nQPwA3OPT1thG6g3McRgg7IS0hsApmArRb2zl7rNpnZh/quL4GnC27W9vvxv1oWAR/lZEQ97f1+kiop49A4A8B62LCQDHQ5gDTSe98I76aQ0Vuh8+8fKoUKnm9wAQHcHEACqFIuYMgeSL1qOso6x51Og=="
+  },
+  "bundle": {
+    "releaseId": "rel_fixture_001",
+    "scriptKey": "parser/parsers/zhengfang.js/school/school:zf:示例学院",
+    "targetType": "parser",
+    "category": "parsers",
+    "name": "zhengfang.js",
+    "version": 3,
+    "scopeKind": "school",
+    "scopeId": "school:zf:示例学院",
+    "schoolSystemType": "ZF",
+    "parserApiVersion": 1,
+    "runnerContractVersion": 1,
+    "script": {
+      "content": "// 示例：\"入口\"\nfunction scheduleHtmlParser(input) { return []; }\n",
+      "sha256": "a86f7ec3ed13fb9f0a94dcc22dc93b8ecf373f865eaacb1f272667401b94bd34",
+      "signature": "FSIsLRbNLzc1xdEIzphB3c0tbdWPZG40I2E0X8Ca65w22kSgfJpW3WZNPSPydizqcn7rixdvDYc8f2wwGUHMOyWsdf2dGn9pGm7IWWtL2RZ6h3Iyfqxj/CDar2UK4ZelwZHF4z6xpXpOeVnvdFrvITW7V+RYBU6dDUE1HIatCAS6//BpVCCOxtj4KRGrFnPBzB9erJRfu6BRlYOvsOwstdZ/2vToXv6pBL4c4CfIowubbZd9OYX7VuXJAAk4RAUA0QHI0U8WwjLy2A3Etdd7d7E+4GuKwjN3D7Y3jXs7Nk6DiL0IuR62VWRx4ZpQpYHMeiLDx0yylee8Vbi2Gskp6Q==",
+      "alg": "rsa-sha256"
+    },
+    "dependencies": [
+      {
+        "releaseId": "rel_dependency_001",
+        "category": "parsers",
+        "name": "common_parser_utils.js",
+        "version": 1,
+        "content": "// 中文依赖\t🙂\nconst fallbackPath = \"https://example.test/help\";\n",
+        "sha256": "a187914d893bac1c5be943e788e91c15432bec4bf3f168891e5620951d485c7d",
+        "signature": "XUda0X6kdK+4GvnD3+I9WlG6JwrvdUvceqkHwfCMtG1FFWjHrl24bFT4669v6s+ljgoZiNi93XyHinnJv/CCTtKMTXcQKuddolWstGEXBVoLvTmGOjnTq1T66BL91nAPE/ZvsioKytYISMTZeTn7EjNQQbCKH6DmcvdqO1/OSON0+0RNfA1E1oVfNnlWCL5UDYQAIfK4IuvPO2rC3aOoWY5vuviC8bwiuKUw2S9BEsMz3ZLIVHrBrZDy8NU2t0vnwRAA++1u4Yf+zmcTzCgYUUN0io3glOGZM+4A8TLir/oMiTzXFsmhxzC1s8COBseOUDU2bVe8f0Iq4yQ/ExbV8w==",
+        "alg": "rsa-sha256"
+      }
+    ],
+    "bundleAlg": "rsa-sha256",
+    "bundleSignature": "qLrjVSl+7HYOT1jf2yRWxh0ob4F36X6mDtfiHRSry+QTKwkPIGvSnJ/SpAqJKw3TPtHYoMA09RXuc0VQmpa+EP+/0ZTxbsCmibw9aXKvYLl0kvFUJju2BMCX/zCqH3CZFhtQpZTGb6zYGvhOoZq+zFode2+Vj+fUk4pSgY1zRnfJ82Fzqjgaso+pHZTbXDTCYBqj5ghtnMUUeEYC3eNRgtyZj84BVI61n88ElZIsPlM22KXQLDI9N2R5ALk6LEfad2apOsqVEz1bRyh5fgUzjY5B887Qx5XMPNSzMCX6AYot94y8n1mY/E/qdYnYqWpYwZH3Dj+JOtG4KmWwIoZI8g=="
+  },
+  "legacyManifestSignature": "RfZz0DCxcphITA5gMS07nxujhTsmOHS0sdrz9+dhBuTzFuSvN0yqjTRWoJZjA0+Pu0n3qIaaEXnTvm+ihv3jgMezowMjIxFXtkrRYrbYHnWrfG/G4wudjLK/hbe07//TGUFNr74noqgD4mwYzs2yj8PQRmaEZnV9abHitbzhASXUdp0JAKCZdXoBs9T//QQUiZ7sthV5DfPllwuSp80YwYKzM4ycvzB/+BySWXo3QaSx0SXJsaZZcvXjivQm5kcJpIepASeB56LJq0TNje96nlWaKPXNSGLyaL8FLgD2nMjabnnjmuT6fSIXVJrpuvuSu+fT/V1p7NP2joEEdCN84A==",
+  "legacyBundleSignature": "R64siqauetzwKW5RPd2yzy2Z4SSyHo/gC+Xa4/jMD4FtyZS95BQ4TeFmozvsqjBRwCApGuOguH2D3vmUoGrDnml8IVve0aQZleYTOZZTnKZrJgptG1N7umuTLrWhcRo2pEWFUkheHmRb3zQNzf5J46FBdfuv5jqoQfUCJFuL9xAuj3R38JU7fStMgb0zSvnivfRQ8GON/2gfHHjPTI1KFRsxfBDpRyFeS4G5yngpkCYTCCJGsb9e6ZR0YpwSwBmX4AqHVg4Ml/FK8AuynEYlpB5ZNk+M7dF1Qk3+Xq8n/Ti9jnqXlwzsyiGgzI9IgcXq2Zx83XKDhmIT+6x52MuzcQ=="
+}

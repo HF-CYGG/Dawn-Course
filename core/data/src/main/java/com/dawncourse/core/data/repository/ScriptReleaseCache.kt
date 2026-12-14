@@ -6,12 +6,14 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.UUID
 
 /** 缓存中的一个不可变脚本 release。 */
 data class CachedScriptRelease(
     val scriptKey: String,
     val releaseId: String,
     val content: String,
+    // 作用域解析器保留完整签名 bundle，以便每次读取缓存时重建可信脚本和依赖。
     val metaRaw: String,
     val dependencies: List<String>
 )
@@ -78,34 +80,64 @@ class ScriptReleaseCache(private val rootDirectory: File) {
     }
 
     /**
-     * 将已试跑成功的 staging release 原子提升为 active。
+     * 将已试跑成功的 staging release 提升为 active，锁内重验本次试跑的内容。
      *
      * @return staging 存在且激活成功时返回 true。
      */
     @Synchronized
-    fun activate(scriptKey: String, releaseId: String): Boolean {
+    fun activate(
+        scriptKey: String,
+        releaseId: String,
+        verify: (CachedScriptRelease) -> Boolean = { true },
+    ): Boolean {
         val track = trackDirectory(scriptKey)
         val staging = File(File(track, STAGING_DIRECTORY), releaseDirectoryName(releaseId))
-        val stagedRelease = readRelease(staging) ?: return false
-        if (stagedRelease.scriptKey != scriptKey || stagedRelease.releaseId != releaseId) return false
+        fun isExpectedRelease(directory: File): Boolean {
+            val release = readRelease(directory) ?: return false
+            return release.scriptKey == scriptKey && release.releaseId == releaseId && verify(release)
+        }
+        if (!isExpectedRelease(staging)) return false
         val releasesRoot = File(track, RELEASES_DIRECTORY).apply { mkdirs() }
         val target = File(releasesRoot, releaseDirectoryName(releaseId))
-        if (!target.exists()) moveAtomically(staging, target) else staging.deleteRecursively()
+        if (isExpectedRelease(target)) {
+            staging.deleteRecursively()
+        } else if (!installRelease(staging, target, ::isExpectedRelease)) {
+            return false
+        }
 
         val currentReleaseId = readPointer(track, ACTIVE_POINTER)
+        // 同版本修复不轮换指针，原来的 previous stable 仍可回退。
+        if (currentReleaseId == releaseId) return true
         val previousReleaseId = readPointer(track, PREVIOUS_POINTER)
-        if (!currentReleaseId.isNullOrBlank() && currentReleaseId != releaseId) {
+        if (!currentReleaseId.isNullOrBlank()) {
             writePointer(track, PREVIOUS_POINTER, currentReleaseId)
         }
         writePointer(track, ACTIVE_POINTER, releaseId)
 
-        if (!previousReleaseId.isNullOrBlank() &&
+        if (!currentReleaseId.isNullOrBlank() && !previousReleaseId.isNullOrBlank() &&
             previousReleaseId != currentReleaseId &&
             previousReleaseId != releaseId
         ) {
             File(releasesRoot, releaseDirectoryName(previousReleaseId)).deleteRecursively()
         }
         return true
+    }
+
+    /** 先隔离不可复用的目标，移动后重验；失败时保留指针并尽可能复原两个目录。 */
+    private fun installRelease(staging: File, target: File, verify: (File) -> Boolean): Boolean {
+        val displaced = if (target.exists()) File(target.parentFile, ".invalid-${UUID.randomUUID()}") else null
+        if (displaced != null && runCatching { moveAtomically(target, displaced) }.isFailure) return false
+        val installed = runCatching {
+            moveAtomically(staging, target)
+            verify(target)
+        }.getOrDefault(false)
+        if (installed) {
+            displaced?.deleteRecursively()
+            return true
+        }
+        if (target.exists() && !staging.exists()) runCatching { moveAtomically(target, staging) }
+        if (displaced != null && !target.exists()) runCatching { moveAtomically(displaced, target) }
+        return false
     }
 
     /** 将失败 staging 移入 quarantine，保留 active。 */
