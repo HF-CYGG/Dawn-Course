@@ -97,25 +97,22 @@ data class IcsEvent(
 fun parseIcsToParsedCourses(raw: String): List<ParsedCourse> {
     val events = parseIcsEvents(raw)
     if (events.isEmpty()) return emptyList()
+    if (events.size > MAX_IMPORT_ROWS) throw LocalImportException("ICS 事件超过 2000 条，请按学期拆分导出")
     
     // 找出最早的日期作为基准周的开始
     // 这里假设所有课程都在同一个学期内，取最早的一个作为开学第一周的参考
     // 注意：有些日历可能会导出几年前的数据，这里应该过滤一下异常值，但暂时假设用户导入的是当前学期的 ICS
-    val allDates = events.flatMap { event ->
-        expandIcsOccurrences(event)
-    }.map { it.toLocalDate() }
-    
-    if (allDates.isEmpty()) return emptyList()
-    
     // 找到所有事件中最早的一天，并定位到该周的周一作为 "基准周" (Week 1) 的开始
-    val baseWeekStart = allDates.minOrNull()
+    val expanded = events.map { event -> event to expandIcsOccurrences(event) }
+    val baseWeekStart = expanded.mapNotNull { (_, occurrences) ->
+        occurrences.minOrNull()?.toLocalDate()
+    }.minOrNull()
         ?.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         ?: return emptyList()
         
     val parsedCourses = mutableListOf<ParsedCourse>()
     
-    for (event in events) {
-        val occurrences = expandIcsOccurrences(event)
+    for ((event, occurrences) in expanded) {
         if (occurrences.isEmpty()) continue
         
         // 按星期几分组处理，因为同一个 RRULE 可能包含多个 BYDAY (e.g. MO,WE)
@@ -162,6 +159,9 @@ fun parseIcsToParsedCourses(raw: String): List<ParsedCourse> {
             val weekRanges = splitWeeks(weeks)
             
             for (weekRange in weekRanges) {
+                if (parsedCourses.size == MAX_IMPORT_ROWS) {
+                    throw LocalImportException("ICS 课程超过 2000 条，请按学期拆分导出")
+                }
                 parsedCourses.add(
                     ParsedCourse(
                         name = name,
@@ -691,7 +691,7 @@ private fun expandIcsOccurrences(event: IcsEvent): List<LocalDateTime> {
     // 解析 BYDAY (MO, TU, WE...)
     val byDayRaw = ruleParts["BYDAY"]
     val byDays = if (!byDayRaw.isNullOrBlank()) {
-        byDayRaw.split(",").mapNotNull { parseIcsByDay(it) }
+        byDayRaw.split(",").mapNotNull { parseIcsByDay(it) }.distinct()
     } else {
         listOf(event.start.dayOfWeek) // 默认是开始日期的星期
     }
@@ -712,7 +712,7 @@ private fun expandIcsOccurrences(event: IcsEvent): List<LocalDateTime> {
     
     // 遍历周
     for (i in 0 until maxWeeks) {
-        val currentWeekStart = weekStart.plusWeeks((i * interval).toLong())
+        val currentWeekStart = weekStart.plusWeeks(i.toLong() * interval)
         
         for (day in byDays) {
             // 计算当前周的 目标星期几

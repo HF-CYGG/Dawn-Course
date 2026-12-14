@@ -41,7 +41,7 @@ fun LlmConsentDialog(
             val previewScroll = rememberScrollState()
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "将把当前页面脱敏后的完整内容上传至云端解析服务。" +
+                    text = "云端解析只接收下方展示的脱敏课表内容及来源、学校和解析诊断信息。" +
                         "\n内容长度：${uiState.llmConsentLength} 字符" +
                         (if (uiState.llmConsentSourceUrl.isNotBlank()) "\n来源：${uiState.llmConsentSourceUrl}" else "") +
                         "\n请确认已知情并同意后再继续。",
@@ -86,7 +86,7 @@ fun LlmConsentDialog(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "我已知情并同意上传脱敏后的完整内容用于解析",
+                        text = "我已知情并同意上传预览中的课表内容用于解析",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )

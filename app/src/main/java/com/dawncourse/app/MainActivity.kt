@@ -2,6 +2,8 @@ package com.dawncourse.app
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.ContentResolver
+import android.net.Uri
 import android.app.NotificationManager
 import android.os.Bundle
 import android.os.Build
@@ -57,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.dawncourse.feature.timetable.CourseEditorScreen
@@ -123,11 +126,22 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var courseCalendar: Lazy<CourseCalendarRepository>
     private var pendingWidgetCourse by mutableStateOf<WidgetCourseLink.Request?>(null)
+    private val sharedTimetableRequests by lazy { ViewModelProvider(this)[SharedTimetableRequests::class.java] }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         WidgetCourseLink.read(intent)?.let { pendingWidgetCourse = it }
+        enqueueSharedTimetable(intent)
+    }
+
+    /** 仅转发导入层需要的数据，外部 Intent 的路由、附带参数和其他 URI 均不转发。 */
+    private fun enqueueSharedTimetable(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW && intent?.action != Intent.ACTION_SEND) return
+        lifecycleScope.launch {
+            runSuspendCatching { importShareInput(intent, packageName, contentResolver) }
+                .getOrNull()?.let(sharedTimetableRequests::enqueue)
+        }
     }
     /** 仅在数据库 Ready 期间首次创建；恢复状态下不再使用已创建实例。 */
     private var mainViewModel: MainViewModel? = null
@@ -163,6 +177,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) pendingWidgetCourse = WidgetCourseLink.read(intent)
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) enqueueSharedTimetable(intent)
 
         // 开启 Edge-to-Edge 沉浸式模式
         //
@@ -516,6 +531,7 @@ class MainActivity : ComponentActivity() {
                         // Navigation Host 导航主机
                         // 管理应用内的页面跳转
                         val navController = rememberNavController()
+                        val sharedRequest = sharedTimetableRequests.pending.firstOrNull()
                         var widgetCourse by remember { mutableStateOf<CourseOccurrence?>(null) }
                         val widgetRequest = pendingWidgetCourse
                         LaunchedEffect(widgetRequest) {
@@ -573,6 +589,18 @@ class MainActivity : ComponentActivity() {
                                         // 导入成功后返回上一页
                                         navController.popBackStack()
                                     }
+                                )
+                            }
+                            composable(
+                                route = "shared_timetable/{requestId}",
+                                arguments = listOf(navArgument("requestId") { type = NavType.LongType }),
+                            ) { entry ->
+                                val id = entry.arguments?.getLong("requestId")
+                                val input = sharedTimetableRequests.pending.firstOrNull { it.id == id }
+                                ImportScreen(
+                                    sharedInput = input?.intent,
+                                    onSharedInputConsumed = { input?.let { sharedTimetableRequests.consume(it.id) } },
+                                    onImportSuccess = { navController.popBackStack() },
                                 )
                             }
 
@@ -703,6 +731,13 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                        }
+                        LaunchedEffect(sharedRequest?.id) {
+                            val id = sharedRequest?.id ?: return@LaunchedEffect
+                            val current = navController.currentBackStackEntry
+                            if (current?.destination?.route != "shared_timetable/{requestId}" ||
+                                current.arguments?.getLong("requestId") != id
+                            ) navController.navigate("shared_timetable/$id")
                         }
                         widgetCourse?.let { occurrence ->
                             CourseDetailSheet(
@@ -891,6 +926,66 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/** 在配置变更期间保留尚未交付给导入页的分享，已交付的输入不再重复解析。 */
+internal class SharedTimetableRequests : ViewModel() {
+    data class Request(val id: Long, val intent: Intent)
+
+    private var nextId = 0L
+    var pending by mutableStateOf<List<Request>>(emptyList())
+        private set
+
+    fun enqueue(intent: Intent) {
+        nextId += 1
+        pending = pending + Request(nextId, intent)
+    }
+
+    fun consume(id: Long) {
+        pending = pending.filterNot { it.id == id }
+    }
+}
+
+private val TIMETABLE_FILE_MIME_TYPES = setOf(
+    "text/calendar",
+    "application/ics",
+    "text/csv",
+    "application/csv",
+    "application/json",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+)
+
+/** 仅接受系统课表文件的 content URI 或显式分享的 WakeUp 文本。 */
+@Suppress("DEPRECATION")
+private suspend fun importShareInput(intent: Intent?, appPackage: String, resolver: ContentResolver): Intent? {
+    val action = intent?.action ?: return null
+    if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND) return null
+    if (action == Intent.ACTION_VIEW) {
+        val uri = intent.data?.takeIf { isExternalContent(it, appPackage) } ?: return null
+        val type = intent.type ?: withContext(Dispatchers.IO) { resolver.getType(uri) }
+        val mime = type?.substringBefore(';')?.trim()?.lowercase()
+        return if (mime in TIMETABLE_FILE_MIME_TYPES) Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime) else null
+    }
+    val mime = intent.type?.substringBefore(';')?.trim()?.lowercase() ?: return null
+    if (mime in TIMETABLE_FILE_MIME_TYPES) {
+        val uri = (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            ?: intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri)
+            ?.takeIf { isExternalContent(it, appPackage) } ?: return null
+        return Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+    }
+    if (mime != "text/plain" || intent.hasExtra(Intent.EXTRA_STREAM) ||
+        intent.clipData?.let { it.itemCount == 1 && it.getItemAt(0).uri != null } == true
+    ) return null
+    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf(String::isNotBlank)
+        ?: return null
+    return Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_TEXT, text)
+}
+
+/** 只比较授权边界所需的 scheme 与 provider，不解析文件路径。 */
+private fun isExternalContent(uri: Uri, appPackage: String): Boolean {
+    val authority = uri.authority?.substringAfterLast('@') ?: return false
+    return uri.scheme == ContentResolver.SCHEME_CONTENT && authority.isNotBlank() &&
+        authority != appPackage && !authority.startsWith("$appPackage.")
 }
 
 /** 根数据流失败时的最小安全界面；此处不创建任何导航或功能 ViewModel。 */

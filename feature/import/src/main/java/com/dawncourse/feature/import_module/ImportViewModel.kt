@@ -12,18 +12,31 @@ import com.dawncourse.core.domain.model.ParserAttemptReport
 import com.dawncourse.core.domain.model.SanitizedSample
 import com.dawncourse.core.domain.model.SanitizedDiagnosticSample
 import com.dawncourse.core.domain.model.SchoolSystemType
-import com.dawncourse.core.domain.model.ImportCommitImpact
+import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
+import com.dawncourse.core.domain.model.ImportApplyMode
+import com.dawncourse.core.domain.model.ImportChangePreview
+import com.dawncourse.core.domain.model.ImportChangeResult
+import com.dawncourse.core.domain.model.MAX_SECTIONS
+import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.ImportCommitRequest
 import com.dawncourse.core.domain.model.ImportCommitResult
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.ScriptSchoolContext
+import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
+import com.dawncourse.core.domain.model.SchoolCatalogUrls
+import com.dawncourse.core.domain.repository.CourseRepository
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.DiagnosticSampleRepository
 import com.dawncourse.core.domain.repository.ImportCommitRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.ScriptSyncRepository
+import com.dawncourse.core.domain.repository.SchoolCatalogRepository
 import com.dawncourse.core.domain.usecase.FetchLlmParseStatusUseCase
 import com.dawncourse.core.domain.usecase.ReportParseResultUseCase
 import com.dawncourse.core.domain.usecase.SubmitLlmParseTaskUseCase
@@ -32,21 +45,40 @@ import com.dawncourse.feature.import_module.engine.QiangZhiApiEngine
 import com.dawncourse.feature.import_module.engine.ParserPlanEntry
 import com.dawncourse.feature.import_module.engine.ParserSelectionPolicy
 import com.dawncourse.feature.import_module.engine.ScriptEngine
+import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
+import com.dawncourse.feature.import_module.catalog.SchoolCatalogParser
+import com.dawncourse.feature.import_module.catalog.SchoolCatalogPreview
+import com.dawncourse.feature.import_module.catalog.SchoolScheduleCapture
+import com.dawncourse.feature.import_module.catalog.catalogParserDependencies
+import com.dawncourse.feature.import_module.catalog.schoolCaptureError
+import com.dawncourse.feature.import_module.catalog.validatedPreview
 import com.dawncourse.feature.import_module.model.ParsedCourse
+import com.dawncourse.feature.import_module.model.LocalImportException
+import com.dawncourse.feature.import_module.model.LocalTimetableHtml
+import com.dawncourse.feature.import_module.model.TimetableHtmlProvider
+import com.dawncourse.feature.import_module.model.findTimetableTerms
+import com.dawncourse.feature.import_module.model.initialImportSectionTimeError
+import com.dawncourse.feature.import_module.model.readLocalTimetableHtml
+import com.dawncourse.feature.import_module.model.readLocalTimetablePreviewCourses
+import com.dawncourse.feature.import_module.model.staticTimetableForParser
+import com.dawncourse.feature.import_module.model.sourceTermMatchesDestination
+import com.dawncourse.feature.import_module.model.MAX_IMPORT_BYTES
+import com.dawncourse.feature.import_module.model.parseLocalCourseFile
+import com.dawncourse.feature.import_module.model.parseWakeUpExport
+import com.dawncourse.feature.import_module.model.readImportBytes
+import com.dawncourse.feature.import_module.model.wakeUpShareKey
 import com.dawncourse.feature.import_module.model.SectionRange
 import com.dawncourse.feature.import_module.model.XiaoaiCourse
 import com.dawncourse.feature.import_module.model.convertXiaoaiCoursesToParsedCourses
 import com.dawncourse.feature.import_module.model.dedupeParsedCourses
-import com.dawncourse.feature.import_module.model.parseIcsToParsedCourses
 import com.dawncourse.feature.import_module.model.parseParsedCoursesFromRaw
 import com.dawncourse.feature.import_module.model.parseXiaoaiProviderResult
 import com.dawncourse.feature.import_module.model.toDomainCourse
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -57,6 +89,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
@@ -112,6 +145,20 @@ data class ImportUiState(
     val htmlContent: String = "",
     val webUrl: String = "",
     val parsedCourses: List<ParsedCourse> = emptyList(),
+    val schoolCatalog: SchoolCatalogSnapshot? = null,
+    val recentSchoolIds: List<String> = emptyList(),
+    val schoolDirectoryUnavailable: Boolean = false,
+    val schoolDirectoryLoading: Boolean = false,
+    /** 导航参数绑定到选中快照。刷新目录和站外登录均不会替换解析身份。 */
+    val webSchoolAdapter: SchoolCatalogAdapter? = null,
+    val genericWebProvider: TimetableHtmlProvider? = null,
+    /** HTML 文件等待用户核对提供方；网页正文只在本次导入内存中保留。 */
+    val htmlFileTerm: String? = null,
+    val htmlFileProvider: TimetableHtmlProvider? = null,
+    val htmlFileProviderLocked: Boolean = false,
+    val htmlFileSchoolLabel: String? = null,
+    val sourceAcademicTerm: String? = null,
+    val sourceStartDateConfirmed: Boolean = false,
     
     // 学期设置
     val semesterStartDate: Long = System.currentTimeMillis(),
@@ -132,6 +179,8 @@ data class ImportUiState(
     val eveStartSection: Int = 9,
 
     val sectionTimes: List<SectionTime> = emptyList(),
+    val generatedSectionTimes: Boolean = false,
+    val showWakeUpShareConsent: Boolean = false,
 
     val resultText: String = "",
     val isLoading: Boolean = false,
@@ -152,9 +201,40 @@ data class ImportUiState(
     val profileTargets: List<ImportProfileTarget> = emptyList(),
     /** 新建 Profile 时的展示名称。 */
     val newProfileName: String = "",
-    /** 覆盖导入在提交前必须展示此量化影响。 */
-    val pendingOverwriteImpact: ImportCommitImpact? = null,
-)
+    val applyMode: ImportApplyMode = ImportApplyMode.MERGE,
+    val targetCourses: List<Course> = emptyList(),
+    val targetSectionTimes: List<SectionTime> = emptyList(),
+    val targetSemester: Semester? = null,
+    val targetPolicy: CourseCalendarPolicy = CourseCalendarPolicy(),
+    val targetReady: Boolean = true,
+    val pendingChanges: ImportChangePreview? = null,
+    val lastBatchId: String? = null,
+    val commitFinished: Boolean = false,
+) {
+    /** 直达网页步骤时为无来源的会话补齐通用提供方选择。 */
+    internal fun needsGenericTimetableChoice(): Boolean = webSchoolAdapter == null && genericWebProvider == null
+
+    /** 新建使用待保存配置，既有学期使用明确选中的实际周数。 */
+    internal fun reviewWeekCount(): Int {
+        return (targetSemester?.weekCount ?: weekCount).coerceIn(1, MAX_WEEKS)
+    }
+
+    /** 网格保留配置节次及所有有效候选占用节次。 */
+    internal fun reviewSectionCount(): Int {
+        val configured = if (destination is ImportDestination.OverwriteSemester) {
+            maxOf(
+                targetSectionTimes.size,
+                targetPolicy.defaultSectionTimes?.size ?: 0,
+                targetPolicy.datedSectionTimes.maxOfOrNull { it.sectionTimes.size } ?: 0,
+            )
+        }
+            else detectedMaxSection
+        val occupied = (parsedCourses.asSequence().map { it.startSection.toLong() + it.duration - 1 } +
+            targetCourses.asSequence().map { it.startSection.toLong() + it.duration - 1 })
+            .filter { it in 1..MAX_SECTIONS.toLong() }.maxOrNull()?.toInt() ?: 0
+        return maxOf(1, configured, occupied).coerceAtMost(MAX_SECTIONS)
+    }
+}
 
 /** 导入预览可选择的既有 Profile 与其学期，禁止 UI 直接访问 DAO。 */
 data class ImportProfileTarget(
@@ -167,6 +247,7 @@ data class ImportProfileTarget(
 data class ImportSemesterTarget(
     val semesterId: Long,
     val semesterName: String,
+    val weekCount: Int,
 )
 
 private data class LlmRepairContext(
@@ -175,7 +256,8 @@ private data class LlmRepairContext(
     val scriptSource: String = "",
     val failureType: String = "unsupported_format",
     val attemptedParsers: List<String> = emptyList(),
-    val forceCloudRepair: Boolean = false
+    val forceCloudRepair: Boolean = false,
+    val schoolSystemType: String = "",
 )
 
 private data class LlmFallbackResult(
@@ -183,10 +265,6 @@ private data class LlmFallbackResult(
     val taskId: String = "",
     val failureReason: String = ""
 )
-
-sealed interface ImportEvent {
-    data object Success : ImportEvent
-}
 
 /** 导入外部 I/O 失败时的固定用户提示，禁止拼接异常、URL 或凭据。 */
 internal fun importOperationFailureText(): String = "导入失败，请稍后重试"
@@ -207,23 +285,30 @@ class ImportViewModel @Inject constructor(
     private val qiangZhiApiEngine: QiangZhiApiEngine,
     private val diagnosticSampleRepository: DiagnosticSampleRepository,
     private val importCommitRepository: ImportCommitRepository,
+    private val courseRepository: CourseRepository,
+    private val calendarRepository: CourseCalendarRepository,
     private val timetableProfileRepository: TimetableProfileRepository,
     private val settingsRepository: SettingsRepository,
     private val scriptSyncRepository: ScriptSyncRepository,
+    private val schoolCatalogRepository: SchoolCatalogRepository,
+    private val schoolCatalogParser: SchoolCatalogParser,
     private val submitLlmParseTaskUseCase: SubmitLlmParseTaskUseCase,
     private val fetchLlmParseStatusUseCase: FetchLlmParseStatusUseCase,
     private val reportParseResultUseCase: ReportParseResultUseCase
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ImportUiState())
+    private val _uiState = MutableStateFlow(ImportUiState(
+        lastBatchId = lastImportBatch(application),
+    ))
     val uiState = _uiState.asStateFlow()
 
-    private val _events = MutableSharedFlow<ImportEvent>()
-    val events = _events.asSharedFlow()
-
-    // 用户确认前暂存云端解析的完整内容，避免在 UI 状态中存放大文本
+    // 暂存与弹窗展示相同的课表内容，用于用户确认后的实际提交。
     private var pendingLlmContent: String = ""
     private var pendingLlmRepairContext: LlmRepairContext = LlmRepairContext()
+    private var pendingWakeUpShareKey: String? = null
+    private var pendingHtmlFile: LocalTimetableHtml? = null
+    private var targetReadJob: Job? = null
+    private var catalogReadJob: Job? = null
     // 本地脚本降级提示节流时间，避免一次提取触发多次相同提示
     private var lastLocalScriptHintAt: Long = 0L
     // 当前脚本拉取任务 ID（用于“按任务去重统计”）
@@ -234,16 +319,13 @@ class ImportViewModel @Inject constructor(
     
     init {
         // 初始化学期开始日期为本周一 (符合大多数导入场景)
-        val today = LocalDate.now()
-        val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        val timestamp = monday.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-        _uiState.update { it.copy(semesterStartDate = timestamp) }
+        _uiState.update { it.copy(semesterStartDate = currentWeekStart()) }
         viewModelScope.launch {
             val lastImportUrl = runSuspendCatching {
                 settingsRepository.settings.first().lastImportUrl
             }.getOrNull()
             if (!lastImportUrl.isNullOrBlank()) {
-                _uiState.update { it.copy(webUrl = lastImportUrl) }
+                _uiState.update { if (it.step == ImportStep.Input && it.webUrl.isBlank()) it.copy(webUrl = lastImportUrl) else it }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -257,6 +339,11 @@ class ImportViewModel @Inject constructor(
      * 切换步骤时会重置部分临时状态，如解析结果和错误信息，确保流程清晰。
      */
     fun setStep(step: ImportStep) {
+        if (_uiState.value.isLoading) return
+        pendingLlmContent = ""
+        pendingLlmRepairContext = LlmRepairContext()
+        pendingWakeUpShareKey = null
+        pendingHtmlFile = null
         val leavingSessionId = currentParseSessionId.takeIf { it.isNotBlank() }
         currentParseSessionId = ""
         if (leavingSessionId != null) {
@@ -267,7 +354,21 @@ class ImportViewModel @Inject constructor(
         _uiState.update { 
             it.copy(
                 step = step,
+                webSchoolAdapter = null,
+                genericWebProvider = null,
                 parsedCourses = emptyList(),
+                commitFinished = false,
+                pendingChanges = null,
+                generatedSectionTimes = false,
+                sectionTimes = emptyList(),
+                showWakeUpShareConsent = false,
+                htmlFileTerm = null,
+                htmlFileProvider = null,
+                htmlFileProviderLocked = false,
+                htmlFileSchoolLabel = null,
+                sourceAcademicTerm = null,
+                sourceStartDateConfirmed = false,
+                semesterStartDate = if (it.sourceAcademicTerm != null) currentWeekStart() else it.semesterStartDate,
                 htmlContent = "",
                 resultText = "",
                 isLoading = false,
@@ -288,6 +389,330 @@ class ImportViewModel @Inject constructor(
         _uiState.update { it.copy(webUrl = url) }
     }
 
+    /** 默认本地读取；用户主动刷新时沿用仓库的验签、缓存和回退。 */
+    fun loadSchoolDirectory(refresh: Boolean = false) {
+        if (catalogReadJob?.isActive == true || !refresh && _uiState.value.schoolCatalog != null) return
+        _uiState.update { it.copy(schoolDirectoryLoading = true) }
+        catalogReadJob = viewModelScope.launch {
+            val catalog = schoolCatalogRepository.getCatalog(refresh)
+            _uiState.update { state ->
+                state.copy(
+                    schoolCatalog = catalog.getOrNull() ?: state.schoolCatalog,
+                    recentSchoolIds = recentSchoolIds(),
+                    schoolDirectoryUnavailable = catalog.isFailure,
+                    schoolDirectoryLoading = false,
+                )
+            }
+        }
+    }
+
+    /** 只长期保存最近使用的目录 ID；登录仍由用户在现有 WebView 内完成。 */
+    fun openSchool(id: String) {
+        val state = _uiState.value
+        if (state.isLoading || state.step != ImportStep.Input) return
+        val catalog = state.schoolCatalog ?: return
+        val adapter = catalog.adapters.firstOrNull { it.id == id } ?: return
+        if (!canOpenSchoolAdapter(adapter, catalog)) return
+        val loginUrl = adapter.loginUrl ?: return
+        val recent = updateRecentSchool(adapter.schoolId)
+        setStep(ImportStep.WebView)
+        _uiState.update { it.copy(webUrl = loginUrl, webSchoolAdapter = adapter, recentSchoolIds = recent) }
+    }
+
+    /** 通用网页会话从地址输入开始，不继承学校入口、签名 scope 或登录地址。 */
+    fun openGenericTimetable(provider: TimetableHtmlProvider) {
+        val state = _uiState.value
+        if (state.isLoading || state.step !in setOf(ImportStep.Input, ImportStep.WebView)) return
+        setStep(ImportStep.WebView)
+        _uiState.update { it.copy(webUrl = "", genericWebProvider = provider) }
+    }
+
+    internal suspend fun verifySchoolCapture(adapter: SchoolCatalogAdapter) {
+        val state = _uiState.value
+        if (state.step != ImportStep.WebView || state.webSchoolAdapter != adapter || state.isLoading) {
+            throw schoolCaptureError("entry_mismatch")
+        }
+        schoolCatalogParser.verifyCurrentAdapter(adapter)
+    }
+
+    private fun updateRecentSchool(id: String): List<String> {
+        val recent = (listOf(id) + recentSchoolIds()).distinct().take(5)
+        application.getSharedPreferences("school_directory", android.content.Context.MODE_PRIVATE)
+            .edit().putString("recent_ids", recent.joinToString(",")).apply()
+        return recent
+    }
+
+    private fun recentSchoolIds(): List<String> =
+        application.getSharedPreferences("school_directory", android.content.Context.MODE_PRIVATE)
+            .getString("recent_ids", "").orEmpty().split(',').filter(String::isNotBlank).take(5)
+
+    /** SAF 与系统分享文件统一由有界文件读取流程处理。 */
+    fun importLocalFile(uri: android.net.Uri) {
+        readCourseFile(uri)
+    }
+
+    fun importSchoolFile(uri: android.net.Uri, adapterId: String) {
+        val catalog = _uiState.value.schoolCatalog
+        val adapter = catalog?.adapters?.firstOrNull { it.id == adapterId }
+        val provider = adapter?.takeIf(::canImportSchoolFile)?.let { timetableProvider(it.provider) }
+        if (adapter == null || provider == null) {
+            updateResultText("学校文件入口已变更，请重新选择学校和文件")
+            return
+        }
+        val school = catalog?.schools?.firstOrNull { it.id == adapter.schoolId }
+        val label = listOfNotNull(school?.name, adapter.campus).joinToString(" · ")
+        val recent = updateRecentSchool(adapter.schoolId)
+        _uiState.update { it.copy(recentSchoolIds = recent) }
+        readCourseFile(uri, provider, label)
+    }
+
+    private fun readCourseFile(
+        uri: android.net.Uri,
+        expectedProvider: TimetableHtmlProvider? = null,
+        schoolLabel: String? = null,
+    ) {
+        if (_uiState.value.isLoading || _uiState.value.step != ImportStep.Input) return
+        dismissHtmlFile()
+        _uiState.update { it.copy(isLoading = true, resultText = "") }
+        viewModelScope.launch {
+            val result = runSuspendCatching {
+                withContext(Dispatchers.IO) {
+                    val (name, bytes) = readSelectedFile(uri)
+                    val html = readLocalTimetableHtml(name, bytes, expectedProvider)
+                    if (html == null) {
+                        if (expectedProvider != null) throw LocalImportException("请选择从教务系统保存的 HTML 课表")
+                        null to parseLocalCourseFile(name, bytes)
+                    } else {
+                        html to emptyList()
+                    }
+                }
+            }
+            result.fold(onSuccess = { (html, courses) ->
+                if (html == null) {
+                    showCourseReview(courses, "本地课表文件已解析，请核对课程", suggestTimes = false)
+                } else {
+                    pendingHtmlFile = html
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false, htmlFileTerm = html.term,
+                            htmlFileProvider = expectedProvider ?: html.detectedProvider,
+                            htmlFileProviderLocked = expectedProvider != null || html.detectedProvider != null,
+                            htmlFileSchoolLabel = schoolLabel,
+                        )
+                    }
+                }
+            }, onFailure = ::showLocalFileFailure)
+        }
+    }
+
+    private fun readSelectedFile(uri: android.net.Uri): Pair<String, ByteArray> {
+        if (uri.scheme != android.content.ContentResolver.SCHEME_CONTENT) {
+            throw LocalImportException("请从文件选择器重新选择该课表")
+        }
+        val resolver = application.contentResolver
+        val name = runCatching {
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else "" }.orEmpty()
+        }.getOrDefault("")
+        val bytes = resolver.openInputStream(uri)?.use { it.readImportBytes() }
+            ?: throw LocalImportException("无法读取课表文件，请重新选择")
+        return name to bytes
+    }
+
+    /** 取消时释放文件，不影响其他导入路径。 */
+    fun dismissHtmlFile() {
+        pendingHtmlFile = null
+        _uiState.update {
+            it.copy(htmlFileTerm = null, htmlFileProvider = null, htmlFileProviderLocked = false, htmlFileSchoolLabel = null)
+        }
+    }
+
+    /** 使用随包脚本和共享隔离执行器，整个文件流程保持离线。 */
+    fun confirmHtmlFile(provider: TimetableHtmlProvider) {
+        val draft = pendingHtmlFile ?: return
+        if (_uiState.value.isLoading || _uiState.value.step != ImportStep.Input) return
+        val state = _uiState.value
+        if (state.htmlFileProviderLocked && state.htmlFileProvider != provider) return
+        val source = listOfNotNull("本地 HTML", state.htmlFileSchoolLabel, provider.label, draft.term).joinToString(" · ")
+        dismissHtmlFile()
+        _uiState.update { it.copy(isLoading = true, parsePipelineStage = ParsePipelineStage.LOCAL_PARSING) }
+        viewModelScope.launch {
+            val result = runSuspendCatching {
+                val courses = withContext(Dispatchers.IO) { parseBuiltInTimetable(draft, provider) }
+                showCourseReview(
+                    courses, "$source · 请核对课程及学期",
+                    suggestTimes = false, sourceAcademicTerm = draft.term,
+                )
+            }
+            result.exceptionOrNull()?.let(::showLocalFileFailure)
+        }
+    }
+
+    private suspend fun parseBuiltInTimetable(
+        draft: LocalTimetableHtml,
+        provider: TimetableHtmlProvider,
+        strictQiangZhiWeb: Boolean = false,
+    ): List<ParsedCourse> {
+        fun readAsset(path: String) = application.assets.open(path).use {
+            it.readImportBytes().toString(Charsets.UTF_8)
+        }
+        val parser = readAsset("parsers/${provider.parser}")
+        val script = if (strictQiangZhiWeb) {
+            val guard = readAsset("school-catalog/qiangzhi-web-strict.js")
+            "$parser\n;($guard)($MAX_WEEKS, $MAX_SECTIONS);"
+        } else parser
+        val execution = scriptEngine.parseHtml(
+            script = script,
+            html = staticTimetableForParser(draft, provider),
+            harnessSource = readAsset("runtime/script_host.js"),
+            dependencies = catalogParserDependencies(provider.parser).map(::readAsset),
+        )
+        return readLocalTimetablePreviewCourses(execution)
+    }
+
+    /** 通用手动选择只运行对应的随包解析器，复用文件预览且不自动判定学校或学期。 */
+    internal fun parseGenericTimetable(html: String, provider: TimetableHtmlProvider) {
+        val state = _uiState.value
+        if (state.step != ImportStep.WebView || state.isLoading || state.webSchoolAdapter != null ||
+            state.genericWebProvider != provider
+        ) return
+        if (html.isBlank() || html.length > 250_000) {
+            updateResultText("未找到可读取的课表，请打开个人课表页面，或改用文件导入")
+            return
+        }
+        _uiState.update { it.copy(isLoading = true, parsePipelineStage = ParsePipelineStage.LOCAL_PARSING) }
+        viewModelScope.launch {
+            val result = runSuspendCatching {
+                val courses = withContext(Dispatchers.IO) {
+                    val isQiangZhi = provider == TimetableHtmlProvider.QIANGZHI
+                    // 仅旧版 kbcontent 由严格 Jsoup 路径读取，其余使用共享的隔离脚本。
+                    val legacy = if (isQiangZhi) qiangZhiApiEngine.parseLegacyWebTimetable(html) else emptyList()
+                    if (legacy.isEmpty()) {
+                        parseBuiltInTimetable(LocalTimetableHtml(html, "", provider), provider, strictQiangZhiWeb = isQiangZhi)
+                    } else legacy.also { validatedPreview(it) }
+                }
+                showCourseReview(courses, "${provider.label}通用课表 · 请核对课程及学期", suggestTimes = false)
+            }
+            result.exceptionOrNull()?.let(::showLocalFileFailure)
+        }
+    }
+
+    private fun showLocalFileFailure(failure: Throwable) {
+        _uiState.update {
+            it.copy(
+                isLoading = false, parsePipelineStage = ParsePipelineStage.IDLE,
+                resultText = when (failure) {
+                    is LocalImportException, is SchoolCatalogImportException -> failure.message.orEmpty()
+                    else -> "无法读取课表，请重新保存或选择其他格式"
+                },
+            )
+        }
+    }
+
+    /** 目录会话只进入捕获来源绑定的解析，不转入通用脚本轮询。 */
+    fun parseSelectedSchool(capture: SchoolScheduleCapture, confirmedTerm: String) {
+        val state = _uiState.value
+        val adapter = state.webSchoolAdapter ?: return
+        if (state.isLoading || state.step != ImportStep.WebView) return
+        val term = findTimetableTerms(confirmedTerm).singleOrNull() ?: return
+        _uiState.update {
+            it.copy(isLoading = true, resultText = "正在本地解析学校课表", parsePipelineStage = ParsePipelineStage.LOCAL_PARSING)
+        }
+        viewModelScope.launch {
+            val result = runSuspendCatching {
+                val preview = schoolCatalogParser.parse(adapter, capture).getOrThrow()
+                val schoolName = state.schoolCatalog?.schools?.firstOrNull { it.id == adapter.schoolId }?.name
+                val source = listOfNotNull(schoolName, adapter.campus, adapter.name).joinToString(" · ")
+                showCourseReview(
+                    preview.courses, "$source · $term · 请核对课程与学期",
+                    suggestTimes = false, sourceAcademicTerm = term, schoolPreview = preview,
+                )
+            }
+            result.exceptionOrNull()?.let(::showLocalFileFailure)
+        }
+    }
+
+    /** 系统分享中的普通文本只尝试本地解析。手动进入 WakeUp 时允许直接填口令。 */
+    fun importSharedText(text: String) = reviewExternalText(text, allowBareKey = false)
+
+    fun importWakeUpText(text: String) = reviewExternalText(text, allowBareKey = true)
+
+    private fun reviewExternalText(text: String, allowBareKey: Boolean) {
+        if (_uiState.value.isLoading || _uiState.value.step != ImportStep.Input) return
+        if (text.length > MAX_IMPORT_BYTES || text.toByteArray(Charsets.UTF_8).size > MAX_IMPORT_BYTES) {
+            updateResultText("分享文本过大，请拆分课表")
+            return
+        }
+        val key = wakeUpShareKey(text, allowBareKey)
+        if (key != null) {
+            pendingWakeUpShareKey = key
+            _uiState.update { it.copy(showWakeUpShareConsent = true) }
+            return
+        }
+        runExternalImport("分享文本") {
+            if (allowBareKey) parseWakeUpExport(text)
+            else parseLocalCourseFile("分享文本", text.toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    fun dismissWakeUpShareConsent() {
+        pendingWakeUpShareKey = null
+        _uiState.update { it.copy(showWakeUpShareConsent = false) }
+    }
+
+    /** 只有用户确认后，才向 WakeUp 服务发送提取出的口令。 */
+    fun confirmWakeUpShare() {
+        val key = pendingWakeUpShareKey ?: return
+        dismissWakeUpShareConsent()
+        runExternalImport("WakeUp") {
+            val url = java.net.URL("https://i.wakeup.fun/share_schedule/get?key=$key")
+            val connection = url.openConnection() as java.net.HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("User-Agent", "okhttp/3.14.9")
+                connection.setRequestProperty("version", "243")
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 10_000
+                if (connection.responseCode != 200) {
+                    throw LocalImportException("无法获取 WakeUp 分享，请检查网络或重新生成口令")
+                }
+                val response = connection.inputStream.use { it.readImportBytes() }.toString(Charsets.UTF_8)
+                val wrapper = org.json.JSONObject(response)
+                if (wrapper.optInt("code") != 200) throw LocalImportException("WakeUp 分享已失效，请重新分享")
+                parseWakeUpExport(wrapper.getString("data"))
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+
+    /** 文件和分享解析产生同一个检查页草稿。 */
+    private fun runExternalImport(source: String, read: suspend () -> List<ParsedCourse>) {
+        if (_uiState.value.isLoading || _uiState.value.step != ImportStep.Input) return
+        _uiState.update { it.copy(isLoading = true, resultText = "") }
+        viewModelScope.launch {
+            val result = runSuspendCatching { withContext(Dispatchers.IO) { read() } }
+            if (_uiState.value.step != ImportStep.Input) return@launch
+            result.fold(
+                onSuccess = { courses ->
+                    if (courses.isEmpty()) {
+                        _uiState.update { it.copy(isLoading = false, resultText = "未找到课程，请重新导出") }
+                    } else {
+                        showCourseReview(courses, "$source 解析出 ${courses.size} 条课程，请检查", suggestTimes = false)
+                    }
+                },
+                onFailure = { failure ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            resultText = (failure as? LocalImportException)?.message ?: "读取$source 课表失败，请重新选择或导出",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
     fun updateHtmlContent(value: String) {
         _uiState.update { it.copy(htmlContent = value) }
     }
@@ -302,12 +727,17 @@ class ImportViewModel @Inject constructor(
      * @param startDate 学期开始时间戳 (UTC)
      * @param weeks 学期总周数
      */
-    fun updateSemesterSettings(startDate: Long, weeks: Int) {
-        _uiState.update { it.copy(semesterStartDate = startDate, weekCount = weeks) }
+    fun updateSemesterSettings(startDate: Long, weeks: Int, confirmedDate: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                semesterStartDate = startDate, weekCount = weeks,
+                sourceStartDateConfirmed = it.sourceStartDateConfirmed || confirmedDate,
+            )
+        }
     }
     
     /**
-     * 更新全局时间设置
+     * 更新本次导入的作息草稿参数
      *
      * @param maxSection 最大节次
      * @param duration 单节时长
@@ -343,10 +773,14 @@ class ImportViewModel @Inject constructor(
      * 优先使用云端 manifest 下发的候选（含学校专属脚本），失败时回落到内置列表，
      * 以守住「核心功能离线可用」这一项目底线。
      */
-    private suspend fun resolveParserPlan(): List<ParserPlanEntry> {
+    private suspend fun resolveParserPlan(sourceUrl: String): List<ParserPlanEntry> {
         return try {
+            val context = directorySchoolFor(sourceUrl)
+            val schoolId = context?.let { (school, system) ->
+                ScriptSchoolContext.buildSchoolId(school, system, sourceUrl)
+            }.orEmpty()
             ParserSelectionPolicy.buildPlan(
-                candidates = scriptSyncRepository.listParserCandidates(),
+                candidates = scriptSyncRepository.listParserCandidates(schoolSystemType = context?.second.orEmpty(), schoolId = schoolId),
                 supportedParserApiVersion = ScriptEngine.SUPPORTED_PARSER_API_VERSION,
                 supportedContractVersion = ScriptEngine.SUPPORTED_CONTRACT_VERSION
             )
@@ -452,7 +886,7 @@ class ImportViewModel @Inject constructor(
     }
 
     fun updateSectionTimes(times: List<SectionTime>) {
-        _uiState.update { it.copy(sectionTimes = times) }
+        _uiState.update { it.copy(sectionTimes = times, generatedSectionTimes = false) }
     }
 
     /**
@@ -466,7 +900,7 @@ class ImportViewModel @Inject constructor(
                 return@update state
             }
             current[index] = time
-            state.copy(sectionTimes = current)
+            state.copy(sectionTimes = current, generatedSectionTimes = false)
         }
     }
 
@@ -507,8 +941,10 @@ class ImportViewModel @Inject constructor(
         raw: String,
         allowDiagnosticsUpload: Boolean = true,
         failureTypeHint: String? = null,
-        forceCloudRepair: Boolean = false
+        forceCloudRepair: Boolean = false,
+        visibleTimetableHtml: String = "",
     ) {
+        if (_uiState.value.webSchoolAdapter != null) return
         viewModelScope.launch {
             currentParseSessionId = UUID.randomUUID().toString()
             currentParseStartedAt = System.currentTimeMillis()
@@ -553,7 +989,7 @@ class ImportViewModel @Inject constructor(
                     if (courses.isEmpty()) {
                         // 解析器候选由云端 manifest 驱动，使服务端按 schoolId 发布的
                         // 学校专属脚本能够被真正执行；manifest 不可用时回落到内置列表
-                        val parserPlan = resolveParserPlan()
+                        val parserPlan = resolveParserPlan(currentUrl)
                         val runParserRound: suspend (Boolean) -> List<ParsedCourse> = runParserRound@{ _ ->
                             val scriptHostSource = getScriptHostSource()
                             for (planEntry in parserPlan) {
@@ -740,7 +1176,7 @@ class ImportViewModel @Inject constructor(
                             forceOffer = context.forceCloudRepair
                         )
                     ) {
-                        requestLlmConsent(raw, context)
+                        requestLlmConsent(visibleTimetableHtml, context)
                         return@launch
                     }
                     _uiState.update {
@@ -756,20 +1192,7 @@ class ImportViewModel @Inject constructor(
                     if (lastUrl.isNotBlank()) {
                         settingsRepository.setLastImportUrl(lastUrl)
                     }
-                    val maxSection = parsed.maxOfOrNull { it.endSection } ?: 12
-                    val safeMaxSection = maxSection.coerceAtLeast(4)
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            parsedCourses = parsed,
-                            parsePipelineStage = ParsePipelineStage.IDLE,
-                            parseFailureType = "",
-                            step = ImportStep.Review,
-                            detectedMaxSection = safeMaxSection,
-                            sectionTimes = generateDefaultSectionTimes(it, safeMaxSection),
-                            resultText = "成功解析 ${parsed.size} 个课程段$droppedNote"
-                        )
-                    }
+                    showCourseReview(parsed, "成功解析 ${parsed.size} 个课程段$droppedNote")
                 }
             } catch (_: ScriptEngine.ScriptExecutionException) {
                 val selectedScript = selectParserForRepair(_uiState.value.webUrl, raw, emptyList(), "")
@@ -785,26 +1208,13 @@ class ImportViewModel @Inject constructor(
                         raw = raw
                     )
                 }
-                val hasConsent = requestLlmConsent(
-                    raw,
+                requestLlmConsent(
+                    visibleTimetableHtml,
                     LlmRepairContext(
                         scriptName = selectedScript,
                         failureType = "parser_crash"
                     )
                 )
-                if (!hasConsent) {
-                    // 给出明确但不泄露敏感信息的提示，并保持“可重试”：
-                    // - 不显示底层异常 message（可能包含页面片段/请求信息）
-                    // - 用户可直接重新导入，或切换为“文件导入”等方式
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            parsePipelineStage = ParsePipelineStage.IDLE,
-                            parseFailureType = "parser_crash",
-                            resultText = "解析失败：解析器运行异常。\n请重试；若仍失败，可尝试文件导入或更换导入方式。"
-                        )
-                    }
-                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -1168,79 +1578,38 @@ class ImportViewModel @Inject constructor(
     /**
      * 请求用户确认云端解析上传
      *
-     * 若内容为空则返回 false，表示无需弹窗。
+     * 缺少可上传的可见课表时，统一结束加载并允许用户返回重试。
      */
-    private fun requestLlmConsent(raw: String, repairContext: LlmRepairContext): Boolean {
+    private fun requestLlmConsent(visibleHtml: String, repairContext: LlmRepairContext) {
         val sourceUrl = _uiState.value.webUrl
-        val sanitized = runCatching { sanitizeHtmlForLlm(raw) }.getOrElse {
-            _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    parsePipelineStage = ParsePipelineStage.CLOUD_FAILED,
-                    resultText = "页面内容超过安全处理上限，未保存或上传诊断内容。"
-                )
-            }
-            return false
+        val projection = runCatching { sanitizeHtmlForLlm(visibleHtml) }
+        val sanitized = projection.getOrDefault("")
+        if (sanitized.isBlank()) {
+            pendingLlmContent = ""
+            pendingLlmRepairContext = LlmRepairContext()
+            _uiState.update { it.finishWithoutCloudProjection(repairContext.failureType, projection.isFailure) }
+            return
         }
-        if (sanitized.isBlank()) return false
         pendingLlmContent = sanitized
-        pendingLlmRepairContext = repairContext
-        val preview = sanitized.take(1200)
-        val guessedSchoolName = guessSchoolNameForLlm(raw, sanitized)
+        val school = directorySchoolFor(sourceUrl)
+        pendingLlmRepairContext = repairContext.copy(
+            schoolSystemType = school?.second?.lowercase()
+                ?: detectSchoolSystemTypeForLlm(sanitized, sourceUrl),
+        )
+        val guessedSchoolName = school?.first.orEmpty()
         _uiState.update {
             it.copy(
                 isLoading = false,
                 parsePipelineStage = ParsePipelineStage.WAITING_USER_CONSENT,
                 parseFailureType = repairContext.failureType,
                 showLlmConsentDialog = true,
-                llmConsentPreview = preview,
+                llmConsentPreview = sanitized,
                 llmConsentLength = sanitized.length,
                 llmConsentChecked = false,
-                llmConsentSourceUrl = sourceUrl,
+                llmConsentSourceUrl = extractSourceOrigin(sourceUrl).orEmpty(),
                 llmConsentSchoolName = it.llmConsentSchoolName.ifBlank { guessedSchoolName }
             )
         }
-        return true
-    }
-
-    /**
-     * 尝试从抓取到的网页内容中自动推断学校名称，用于在“云端解析同意弹窗”中做预填。
-     *
-     * 设计目标：
-     * 1. 用户未填写学校名时尽量自动补全，提升服务端队列归类与统计的准确性
-     * 2. 不做联网识别，仅从已抓取到的本地 HTML/文本中提取
-     * 3. 失败时返回空字符串，保持 UI 可控
-     */
-    private fun guessSchoolNameForLlm(raw: String, sanitized: String): String {
-        val title = if (raw.contains("<title", ignoreCase = true)) {
-            Regex("(?is)<title[^>]*>(.*?)</title>")
-                .find(raw)
-                ?.groupValues
-                ?.getOrNull(1)
-                ?.replace(Regex("\\s+"), "")
-                .orEmpty()
-        } else {
-            ""
-        }
-        val fromTitle = extractSchoolNameFromText(title)
-        if (fromTitle.isNotBlank()) return fromTitle
-        return extractSchoolNameFromText(sanitized.take(2000))
-    }
-
-    /**
-     * 从文本中提取“学校名称”候选。
-     *
-     * 说明：
-     * - 仅匹配常见中文学校后缀（大学/学院/职业技术学院等），避免误把普通词当成学校名
-     * - 不做过度归一化（不裁剪后缀），避免不同学校被合并
-     */
-    private fun extractSchoolNameFromText(text: String): String {
-        if (text.isBlank()) return ""
-        val compact = text.replace(Regex("\\s+"), "")
-        val pattern = Regex(
-            "([\\u4e00-\\u9fa5]{2,40}(?:高等专科学校|职业技术学院|职业学院|技术学院|科技学院|师范大学|师范学院|医学院|中医药大学|外国语大学|外语学院|信息工程学院|信息工程大学|交通大学|工业大学|科技大学|财经大学|农业大学|理工大学|大学|学院))"
-        )
-        return pattern.find(compact)?.groupValues?.getOrNull(1).orEmpty()
     }
 
     /**
@@ -1270,7 +1639,7 @@ class ImportViewModel @Inject constructor(
     }
 
     fun updateLlmConsentSchoolName(value: String) {
-        _uiState.update { it.copy(llmConsentSchoolName = value) }
+        _uiState.update { it.copy(llmConsentSchoolName = value.take(80), llmConsentChecked = false) }
     }
 
     /**
@@ -1289,12 +1658,8 @@ class ImportViewModel @Inject constructor(
         }
         val schoolNameInput = _uiState.value.llmConsentSchoolName.trim()
         val sourceUrl = _uiState.value.llmConsentSourceUrl
-        val schoolSystemType = detectSchoolSystemTypeForLlm(content, sourceUrl)
-        val schoolName = if (schoolNameInput.isNotBlank()) {
-            schoolNameInput
-        } else {
-            extractSchoolNameFromText(content)
-        }
+        val schoolSystemType = repairContext.schoolSystemType
+        val schoolName = schoolNameInput
         val schoolId = ScriptSchoolContext.buildSchoolId(
             schoolName = schoolName,
             schoolSystemType = schoolSystemType,
@@ -1344,21 +1709,11 @@ class ImportViewModel @Inject constructor(
                     // 记忆入口失败不应推翻已经完成的课程解析。
                     runSuspendCatching { settingsRepository.setLastImportUrl(lastUrl) }
                 }
-                val maxSection = fallbackResult.courses.maxOfOrNull { it.endSection } ?: 12
-                val safeMaxSection = maxSection.coerceAtLeast(4)
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        parsedCourses = fallbackResult.courses,
-                        parsePipelineStage = ParsePipelineStage.CLOUD_SUCCESS,
-                        parseFailureType = "",
-                        latestLlmTaskId = fallbackResult.taskId,
-                        step = ImportStep.Review,
-                        detectedMaxSection = safeMaxSection,
-                        sectionTimes = generateDefaultSectionTimes(it, safeMaxSection),
-                        resultText = "已启用云端解析兜底，成功解析 ${fallbackResult.courses.size} 个课程段"
-                    )
-                }
+                showCourseReview(
+                    fallbackResult.courses,
+                    "已启用云端解析兜底，成功解析 ${fallbackResult.courses.size} 个课程段",
+                    cloudTaskId = fallbackResult.taskId,
+                )
             } else {
                 val cloudFailurePresentation = buildCloudParseFailurePresentation(
                     fallbackResult.failureReason.ifBlank { "请确认页面数据完整或稍后重试" }
@@ -1480,6 +1835,17 @@ class ImportViewModel @Inject constructor(
         return runCatching { URI(sourceUrl).host }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
+    /** 学校范围跟随实际网页主机，改输其他教务地址时回到现有选择策略。 */
+    private fun directorySchoolFor(url: String): Pair<String, String>? {
+        val origin = SchoolCatalogUrls.httpsOrigin(url) ?: return null
+        val snapshot = _uiState.value.schoolCatalog ?: return null
+        val adapters = snapshot.adapters.filter { origin in it.captureOrigins }
+        val schoolId = adapters.map { it.schoolId }.distinct().singleOrNull() ?: return null
+        val system = adapters.map { ScriptSchoolContext.normalizeSystemType(it.provider) }.distinct().singleOrNull()
+            ?: return null
+        return snapshot.schools.firstOrNull { it.id == schoolId }?.let { it.name to system }
+    }
+
     /**
      * 捕获本次导入默认落点。该函数由页面首次进入调用，之后 Profile 切换不会重定向已开始的导入。
      */
@@ -1505,7 +1871,7 @@ class ImportViewModel @Inject constructor(
                         profileId = profile.id,
                         profileName = profile.name,
                         semesters = timetableProfileRepository.observeSemesters(profile.id).first().map { semester ->
-                            ImportSemesterTarget(semester.id, semester.name)
+                            ImportSemesterTarget(semester.id, semester.name, semester.weekCount)
                         },
                     )
                 }
@@ -1525,61 +1891,137 @@ class ImportViewModel @Inject constructor(
         }
     }
 
-    /** 选择“在指定课表中新建学期”；此处仅变更暂存目标。 */
+    /** 新建目标清除既有学期的只读检查数据。 */
     fun selectNewSemesterDestination(profileId: Long) {
         if (_uiState.value.profileTargets.none { it.profileId == profileId }) return
-        _uiState.update { it.copy(destination = ImportDestination.NewSemester(profileId), pendingOverwriteImpact = null) }
+        targetReadJob?.cancel()
+        _uiState.update { it.copy(
+            destination = ImportDestination.NewSemester(profileId), pendingChanges = null,
+            targetSemester = null, targetCourses = emptyList(), targetPolicy = CourseCalendarPolicy(),
+            targetSectionTimes = emptyList(), targetReady = true,
+        ) }
     }
 
-    /** 选择“新建独立课表”。 */
     fun selectNewProfileDestination() {
-        _uiState.update { it.copy(destination = ImportDestination.NewProfile, pendingOverwriteImpact = null) }
+        targetReadJob?.cancel()
+        _uiState.update { it.copy(
+            destination = ImportDestination.NewProfile, pendingChanges = null,
+            targetSemester = null, targetCourses = emptyList(), targetPolicy = CourseCalendarPolicy(),
+            targetSectionTimes = emptyList(), targetReady = true,
+        ) }
     }
 
-    /** 更新新建课表名称；名称校验由领域提交入口兜底。 */
     fun updateNewProfileName(name: String) {
         _uiState.update { it.copy(newProfileName = name) }
     }
 
-    /** 选择明确的覆盖目标；跨 Profile 组合会在 UI 和 data 两层同时拒绝。 */
-    fun selectOverwriteDestination(profileId: Long, semesterId: Long) {
-        val semesterBelongsToProfile = _uiState.value.profileTargets
-            .firstOrNull { it.profileId == profileId }
-            ?.semesters
-            ?.any { it.semesterId == semesterId }
-            ?: false
-        if (!semesterBelongsToProfile) return
+    /** 指定既有学期后读取只读检查基线。最终冲突与写入边界由事务夹住的预览复核。 */
+    fun selectExistingDestination(profileId: Long, semesterId: Long, mode: ImportApplyMode) {
+        val target = _uiState.value.profileTargets.firstOrNull { it.profileId == profileId }
+            ?.semesters?.firstOrNull { it.semesterId == semesterId } ?: return
+        val destination = ImportDestination.OverwriteSemester(profileId, target.semesterId)
+        targetReadJob?.cancel()
         _uiState.update {
             it.copy(
-                destination = ImportDestination.OverwriteSemester(profileId, semesterId),
-                pendingOverwriteImpact = null,
+                destination = destination, applyMode = mode, pendingChanges = null,
+                targetSemester = null, targetPolicy = CourseCalendarPolicy(),
+                targetCourses = emptyList(), targetSectionTimes = emptyList(), targetReady = false,
             )
         }
-    }
-
-    /** 点击导入时仅覆盖目标需要先展示量化影响并获得第二次确认。 */
-    fun requestImportConfirmation() {
-        viewModelScope.launch {
-            val request = buildCommitRequest() ?: return@launch
-            if (request.destination !is ImportDestination.OverwriteSemester) {
-                confirmImport()
-                return@launch
+        targetReadJob = viewModelScope.launch {
+            val info = runSuspendCatching {
+                val semester = timetableProfileRepository.observeSemesters(profileId).first()
+                    .first { it.id == semesterId }
+                val courses = courseRepository.getCoursesBySemester(semesterId).first()
+                val policy = calendarRepository.observePolicy(semesterId).first()
+                val times = settingsRepository.settings.first().sectionTimes
+                _uiState.update {
+                    it.copy(
+                        targetSemester = semester, targetCourses = courses,
+                        targetPolicy = policy, targetSectionTimes = times, targetReady = true,
+                    )
+                }
             }
-            val previewResult = runSuspendCatching { importCommitRepository.preview(request) }.getOrElse {
-                _uiState.update { it.copy(resultText = "无法读取覆盖影响，请稍后重试") }
-                return@launch
+            if (info.isFailure) {
+                _uiState.update { it.copy(resultText = "暂时无法读取目标课表，请重选目标") }
             }
-            val impact = previewResult.getOrElse {
-                _uiState.update { it.copy(resultText = "无法读取覆盖影响，请稍后重试") }
-                return@launch
-            }
-            _uiState.update { it.copy(pendingOverwriteImpact = impact) }
         }
     }
 
-    /** 取消覆盖确认，不会改变解析结果或已捕获导入目标。 */
-    fun dismissOverwriteConfirmation() {
-        _uiState.update { it.copy(pendingOverwriteImpact = null) }
+    /** 既有目标先冻结实际差异；只有用户确认同一个预览快照才能写入。 */
+    fun requestImportConfirmation() {
+        val state = _uiState.value
+        if (state.isLoading || !state.targetReady || state.commitFinished || state.pendingChanges != null) return
+        val request = buildCommitRequest() ?: return
+        if (request.destination !is ImportDestination.OverwriteSemester) {
+            commitNewDestination(request)
+            return
+        }
+        _uiState.update { it.copy(isLoading = true) }
+        viewModelScope.launch {
+            val result = runSuspendCatching { importCommitRepository.previewChanges(request, state.applyMode).getOrThrow() }
+            _uiState.update {
+                result.fold(
+                    onSuccess = { preview ->
+                        it.copy(
+                            isLoading = false,
+                            pendingChanges = preview.takeIf { it.changes.isNotEmpty() },
+                            resultText = if (preview.changes.isEmpty()) "目标学期无变化" else "",
+                        )
+                    },
+                    onFailure = { _ -> it.copy(isLoading = false, resultText = "无法生成差异，请检查课程与目标学期后重试") },
+                )
+            }
+        }
+    }
+
+    fun dismissImportChanges() {
+        _uiState.update { it.copy(pendingChanges = null) }
+    }
+
+    fun confirmImportChanges(selectedIds: Set<Int>) {
+        val state = _uiState.value
+        val preview = state.pendingChanges ?: return
+        if (state.isLoading || state.commitFinished) return
+        _uiState.update { it.copy(isLoading = true, pendingChanges = null) }
+        viewModelScope.launch {
+            val result = runSuspendCatching { importCommitRepository.commitChanges(preview, selectedIds) }
+                .getOrElse { ImportChangeResult.Rejected("导入失败，请重试") }
+            when (result) {
+                is ImportChangeResult.Committed -> finishImport(result.batchId, "已应用 ${result.changedCourseCount} 项变更")
+                ImportChangeResult.NoChanges -> _uiState.update { it.copy(isLoading = false, resultText = "未应用任何变更") }
+                is ImportChangeResult.Rejected -> _uiState.update {
+                    it.copy(isLoading = false, resultText = "导入失败，请重新检查目标并预览差异")
+                }
+            }
+        }
+    }
+
+    /** 读取最近的实际批次，撤销时复用仓库的修订检查。 */
+    fun undoLastImport() {
+        val state = _uiState.value
+        val batch = state.lastBatchId ?: return
+        if (state.isLoading) return
+        _uiState.update { it.copy(isLoading = true) }
+        viewModelScope.launch {
+            when (runSuspendCatching { importCommitRepository.undo(batch) }
+                .getOrElse { ImportChangeResult.Rejected("撤销失败") }) {
+                is ImportChangeResult.Committed -> {
+                    clearLastImportBatch(application, batch)
+                    _uiState.update { it.copy(
+                        isLoading = false, lastBatchId = null, commitFinished = false, resultText = "已撤销上次导入",
+                    ) }
+                    broadcastImportChange(application)
+                }
+                ImportChangeResult.NoChanges -> {
+                    clearLastImportBatch(application, batch)
+                    _uiState.update { it.copy(isLoading = false, lastBatchId = null, resultText = "此导入批次已不可用") }
+                }
+                is ImportChangeResult.Rejected -> _uiState.update {
+                    it.copy(isLoading = false, resultText = "无法撤销上次导入，课表可能已有后续修改")
+                }
+            }
+        }
     }
 
     /** 诊断上传仅保留来源 origin，移除可能含账号或 token 的路径与查询参数。 */
@@ -1668,11 +2110,11 @@ class ImportViewModel @Inject constructor(
      *
      * 规则：
      * 1. 替换学号、姓名、手机号、身份证、邮箱等字段
-     * 2. 保留解析器诊断所需的页面与表格结构
-     * 3. 不截断内容，确保用户同意后可完整上传
+     * 2. 投影可见的课表字段和表格结构
+     * 3. 同意弹窗与实际请求共用完整的投影结果
      */
     private fun sanitizeHtmlForLlm(raw: String): String {
-        return DiagnosticHtmlSanitizer.sanitize(raw).content
+        return projectCloudTimetable(DiagnosticHtmlSanitizer.sanitize(raw).content)
     }
 
     /**
@@ -1715,20 +2157,7 @@ class ImportViewModel @Inject constructor(
                     if (lastUrl.isNotBlank()) {
                         settingsRepository.setLastImportUrl(lastUrl)
                     }
-                    val maxSection = parsed.maxOfOrNull { it.endSection } ?: 12
-                    val maxWeek = parsed.maxOfOrNull { it.endWeek } ?: 20
-                    val safeMaxSection = maxSection.coerceAtLeast(4)
-                    _uiState.update { 
-                        it.copy(
-                            isLoading = false, 
-                            parsedCourses = parsed,
-                            step = ImportStep.Review,
-                            detectedMaxSection = safeMaxSection,
-                            weekCount = maxWeek, // 自动设置学期总周数
-                            sectionTimes = generateDefaultSectionTimes(it, safeMaxSection),
-                            resultText = "成功解析 ${parsed.size} 个课程段"
-                        ) 
-                    }
+                    showCourseReview(parsed, "成功解析 ${parsed.size} 个课程段")
                 }
             } catch (_: ScriptEngine.ScriptExecutionException) {
                 _uiState.update {
@@ -1749,6 +2178,48 @@ class ImportViewModel @Inject constructor(
             }
         }
     }
+
+    /** 已有作息直接进入预览。没有作息时，网页旧有模板仅作为可修改的建议。 */
+    private suspend fun showCourseReview(
+        courses: List<ParsedCourse>,
+        message: String,
+        suggestTimes: Boolean = true,
+        cloudTaskId: String? = null,
+        sourceAcademicTerm: String? = null,
+        schoolPreview: SchoolCatalogPreview? = null,
+    ) {
+        val sectionCount = courses.maxOf {
+            (it.startSection.toLong() + it.duration - 1).coerceIn(4, MAX_SECTIONS.toLong()).toInt()
+        }
+        val configured = runSuspendCatching { settingsRepository.settings.first().sectionTimes }
+            .getOrDefault(emptyList()).take(MAX_SECTIONS)
+        _uiState.update { state ->
+            val suggestion = if (configured.isEmpty() && suggestTimes) {
+                generateDefaultSectionTimes(state, sectionCount).takeIf { times ->
+                    times.all { it.startTime < it.endTime } &&
+                        times.zipWithNext().all { (earlier, later) -> earlier.endTime <= later.startTime }
+                }.orEmpty()
+            } else emptyList()
+            val importedTimes = schoolPreview?.sectionTimes.orEmpty()
+            val previewTimes = importedTimes.ifEmpty { configured.ifEmpty { suggestion } }
+            state.copy(
+                isLoading = false, step = ImportStep.Review, parsedCourses = courses,
+                detectedMaxSection = maxOf(sectionCount, previewTimes.size),
+                weekCount = schoolPreview?.totalWeeks ?: courses.maxOf { it.endWeek.coerceIn(1, MAX_WEEKS) },
+                sectionTimes = previewTimes,
+                generatedSectionTimes = suggestion.isNotEmpty(),
+                semesterStartDate = schoolPreview?.semesterStartDate?.atStartOfDay(ZoneId.systemDefault())
+                    ?.toInstant()?.toEpochMilli() ?: state.semesterStartDate,
+                sourceAcademicTerm = sourceAcademicTerm,
+                sourceStartDateConfirmed = false,
+                parsePipelineStage = if (cloudTaskId == null) ParsePipelineStage.IDLE else ParsePipelineStage.CLOUD_SUCCESS,
+                parseFailureType = "", latestLlmTaskId = cloudTaskId.orEmpty(), resultText = message,
+            )
+        }
+    }
+
+    private fun currentWeekStart(): Long = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     /**
      * 根据当前设置生成默认作息时间表
@@ -1791,148 +2262,78 @@ class ImportViewModel @Inject constructor(
         return generatedTimes
     }
 
-    /**
-     * 确认导入
-     *
-     * 将解析后的课程数据、学期设置和时间表设置保存到数据库。
-     * 核心逻辑：
-     * 1. 根据设置更新全局时间配置 (MaxDailySections, SectionTimes)
-     * 2. 通过 ImportCommitRepository 在单个 Room transaction 中写入目标 Profile、学期与课程
-     * 3. 提交成功后再保存全局作息时间设置
-     * 4. 发送广播通知 Widget 更新
-     */
-    fun confirmImport() {
+    /** 新学期、课程和预览接受的学期作息走同一事务及撤销批次。 */
+    private fun commitNewDestination(request: ImportCommitRequest) {
+        _uiState.update { it.copy(isLoading = true) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            try {
-                val state = _uiState.value
-                val request = buildCommitRequest() ?: run {
-                    _uiState.update { it.copy(isLoading = false) }
-                    return@launch
+            val result = runSuspendCatching { importCommitRepository.commit(request) }
+                .getOrElse { ImportCommitResult.Rejected(importOperationFailureText()) }
+            when (result) {
+                is ImportCommitResult.Success -> {
+                    val pendingTimes = if (request.initialSectionTimes.isNullOrEmpty()) "，学期作息待配置" else ""
+                    val message = "已导入 ${result.committedCourseCount} 条课程$pendingTimes"
+                    finishImport(result.batchId, message)
                 }
-                val commit = importCommitRepository.commit(request)
-                when (commit) {
-                    is ImportCommitResult.Rejected -> {
-                        _uiState.update { it.copy(isLoading = false, resultText = "导入失败：${commit.reason}") }
-                        return@launch
-                    }
-
-                    is ImportCommitResult.Inconsistent -> {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                resultText = "导入状态不一致：${commit.reason}。请从备份或 WebDAV 恢复后再继续。",
-                            )
-                        }
-                        return@launch
-                    }
-
-                    is ImportCommitResult.Success -> Unit
+                is ImportCommitResult.Rejected -> _uiState.update {
+                    it.copy(isLoading = false, resultText = "导入失败，请检查目标与课程后重试")
                 }
-
-                // 课表已先原子写入；全局作息设置若失败必须明确告知，不能伪装成整次失败。
-                try {
-                    applyGlobalImportSettings(state)
-                } catch (cancellation: kotlinx.coroutines.CancellationException) {
-                    throw cancellation
-                } catch (settingsFailure: Exception) {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            pendingOverwriteImpact = null,
-                            resultText = "课程已导入，但全局作息设置未完全保存，请稍后检查设置",
-                        )
-                    }
-                    return@launch
+                is ImportCommitResult.Inconsistent -> _uiState.update {
+                    it.copy(isLoading = false, resultText = "导入状态不一致，请从备份或 WebDAV 恢复后再继续")
                 }
-                
-                val intent = android.content.Intent("com.dawncourse.widget.FORCE_UPDATE")
-                intent.setPackage(application.packageName)
-                application.sendBroadcast(intent)
-                
-                _uiState.update { it.copy(isLoading = false, pendingOverwriteImpact = null, resultText = "导入成功！") }
-                _events.emit(ImportEvent.Success)
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                _uiState.update { it.copy(isLoading = false, resultText = importOperationFailureText()) }
             }
         }
     }
 
-    /** 构建提交时再次从 state 读取已捕获落点，不查询“当前活动 Profile”。 */
+    private fun finishImport(batchId: String?, message: String) {
+        if (batchId != null) saveLastImportBatch(application, batchId)
+        _uiState.update {
+            it.copy(
+                isLoading = false, pendingChanges = null, resultText = message,
+                lastBatchId = batchId, commitFinished = true,
+            )
+        }
+        broadcastImportChange(application)
+    }
+
+    /** 只提交有效的草稿，禁止用空预览替换已有学期。 */
     private fun buildCommitRequest(): ImportCommitRequest? {
         val state = _uiState.value
-        val destination = state.destination ?: run {
-            _uiState.update { it.copy(resultText = "导入目标尚未准备完成") }
+        val destination = state.destination
+        val weeks = state.reviewWeekCount()
+        val candidates = state.parsedCourses.map { it.toDomainCourse() }
+        val error = when {
+            destination == null -> "导入目标尚未准备完成"
+            destination is ImportDestination.OverwriteSemester && state.sourceAcademicTerm != null &&
+                !sourceTermMatchesDestination(state.sourceAcademicTerm, state.targetSemester?.name.orEmpty()) ->
+                "来源学期为 ${state.sourceAcademicTerm}，与目标学期不一致或无法核对。请选择同一学期或新建学期"
+            destination !is ImportDestination.OverwriteSemester && state.sourceAcademicTerm != null &&
+                !state.sourceStartDateConfirmed -> "请核对校历并选择新学期开始日期"
+            destination == ImportDestination.NewProfile && state.newProfileName.isBlank() -> "请输入新课表名称"
+            candidates.isEmpty() -> "没有可导入的课程"
+            candidates.any { it.importProblems(weeks, state.reviewSectionCount()).isNotEmpty() } ->
+                "请先补齐或移除有问题的课程"
+            else -> initialImportSectionTimeError(destination, state.sectionTimes)
+        }
+        if (error != null || destination == null) {
+            _uiState.update { it.copy(resultText = error.orEmpty()) }
             return null
         }
         return ImportCommitRequest(
             destination = destination,
             semester = NewSemesterSpec(
-                name = "导入学期 ${LocalDate.now()}",
-                startDate = state.semesterStartDate,
-                weekCount = state.weekCount,
+                name = state.sourceAcademicTerm ?: "导入学期 ${LocalDate.now()}",
+                startDate = state.targetSemester?.startDate ?: state.semesterStartDate,
+                weekCount = weeks,
             ),
-            courses = state.parsedCourses.map { it.toDomainCourse() },
-            newProfileName = state.newProfileName,
+            courses = candidates.distinct(),
+            newProfileName = state.newProfileName.trim(),
+            initialSectionTimes = state.sectionTimes.toList().takeUnless { destination is ImportDestination.OverwriteSemester },
         )
-    }
-
-    /** 仅在 Room 提交成功后写入全局节次设置。 */
-    private suspend fun applyGlobalImportSettings(state: ImportUiState) {
-        settingsRepository.setMaxDailySections(state.detectedMaxSection)
-        val finalTimes = state.sectionTimes.ifEmpty {
-            generateDefaultSectionTimes(state, state.detectedMaxSection)
-        }
-        settingsRepository.setSectionTimes(finalTimes)
-        val defaultDuration = state.parsedCourses
-            .groupingBy { it.duration }
-            .eachCount()
-            .maxByOrNull { it.value }
-            ?.key
-            ?.coerceIn(1, 4)
-            ?: 2
-        settingsRepository.setDefaultCourseDuration(defaultDuration)
     }
 
     // 保留旧版入口以供手动文本测试
     fun runImport(script: String) {
         parseHtmlFromWebView(_uiState.value.htmlContent, script)
-    }
-
-    /**
-     * 运行 ICS 文件导入
-     */
-    fun runIcsImport(icsContent: String) {
-        viewModelScope.launch {
-             _uiState.update { it.copy(isLoading = true, resultText = "") }
-            try {
-                val parsedCourses = withContext(Dispatchers.IO) {
-                    parseIcsToParsedCourses(icsContent)
-                }
-                if (parsedCourses.isEmpty()) {
-                    _uiState.update { it.copy(resultText = "ICS 解析失败: 未识别到课程", isLoading = false) }
-                } else {
-                    val maxSection = parsedCourses.maxOfOrNull { it.endSection } ?: 12
-                    val maxWeek = parsedCourses.maxOfOrNull { it.endWeek } ?: 20
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            parsedCourses = parsedCourses,
-                            step = ImportStep.Review,
-                            detectedMaxSection = maxSection.coerceAtLeast(4),
-                            weekCount = maxWeek, // 自动设置学期总周数
-                            resultText = "ICS 解析成功: ${parsedCourses.size} 门课程"
-                        )
-                    }
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                _uiState.update { it.copy(resultText = importOperationFailureText(), isLoading = false) }
-            }
-        }
     }
 
     /**
@@ -2010,20 +2411,7 @@ class ImportViewModel @Inject constructor(
                 if (parsedCourses.isEmpty()) {
                     _uiState.update { it.copy(isLoading = false, resultText = "未找到课程数据") }
                 } else {
-                    val maxSection = parsedCourses.maxOfOrNull { it.endSection } ?: 12
-                    val maxWeek = parsedCourses.maxOfOrNull { it.endWeek } ?: 20
-                    val safeMaxSection = maxSection.coerceAtLeast(4)
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            parsedCourses = parsedCourses,
-                            step = ImportStep.Review,
-                            detectedMaxSection = safeMaxSection,
-                            weekCount = maxWeek,
-                            sectionTimes = generateDefaultSectionTimes(it, safeMaxSection),
-                            resultText = "强智 $importSource 导入成功: ${parsedCourses.size} 个课程段"
-                        )
-                    }
+                    showCourseReview(parsedCourses, "强智 $importSource 导入成功: ${parsedCourses.size} 个课程段")
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -2032,133 +2420,5 @@ class ImportViewModel @Inject constructor(
             }
         }
     }
-
-    /**
-     * 运行 WakeUp 课程表口令导入
-     *
-     * 通过 WakeUp 官方 API 获取分享的课程数据。
-     * API 地址: https://i.wakeup.fun/share_schedule/get?key={token}
-     *
-     * @param token 用户输入的分享口令
-     */
-    fun runWakeUpImport(token: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, resultText = "正在获取 WakeUp 课表...") }
-            try {
-                val parsed = withContext(Dispatchers.IO) {
-                    // 1. 发送 GET 请求
-                    // 必须伪装 User-Agent 和 version 才能通过 API 校验
-                    val urlStr = "https://i.wakeup.fun/share_schedule/get?key=$token"
-                    val url = java.net.URL(urlStr)
-                    val conn = url.openConnection() as java.net.HttpURLConnection
-                    conn.requestMethod = "GET"
-                    conn.setRequestProperty("User-Agent", "okhttp/3.14.9")
-                    conn.setRequestProperty("version", "243")
-                    conn.connectTimeout = 10000
-                    conn.readTimeout = 10000
-                    
-                    if (conn.responseCode != 200) {
-                        throw Exception("HTTP Error ${conn.responseCode}")
-                    }
-                    
-                    val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-                    
-                    // 2. 解析响应结构
-                    // 响应是一个 JSON: {"code": 200, "data": "...\n...\n...", "msg": ""}
-                    // 其中 data 字段是一个包含换行符的字符串，通过换行符分隔不同部分的数据
-                    val rootJson = org.json.JSONObject(responseText)
-                    if (rootJson.optInt("code") != 200) {
-                         throw Exception("API Error: ${rootJson.optString("msg")}")
-                    }
-                    
-                    val dataStr = rootJson.optString("data")
-                    val parts = dataStr.split("\n")
-                    // 校验数据完整性，通常至少包含 5 部分
-                    if (parts.size < 5) {
-                        throw Exception("数据格式不符合预期 (parts < 5)")
-                    }
-                    
-                    // 3. 解析课程元数据 (parts[3])
-                    // 格式为 JSON 数组，包含课程 ID 和课程名称的映射
-                    val rawCourseMaps = org.json.JSONArray(parts[3])
-                    val courseNameMap = mutableMapOf<Int, String>()
-                    for (i in 0 until rawCourseMaps.length()) {
-                        val item = rawCourseMaps.getJSONObject(i)
-                        val id = item.optInt("id")
-                        val name = item.optString("courseName")
-                        courseNameMap[id] = name
-                    }
-                    
-                    // 4. 解析具体课程时间表 (parts[4])
-                    // 格式为 JSON 数组，包含具体的上课时间、地点、老师等信息
-                    val rawCourses = org.json.JSONArray(parts[4])
-                    val xiaoaiCourses = mutableListOf<com.dawncourse.feature.import_module.model.XiaoaiCourse>()
-                    
-                    for (i in 0 until rawCourses.length()) {
-                        val item = rawCourses.getJSONObject(i)
-                        val id = item.optInt("id")
-                        // 通过 ID 关联获取课程名称
-                        val name = courseNameMap[id] ?: "-"
-                        val room = item.optString("room", "-")
-                        val teacher = item.optString("teacher", "-")
-                        val startWeek = item.optInt("startWeek")
-                        val endWeek = item.optInt("endWeek")
-                        val day = item.optInt("day")
-                        val startNode = item.optInt("startNode")
-                        val step = item.optInt("step")
-                        
-                        // 构建连续的周次列表
-                        val weeks = (startWeek..endWeek).toList()
-                        // 构建节次列表 (例如: 1, 2)
-                        val sections = (startNode until (startNode + step)).toList()
-                        
-                        xiaoaiCourses.add(
-                            com.dawncourse.feature.import_module.model.XiaoaiCourse(
-                                name = name,
-                                teacher = teacher,
-                                position = room,
-                                day = day,
-                                weeks = weeks,
-                                sections = sections
-                            )
-                        )
-                    }
-                    
-                    // 转换为应用内部通用的 ParsedCourse 格式
-                    convertXiaoaiCoursesToParsedCourses(xiaoaiCourses)
-                }
-                
-                if (parsed.isEmpty()) {
-                    _uiState.update { it.copy(isLoading = false, resultText = "未找到课程数据") }
-                } else {
-                     val maxSection = parsed.maxOfOrNull { it.endSection } ?: 12
-                     val maxWeek = parsed.maxOfOrNull { it.endWeek } ?: 20
-                     val safeMaxSection = maxSection.coerceAtLeast(4)
-                     _uiState.update { 
-                        it.copy(
-                            isLoading = false, 
-                            parsedCourses = parsed,
-                            step = ImportStep.Review,
-                            detectedMaxSection = safeMaxSection,
-                            weekCount = maxWeek,
-                            sectionTimes = generateDefaultSectionTimes(it, safeMaxSection),
-                            resultText = "WakeUp 导入成功: ${parsed.size} 个课程段"
-                        ) 
-                    }
-                }
-                
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                 _uiState.update { it.copy(isLoading = false, resultText = importOperationFailureText()) }
-            }
-        }
-    }
-
-
-
-
-
-
 
 }

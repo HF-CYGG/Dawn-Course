@@ -101,7 +101,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.ImportCommitRequest
-import com.dawncourse.core.domain.model.ImportCommitResult
+import com.dawncourse.core.domain.model.ImportApplyMode
+import com.dawncourse.core.domain.model.ImportChangePreview
+import com.dawncourse.core.domain.model.ImportChangeResult
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.SyncCredentialType
@@ -204,94 +206,6 @@ private enum class StepState {
     COMPLETED
 }
 
-enum class DiffType {
-    Added,
-    Removed
-}
-
-data class CourseFingerprint(
-    val name: String,
-    val teacher: String,
-    val location: String,
-    val dayOfWeek: Int,
-    val startSection: Int,
-    val duration: Int,
-    val startWeek: Int,
-    val endWeek: Int,
-    val weekType: Int
-)
-
-data class DiffItem(
-    val type: DiffType,
-    val fingerprint: CourseFingerprint,
-    val count: Int
-)
-
-data class PartialUpdateResult(
-    val added: Int,
-    val removed: Int
-)
-
-private fun toFingerprint(course: Course): CourseFingerprint {
-    return CourseFingerprint(
-        name = course.name,
-        teacher = course.teacher,
-        location = course.location,
-        dayOfWeek = course.dayOfWeek,
-        startSection = course.startSection,
-        duration = course.duration,
-        startWeek = course.startWeek,
-        endWeek = course.endWeek,
-        weekType = course.weekType
-    )
-}
-
-private fun toFingerprint(course: ParsedCourse): CourseFingerprint {
-    return CourseFingerprint(
-        name = course.name,
-        teacher = course.teacher,
-        location = course.location,
-        dayOfWeek = course.dayOfWeek,
-        startSection = course.startSection,
-        duration = course.duration,
-        startWeek = course.startWeek,
-        endWeek = course.endWeek,
-        weekType = course.weekType
-    )
-}
-
-private fun buildDiffItems(
-    parsed: List<ParsedCourse>,
-    existing: List<Course>
-): List<DiffItem> {
-    val newCounts = LinkedHashMap<CourseFingerprint, Int>()
-    val oldCounts = LinkedHashMap<CourseFingerprint, Int>()
-    parsed.forEach { course ->
-        val fp = toFingerprint(course)
-        newCounts[fp] = (newCounts[fp] ?: 0) + 1
-    }
-    existing.forEach { course ->
-        val fp = toFingerprint(course)
-        oldCounts[fp] = (oldCounts[fp] ?: 0) + 1
-    }
-    val items = mutableListOf<DiffItem>()
-    newCounts.forEach { (fp, count) ->
-        val oldCount = oldCounts[fp] ?: 0
-        val diff = count - oldCount
-        if (diff > 0) {
-            items.add(DiffItem(DiffType.Added, fp, diff))
-        }
-    }
-    oldCounts.forEach { (fp, count) ->
-        val newCount = newCounts[fp] ?: 0
-        val diff = count - newCount
-        if (diff > 0) {
-            items.add(DiffItem(DiffType.Removed, fp, diff))
-        }
-    }
-    return items
-}
-
 @Composable
 fun QidiAutoSyncScreen(
     onBackClick: () -> Unit,
@@ -364,14 +278,12 @@ fun QidiAutoSyncScreen(
     var availableTerms by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var selectedYear by remember { mutableStateOf("") }
     var selectedTerm by remember { mutableStateOf("") }
-    var showDiffDialog by remember { mutableStateOf(false) }
-    var showDiffSelectDialog by remember { mutableStateOf(false) }
     var showNoDiffDialog by remember { mutableStateOf(false) }
     // 未设置当前学期提示弹窗开关
     var showNoSemesterDialog by remember { mutableStateOf(false) }
     var showNeedInitialImportDialog by remember { mutableStateOf(false) }
-    var diffItems by remember { mutableStateOf<List<DiffItem>>(emptyList()) }
-    val diffSelections = remember { mutableStateListOf<Boolean>() }
+    var syncPreview by remember { mutableStateOf<ImportChangePreview?>(null) }
+    var appliedSync by remember { mutableStateOf<ImportChangeResult.Committed?>(null) }
     var pendingParsedCourses by remember { mutableStateOf<List<ParsedCourse>>(emptyList()) }
     var showErrorDialog by remember { mutableStateOf(false) }
     var errorDialogText by remember { mutableStateOf("") }
@@ -503,27 +415,6 @@ fun QidiAutoSyncScreen(
             } catch (_: Exception) {
                 addLog("应用学年学期失败", SyncLogType.WARNING)
             }
-        }
-    }
-
-    fun formatWeekType(type: Int): String {
-        return when (type) {
-            1 -> "单周"
-            2 -> "双周"
-            else -> "全周"
-        }
-    }
-
-    fun formatDiffItem(item: DiffItem): String {
-        val fp = item.fingerprint
-        val base = listOf(fp.name, fp.teacher, fp.location).filter { it.isNotBlank() }.joinToString(" ")
-        val weeks = "${fp.startWeek}-${fp.endWeek}周${formatWeekType(fp.weekType)}"
-        val sections = "周${fp.dayOfWeek} 第${fp.startSection}节 起 ${fp.duration}节"
-        val prefix = if (item.type == DiffType.Added) "新增" else "移除"
-        return if (item.count > 1) {
-            "$prefix×${item.count} $base $weeks $sections"
-        } else {
-            "$prefix $base $weeks $sections"
         }
     }
 
@@ -691,7 +582,10 @@ fun QidiAutoSyncScreen(
                 addLog("页面数据已获取", SyncLogType.SUCCESS)
                 importViewModel.parseResultFromWebView(
                     raw = raw,
-                    allowDiagnosticsUpload = true
+                    allowDiagnosticsUpload = true,
+                    visibleTimetableHtml = runSuspendCatching {
+                        parseJsReturn(suspendEvaluateJs(wv, cloudVisibleTimetableScript))
+                    }.getOrDefault(""),
                 )
                 addLog("开始解析课程数据", SyncLogType.INFO)
                 var wait = 0
@@ -805,28 +699,20 @@ fun QidiAutoSyncScreen(
                     showNeedInitialImportDialog = true
                     return@launch
                 }
-                val diff = buildDiffItems(parsed, existing)
-                diffItems = diff
-                diffSelections.clear()
-                diffSelections.addAll(List(diff.size) { true })
-                loading = false
-                if (diff.isEmpty()) {
-                    currentStep = "课表无变动"
-                    subTitle = "课表无变动"
-                    addLog("课表无变动", SyncLogType.SUCCESS)
-                    sheetState.hide()
-                    showProgressDialog = false
-                    showNoDiffDialog = true
-                    syncStep = SyncStep.Done
-                } else {
-                    currentStep = "等待选择同步方式"
-                    subTitle = "已获取课表，请选择同步方式"
-                    addLog("发现差异：${diff.size} 项", SyncLogType.WARNING)
-                    sheetState.hide()
-                    showProgressDialog = false
-                    showDiffSelectDialog = true
-                    syncStep = SyncStep.Done
+                val preview = runSuspendCatching { viewModel.previewSyncChanges(parsed, provider) }.getOrElse {
+                    loading = false
+                    currentStep = "同步未完成"
+                    subTitle = "无法准备同步差异，请检查课表后重试"
+                    addLog("无法准备同步差异", SyncLogType.ERROR)
+                    return@launch
                 }
+                loading = false
+                currentStep = if (preview.changes.isEmpty()) "课表无变动" else "等待确认同步"
+                subTitle = currentStep
+                showProgressDialog = false
+                runSuspendCatching { sheetState.hide() }
+                syncStep = SyncStep.Done
+                if (preview.changes.isEmpty()) showNoDiffDialog = true else syncPreview = preview
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -1182,28 +1068,22 @@ fun QidiAutoSyncScreen(
             showNeedInitialImportDialog = true
             return
         }
-        val diff = buildDiffItems(parsed, existing)
-        diffItems = diff
-        diffSelections.clear()
-        diffSelections.addAll(List(diff.size) { true })
-        loading = false
-        if (diff.isEmpty()) {
-            currentStep = "课表无变动"
-            subTitle = "课表无变动"
-            addLog("课表无变动", SyncLogType.SUCCESS)
-            sheetState.hide()
+        val preview = runSuspendCatching { viewModel.previewSyncChanges(parsed, provider) }.getOrElse {
+            loading = false
+            currentStep = "同步未完成"
+            subTitle = "无法准备同步差异，请检查课表后重试"
+            addLog("无法准备同步差异", SyncLogType.ERROR)
             showProgressDialog = false
-            showNoDiffDialog = true
-            syncStep = SyncStep.Done
-        } else {
-            currentStep = "等待选择同步方式"
-            subTitle = "已获取课表，请选择同步方式"
-            addLog("发现差异：${diff.size} 项", SyncLogType.WARNING)
-            sheetState.hide()
-            showProgressDialog = false
-            showDiffSelectDialog = true
-            syncStep = SyncStep.Done
+            runSuspendCatching { sheetState.hide() }
+            return
         }
+        loading = false
+        currentStep = if (preview.changes.isEmpty()) "课表无变动" else "等待确认同步"
+        subTitle = currentStep
+        showProgressDialog = false
+        runSuspendCatching { sheetState.hide() }
+        syncStep = SyncStep.Done
+        if (preview.changes.isEmpty()) showNoDiffDialog = true else syncPreview = preview
     }
 
     triggerParseFailureFlow = { reason ->
@@ -1238,7 +1118,10 @@ fun QidiAutoSyncScreen(
                         raw = rawHtml,
                         allowDiagnosticsUpload = true,
                         failureTypeHint = "parser_empty",
-                        forceCloudRepair = true
+                        forceCloudRepair = true,
+                        visibleTimetableHtml = runSuspendCatching {
+                            parseJsReturn(suspendEvaluateJs(wv, cloudVisibleTimetableScript))
+                        }.getOrDefault(""),
                     )
                     addLog("已提交当前页面到解析引擎", SyncLogType.INFO)
                     val parsed = awaitParseResult()
@@ -1407,162 +1290,59 @@ fun QidiAutoSyncScreen(
                 }
             )
         }
-        if (showDiffSelectDialog) {
-            val addedCount = diffItems.filter { it.type == DiffType.Added }.sumOf { it.count }
-            val removedCount = diffItems.filter { it.type == DiffType.Removed }.sumOf { it.count }
-            AlertDialog(
-                onDismissRequest = { showDiffSelectDialog = false },
-                title = { Text("选择同步方式") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "检测到课表差异：新增 ${addedCount} 项，移除 ${removedCount} 项",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "请选择完全覆盖或部分变更。",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            showDiffSelectDialog = false
-                            scope.launch {
-                                showProgressDialog = true
-                                currentStep = "覆盖写入当前学期"
-                                addLog("开始覆盖写入当前学期", SyncLogType.ACTION)
-                                val result = runQidiUiAction(
-                                    setBusy = { busy -> loading = busy; if (!busy) showProgressDialog = false },
-                                ) { viewModel.applyToCurrentSemester(pendingParsedCourses, provider) }
-                                val count = result.getOrElse {
-                                    currentStep = "同步未完成"
-                                    subTitle = "同步未完成，请稍后重试"
-                                    addLog("同步未完成", SyncLogType.ERROR)
-                                    reportError("同步未完成")
-                                    return@launch
-                                }
-                                subTitle = "同步成功：更新 ${count} 门课程"
+        syncPreview?.let { preview ->
+            ImportChangesDialog(
+                preview = preview,
+                target = preview.request.semester.name,
+                allowSelection = true,
+                onDismiss = { syncPreview = null },
+                onConfirm = { selected ->
+                    syncPreview = null
+                    scope.launch {
+                        val action = runQidiUiAction(
+                            setBusy = { busy -> loading = busy; showProgressDialog = busy },
+                        ) { viewModel.commitSyncChanges(preview, selected) }
+                        when (val result = action.getOrNull()) {
+                            is ImportChangeResult.Committed -> {
                                 currentStep = "同步完成"
-                                addLog("同步成功：更新 ${count} 门课程", SyncLogType.SUCCESS)
-                                onFinish()
+                                subTitle = "已应用 ${result.changedCourseCount} 项变更"
+                                appliedSync = result
+                            }
+                            ImportChangeResult.NoChanges -> showNoDiffDialog = true
+                            else -> {
+                                currentStep = "同步未完成"
+                                subTitle = "写入失败，请重新获取并检查差异"
+                                addLog(subTitle, SyncLogType.ERROR)
                             }
                         }
-                    ) { Text("完全覆盖") }
-                },
-                dismissButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { showDiffSelectDialog = false }) { Text("取消") }
-                        TextButton(
-                            onClick = {
-                                showDiffSelectDialog = false
-                                showDiffDialog = true
-                            }
-                        ) { Text("部分变更") }
                     }
-                }
+                },
             )
         }
-        if (showDiffDialog) {
+        appliedSync?.let { result ->
             AlertDialog(
-                onDismissRequest = { showDiffDialog = false },
-                title = { Text("确认变更项") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "请选择需要应用的差异项",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 160.dp, max = 360.dp)
-                        ) {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(diffItems.indices.toList()) { index ->
-                                    val item = diffItems[index]
-                                    val checked = diffSelections.getOrNull(index) == true
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Checkbox(
-                                            checked = checked,
-                                            onCheckedChange = { value ->
-                                                if (index < diffSelections.size) {
-                                                    diffSelections[index] = value
-                                                }
-                                            }
-                                        )
-                                        Text(
-                                            text = formatDiffItem(item),
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(
-                                onClick = {
-                                    diffSelections.clear()
-                                    diffSelections.addAll(List(diffItems.size) { true })
-                                }
-                            ) { Text("全选") }
-                            TextButton(
-                                onClick = {
-                                    diffSelections.clear()
-                                    diffSelections.addAll(List(diffItems.size) { false })
-                                }
-                            ) { Text("全不选") }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            val selected = diffItems.filterIndexed { index, _ ->
-                                diffSelections.getOrNull(index) == true
-                            }
-                            showDiffDialog = false
-                            if (selected.isEmpty()) {
-                                showNoDiffDialog = true
-                                subTitle = "课表无变动"
-                                addLog("未选择任何变更项", SyncLogType.INFO)
-                                return@TextButton
-                            }
-                            scope.launch {
-                                showProgressDialog = true
-                                currentStep = "应用部分变更"
-                                addLog("开始应用部分变更", SyncLogType.ACTION)
-                                val actionResult = runQidiUiAction(
-                                    setBusy = { busy -> loading = busy; if (!busy) showProgressDialog = false },
-                                ) { viewModel.applyPartialUpdate(
-                                    pendingParsedCourses,
-                                    selected,
-                                    provider,
-                                ) }
-                                val result = actionResult.getOrElse {
-                                    currentStep = "同步未完成"
-                                    subTitle = "同步未完成，请稍后重试"
-                                    addLog("同步未完成", SyncLogType.ERROR)
-                                    reportError("同步未完成")
-                                    return@launch
-                                }
-                                subTitle = "同步完成：新增 ${result.added} 项，移除 ${result.removed} 项"
-                                currentStep = "同步完成"
-                                addLog(
-                                    "同步完成：新增 ${result.added} 项，移除 ${result.removed} 项",
-                                    SyncLogType.SUCCESS
-                                )
-                                onFinish()
-                            }
-                        }
-                    ) { Text("确认变更") }
-                },
+                onDismissRequest = { if (!loading) onFinish() },
+                title = { Text("同步完成") },
+                text = { Text(subTitle) },
+                confirmButton = { TextButton(onClick = onFinish, enabled = !loading) { Text("完成") } },
                 dismissButton = {
-                    TextButton(onClick = { showDiffDialog = false }) { Text("取消") }
-                }
+                    TextButton(enabled = !loading, onClick = {
+                        scope.launch {
+                            val action = runQidiUiAction(setBusy = { loading = it }) {
+                                viewModel.undoSyncChanges(result.batchId)
+                            }.getOrNull()
+                            when (action) {
+                                is ImportChangeResult.Committed -> {
+                                    appliedSync = null
+                                    currentStep = "已撤销同步"
+                                    subTitle = currentStep
+                                }
+                                ImportChangeResult.NoChanges -> subTitle = "此同步批次已不可用"
+                                else -> subTitle = "无法撤销，课表可能已有后续修改"
+                            }
+                        }
+                    }) { Text("撤销") }
+                },
             )
         }
         if (showNoDiffDialog) {
@@ -2593,6 +2373,7 @@ private fun parseJsReturn(value: String?): String {
  */
 @HiltViewModel
 class QidiSyncViewModel @Inject constructor(
+    private val application: android.app.Application,
     private val credentialsRepository: CredentialsRepository,
     private val courseRepository: CourseRepository,
     private val importCommitRepository: ImportCommitRepository,
@@ -2698,88 +2479,43 @@ class QidiSyncViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 覆盖写入当前学期课程
-     *
-     * @return 写入课程数量
-     */
-    suspend fun applyToCurrentSemester(
-        parsed: List<ParsedCourse>,
-        provider: SyncProviderType,
-    ): Int {
-        val target = requireCapturedBinding(provider) ?: return 0
-        val current = semesterRepository.getSemesterById(target.semesterId)
-            ?.takeIf { it.profileId == target.profileId } ?: return 0
-        val domainCourses = parsed.map { it.toDomainCourse().copy(semesterId = current.id) }
-        val bindingId = target.sourceBindingId ?: return 0
-        val result = importCommitRepository.commit(
+    /** 固定教务来源与目标，交由仓库给出本次可应用的真实差异。 */
+    suspend fun previewSyncChanges(parsed: List<ParsedCourse>, provider: SyncProviderType): ImportChangePreview {
+        val target = requireNotNull(requireCapturedBinding(provider)) { "原同步来源已失效" }
+        val semester = requireNotNull(semesterRepository.getSemesterById(target.semesterId)
+            ?.takeIf { it.profileId == target.profileId }) { "原目标学期已失效" }
+        val binding = requireNotNull(target.sourceBindingId) { "原同步来源已失效" }
+        require(parsed.isNotEmpty()) { "没有可提交的课程" }
+        return importCommitRepository.previewChanges(
             ImportCommitRequest(
-                destination = ImportDestination.OverwriteSemester(target.profileId, current.id),
-                semester = NewSemesterSpec(
-                    name = current.name,
-                    startDate = current.startDate,
-                    weekCount = current.weekCount,
-                ),
-                courses = domainCourses,
-                expectedSourceBindingId = bindingId,
+                destination = ImportDestination.OverwriteSemester(target.profileId, semester.id),
+                semester = NewSemesterSpec(semester.name, semester.startDate, semester.weekCount),
+                courses = parsed.map { it.toDomainCourse() },
+                expectedSourceBindingId = binding,
             ),
-        )
-        return if (result is ImportCommitResult.Success) result.committedCourseCount else 0
+            ImportApplyMode.REPLACE,
+        ).getOrThrow()
     }
 
-    suspend fun getCurrentSemesterId(): Long? {
-        return resolveCapturedTargetOrNull()?.semesterId
-    }
+    suspend fun getCurrentSemesterId(): Long? = resolveCapturedTargetOrNull()?.semesterId
 
-    suspend fun getCoursesBySemester(semesterId: Long): List<Course> {
-        return courseRepository.getCoursesBySemester(semesterId).first()
-    }
+    suspend fun getCoursesBySemester(semesterId: Long): List<Course> =
+        courseRepository.getCoursesBySemester(semesterId).first()
 
-    suspend fun applyPartialUpdate(
-        parsed: List<ParsedCourse>,
-        selectedItems: List<DiffItem>,
-        provider: SyncProviderType,
-    ): PartialUpdateResult {
-        val target = requireCapturedBinding(provider) ?: return PartialUpdateResult(0, 0)
-        val current = semesterRepository.getSemesterById(target.semesterId)
-            ?.takeIf { it.profileId == target.profileId } ?: return PartialUpdateResult(0, 0)
-        val bindingId = target.sourceBindingId ?: return PartialUpdateResult(0, 0)
-        val existing = courseRepository.getCoursesBySemester(current.id).first()
-        val finalCourses = existing.toMutableList()
-        var removedCount = 0
-        selectedItems.filter { it.type == DiffType.Removed }.forEach { item ->
-            val indexes = finalCourses.indices
-                .filter { index -> toFingerprint(finalCourses[index]) == item.fingerprint }
-                .take(item.count)
-                .sortedDescending()
-            indexes.forEach { index ->
-                finalCourses.removeAt(index)
-                removedCount++
+    /** 按用户看到的同一预览提交勾选的 ID。 */
+    suspend fun commitSyncChanges(preview: ImportChangePreview, selected: Set<Int>): ImportChangeResult =
+        importCommitRepository.commitChanges(preview, selected).also { result ->
+            if (result is ImportChangeResult.Committed) {
+                saveLastImportBatch(application, result.batchId)
+                broadcastImportChange(application)
             }
         }
-        val addedCourses = mutableListOf<Course>()
-        selectedItems.filter { it.type == DiffType.Added }.forEach { item ->
-            val matches = parsed.filter { toFingerprint(it) == item.fingerprint }.take(item.count)
-            addedCourses += matches.map { it.toDomainCourse().copy(semesterId = current.id) }
+
+    suspend fun undoSyncChanges(batchId: String): ImportChangeResult =
+        importCommitRepository.undo(batchId).also { result ->
+            if (result !is ImportChangeResult.Rejected) clearLastImportBatch(application, batchId)
+            if (result is ImportChangeResult.Committed) broadcastImportChange(application)
         }
-        val result = importCommitRepository.commit(
-            ImportCommitRequest(
-                destination = ImportDestination.OverwriteSemester(target.profileId, current.id),
-                semester = NewSemesterSpec(
-                    name = current.name,
-                    startDate = current.startDate,
-                    weekCount = current.weekCount,
-                ),
-                courses = finalCourses + addedCourses,
-                expectedSourceBindingId = bindingId,
-            ),
-        )
-        return if (result is ImportCommitResult.Success) {
-            PartialUpdateResult(addedCourses.size, removedCount)
-        } else {
-            PartialUpdateResult(0, 0)
-        }
-    }
 
     /** 读取一次活动上下文并固定本次同步的 Profile/学期范围。 */
     private suspend fun resolveCapturedTarget(): QidiSyncTarget {

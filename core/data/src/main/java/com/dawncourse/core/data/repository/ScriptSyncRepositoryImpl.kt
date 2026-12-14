@@ -4,23 +4,23 @@ import android.content.Context
 import com.dawncourse.core.data.BuildConfig
 import com.dawncourse.core.data.network.CloudBackendEndpoints
 import com.dawncourse.core.domain.model.RemoteScriptDescriptor
+import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 import com.dawncourse.core.domain.model.ScriptSchoolContext
 import com.dawncourse.core.domain.model.ScriptDependency
+import com.dawncourse.core.domain.repository.SchoolCatalogRepository
 import com.dawncourse.core.domain.repository.ScriptFetchResult
 import com.dawncourse.core.domain.repository.ScriptSyncRepository
+import com.google.gson.JsonObject
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.net.URLEncoder
-import java.security.KeyFactory
-import java.security.MessageDigest
-import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -32,7 +32,8 @@ import org.json.JSONObject
 
 @Singleton
 class ScriptSyncRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val schoolCatalogRepository: SchoolCatalogRepository,
 ) : ScriptSyncRepository {
 
     /** 签名脚本与 manifest 的只读下载端点，允许兼容旧部署的 HTTP 回退。 */
@@ -54,6 +55,12 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         .readTimeout(5, TimeUnit.SECONDS)
         .build()
 
+    /** 有作用域的脚本发布只从 HTTPS 脚本服务读取，拒绝跨来源跳转。 */
+    private val scopedScriptClient by lazy {
+        client.newBuilder().followRedirects(false).followSslRedirects(false)
+            .callTimeout(6, TimeUnit.SECONDS).build()
+    }
+
     private data class MemoryCacheEntry(
         val content: String,
         val fetchedAt: Long
@@ -63,7 +70,15 @@ class ScriptSyncRepositoryImpl @Inject constructor(
     private val cacheMutex = Mutex()
     private val memoryTtlMillis = TimeUnit.MINUTES.toMillis(5)
     private val scriptVerifyPublicKey = BuildConfig.SCRIPT_VERIFY_PUBLIC_KEY.trim()
+    private val rsaSignature by lazy { ScriptRsaSignature(scriptVerifyPublicKey) }
+    private val staticCatalogScripts by lazy {
+        StaticCatalogScriptSource(schoolCatalogRepository, sensitiveApiEndpoints.first().baseUrl.toHttpUrl(),
+            scopedScriptClient, rsaSignature)
+    }
+    private val registryInstallBucketIdHash by lazy { hashSha256(getInstallBucketId()) }
     private val releaseCache = ScriptReleaseCache(File(context.filesDir, "scripts/v2"))
+    // 新解析器的激活指针只指向保存了完整签名的发布包，与历史无作用域缓存隔开。
+    private val systemParserCache = ScriptReleaseCache(File(context.noBackupFilesDir, "verified_system_parsers"))
 
     private data class ScriptMeta(
         val sha256: String,
@@ -82,11 +97,46 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         return getScriptWithInfo(scriptName, category, pullTaskId).content
     }
 
+    override suspend fun prepareCatalogScriptCandidate(
+        adapter: SchoolCatalogAdapter,
+        supportedParserApiVersion: Int,
+        supportedContractVersion: Int,
+    ): ScriptFetchResult? = withContext(Dispatchers.IO) {
+        val pin = adapter.scriptPin ?: return@withContext null
+        if (getAppVersionCode() <= 0) return@withContext null
+        if (adapter.captureRecipe != null) {
+            return@withContext staticCatalogScripts.prepare(adapter, supportedParserApiVersion, supportedContractVersion)
+        }
+        val system = ScriptSchoolContext.normalizeSystemType(adapter.provider)
+        val descriptor = listParserCandidatesFromManifest(system, pinnedAdapter = adapter)
+            .firstOrNull { candidate ->
+                candidate.parserApiVersion in 1..supportedParserApiVersion &&
+                    candidate.runnerContractVersion in 1..supportedContractVersion
+            } ?: return@withContext null
+        val verified = fetchScopedParserBundle(descriptor) ?: return@withContext null
+        if (!hashSha256(verified.content).equals(pin.sha256, ignoreCase = true)) return@withContext null
+        ScriptFetchResult(
+            content = verified.content,
+            fromCloud = true,
+            source = "catalog_pin",
+            releaseId = verified.releaseId,
+            scriptKey = verified.scriptKey,
+            scopeKind = descriptor.scopeKind,
+            scopeId = descriptor.scopeId,
+            schoolSystemType = descriptor.schoolSystemType,
+            version = descriptor.version,
+            dependencyContents = verified.dependencies,
+        )
+    }
+
     /** 下载 manifest 指定的不可变候选并写入 staging。 */
     override suspend fun prepareScriptCandidate(
         descriptor: RemoteScriptDescriptor,
         pullTaskId: String
     ): ScriptFetchResult = withContext(Dispatchers.IO) {
+        if (descriptor.category.equals("parsers", ignoreCase = true)) {
+            return@withContext prepareSystemParserCandidate(descriptor, pullTaskId)
+        }
         val scriptKey = descriptor.scriptKey.ifBlank {
             "${descriptor.targetType}/${descriptor.category}/${descriptor.name}/${descriptor.scopeKind}/${descriptor.scopeId}"
         }
@@ -132,10 +182,54 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         readReleaseFallback(descriptor, scriptKey)
     }
 
+    /** 通用解析只执行当前签名描述绑定的系统轨道。 */
+    private fun prepareSystemParserCandidate(
+        descriptor: RemoteScriptDescriptor,
+        pullTaskId: String,
+    ): ScriptFetchResult {
+        val key = descriptor.scriptKey
+        if (!isSystemParserDescriptor(descriptor, descriptor.schoolSystemType) ||
+            !isRegistryParserReleaseEligible(descriptor, getAppVersionCode(), registryInstallBucketIdHash)
+        ) return parserAssetResult(descriptor.name)
+        val active = verifyCachedSystemParser(systemParserCache.readActive(key), key, descriptor)
+        if (active != null) {
+            reportScriptPullStat(descriptor.name, descriptor.category, "release_active", pullTaskId)
+            return active.systemParserResult(descriptor, "release_active")
+        }
+        if (!systemParserCache.isQuarantined(key, descriptor.releaseId)) {
+            val remote = fetchScopedParserBundle(descriptor)
+            if (remote != null) {
+                systemParserCache.stage(remote)
+                reportActivationEvent(descriptor, "verified", "")
+                reportScriptPullStat(descriptor.name, descriptor.category, "release_staging", pullTaskId)
+                return remote.systemParserResult(descriptor, "release_staging")
+            }
+        }
+        // 回退也要求当前签名描述认可同一版本，否则使用 APK 的已知脚本。
+        val previous = verifyCachedSystemParser(systemParserCache.readPreviousStable(key), key, descriptor)
+        return previous?.systemParserResult(descriptor, "release_previous_stable") ?: parserAssetResult(descriptor.name)
+    }
+
+    private fun CachedScriptRelease.systemParserResult(descriptor: RemoteScriptDescriptor, source: String): ScriptFetchResult =
+        ScriptFetchResult(
+            content, source == "release_staging", source, releaseId, scriptKey,
+            scopeKind = descriptor.scopeKind, scopeId = descriptor.scopeId,
+            schoolSystemType = descriptor.schoolSystemType, version = descriptor.version,
+            pendingActivation = source == "release_staging", dependencyContents = dependencies,
+        )
+
     /** 解析成功后切换 active 指针并上报聚合激活事件。 */
     override suspend fun activatePreparedScript(result: ScriptFetchResult): Boolean = withContext(Dispatchers.IO) {
         if (!result.pendingActivation || result.scriptKey.isBlank() || result.releaseId.isBlank()) return@withContext false
-        val activated = releaseCache.activate(result.scriptKey, result.releaseId)
+        val cache = releaseCacheFor(result.scriptKey)
+        val activated = cache.activate(result.scriptKey, result.releaseId) { cached ->
+            if (cache !== systemParserCache) {
+                true
+            } else {
+                val verified = verifyCachedSystemParser(cached, result.scriptKey)
+                verified != null && verified.content == result.content && verified.dependencies == result.dependencyContents
+            }
+        }
         if (activated) {
             cacheMutex.withLock { memoryCache.remove(result.scriptKey) }
             val keyParts = result.scriptKey.split("/", limit = 5)
@@ -151,7 +245,7 @@ class ScriptSyncRepositoryImpl @Inject constructor(
     /** 解析失败后隔离 staging，并保留当前 active。 */
     override suspend fun quarantinePreparedScript(result: ScriptFetchResult, reason: String): Boolean = withContext(Dispatchers.IO) {
         if (!result.pendingActivation || result.scriptKey.isBlank() || result.releaseId.isBlank()) return@withContext false
-        val quarantined = releaseCache.quarantine(result.scriptKey, result.releaseId, reason)
+        val quarantined = releaseCacheFor(result.scriptKey).quarantine(result.scriptKey, result.releaseId, reason)
         if (quarantined) {
             reportActivationEvent(result, "failed", reason)
             reportActivationEvent(result, "quarantined", reason)
@@ -166,8 +260,13 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         ) {
             return@withContext false
         }
+        val cache = releaseCacheFor(result.scriptKey)
+        if (cache === systemParserCache && verifyCachedSystemParser(
+                cache.readPreviousStable(result.scriptKey), result.scriptKey,
+            ) == null
+        ) return@withContext false
         reportActivationEvent(result, "failed", reason)
-        val rolledBack = releaseCache.rollbackActive(result.scriptKey, result.releaseId, reason)
+        val rolledBack = cache.rollbackActive(result.scriptKey, result.releaseId, reason)
         if (rolledBack) {
             cacheMutex.withLock { memoryCache.remove(result.scriptKey) }
             reportActivationEvent(result, "quarantined", reason)
@@ -175,6 +274,9 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         }
         rolledBack
     }
+
+    private fun releaseCacheFor(scriptKey: String): ScriptReleaseCache =
+        if (scriptKey.startsWith("parser/parsers/")) systemParserCache else releaseCache
 
     override suspend fun getScriptWithInfo(
         scriptName: String,
@@ -186,14 +288,15 @@ class ScriptSyncRepositoryImpl @Inject constructor(
                 ?: return@withContext ScriptFetchResult("", false, "invalid_category")
             val safeScriptName = normalizePathSegment(scriptName)
                 ?: return@withContext ScriptFetchResult("", false, "invalid_script_name")
+            val apkCategory = bundledParserComponentCategory(safeCategory, safeScriptName)
+            if (apkCategory != null) {
+                // 解析器、按名依赖和 QuickJS 宿主都必须从信任边界内读取。
+                val result = ScriptFetchResult(readScriptFromAssets(safeScriptName, apkCategory), false, "assets")
+                reportScriptPullStat(safeScriptName, apkCategory, result.source, pullTaskId)
+                return@withContext result
+            }
             val cacheKey = buildCacheKey(safeCategory, safeScriptName)
             if (releaseCache.isLegacySuperseded(safeCategory, safeScriptName)) {
-                val v2Active = readV2ActiveForLegacyName(safeCategory, safeScriptName)
-                if (v2Active != null) {
-                    updateMemoryCache(cacheKey, v2Active.content)
-                    reportScriptPullStat(safeScriptName, safeCategory, v2Active.source, pullTaskId)
-                    return@withContext v2Active
-                }
                 val assetsScript = readScriptFromAssets(safeScriptName, safeCategory)
                 reportScriptPullStat(safeScriptName, safeCategory, "assets", pullTaskId)
                 return@withContext ScriptFetchResult(assetsScript, false, "assets")
@@ -272,6 +375,11 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         }
     }
 
+    private fun parserAssetResult(name: String): ScriptFetchResult {
+        val safeName = normalizePathSegment(name) ?: return ScriptFetchResult("", false, "invalid_script_name")
+        return ScriptFetchResult(readScriptFromAssets(safeName, "parsers"), false, "assets")
+    }
+
     override suspend fun fetchAndCacheScript(scriptName: String, category: String, pullTaskId: String): String {
         return withContext(Dispatchers.IO) {
             getScriptWithInfo(scriptName, category, pullTaskId).content
@@ -282,6 +390,11 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         return withContext(Dispatchers.IO) {
             val safeCategory = normalizePathSegment(category) ?: return@withContext null
             val safeScriptName = normalizePathSegment(scriptName) ?: return@withContext null
+            val apkCategory = bundledParserComponentCategory(safeCategory, safeScriptName)
+            if (apkCategory != null) {
+                val asset = readScriptFromAssets(safeScriptName, apkCategory).take(4000)
+                return@withContext ASSET_VERSION.find(asset)?.groupValues?.get(1)?.toIntOrNull()
+            }
             val metaRaw = readMetaFromScopedCache("current", safeScriptName, safeCategory)
                 ?: readMetaFromLocalCache(safeScriptName, safeCategory)
                 ?: runCatching { fetchScriptMetaFromCloud(safeScriptName, safeCategory) }.getOrNull()
@@ -352,57 +465,70 @@ class ScriptSyncRepositoryImpl @Inject constructor(
     override suspend fun listParserCandidates(
         schoolSystemType: String,
         schoolId: String
+    ): List<RemoteScriptDescriptor> = withContext(Dispatchers.IO) {
+        val resolvedSystemType = schoolSystemType.ifBlank { getSavedSchoolSystemType() }
+        listParserCandidatesFromManifest(ScriptSchoolContext.normalizeSystemType(resolvedSystemType))
+    }
+
+    private fun listParserCandidatesFromManifest(
+        resolvedSystemType: String,
+        pinnedAdapter: SchoolCatalogAdapter? = null,
     ): List<RemoteScriptDescriptor> {
-        return withContext(Dispatchers.IO) {
-            val resolvedSystemType = schoolSystemType.ifBlank { getSavedSchoolSystemType() }
-            val resolvedSchoolId = schoolId.ifBlank { getSchoolIdForScript(resolvedSystemType) }
-            for ((_, baseUrl) in manifestApiEndpoints.map { it.label to it.baseUrl }) {
-                val manifestJson = fetchManifestJson(baseUrl, resolvedSystemType, resolvedSchoolId)
-                    ?: continue
-                val scripts = manifestJson.optJSONArray("scripts") ?: continue
-                val appVersionCode = getAppVersionCode()
-                val candidates = mutableListOf<RemoteScriptDescriptor>()
-                for (index in 0 until scripts.length()) {
-                    val item = scripts.optJSONObject(index) ?: continue
-                    if (item.optString("category") != "parsers") continue
-                    val descriptor = parseRemoteDescriptor(item)
-                    if (descriptor.killSwitch) continue
-                    if (appVersionCode < descriptor.minAppVersionCode) continue
-                    val maxVersion = descriptor.maxAppVersionCode
-                    if (maxVersion != null && appVersionCode > maxVersion) continue
-                    if (!isInRollout(descriptor)) continue
-                    candidates.add(descriptor)
+        val resolvedSchoolId = pinnedAdapter?.let { it.scriptSchoolId ?: it.schoolId }.orEmpty()
+        val appVersionCode = getAppVersionCode()
+        val bucketIdHash = registryInstallBucketIdHash
+        for ((_, baseUrl) in manifestApiEndpoints.map { it.label to it.baseUrl }) {
+            val manifestJson = fetchManifestJson(
+                baseUrl, resolvedSystemType, resolvedSchoolId, ::tryFetchScopedScript,
+                appVersionCode, bucketIdHash,
+            )
+                ?: continue
+            val scripts = manifestJson.optJSONArray("scripts") ?: continue
+            if (appVersionCode < manifestJson.optLong("minClientVersionCode")) return emptyList()
+            val candidates = mutableListOf<RemoteScriptDescriptor>()
+            for (index in 0 until scripts.length()) {
+                val item = scripts.optJSONObject(index) ?: continue
+                if (item.optString("category") != "parsers") continue
+                val descriptor = parseRemoteDescriptor(item)
+                val eligible = if (pinnedAdapter == null) {
+                    isSystemParserDescriptor(descriptor, resolvedSystemType) &&
+                        isRegistryParserReleaseEligible(descriptor, appVersionCode, bucketIdHash)
+                } else {
+                    isVerifiedManifestPinEligible(pinnedAdapter, descriptor, appVersionCode, bucketIdHash)
                 }
-                if (candidates.isNotEmpty()) {
-                    return@withContext candidates.sortedWith(
-                        compareByDescending<RemoteScriptDescriptor> { it.priority }
-                            .thenByDescending { it.version }
-                    )
-                }
+                if (eligible) candidates.add(descriptor)
             }
-            emptyList()
+            // 主源返回的已签空列表也是发布决定，备用源只处理不可用或验签失败。
+            return candidates.sortedWith(
+                compareByDescending<RemoteScriptDescriptor> { it.priority }
+                    .thenByDescending { it.version }
+            )
         }
+        return emptyList()
     }
 
     /** 拉取并验签 manifest，失败返回 null */
     private fun fetchManifestJson(
         baseUrl: String,
         schoolSystemType: String,
-        schoolId: String
+        schoolId: String,
+        fetch: (String) -> String? = ::tryFetch,
+        appVersionCode: Long = getAppVersionCode(),
+        bucketIdHash: String = registryInstallBucketIdHash,
     ): JSONObject? {
         val manifestUrl = buildString {
             append(baseUrl).append("api/v1/scripts/manifest?platform=android")
-            append("&appVersionCode=").append(getAppVersionCode())
-            append("&installBucketIdHash=").append(urlEncode(hashSha256(getInstallBucketId())))
+            append("&appVersionCode=").append(appVersionCode)
+            append("&installBucketIdHash=").append(urlEncode(bucketIdHash))
             append("&schoolSystemType=").append(urlEncode(schoolSystemType))
             if (schoolId.isNotBlank()) {
                 append("&schoolId=").append(urlEncode(schoolId))
             }
             append("&selectionPolicy=").append(urlEncode(getScriptSelectionPolicy()))
         }
-        val raw = tryFetch(manifestUrl) ?: return null
-        val manifestJson = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        return if (verifyManifest(manifestJson)) manifestJson else null
+        val raw = fetch(manifestUrl) ?: return null
+        val payload = readVerifiedScriptDocument(raw, ScriptSignedDocument.MANIFEST) ?: return null
+        return JSONObject(payload.toString())
     }
 
     /** 读取本地记录的教务系统类型（由导入流程写入） */
@@ -424,7 +550,7 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         val manifestJson = fetchManifestJson(
             baseUrl = baseUrl,
             schoolSystemType = schoolSystemType,
-            schoolId = getSchoolIdForScript(schoolSystemType)
+            schoolId = if (category == "parsers") "" else getSchoolIdForScript(schoolSystemType)
         ) ?: return null
         val descriptor = selectRemoteDescriptor(manifestJson, scriptName, category) ?: return null
         val script = tryFetch(descriptor.url).takeIf { !it.isNullOrBlank() } ?: return null
@@ -447,10 +573,39 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         return null
     }
 
+    /** 解析器只能从已签 manifest 指定的 HTTPS release 路径获取完整发布包。 */
+    private fun fetchScopedParserBundle(descriptor: RemoteScriptDescriptor): CachedScriptRelease? {
+        if (!validPinnedBundleUrl(descriptor, manifestApiEndpoints.map { it.baseUrl })) return null
+        val raw = tryFetchScopedScript(descriptor.bundleUrl) ?: return null
+        return verifyParserBundle(raw) {
+            matchesPinnedBundle(it, descriptor)
+        }
+    }
+
+    /** 回读、激活和回滚只认 bundle 内签过的系统轨道与内容。 */
+    private fun verifyCachedSystemParser(
+        cached: CachedScriptRelease?,
+        expectedKey: String,
+        descriptor: RemoteScriptDescriptor? = null,
+    ): CachedScriptRelease? {
+        if (cached == null || cached.scriptKey != expectedKey) return null
+        val raw = cached.metaRaw
+        return verifyParserBundle(raw) {
+            matchesSystemParserTrack(it, expectedKey) &&
+                (descriptor == null || matchesPinnedBundle(it, descriptor))
+        }?.takeIf { it.releaseId == cached.releaseId }
+    }
+
+    private fun verifyParserBundle(raw: String, acceptScope: (JsonObject) -> Boolean): CachedScriptRelease? =
+        verifyScopedParserBundle(
+            raw, rsaSignature, { legacyCanonicalDocument(raw, ScriptSignedDocument.BUNDLE) },
+            { readScriptFromAssets(COMMON_PARSER_UTILS_NAME, "parsers") }, acceptScope,
+        )
+
     /** 下载、验签并解析一个不可变 release bundle。 */
     private fun fetchImmutableBundle(
         descriptor: RemoteScriptDescriptor,
-        expectedScriptKey: String
+        expectedScriptKey: String,
     ): CachedScriptRelease? {
         if (descriptor.releaseId.isBlank()) return null
         if (descriptor.bundleUrl.isBlank()) {
@@ -460,8 +615,8 @@ class ScriptSyncRepositoryImpl @Inject constructor(
             return CachedScriptRelease(expectedScriptKey, descriptor.releaseId, content, metaRaw.orEmpty(), emptyList())
         }
         val raw = tryFetch(descriptor.bundleUrl) ?: return null
-        val bundle = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        if (!verifyBundle(bundle)) return null
+        val payload = readVerifiedScriptDocument(raw, ScriptSignedDocument.BUNDLE) ?: return null
+        val bundle = JSONObject(payload.toString())
         if (bundle.optString("releaseId") != descriptor.releaseId) return null
         val bundleScriptKey = bundle.optString("scriptKey")
         if (bundleScriptKey.isNotBlank() && bundleScriptKey != expectedScriptKey) return null
@@ -502,17 +657,15 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         return CachedScriptRelease(expectedScriptKey, descriptor.releaseId, content, metaRaw, dependencies)
     }
 
-    /** bundle 整体签名防止依赖列表或作用域元数据被替换。 */
-    private fun verifyBundle(bundle: JSONObject): Boolean {
-        if (scriptVerifyPublicKey.isBlank()) return false
-        val signature = bundle.optString("bundleSignature")
-        if (signature.isBlank() || bundle.optString("bundleAlg") != "rsa-sha256") return false
-        val payload = JSONObject(bundle.toString()).apply {
-            remove("bundleSignature")
-            remove("bundleAlg")
+    private fun tryFetchScopedScript(url: String): String? = runCatching {
+        val request = Request.Builder().url(url).build()
+        scopedScriptClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            response.body?.byteStream()?.readCatalogBytes(SCRIPT_BUNDLE_DOCUMENT_BYTES)?.decodeToString(
+                throwOnInvalidSequence = true
+            )
         }
-        return verifyRsaSignature(canonicalJson(payload), signature)
-    }
+    }.getOrNull()
 
     /** 远端不可用或候选已隔离时，依次回落 active、previous stable 与 assets。 */
     private fun readReleaseFallback(descriptor: RemoteScriptDescriptor, scriptKey: String): ScriptFetchResult {
@@ -555,33 +708,6 @@ class ScriptSyncRepositoryImpl @Inject constructor(
             scopeId = descriptor.scopeId,
             schoolSystemType = descriptor.schoolSystemType
         )
-    }
-
-    /** manifest 离线时按当前学校优先、系统通用其次读取已激活的 V2 parser。 */
-    private fun readV2ActiveForLegacyName(category: String, scriptName: String): ScriptFetchResult? {
-        if (category != "parsers") return null
-        val systemType = systemTypeForScript(scriptName)
-        if (systemType.isBlank()) return null
-        val schoolId = getSchoolIdForScript(systemType)
-        val candidateKeys = buildList {
-            if (schoolId.isNotBlank()) add("parser/$category/$scriptName/school/$schoolId")
-            add("parser/$category/$scriptName/system/$systemType")
-        }
-        for (scriptKey in candidateKeys) {
-            val active = releaseCache.readActive(scriptKey) ?: continue
-            return ScriptFetchResult(
-                content = active.content,
-                fromCloud = false,
-                source = "release_active",
-                releaseId = active.releaseId,
-                scriptKey = active.scriptKey,
-                scopeKind = if (scriptKey.contains("/school/")) "school" else "system",
-                scopeId = if (scriptKey.contains("/school/")) schoolId else systemType,
-                schoolSystemType = systemType,
-                dependencyContents = active.dependencies
-            )
-        }
-        return null
     }
 
     /** 上报 descriptor 对应的匿名聚合激活事件。 */
@@ -855,38 +981,26 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun hashSha256(content: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(content.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }
+    private fun verifyRsaSignature(content: String, signature: String): Boolean {
+        return runCatching {
+            rsaSignature.verify(content.toByteArray(Charsets.UTF_8), Base64.getDecoder().decode(signature))
+        }.getOrDefault(false)
     }
 
-    private fun verifyRsaSignature(content: String, signature: String): Boolean {
-        return try {
-            val cleanKey = scriptVerifyPublicKey
-                .replace("-----BEGIN PUBLIC KEY-----", "")
-                .replace("-----END PUBLIC KEY-----", "")
-                .replace("\\n", "")
-                .replace("\\s".toRegex(), "")
-            val decoded = Base64.getDecoder().decode(cleanKey)
-            val spec = X509EncodedKeySpec(decoded)
-            val publicKey = KeyFactory.getInstance("RSA").generatePublic(spec)
-            val verifier = Signature.getInstance("SHA256withRSA")
-            verifier.initVerify(publicKey)
-            verifier.update(content.toByteArray())
-            verifier.verify(Base64.getDecoder().decode(signature))
-        } catch (_: Exception) {
-            false
+    /** 紧凑服务端协议与历史 Android 序列化共用既有 RSA 公钥。 */
+    private fun readVerifiedScriptDocument(raw: String, document: ScriptSignedDocument): JsonObject? {
+        if (scriptVerifyPublicKey.isBlank() || !isWithinByteLimit(raw, SCRIPT_BUNDLE_DOCUMENT_BYTES)) return null
+        return verifyScriptDocument(raw, document, rsaSignature) {
+            legacyCanonicalDocument(raw, document)
         }
     }
 
-    private fun verifyManifest(json: JSONObject): Boolean {
-        if (scriptVerifyPublicKey.isBlank()) return false
-        val signature = json.optString("signature")
-        if (signature.isBlank()) return false
-        val payload = JSONObject(json.toString())
-        payload.remove("signature")
-        payload.remove("alg")
-        return verifyRsaSignature(canonicalJson(payload), signature)
+    private fun legacyCanonicalDocument(raw: String, document: ScriptSignedDocument): String {
+        val legacy = JSONObject(JSONObject(raw).toString()).apply {
+            remove(document.signature)
+            remove(document.algorithm)
+        }
+        return canonicalJson(legacy)
     }
 
     private fun selectRemoteDescriptor(
@@ -901,6 +1015,7 @@ class ScriptSyncRepositoryImpl @Inject constructor(
             val item = scripts.optJSONObject(index) ?: continue
             if (item.optString("name") != scriptName || item.optString("category") != category) continue
             val descriptor = parseRemoteDescriptor(item)
+            if (descriptor.requiresCatalogPin()) continue
             if (descriptor.killSwitch) continue
             if (appVersionCode < descriptor.minAppVersionCode) continue
             val maxVersion = descriptor.maxAppVersionCode
@@ -912,6 +1027,10 @@ class ScriptSyncRepositoryImpl @Inject constructor(
             compareBy<RemoteScriptDescriptor> { it.priority }.thenBy { it.version }
         )
     }
+
+    private fun RemoteScriptDescriptor.requiresCatalogPin(): Boolean =
+        category == "parsers" &&
+            (scopeKind == "school" || schoolIds.isNotEmpty() || schoolBindingId != null)
 
     private fun parseRemoteDescriptor(item: JSONObject): RemoteScriptDescriptor {
         return RemoteScriptDescriptor(
@@ -1080,5 +1199,6 @@ class ScriptSyncRepositoryImpl @Inject constructor(
     private companion object {
         const val MAX_SCRIPT_BYTES = 512 * 1024
         const val MAX_BUNDLE_BYTES = 512 * 1024
+        val ASSET_VERSION = Regex("@version\\s+(\\d{1,9})")
     }
 }

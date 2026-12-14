@@ -1,0 +1,117 @@
+package com.dawncourse.feature.import_module
+
+import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
+import com.dawncourse.core.domain.model.CourseOccurrenceOverride
+import com.dawncourse.core.domain.model.DatedSectionTimes
+import com.dawncourse.core.domain.model.ImportCourseChange
+import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.TeachingDayOverride
+import com.dawncourse.feature.import_module.model.ParsedCourse
+import com.dawncourse.feature.import_module.model.toDomainCourse
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ImportReviewPolicyTest {
+    private val zone = ZoneId.of("America/Los_Angeles")
+    private val monday = LocalDate.of(2026, 9, 7)
+    private val semester = Semester(42L, 4L, "合成学期", monday.atStartOfDay(zone).toInstant().toEpochMilli(), 10)
+
+    @Test
+    fun duplicateUsesTargetFieldsWithoutTreatingLocalColorOrNoteAsNewCourse() {
+        val candidate = ParsedCourse("合成课程", "", "教室", 7, 1, 2, 1, 10, 1)
+        val target = candidate.toDomainCourse().copy(
+            id = 4, semesterId = semester.id, note = "本地备注", color = "#ff8000", locallyEdited = true,
+        )
+        val calendar = calendar(listOf(target))
+        val rows = inspectImportCourses(
+            listOf(candidate, candidate.copy(name = "双周课程", weekType = 2), candidate.copy(dayOfWeek = 0)),
+            calendar, sections = 12,
+        ).statuses
+        assertTrue(rows[0].duplicate)
+        assertFalse(rows[1].conflict)
+        assertEquals(listOf("星期"), rows[2].missing)
+        val sameWeek = inspectImportCourses(listOf(candidate.copy(name = "同节不同课程")), calendar, 12).statuses
+        assertTrue(sameWeek.single().conflict)
+    }
+
+    @Test
+    fun previewConflictsFollowActualDatesAndTimeOverrides() {
+        val tuesday = monday.plusDays(1)
+        val wednesday = monday.plusDays(2)
+        val candidate = ParsedCourse("草稿", "", "", 2, 1, 1, 1, 1, 0)
+        val existing = listOf(
+            candidate.copy(name = "原周三课", dayOfWeek = 3).toDomainCourse().copy(id = 5, semesterId = semester.id),
+            candidate.copy(name = "原周一课", dayOfWeek = 1).toDomainCourse().copy(id = 6, semesterId = semester.id),
+        )
+        val policy = CourseCalendarPolicy(
+            defaultSectionTimes = listOf(SectionTime("09:00", "09:45")),
+            datedSectionTimes = listOf(DatedSectionTimes(tuesday, tuesday, listOf(SectionTime("11:00", "11:45")))),
+            teachingDayOverrides = listOf(TeachingDayOverride(monday)),
+            occurrenceOverrides = listOf(
+                CourseOccurrenceOverride("synthetic", 5, wednesday, tuesday, startTime = LocalTime.of(11, 15),
+                    endTime = LocalTime.of(12, 0), location = "新地点"),
+            ),
+        )
+        val inspected = inspectImportCourses(
+            listOf(candidate, candidate.copy(name = "周一草稿", dayOfWeek = 1)), calendar(existing, policy), 12,
+        )
+        assertTrue(inspected.statuses[0].conflict)
+        assertFalse(inspected.statuses[1].conflict)
+        assertEquals(setOf(tuesday), inspected.lessons.map { it.occurrence.actualDate }.toSet())
+        val moved = inspected.lessons.single { it.occurrence.course.id == 5L }.occurrence
+        assertEquals("新地点", moved.location)
+        assertEquals(LocalTime.of(11, 15), moved.startAt?.atZone(zone)?.toLocalTime())
+        val draft = inspected.lessons.single { it.candidateIndex == 0 }.occurrence
+        assertEquals(LocalTime.of(11, 0), draft.startAt?.atZone(zone)?.toLocalTime())
+    }
+
+    @Test
+    fun configuredDraftTimesGiveOccurrencesAndRemovalsRequireExplicitSelection() {
+        val candidate = ParsedCourse("合成课程", "", "", 2, 1, 1, 1, 1, 0)
+        val calendar = calendar(emptyList())
+        assertFalse(inspectImportCourses(listOf(candidate), calendar, 12).statuses.single().timeUnconfigured)
+        assertTrue(
+            inspectImportCourses(listOf(candidate), calendar.copy(sectionTimes = emptyList()), 12)
+                .statuses.single().timeUnconfigured,
+        )
+        val course = candidate.toDomainCourse()
+        assertEquals(setOf(1), initialImportSelection(listOf(
+            ImportCourseChange(1, before = null, after = course),
+            ImportCourseChange(2, before = course.copy(id = 99), after = null),
+        )))
+    }
+
+    @Test
+    fun cloudPayloadKeepsPreviewedScheduleAndDropsPageIdentityAndMetadata() {
+        val page = """
+            <title>测试用户</title><input value="测试账号">
+            <table><tr><td>非课表正文</td></tr></table>
+            <table id="kbtable" data-token="测试票据">
+              <tr><th>周一</th><th>周二</th><th>周三</th></tr>
+              <tr><td>姓名：测试姓名</td></tr>
+              <tr><td rowspan="2"><a href="/?ticket=synthetic">合成课</a><br>1-8周
+                <span style="font-size: 12px; DISPLAY : none !important">合成隐藏正文</span>
+              </td></tr>
+            </table>
+        """.trimIndent()
+        val payload = projectCloudTimetable(DiagnosticHtmlSanitizer.sanitize(page).content)
+        assertTrue(payload.contains("合成课") && payload.contains("1-8周") && payload.contains("rowspan=\"2\""))
+        for (removed in listOf("测试用户", "测试账号", "非课表正文", "测试票据", "测试姓名", "ticket=", "href=", "合成隐藏正文")) {
+            assertFalse(removed, payload.contains(removed))
+        }
+        assertTrue(projectCloudTimetable("<form><label>密码</label><input /></form>").isBlank())
+        assertTrue(projectCloudTimetable("<p>请打开课程表</p>").isBlank())
+    }
+
+    private fun calendar(existing: List<Course>, policy: CourseCalendarPolicy = CourseCalendarPolicy()) =
+        ImportReviewCalendar(
+            semester, existing, policy, listOf(SectionTime("08:00", "08:45"), SectionTime("09:00", "09:45")), zone,
+        )
+}

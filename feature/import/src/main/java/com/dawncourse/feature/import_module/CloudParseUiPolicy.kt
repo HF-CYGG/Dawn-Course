@@ -68,3 +68,19 @@ fun buildCloudParseFailurePresentation(rawReason: String): CloudParseFailurePres
         }
     }
 }
+
+/** 空投影和投影异常都结束本轮解析，清掉上次等待同意的展示数据。 */
+internal fun ImportUiState.finishWithoutCloudProjection(failureType: String, projectionFailed: Boolean): ImportUiState =
+    copy(
+        isLoading = false,
+        parsePipelineStage = ParsePipelineStage.CLOUD_FAILED,
+        parseFailureType = failureType,
+        showLlmConsentDialog = false,
+        llmConsentPreview = "",
+        llmConsentLength = 0,
+        llmConsentChecked = false,
+        llmConsentSourceUrl = "",
+        llmConsentSchoolName = "",
+        resultText = if (projectionFailed) "无法处理页面课表，未上传内容。"
+            else "当前页面没有可供云端解析的可见课表，请打开个人课表后重试。",
+    )

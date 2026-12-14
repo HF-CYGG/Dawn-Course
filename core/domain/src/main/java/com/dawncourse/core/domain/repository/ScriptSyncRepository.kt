@@ -1,6 +1,7 @@
 package com.dawncourse.core.domain.repository
 
 import com.dawncourse.core.domain.model.RemoteScriptDescriptor
+import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 
 /**
  * 脚本获取结果
@@ -28,6 +29,13 @@ data class ScriptFetchResult(
  * 用于从云端拉取最新的解析与导航脚本，应对教务系统的频繁变动。
  */
 interface ScriptSyncRepository {
+    /** 仅为指定适配项准备验签且匹配 pin 的不可变脚本，无候选时交还调用方处理。 */
+    suspend fun prepareCatalogScriptCandidate(
+        adapter: SchoolCatalogAdapter,
+        supportedParserApiVersion: Int,
+        supportedContractVersion: Int,
+    ): ScriptFetchResult?
+
     /** 下载并验签 manifest 指定候选，只写入 staging。 */
     suspend fun prepareScriptCandidate(
         descriptor: RemoteScriptDescriptor,
@@ -85,13 +93,12 @@ interface ScriptSyncRepository {
      * 列出当前设备可用的解析器候选
      *
      * 数据来自云端 manifest（含签名校验），并已按 killSwitch、应用版本区间与灰度比例过滤。
-     * 该接口的意义在于：服务端按 schoolId 发布的学校专属脚本能够真正被对应学校的用户执行，
-     * 而不是被客户端写死的解析器列表挡在门外。
+     * 该通用入口只返回匹配当前教务系统的显式系统轨道。学校专属脚本由 prepareCatalogScriptCandidate 校验目录 pin。
      *
      * 契约版本门控由调用方负责（调用方才知道自身支持的契约版本）。
      *
      * @param schoolSystemType 教务系统类型，留空则使用本地记录的学校上下文
-     * @param schoolId 学校标识，留空则使用本地记录的学校上下文
+     * @param schoolId 为旧调用保留的参数，学校选择统一使用目录适配项
      * @return 按优先级降序排列的候选列表；manifest 不可用时返回空列表，调用方应回落到内置列表
      */
     suspend fun listParserCandidates(

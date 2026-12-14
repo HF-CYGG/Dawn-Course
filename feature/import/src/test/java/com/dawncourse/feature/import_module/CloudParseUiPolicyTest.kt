@@ -30,4 +30,20 @@ class CloudParseUiPolicyTest {
         assertFalse(presentation.isRetryable)
         assertTrue(presentation.shouldReportError)
     }
+
+    @Test
+    fun `含课表提示的页面没有可上传表格时结束加载`() {
+        val projection = projectCloudTimetable("<p>请进入个人课程表</p>")
+        assertTrue(projection.isBlank())
+        val state = ImportUiState(
+            isLoading = true,
+            parsePipelineStage = ParsePipelineStage.LOCAL_PARSING,
+            llmConsentPreview = "上次合成预览",
+        ).finishWithoutCloudProjection("parser_empty", projectionFailed = false)
+        assertFalse(state.isLoading)
+        assertFalse(state.showLlmConsentDialog)
+        assertEquals(ParsePipelineStage.CLOUD_FAILED, state.parsePipelineStage)
+        assertEquals("", state.llmConsentPreview)
+        assertTrue(state.resultText.contains("没有可供云端解析的可见课表"))
+    }
 }
