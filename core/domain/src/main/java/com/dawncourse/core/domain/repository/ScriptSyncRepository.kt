@@ -106,6 +106,7 @@ interface ScriptSyncRepository {
         schoolId: String = ""
     ): List<RemoteScriptDescriptor>
 
+    /** isWebVpn 来自实际采集的页面环境，未知时省略。 */
     suspend fun reportScriptParseFeedback(
         scriptName: String,
         category: String = "parsers",
@@ -117,6 +118,7 @@ interface ScriptSyncRepository {
         finalResult: String? = null,
         failureType: String? = null,
         schoolSystemType: String? = null,
-        attemptedParsers: List<String> = emptyList()
+        attemptedParsers: List<String> = emptyList(),
+        isWebVpn: Boolean? = null,
     ): Boolean
 }

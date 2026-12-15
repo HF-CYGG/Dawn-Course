@@ -113,6 +113,7 @@ import com.dawncourse.core.domain.repository.SemesterRepository
 import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.repository.ImportCommitRepository
 import com.dawncourse.core.domain.repository.ScriptSyncRepository
+import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.core.ui.components.AnimatedDropdownMenu
@@ -223,7 +224,16 @@ fun QidiAutoSyncScreen(
     var subTitle by remember { mutableStateOf("仅支持新正方系统，功能为实验性质，有待进一步测试") }
     var loading by remember { mutableStateOf(false) }
     var webView: WebView? by remember { mutableStateOf(null) }
+    var pageEpoch by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    suspend fun captureCloudPreview(view: WebView, epoch: Int, url: String?): CloudTimetablePreview? {
+        fun samePage() = url != null && webView === view && pageEpoch == epoch && view.url == url
+        if (!samePage()) return null
+        return runSuspendCatching {
+            val raw = suspendEvaluateJs(view, WebViewEduFingerprintProbe.cloudPreviewScript)
+            if (samePage()) WebViewEduFingerprintProbe.decodeCloudPreview(raw) else null
+        }.getOrNull()
+    }
     var credsForAutoFill by remember { mutableStateOf<com.dawncourse.core.domain.model.SyncCredentials?>(null) }
     var needManualLogin by remember { mutableStateOf(false) }
     var addressBar by remember { mutableStateOf("") }
@@ -558,11 +568,15 @@ fun QidiAutoSyncScreen(
                 addLog("已注入提取脚本", SyncLogType.ACTION)
                 var attempts = 0
                 var raw = ""
+                var cloudPreview: CloudTimetablePreview? = null
                 while (attempts < 40) {
+                    val epoch = pageEpoch
+                    val captureUrl = wv.url
                     val r = suspendEvaluateJs(wv, "window.__dawnReady?window.__dawnResult:null")
                     val parsed = parseJsReturn(r)
                     if (parsed.isNotBlank()) {
                         raw = parsed
+                        cloudPreview = captureCloudPreview(wv, epoch, captureUrl)
                         break
                     }
                     if (attempts % 10 == 0) {
@@ -583,9 +597,8 @@ fun QidiAutoSyncScreen(
                 importViewModel.parseResultFromWebView(
                     raw = raw,
                     allowDiagnosticsUpload = true,
-                    visibleTimetableHtml = runSuspendCatching {
-                        parseJsReturn(suspendEvaluateJs(wv, cloudVisibleTimetableScript))
-                    }.getOrDefault(""),
+                    visibleTimetableHtml = cloudPreview?.html.orEmpty(),
+                    isWebVpn = cloudPreview?.isWebVpn,
                 )
                 addLog("开始解析课程数据", SyncLogType.INFO)
                 var wait = 0
@@ -1105,6 +1118,8 @@ fun QidiAutoSyncScreen(
                     subTitle = reason
                     addLog("$reason，转入解析失败处理流程", SyncLogType.WARNING)
                     importViewModel.updateWebUrl(addressBar)
+                    val epoch = pageEpoch
+                    val captureUrl = wv.url
                     val rawHtml = captureCurrentPageHtml()
                     if (rawHtml.isBlank()) {
                         loading = false
@@ -1114,14 +1129,14 @@ fun QidiAutoSyncScreen(
                         reportError("页面内容读取失败，无法触发解析失败流程")
                         return@launch
                     }
+                    val cloudPreview = captureCloudPreview(wv, epoch, captureUrl)
                     importViewModel.parseResultFromWebView(
                         raw = rawHtml,
                         allowDiagnosticsUpload = true,
                         failureTypeHint = "parser_empty",
                         forceCloudRepair = true,
-                        visibleTimetableHtml = runSuspendCatching {
-                            parseJsReturn(suspendEvaluateJs(wv, cloudVisibleTimetableScript))
-                        }.getOrDefault(""),
+                        visibleTimetableHtml = cloudPreview?.html.orEmpty(),
+                        isWebVpn = cloudPreview?.isWebVpn,
                     )
                     addLog("已提交当前页面到解析引擎", SyncLogType.INFO)
                     val parsed = awaitParseResult()
@@ -1775,6 +1790,7 @@ fun QidiAutoSyncScreen(
                     addLog("WebView 初始化完成", SyncLogType.INFO)
                 },
                 onPageStarted = { url ->
+                    pageEpoch++
                     val fallbackFlowActive = termReadFallbackTriggered && (
                         importUiState.showLlmConsentDialog ||
                             importUiState.isLoading ||

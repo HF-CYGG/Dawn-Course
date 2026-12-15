@@ -3,8 +3,8 @@ package com.dawncourse.feature.import_module
 import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dawncourse.core.domain.model.EduSchoolIdentity
 import com.dawncourse.core.domain.model.ImportSourceType
-import com.dawncourse.core.domain.model.PageFingerprint
 import com.dawncourse.core.domain.model.ParseFailureType
 import com.dawncourse.core.domain.model.ParseReportPayload
 import com.dawncourse.core.domain.model.ParseSessionContext
@@ -36,12 +36,19 @@ import com.dawncourse.core.domain.repository.ImportCommitRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.ScriptSyncRepository
+import com.dawncourse.core.domain.repository.ScriptFetchResult
 import com.dawncourse.core.domain.repository.SchoolCatalogRepository
 import com.dawncourse.core.domain.usecase.FetchLlmParseStatusUseCase
+import com.dawncourse.core.domain.usecase.GetEduFingerprintCatalogUseCase
 import com.dawncourse.core.domain.usecase.ReportParseResultUseCase
 import com.dawncourse.core.domain.usecase.SubmitLlmParseTaskUseCase
 import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.feature.import_module.engine.QiangZhiApiEngine
+import com.dawncourse.feature.import_module.engine.EduFingerprintMatch
+import com.dawncourse.feature.import_module.engine.SmartTimetableCapture
+import com.dawncourse.feature.import_module.engine.matchEduFingerprint
+import com.dawncourse.feature.import_module.engine.readGenericQiangZhiWebTimetable
+import com.dawncourse.feature.import_module.engine.smartFallbackProviders
 import com.dawncourse.feature.import_module.engine.ParserPlanEntry
 import com.dawncourse.feature.import_module.engine.ParserSelectionPolicy
 import com.dawncourse.feature.import_module.engine.ScriptEngine
@@ -51,7 +58,6 @@ import com.dawncourse.feature.import_module.catalog.SchoolCatalogPreview
 import com.dawncourse.feature.import_module.catalog.SchoolScheduleCapture
 import com.dawncourse.feature.import_module.catalog.catalogParserDependencies
 import com.dawncourse.feature.import_module.catalog.schoolCaptureError
-import com.dawncourse.feature.import_module.catalog.validatedPreview
 import com.dawncourse.feature.import_module.model.ParsedCourse
 import com.dawncourse.feature.import_module.model.LocalImportException
 import com.dawncourse.feature.import_module.model.LocalTimetableHtml
@@ -86,7 +92,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URI
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
@@ -152,6 +157,7 @@ data class ImportUiState(
     /** 导航参数绑定到选中快照。刷新目录和站外登录均不会替换解析身份。 */
     val webSchoolAdapter: SchoolCatalogAdapter? = null,
     val genericWebProvider: TimetableHtmlProvider? = null,
+    val smartWebImport: Boolean = false,
     /** HTML 文件等待用户核对提供方；网页正文只在本次导入内存中保留。 */
     val htmlFileTerm: String? = null,
     val htmlFileProvider: TimetableHtmlProvider? = null,
@@ -212,7 +218,11 @@ data class ImportUiState(
     val commitFinished: Boolean = false,
 ) {
     /** 直达网页步骤时为无来源的会话补齐通用提供方选择。 */
-    internal fun needsGenericTimetableChoice(): Boolean = webSchoolAdapter == null && genericWebProvider == null
+    internal fun needsGenericTimetableChoice(): Boolean = webSchoolAdapter == null && genericWebProvider == null && !smartWebImport
+
+    /** 学校、手选和智能入口各自绑定独立的捕获策略。 */
+    internal fun canParseSmartTimetable(): Boolean = step == ImportStep.WebView && !isLoading &&
+        !showLlmConsentDialog && webSchoolAdapter == null && genericWebProvider == null && smartWebImport
 
     /** 新建使用待保存配置，既有学期使用明确选中的实际周数。 */
     internal fun reviewWeekCount(): Int {
@@ -257,7 +267,11 @@ private data class LlmRepairContext(
     val failureType: String = "unsupported_format",
     val attemptedParsers: List<String> = emptyList(),
     val forceCloudRepair: Boolean = false,
+    val sourcePathPattern: String? = null,
     val schoolSystemType: String = "",
+    val eduFingerprint: EduFingerprintMatch? = null,
+    val eduSchool: EduSchoolIdentity? = null,
+    val isWebVpn: Boolean? = null,
 )
 
 private data class LlmFallbackResult(
@@ -294,7 +308,8 @@ class ImportViewModel @Inject constructor(
     private val schoolCatalogParser: SchoolCatalogParser,
     private val submitLlmParseTaskUseCase: SubmitLlmParseTaskUseCase,
     private val fetchLlmParseStatusUseCase: FetchLlmParseStatusUseCase,
-    private val reportParseResultUseCase: ReportParseResultUseCase
+    private val reportParseResultUseCase: ReportParseResultUseCase,
+    private val getEduFingerprintCatalog: GetEduFingerprintCatalogUseCase,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ImportUiState(
@@ -303,7 +318,7 @@ class ImportViewModel @Inject constructor(
     val uiState = _uiState.asStateFlow()
 
     // 暂存与弹窗展示相同的课表内容，用于用户确认后的实际提交。
-    private var pendingLlmContent: String = ""
+    private var pendingLlmSample: SanitizedHtmlResult? = null
     private var pendingLlmRepairContext: LlmRepairContext = LlmRepairContext()
     private var pendingWakeUpShareKey: String? = null
     private var pendingHtmlFile: LocalTimetableHtml? = null
@@ -340,7 +355,7 @@ class ImportViewModel @Inject constructor(
      */
     fun setStep(step: ImportStep) {
         if (_uiState.value.isLoading) return
-        pendingLlmContent = ""
+        pendingLlmSample = null
         pendingLlmRepairContext = LlmRepairContext()
         pendingWakeUpShareKey = null
         pendingHtmlFile = null
@@ -356,6 +371,7 @@ class ImportViewModel @Inject constructor(
                 step = step,
                 webSchoolAdapter = null,
                 genericWebProvider = null,
+                smartWebImport = false,
                 parsedCourses = emptyList(),
                 commitFinished = false,
                 pendingChanges = null,
@@ -421,10 +437,16 @@ class ImportViewModel @Inject constructor(
 
     /** 通用网页会话从地址输入开始，不继承学校入口、签名 scope 或登录地址。 */
     fun openGenericTimetable(provider: TimetableHtmlProvider) {
+        openGenericWeb(provider, smart = false)
+    }
+
+    fun openSmartTimetable() = openGenericWeb(null, smart = true)
+
+    private fun openGenericWeb(provider: TimetableHtmlProvider?, smart: Boolean) {
         val state = _uiState.value
         if (state.isLoading || state.step !in setOf(ImportStep.Input, ImportStep.WebView)) return
         setStep(ImportStep.WebView)
-        _uiState.update { it.copy(webUrl = "", genericWebProvider = provider) }
+        _uiState.update { it.copy(webUrl = "", genericWebProvider = provider, smartWebImport = smart) }
     }
 
     internal suspend fun verifySchoolCapture(adapter: SchoolCatalogAdapter) {
@@ -570,6 +592,14 @@ class ImportViewModel @Inject constructor(
         return readLocalTimetablePreviewCourses(execution)
     }
 
+    private suspend fun readGenericBuiltIn(html: String, provider: TimetableHtmlProvider): List<ParsedCourse> {
+        val draft = LocalTimetableHtml(html, "", provider)
+        if (provider != TimetableHtmlProvider.QIANGZHI) return parseBuiltInTimetable(draft, provider)
+        return readGenericQiangZhiWebTimetable(html, qiangZhiApiEngine) { scriptHtml ->
+            parseBuiltInTimetable(draft.copy(html = scriptHtml), provider, strictQiangZhiWeb = true)
+        }
+    }
+
     /** 通用手动选择只运行对应的随包解析器，复用文件预览且不自动判定学校或学期。 */
     internal fun parseGenericTimetable(html: String, provider: TimetableHtmlProvider) {
         val state = _uiState.value
@@ -584,17 +614,142 @@ class ImportViewModel @Inject constructor(
         viewModelScope.launch {
             val result = runSuspendCatching {
                 val courses = withContext(Dispatchers.IO) {
-                    val isQiangZhi = provider == TimetableHtmlProvider.QIANGZHI
-                    // 仅旧版 kbcontent 由严格 Jsoup 路径读取，其余使用共享的隔离脚本。
-                    val legacy = if (isQiangZhi) qiangZhiApiEngine.parseLegacyWebTimetable(html) else emptyList()
-                    if (legacy.isEmpty()) {
-                        parseBuiltInTimetable(LocalTimetableHtml(html, "", provider), provider, strictQiangZhiWeb = isQiangZhi)
-                    } else legacy.also { validatedPreview(it) }
+                    readGenericBuiltIn(html, provider)
                 }
                 showCourseReview(courses, "${provider.label}通用课表 · 请核对课程及学期", suggestTimes = false)
             }
             result.exceptionOrNull()?.let(::showLocalFileFailure)
         }
+    }
+
+    private data class SmartParsedTimetable(
+        val courses: List<ParsedCourse>,
+        val parser: String,
+        val release: ScriptFetchResult? = null,
+    )
+
+    /** 通用智能入口。只有当当前网页仍与捕获一致时才进入预览或请求正文授权。 */
+    internal suspend fun parseSmartTimetable(
+        capture: SmartTimetableCapture,
+        sourceUrl: String,
+        sameNavigation: () -> Boolean,
+        sameCapture: suspend () -> Boolean,
+    ) {
+        val state = _uiState.value
+        if (!state.canParseSmartTimetable() || capture.localHtml.isBlank() || !sameNavigation()) return
+        currentParseSessionId = UUID.randomUUID().toString()
+        currentParseStartedAt = System.currentTimeMillis()
+        _uiState.update { it.copy(isLoading = true, parsePipelineStage = ParsePipelineStage.LOCAL_PARSING, resultText = "") }
+        val attempts = linkedSetOf<String>()
+        try {
+            val visibleHtml = capture.cloudPreview.html
+            val isWebVpn = capture.cloudPreview.isWebVpn
+            val catalog = getEduFingerprintCatalog()
+            val match = catalog?.let { matchEduFingerprint(it, capture.probes, isWebVpn) }
+            if (!sameNavigation()) return
+            val parsed = trySmartParsers(capture.localHtml, match, sameNavigation, sameCapture, attempts)
+            if (!sameNavigation()) return
+            val school = catalog?.schoolFor(sourceUrl)
+            val system = match?.systemForReport?.name ?: SchoolSystemType.UNKNOWN.name
+            if (parsed != null) {
+                if (!showCourseReview(parsed.courses, "智能识别课表 · 请核对课程及学期", suggestTimes = false, isCurrent = sameCapture)) {
+                    updateResultText("课表已切换，请重新提取")
+                    return
+                }
+                reportParseSessionFeedback(
+                    parsed.parser, true, null, system, attempts.toList(), sourceUrl, true,
+                    raw = visibleHtml, eduFingerprint = match, isWebVpn = isWebVpn,
+                )
+                // 只有完整有效的预览能提交试运行。并列或次选只影响执行顺序。
+                val release = parsed.release
+                if (release != null && match?.canCorrect == true && release.scopeId == system) {
+                    viewModelScope.launch { runSuspendCatching { scriptSyncRepository.activatePreparedScript(release) } }
+                }
+                return
+            }
+            if (!sameCapture()) {
+                updateResultText("课表已切换，请重新提取")
+                return
+            }
+            val selected = attempts.firstOrNull() ?: return
+            val repairable = isRepairableTimetableContent(visibleHtml, "")
+            val failure = if (repairable) "parser_empty" else "unsupported_format"
+            reportParseSessionFeedback(
+                selected, false, failure, system, attempts.toList(), sourceUrl, true,
+                raw = visibleHtml, eduFingerprint = match, isWebVpn = isWebVpn,
+            )
+            if (repairable) {
+                requestLlmConsent(
+                    visibleHtml,
+                    LlmRepairContext(
+                        scriptName = selected, failureType = failure, attemptedParsers = attempts.toList(),
+                        schoolSystemType = system, eduFingerprint = match, eduSchool = school, isWebVpn = isWebVpn,
+                    ),
+                    sourceUrl = sourceUrl,
+                    smartImport = true,
+                )
+            } else {
+                updateResultText("未识别到课表，请打开个人课表或手动选择教务系统")
+            }
+        } finally {
+            if (_uiState.value.parsePipelineStage == ParsePipelineStage.LOCAL_PARSING) {
+                _uiState.update { it.copy(isLoading = false, parsePipelineStage = ParsePipelineStage.IDLE) }
+            }
+        }
+    }
+
+    /** 有界尝试主系统和次选，远程全部不可用或无有效课程时继续三个随包解析器。 */
+    private suspend fun trySmartParsers(
+        html: String,
+        match: EduFingerprintMatch?,
+        sameNavigation: () -> Boolean,
+        sameCapture: suspend () -> Boolean,
+        attempts: MutableSet<String>,
+    ): SmartParsedTimetable? {
+        val ranked = match?.ranked.orEmpty().map { it.system }
+        for (system in ranked.take(2)) {
+            if (!sameNavigation()) return null
+            val descriptors = runSuspendCatching { scriptSyncRepository.listParserCandidates(system.name) }.getOrDefault(emptyList())
+            val candidates = ParserSelectionPolicy.smartCandidates(
+                descriptors, system, ScriptEngine.SUPPORTED_PARSER_API_VERSION, ScriptEngine.SUPPORTED_CONTRACT_VERSION,
+            )
+            for (candidate in candidates) {
+                if (!sameNavigation()) return null
+                val prepared = runSuspendCatching { scriptSyncRepository.prepareScriptCandidate(candidate) }.getOrNull()
+                    ?.takeIf {
+                        it.content.isNotBlank() && it.scriptKey == candidate.scriptKey && it.releaseId == candidate.releaseId &&
+                            it.scopeKind == "system" && it.scopeId == system.name && it.schoolSystemType == system.name
+                    } ?: continue
+                if (!sameNavigation()) return null
+                attempts += candidate.name
+                val result = runSuspendCatching {
+                    withContext(Dispatchers.IO) {
+                        val host = application.assets.open("runtime/script_host.js").use { it.readImportBytes().toString(Charsets.UTF_8) }
+                        val execution = scriptEngine.parseHtml(prepared.content, html, host, prepared.dependencyContents)
+                        readLocalTimetablePreviewCourses(execution)
+                    }
+                }
+                val courses = result.getOrNull()
+                if (!courses.isNullOrEmpty()) return SmartParsedTimetable(courses, candidate.name, prepared)
+                val crash = result.exceptionOrNull() as? ScriptEngine.ScriptExecutionException
+                if (crash != null && match?.canCorrect == true && system == match.primarySystem && sameCapture()) {
+                    runSuspendCatching { handlePreparedScriptFailure(prepared, crash.errorCode) }
+                }
+            }
+        }
+        val providers = smartFallbackProviders(ranked)
+        for (provider in providers) {
+            if (!sameNavigation()) return null
+            attempts += provider.parser
+            val courses = runSuspendCatching { withContext(Dispatchers.IO) { readGenericBuiltIn(html, provider) } }.getOrNull()
+            if (!courses.isNullOrEmpty()) return SmartParsedTimetable(courses, provider.parser)
+        }
+        return null
+    }
+
+    /** 导航、重载和 WebView 释放时主动销毁等待授权的旧快照。 */
+    internal fun invalidateSmartTimetableConsent() {
+        if (_uiState.value.smartWebImport && _uiState.value.showLlmConsentDialog) cancelLlmConsent()
     }
 
     private fun showLocalFileFailure(failure: Throwable) {
@@ -943,8 +1098,11 @@ class ImportViewModel @Inject constructor(
         failureTypeHint: String? = null,
         forceCloudRepair: Boolean = false,
         visibleTimetableHtml: String = "",
+        isWebVpn: Boolean? = null,
     ) {
-        if (_uiState.value.webSchoolAdapter != null) return
+        val state = _uiState.value
+        if (state.webSchoolAdapter != null) return
+        val sourceUrl = state.webUrl
         viewModelScope.launch {
             currentParseSessionId = UUID.randomUUID().toString()
             currentParseStartedAt = System.currentTimeMillis()
@@ -971,7 +1129,7 @@ class ImportViewModel @Inject constructor(
                     var lastScriptVersion = 0
                     var lastScriptSource = ""
                     var successfulScriptName = ""
-                    val currentUrl = _uiState.value.webUrl
+                    val currentUrl = sourceUrl
                     if (qiangZhiApiEngine.isQiangZhiHost(currentUrl)) {
                         val qiangZhiCourses = qiangZhiApiEngine.parseHtmlWithJsoup(raw)
                         if (qiangZhiCourses.isNotEmpty()) {
@@ -1043,7 +1201,8 @@ class ImportViewModel @Inject constructor(
                                             parserName,
                                             !duplicateRatioHigh,
                                             if (duplicateRatioHigh) ScriptEngine.ERROR_DUPLICATE_RATIO_HIGH else null,
-                                            currentUrl
+                                            currentUrl,
+                                            isWebVpn,
                                         )
                                         return@runParserRound parsedDirect
                                     }
@@ -1057,7 +1216,8 @@ class ImportViewModel @Inject constructor(
                                             parserName,
                                             !duplicateRatioHigh,
                                             if (duplicateRatioHigh) ScriptEngine.ERROR_DUPLICATE_RATIO_HIGH else null,
-                                            currentUrl
+                                            currentUrl,
+                                            isWebVpn,
                                         )
                                         return@runParserRound parsedFromXiaoai
                                     }
@@ -1067,7 +1227,8 @@ class ImportViewModel @Inject constructor(
                                         parserName,
                                         false,
                                         execution.errorCode.ifBlank { ScriptEngine.ERROR_EMPTY_RESULT },
-                                        currentUrl
+                                        currentUrl,
+                                        isWebVpn,
                                     )
                                     handlePreparedScriptFailure(
                                         fetchResult,
@@ -1081,24 +1242,16 @@ class ImportViewModel @Inject constructor(
                                         parserName,
                                         false,
                                         e.errorCode,
-                                        currentUrl
+                                        currentUrl,
+                                        isWebVpn,
                                     )
                                     hasParserCrash = true
                                 } catch (cancellation: CancellationException) {
                                     throw cancellation
-                                } catch (e: Exception) {
-                                    preparedResult?.let { result ->
-                                        handlePreparedScriptFailure(
-                                            result,
-                                            e.message ?: e::class.java.simpleName
-                                        )
-                                    }
-                                    reportParserParseFeedback(
-                                        parserName,
-                                        false,
-                                        e.message ?: e::class.java.simpleName,
-                                        currentUrl
-                                    )
+                                } catch (_: Exception) {
+                                    val errorCode = ScriptEngine.ERROR_SCRIPT_EXCEPTION
+                                    preparedResult?.let { result -> handlePreparedScriptFailure(result, errorCode) }
+                                    reportParserParseFeedback(parserName, false, errorCode, currentUrl, isWebVpn)
                                     hasParserCrash = true
                                 }
                             }
@@ -1118,7 +1271,8 @@ class ImportViewModel @Inject constructor(
                             attemptedParsers = attemptedParsers.toList(),
                             sourceUrl = currentUrl,
                             allowDiagnosticsUpload = allowDiagnosticsUpload,
-                            raw = raw
+                            raw = raw,
+                            isWebVpn = isWebVpn,
                         )
                     }
                     if (courses.isEmpty()) {
@@ -1142,7 +1296,8 @@ class ImportViewModel @Inject constructor(
                             scriptSource = lastScriptSource,
                             failureType = failureType,
                             attemptedParsers = attemptedParsers.toList(),
-                            forceCloudRepair = forceCloudRepair
+                            forceCloudRepair = forceCloudRepair,
+                            isWebVpn = isWebVpn,
                         )
                         if (selectedScript.isNotBlank()) {
                             reportParseSessionFeedback(
@@ -1153,7 +1308,8 @@ class ImportViewModel @Inject constructor(
                                 attemptedParsers = attemptedParsers.toList(),
                                 sourceUrl = currentUrl,
                                 allowDiagnosticsUpload = allowDiagnosticsUpload,
-                                raw = raw
+                                raw = raw,
+                                isWebVpn = isWebVpn,
                             )
                         }
                     }
@@ -1172,11 +1328,11 @@ class ImportViewModel @Inject constructor(
                     if (context != null && shouldOfferCloudRepair(
                             failureType = context.failureType,
                             raw = raw,
-                            sourceUrl = _uiState.value.webUrl,
+                            sourceUrl = sourceUrl,
                             forceOffer = context.forceCloudRepair
                         )
                     ) {
-                        requestLlmConsent(visibleTimetableHtml, context)
+                        requestLlmConsent(visibleTimetableHtml, context, sourceUrl)
                         return@launch
                     }
                     _uiState.update {
@@ -1195,25 +1351,28 @@ class ImportViewModel @Inject constructor(
                     showCourseReview(parsed, "成功解析 ${parsed.size} 个课程段$droppedNote")
                 }
             } catch (_: ScriptEngine.ScriptExecutionException) {
-                val selectedScript = selectParserForRepair(_uiState.value.webUrl, raw, emptyList(), "")
+                val selectedScript = selectParserForRepair(sourceUrl, raw, emptyList(), "")
                 if (selectedScript.isNotBlank()) {
                     reportParseSessionFeedback(
                         scriptName = selectedScript,
                         success = false,
                         failureType = "parser_crash",
-                        schoolSystemType = detectSchoolSystemTypeForLlm(raw, _uiState.value.webUrl),
+                        schoolSystemType = detectSchoolSystemTypeForLlm(raw, sourceUrl),
                         attemptedParsers = emptyList(),
-                        sourceUrl = _uiState.value.webUrl,
+                        sourceUrl = sourceUrl,
                         allowDiagnosticsUpload = allowDiagnosticsUpload,
-                        raw = raw
+                        raw = raw,
+                        isWebVpn = isWebVpn,
                     )
                 }
                 requestLlmConsent(
                     visibleTimetableHtml,
                     LlmRepairContext(
                         scriptName = selectedScript,
-                        failureType = "parser_crash"
-                    )
+                        failureType = "parser_crash",
+                        isWebVpn = isWebVpn,
+                    ),
+                    sourceUrl,
                 )
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -1240,22 +1399,22 @@ class ImportViewModel @Inject constructor(
      * 仅在解析器运行失败时触发，避免影响主链路。
      */
     private suspend fun tryLlmFallback(
-        content: String,
+        projection: SanitizedHtmlResult,
         schoolId: String,
         schoolName: String,
         schoolSystemType: String,
         sourceUrl: String,
         repairContext: LlmRepairContext
     ): LlmFallbackResult {
-        if (content.isBlank()) return LlmFallbackResult(failureReason = "content_blank")
+        if (projection.content.isBlank()) return LlmFallbackResult(failureReason = "content_blank")
         val importSessionId = currentParseSessionId.takeIf { it.isNotBlank() }
             ?: return LlmFallbackResult(failureReason = "import_session_missing")
         val submitResult = submitLlmParseTaskUseCase(
             sample = SanitizedDiagnosticSample(
                 importSessionId = importSessionId,
-                sanitizerVersion = DiagnosticHtmlSanitizer.VERSION,
-                contentSha256 = hashSha256(content),
-                content = content
+                sanitizerVersion = projection.sanitizerVersion,
+                contentSha256 = projection.contentSha256,
+                content = projection.content
             ),
             schoolId = schoolId,
             schoolName = schoolName,
@@ -1267,7 +1426,8 @@ class ImportViewModel @Inject constructor(
             failureType = repairContext.failureType,
             clientVersion = clientVersion,
             attemptedParsers = repairContext.attemptedParsers,
-            consentAt = System.currentTimeMillis()
+            consentAt = System.currentTimeMillis(),
+            isWebVpn = repairContext.isWebVpn,
         )
         val taskId = submitResult.taskId
         if (!submitResult.success || taskId.isNullOrBlank()) {
@@ -1336,8 +1496,10 @@ class ImportViewModel @Inject constructor(
         parserName: String,
         success: Boolean,
         errorMessage: String?,
-        sourceUrl: String
+        sourceUrl: String,
+        isWebVpn: Boolean?,
     ) {
+        val parseSessionId = currentParseSessionId.takeIf { it.isNotBlank() }
         viewModelScope.launch(Dispatchers.IO) {
             runSuspendCatching {
                 scriptSyncRepository.reportScriptParseFeedback(
@@ -1346,7 +1508,8 @@ class ImportViewModel @Inject constructor(
                     success = success,
                     errorMessage = errorMessage?.take(500),
                     sourceUrl = sourceUrl,
-                    parseSessionId = currentParseSessionId.takeIf { it.isNotBlank() }
+                    parseSessionId = parseSessionId,
+                    isWebVpn = isWebVpn,
                 )
             }
         }
@@ -1360,7 +1523,9 @@ class ImportViewModel @Inject constructor(
         attemptedParsers: List<String>,
         sourceUrl: String,
         allowDiagnosticsUpload: Boolean,
-        raw: String = ""
+        raw: String = "",
+        eduFingerprint: EduFingerprintMatch? = null,
+        isWebVpn: Boolean? = null,
     ) {
         val parseSessionId = currentParseSessionId.takeIf { it.isNotBlank() } ?: return
         if (scriptName.isBlank()) return
@@ -1377,7 +1542,8 @@ class ImportViewModel @Inject constructor(
                     finalResult = if (success) "success" else "failed",
                     failureType = failureType,
                     schoolSystemType = schoolSystemType,
-                    attemptedParsers = attemptedParsers
+                    attemptedParsers = attemptedParsers,
+                    isWebVpn = isWebVpn,
                 )
                 if (allowDiagnosticsUpload) {
                     reportParseResultUseCase(
@@ -1390,6 +1556,8 @@ class ImportViewModel @Inject constructor(
                             attemptedParsers = attemptedParsers,
                             sourceUrl = sourceUrl,
                             raw = raw,
+                            eduFingerprint = eduFingerprint,
+                            isWebVpn = isWebVpn,
                             sanitizedSample = null
                         )
                     )
@@ -1399,7 +1567,7 @@ class ImportViewModel @Inject constructor(
     }
 
     private suspend fun reportSanitizedParseSample(
-        content: String,
+        projection: SanitizedHtmlResult,
         schoolId: String,
         schoolName: String,
         schoolSystemType: String,
@@ -1413,15 +1581,15 @@ class ImportViewModel @Inject constructor(
         if (scriptName.isBlank()) return
         val sample = SanitizedSample(
             hasUserConsent = true,
-            sanitizerVersion = DiagnosticHtmlSanitizer.VERSION,
-            contentSha256 = hashSha256(content),
-            content = content
+            sanitizerVersion = projection.sanitizerVersion,
+            contentSha256 = projection.contentSha256,
+            content = projection.content
         )
         val localDiagnosticSample = SanitizedDiagnosticSample(
             importSessionId = parseSessionId,
-            sanitizerVersion = DiagnosticHtmlSanitizer.VERSION,
-            contentSha256 = hashSha256(content),
-            content = content
+            sanitizerVersion = projection.sanitizerVersion,
+            contentSha256 = projection.contentSha256,
+            content = projection.content
         )
         diagnosticSampleRepository.saveSanitized(localDiagnosticSample)
         reportParseResultUseCase(
@@ -1433,9 +1601,12 @@ class ImportViewModel @Inject constructor(
                 schoolSystemType = schoolSystemType,
                 attemptedParsers = repairContext.attemptedParsers,
                 sourceUrl = sourceUrl,
-                raw = content,
+                raw = projection.content,
+                pathPattern = repairContext.sourcePathPattern,
                 schoolId = schoolId,
                 schoolName = schoolName,
+                eduFingerprint = repairContext.eduFingerprint,
+                isWebVpn = repairContext.isWebVpn,
                 sanitizedSample = sample
             )
         )
@@ -1450,10 +1621,16 @@ class ImportViewModel @Inject constructor(
         attemptedParsers: List<String>,
         sourceUrl: String,
         raw: String,
+        pathPattern: String? = diagnosticPathPattern(sourceUrl),
         schoolId: String? = null,
         schoolName: String? = null,
+        eduFingerprint: EduFingerprintMatch? = null,
+        isWebVpn: Boolean? = null,
         sanitizedSample: SanitizedSample?
     ): ParseReportPayload {
+        val origin = extractSourceOrigin(sourceUrl)
+        val baseFingerprint = buildDiagnosticPageFingerprint(raw, origin, pathPattern).copy(isWebVpn = isWebVpn)
+        val fingerprint = eduFingerprint?.annotate(baseFingerprint) ?: baseFingerprint
         val finalFailureType = if (success) null else mapParseFailureType(failureType)
         val failureStage = if (success) null else inferFailureStage(failureType, sourceUrl, raw)
         val repairDomain = failureStage?.let(::repairDomainForStage)
@@ -1488,10 +1665,10 @@ class ImportViewModel @Inject constructor(
                 schoolId = schoolId,
                 schoolName = schoolName,
                 schoolSystemType = mapSchoolSystemType(schoolSystemType),
-                sourceUrlHost = extractHost(sourceUrl),
+                sourceUrlHost = fingerprint.host,
                 startedAt = currentParseStartedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
             ),
-            pageFingerprint = buildPageFingerprint(raw, sourceUrl),
+            pageFingerprint = fingerprint,
             attempts = attempts,
             finalSuccess = success,
             finalFailureType = finalFailureType,
@@ -1580,23 +1757,30 @@ class ImportViewModel @Inject constructor(
      *
      * 缺少可上传的可见课表时，统一结束加载并允许用户返回重试。
      */
-    private fun requestLlmConsent(visibleHtml: String, repairContext: LlmRepairContext) {
-        val sourceUrl = _uiState.value.webUrl
-        val projection = runCatching { sanitizeHtmlForLlm(visibleHtml) }
-        val sanitized = projection.getOrDefault("")
-        if (sanitized.isBlank()) {
-            pendingLlmContent = ""
+    private fun requestLlmConsent(
+        visibleHtml: String,
+        repairContext: LlmRepairContext,
+        sourceUrl: String,
+        smartImport: Boolean = false,
+    ) {
+        val projection = runCatching { DiagnosticHtmlSanitizer.sanitizeTimetable(visibleHtml) }
+        val sample = projection.getOrNull()
+        if (sample == null || sample.content.isBlank()) {
+            pendingLlmSample = null
             pendingLlmRepairContext = LlmRepairContext()
             _uiState.update { it.finishWithoutCloudProjection(repairContext.failureType, projection.isFailure) }
             return
         }
-        pendingLlmContent = sanitized
+        pendingLlmSample = sample
+        val sanitized = sample.content
         val school = directorySchoolFor(sourceUrl)
         pendingLlmRepairContext = repairContext.copy(
-            schoolSystemType = school?.second?.lowercase()
+            sourcePathPattern = diagnosticPathPattern(sourceUrl),
+            schoolSystemType = repairContext.schoolSystemType.takeIf { smartImport }
+                ?: school?.second?.lowercase()
                 ?: detectSchoolSystemTypeForLlm(sanitized, sourceUrl),
         )
-        val guessedSchoolName = school?.first.orEmpty()
+        val guessedSchoolName = (repairContext.eduSchool?.name ?: school?.first).orEmpty()
         _uiState.update {
             it.copy(
                 isLoading = false,
@@ -1607,7 +1791,7 @@ class ImportViewModel @Inject constructor(
                 llmConsentLength = sanitized.length,
                 llmConsentChecked = false,
                 llmConsentSourceUrl = extractSourceOrigin(sourceUrl).orEmpty(),
-                llmConsentSchoolName = it.llmConsentSchoolName.ifBlank { guessedSchoolName }
+                llmConsentSchoolName = if (smartImport) guessedSchoolName else it.llmConsentSchoolName.ifBlank { guessedSchoolName }
             )
         }
     }
@@ -1645,10 +1829,14 @@ class ImportViewModel @Inject constructor(
     /**
      * 用户确认云端解析上传后执行解析
      */
-    fun confirmLlmConsent() {
-        val content = pendingLlmContent
+    fun confirmLlmConsent() = confirmLlmConsent(null)
+
+    internal fun confirmLlmConsent(smartPageCheck: (suspend () -> Boolean)?) {
+        if (_uiState.value.isLoading) return
+        if (_uiState.value.smartWebImport != (smartPageCheck != null)) return
+        val projection = pendingLlmSample
         val repairContext = pendingLlmRepairContext
-        if (content.isBlank()) {
+        if (projection == null || projection.content.isBlank()) {
             _uiState.update { it.copy(showLlmConsentDialog = false, llmConsentChecked = false) }
             return
         }
@@ -1660,13 +1848,22 @@ class ImportViewModel @Inject constructor(
         val sourceUrl = _uiState.value.llmConsentSourceUrl
         val schoolSystemType = repairContext.schoolSystemType
         val schoolName = schoolNameInput
-        val schoolId = ScriptSchoolContext.buildSchoolId(
-            schoolName = schoolName,
-            schoolSystemType = schoolSystemType,
-            sourceUrl = sourceUrl
-        )
-        saveScriptSchoolContext(schoolId, schoolName, schoolSystemType)
+        val schoolId = repairContext.eduSchool?.takeIf { schoolName == it.name.orEmpty() }?.id
+            ?: ScriptSchoolContext.buildSchoolId(
+                schoolName = schoolName,
+                schoolSystemType = schoolSystemType,
+                sourceUrl = sourceUrl,
+            )
         viewModelScope.launch {
+            if (smartPageCheck != null) {
+                if (!smartPageCheck() || pendingLlmSample !== projection || _uiState.value.isLoading || !_uiState.value.llmConsentChecked ||
+                    _uiState.value.llmConsentSchoolName.trim() != schoolNameInput
+                ) {
+                    if (pendingLlmSample === projection && !_uiState.value.isLoading) cancelLlmConsent()
+                    return@launch
+                }
+            }
+            saveScriptSchoolContext(schoolId, schoolName, schoolSystemType)
             _uiState.update {
                 it.copy(
                     showLlmConsentDialog = false,
@@ -1680,17 +1877,17 @@ class ImportViewModel @Inject constructor(
             val fallbackResult = runSuspendCatching {
                 withContext(Dispatchers.IO) {
                     reportSanitizedParseSample(
-                        content = content,
+                        projection = projection,
                         schoolId = schoolId,
                         schoolName = schoolName,
                         schoolSystemType = schoolSystemType,
                         sourceUrl = sourceUrl,
                         repairContext = repairContext
                     )
-                    tryLlmFallback(content, schoolId, schoolName, schoolSystemType, sourceUrl, repairContext)
+                    tryLlmFallback(projection, schoolId, schoolName, schoolSystemType, sourceUrl, repairContext)
                 }
             }.getOrElse {
-                pendingLlmContent = ""
+                pendingLlmSample = null
                 pendingLlmRepairContext = LlmRepairContext()
                 _uiState.update {
                     it.copy(
@@ -1701,19 +1898,23 @@ class ImportViewModel @Inject constructor(
                 }
                 return@launch
             }
-            pendingLlmContent = ""
+            pendingLlmSample = null
             pendingLlmRepairContext = LlmRepairContext()
             if (fallbackResult.courses.isNotEmpty()) {
-                val lastUrl = _uiState.value.webUrl
+                val lastUrl = _uiState.value.webUrl.takeIf { smartPageCheck == null }.orEmpty()
                 if (lastUrl.isNotBlank()) {
                     // 记忆入口失败不应推翻已经完成的课程解析。
                     runSuspendCatching { settingsRepository.setLastImportUrl(lastUrl) }
                 }
-                showCourseReview(
+                val shown = showCourseReview(
                     fallbackResult.courses,
                     "已启用云端解析兜底，成功解析 ${fallbackResult.courses.size} 个课程段",
                     cloudTaskId = fallbackResult.taskId,
+                    isCurrent = smartPageCheck,
                 )
+                if (!shown) _uiState.update {
+                    it.copy(isLoading = false, parsePipelineStage = ParsePipelineStage.IDLE, resultText = "课表已切换，请重新提取")
+                }
             } else {
                 val cloudFailurePresentation = buildCloudParseFailurePresentation(
                     fallbackResult.failureReason.ifBlank { "请确认页面数据完整或稍后重试" }
@@ -1735,7 +1936,7 @@ class ImportViewModel @Inject constructor(
      */
     fun cancelLlmConsent() {
         val leavingSessionId = currentParseSessionId.takeIf { it.isNotBlank() }
-        pendingLlmContent = ""
+        pendingLlmSample = null
         pendingLlmRepairContext = LlmRepairContext()
         if (leavingSessionId != null) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -1785,54 +1986,6 @@ class ImportViewModel @Inject constructor(
                 ?.ifBlank { "unknown" }
                 ?: "unknown"
         }.getOrDefault("unknown")
-    }
-
-    private fun buildPageFingerprint(raw: String, sourceUrl: String): PageFingerprint {
-        val text = raw
-            .replace(Regex("(?is)<script\\b[^>]*>.*?</script>"), "")
-            .replace(Regex("(?is)<style\\b[^>]*>.*?</style>"), "")
-        val title = Regex("(?is)<title[^>]*>(.*?)</title>")
-            .find(raw)
-            ?.groupValues
-            ?.getOrNull(1)
-            .orEmpty()
-        val lower = "$sourceUrl\n$text".lowercase()
-        val structure = Regex("(?is)<([a-z0-9]+)\\b")
-            .findAll(raw)
-            .mapNotNull { it.groupValues.getOrNull(1)?.lowercase() }
-            .take(300)
-            .joinToString(">")
-        return PageFingerprint(
-            host = extractHost(sourceUrl),
-            pathPattern = extractPathPattern(sourceUrl),
-            titleHash = hashSha256(title).takeIf { title.isNotBlank() },
-            bodyTextHash = hashSha256(text.take(8000)).takeIf { text.isNotBlank() },
-            htmlStructureHash = hashSha256(structure).takeIf { structure.isNotBlank() },
-            tableShape = buildTableShape(raw),
-            formActionHash = Regex("(?is)<form\\b[^>]*action=['\"]?([^'\"\\s>]+)")
-                .find(raw)
-                ?.groupValues
-                ?.getOrNull(1)
-                ?.let { hashSha256(it) },
-            hasCaptcha = lower.contains("captcha") || lower.contains("checkcode") || lower.contains("verifycode"),
-            hasLoginKeyword = lower.contains("login") || lower.contains("password") || lower.contains("signin"),
-            hasCourseKeyword = lower.contains("schedule") || lower.contains("timetable") || lower.contains("kbtable")
-        )
-    }
-
-    private fun buildTableShape(raw: String): String? {
-        val tables = Regex("(?is)<table\\b[^>]*>(.*?)</table>").findAll(raw).take(4).toList()
-        if (tables.isEmpty()) return null
-        return tables.joinToString(";") { match ->
-            val table = match.groupValues.getOrNull(1).orEmpty()
-            val rows = Regex("(?is)<tr\\b").findAll(table).count()
-            val cells = Regex("(?is)<t[dh]\\b").findAll(table).count()
-            "rows=$rows,cells=$cells"
-        }
-    }
-
-    private fun extractHost(sourceUrl: String): String? {
-        return runCatching { URI(sourceUrl).host }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     /** 学校范围跟随实际网页主机，改输其他教务地址时回到现有选择策略。 */
@@ -2037,14 +2190,6 @@ class ImportViewModel @Inject constructor(
         }.getOrNull()
     }
 
-    private fun extractPathPattern(sourceUrl: String): String? {
-        return runCatching {
-            URI(sourceUrl).path
-                ?.replace(Regex("\\d+"), "*")
-                ?.take(160)
-        }.getOrNull()?.takeIf { it.isNotBlank() }
-    }
-
     private fun mapSchoolSystemType(value: String): SchoolSystemType {
         return when (value.lowercase()) {
             "zhengfang", "zf" -> SchoolSystemType.ZF
@@ -2052,7 +2197,7 @@ class ImportViewModel @Inject constructor(
             "kingosoft" -> SchoolSystemType.KINGOSOFT
             "qidi" -> SchoolSystemType.QIDI
             "chaoxing" -> SchoolSystemType.CHAOXING
-            else -> SchoolSystemType.UNKNOWN
+            else -> SchoolSystemType.entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: SchoolSystemType.UNKNOWN
         }
     }
 
@@ -2098,23 +2243,6 @@ class ImportViewModel @Inject constructor(
             "LOGIN_OR_CAPTCHA", "NON_TIMETABLE_PAGE" -> "none"
             else -> "parser"
         }
-    }
-
-    private fun hashSha256(content: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(content.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }
-    }
-
-    /**
-     * 对 HTML/文本进行隐私脱敏
-     *
-     * 规则：
-     * 1. 替换学号、姓名、手机号、身份证、邮箱等字段
-     * 2. 投影可见的课表字段和表格结构
-     * 3. 同意弹窗与实际请求共用完整的投影结果
-     */
-    private fun sanitizeHtmlForLlm(raw: String): String {
-        return projectCloudTimetable(DiagnosticHtmlSanitizer.sanitize(raw).content)
     }
 
     /**
@@ -2187,12 +2315,14 @@ class ImportViewModel @Inject constructor(
         cloudTaskId: String? = null,
         sourceAcademicTerm: String? = null,
         schoolPreview: SchoolCatalogPreview? = null,
-    ) {
+        isCurrent: (suspend () -> Boolean)? = null,
+    ): Boolean {
         val sectionCount = courses.maxOf {
             (it.startSection.toLong() + it.duration - 1).coerceIn(4, MAX_SECTIONS.toLong()).toInt()
         }
         val configured = runSuspendCatching { settingsRepository.settings.first().sectionTimes }
             .getOrDefault(emptyList()).take(MAX_SECTIONS)
+        if (isCurrent?.invoke() == false) return false
         _uiState.update { state ->
             val suggestion = if (configured.isEmpty() && suggestTimes) {
                 generateDefaultSectionTimes(state, sectionCount).takeIf { times ->
@@ -2216,6 +2346,7 @@ class ImportViewModel @Inject constructor(
                 parseFailureType = "", latestLlmTaskId = cloudTaskId.orEmpty(), resultText = message,
             )
         }
+        return true
     }
 
     private fun currentWeekStart(): Long = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))

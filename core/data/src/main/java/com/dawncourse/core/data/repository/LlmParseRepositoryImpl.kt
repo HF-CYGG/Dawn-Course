@@ -44,7 +44,8 @@ class LlmParseRepositoryImpl @Inject constructor() : LlmParseRepository {
         failureType: String?,
         clientVersion: String?,
         issueId: String?,
-        attemptedParsers: List<String>
+        attemptedParsers: List<String>,
+        isWebVpn: Boolean?,
     ): LlmParseTaskResult = withContext(Dispatchers.IO) {
         val payload = LlmParseRequestJson.encode(
             sample = sample,
@@ -59,7 +60,8 @@ class LlmParseRepositoryImpl @Inject constructor() : LlmParseRepository {
             failureType = failureType,
             clientVersion = clientVersion,
             issueId = issueId,
-            attemptedParsers = attemptedParsers
+            attemptedParsers = attemptedParsers,
+            isWebVpn = isWebVpn,
         )
         val requestBody = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
         executeSubmitWithFallback(requestBody).getOrElse {
@@ -241,7 +243,8 @@ object LlmParseRequestJson {
         failureType: String?,
         clientVersion: String?,
         issueId: String?,
-        attemptedParsers: List<String>
+        attemptedParsers: List<String>,
+        isWebVpn: Boolean? = null,
     ): String {
         require(IMPORT_SESSION_ID_PATTERN.matches(sample.importSessionId)) { "invalid import session id" }
         require(sample.sanitizerVersion > 0) { "invalid sanitizer version" }
@@ -268,6 +271,7 @@ object LlmParseRequestJson {
             "issueId" to issueId.orEmpty(),
             "attemptedParsers" to attemptedParsers
         )
+        if (isWebVpn != null) payload["isWebVpn"] = isWebVpn
         return gson.toJson(payload)
     }
 

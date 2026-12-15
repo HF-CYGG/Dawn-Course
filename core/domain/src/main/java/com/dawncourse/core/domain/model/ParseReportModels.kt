@@ -32,6 +32,13 @@ enum class SchoolSystemType {
     KINGOSOFT,
     QIDI,
     CHAOXING,
+    SHUWEI,
+    URP,
+    WISEDU,
+    LIANYI,
+    QINGYUAN,
+    YUYOU,
+    NEUSOFT,
     UNKNOWN
 }
 
@@ -76,7 +83,11 @@ data class PageFingerprint(
     val formActionHash: String?,
     val hasCaptcha: Boolean,
     val hasLoginKeyword: Boolean,
-    val hasCourseKeyword: Boolean
+    val hasCourseKeyword: Boolean,
+    val signalSchemaVersion: Int? = null,
+    val catalogRevision: Int? = null,
+    val signals: List<String>? = null,
+    val isWebVpn: Boolean? = null,
 )
 
 data class ParseReportPayload(

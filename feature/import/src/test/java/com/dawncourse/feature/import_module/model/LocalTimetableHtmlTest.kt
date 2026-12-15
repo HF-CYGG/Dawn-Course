@@ -156,7 +156,7 @@ class LocalTimetableHtmlTest {
     }
 
     @Test
-    fun actualHostConflictKeepsBothLocalFilePreviewCourses() {
+    fun kingosoftHostKeepsDifferentLocationsAndCountsExactRepeatsOnce() {
         val provider = TimetableHtmlProvider.KINGOSOFT
         val sample = File(module, "tools/fixtures/kingosoft-campus-list.html").readText().replace("1,3,7周", "1-3周")
         val draft = requireNotNull(readLocalTimetableHtml("青果课表.html", sample.encodeToByteArray(), provider))
@@ -168,14 +168,28 @@ class LocalTimetableHtmlTest {
             const vm = require('node:vm');
             const html = fs.readFileSync(0, 'utf8');
             const code = process.argv.slice(1).map(file => fs.readFileSync(file, 'utf8'));
-            code.push('__dawnHost.begin(globalThis, html, { targetType }); __dawnHost.resultJson();');
+            code.push(`
+                __dawnHost.begin(globalThis, html, { targetType });
+                const accepted = JSON.parse(__dawnHost.resultJson());
+                const firstCourse = JSON.parse(accepted.raw)[0];
+                const duplicateParser = { scheduleHtmlParser: () => JSON.stringify([firstCourse, firstCourse]) };
+                __dawnHost.begin(duplicateParser, html, { targetType });
+                JSON.stringify({ accepted, duplicated: JSON.parse(__dawnHost.resultJson()) });
+            `);
             process.stdout.write(vm.runInNewContext(code.join('\n'), { html, targetType: 'parser' }, { timeout: 2000 }));
         """.trimIndent()
-        val execution = scriptExecutionResultFromJson(runNode(staticTimetableForParser(draft, provider), script, assets))
-        assertFalse(execution.ok)
-        assertEquals(ScriptEngine.ERROR_DUPLICATE_RATIO_HIGH, execution.errorCode)
+        val replay = JSONObject(runNode(staticTimetableForParser(draft, provider), script, assets))
+        val execution = scriptExecutionResultFromJson(replay.getJSONObject("accepted").toString())
+        assertTrue(execution.ok)
+        assertTrue(execution.schemaValid)
+        assertEquals(2, execution.resultCount)
+        assertEquals("", execution.errorCode)
         assertEquals(listOf("合成甲校区 甲楼101", "合成乙校区 乙楼101"),
             readLocalTimetablePreviewCourses(execution).map { it.location })
+
+        val duplicate = scriptExecutionResultFromJson(replay.getJSONObject("duplicated").toString())
+        assertFalse(duplicate.ok)
+        assertEquals(ScriptEngine.ERROR_DUPLICATE_RATIO_HIGH, duplicate.errorCode)
         assertThrows(LocalImportException::class.java) {
             readLocalTimetablePreviewCourses(execution.copy(errorCode = ScriptEngine.ERROR_SCHEMA_INVALID))
         }

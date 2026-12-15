@@ -1,11 +1,13 @@
 package com.dawncourse.core.data.repository
 
 import com.dawncourse.core.data.network.CloudBackendEndpoints
+import com.dawncourse.core.domain.model.EduFingerprintV1
 import com.dawncourse.core.domain.model.PageFingerprint
 import com.dawncourse.core.domain.model.ParseReportPayload
 import com.dawncourse.core.domain.model.ParserAttemptReport
 import com.dawncourse.core.domain.model.SanitizedSample
 import com.dawncourse.core.domain.repository.ParseReportRepository
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -51,6 +53,7 @@ class ParseReportRepositoryImpl @Inject constructor() : ParseReportRepository {
     }
 
     private fun ParseReportPayload.toJson(): JSONObject {
+        val authorizedSample = DiagnosticReportMetadataPolicy.consentedSample(sanitizedSample)
         return JSONObject()
             .put(
                 "session",
@@ -74,8 +77,8 @@ class ParseReportRepositoryImpl @Inject constructor() : ParseReportRepository {
             .put("targetType", targetType ?: "")
             .put("sourceUrl", DiagnosticUrlPolicy.originOnly(sourceUrl))
             .put("classificationHint", JSONObject(DiagnosticReportMetadataPolicy.filterClassificationHints(classificationHint)))
-            .put("consentAt", consentAt ?: JSONObject.NULL)
-            .put("sanitizedSample", sanitizedSample?.toJson())
+            .put("consentAt", consentAt?.takeIf { authorizedSample != null } ?: JSONObject.NULL)
+            .put("sanitizedSample", authorizedSample?.toJson())
     }
 
     private fun ParserAttemptReport.toJson(): JSONObject {
@@ -90,7 +93,7 @@ class ParseReportRepositoryImpl @Inject constructor() : ParseReportRepository {
             .put("success", success)
             .put("resultCount", resultCount)
             .put("failureType", failureType?.name ?: "")
-            .put("safeErrorCode", safeErrorCode ?: "")
+            .put("safeErrorCode", DiagnosticReportMetadataPolicy.safeErrorCode(safeErrorCode))
             .put("schemaValid", schemaValid)
             .put("confidence", confidence?.toDouble() ?: JSONObject.NULL)
     }
@@ -107,6 +110,14 @@ class ParseReportRepositoryImpl @Inject constructor() : ParseReportRepository {
             .put("hasCaptcha", hasCaptcha)
             .put("hasLoginKeyword", hasLoginKeyword)
             .put("hasCourseKeyword", hasCourseKeyword)
+            .apply {
+                if (signalSchemaVersion == EduFingerprintV1.SCHEMA_VERSION && (catalogRevision ?: 0) > 0) {
+                    put("signalSchemaVersion", signalSchemaVersion)
+                    put("catalogRevision", catalogRevision)
+                    signals?.let { put("signals", JSONArray(EduFingerprintV1.reportSignals(it))) }
+                }
+                isWebVpn?.let { put("isWebVpn", it) }
+            }
     }
 
     private fun SanitizedSample.toJson(): JSONObject {
@@ -125,12 +136,37 @@ object DiagnosticReportMetadataPolicy {
         return input.asSequence()
             .filter { (key, _) -> key in ALLOWED_CLASSIFICATION_KEYS }
             .mapNotNull { (key, value) ->
-                value.takeIf { it.length <= MAX_CLASSIFICATION_VALUE_LENGTH && SAFE_VALUE_PATTERN.matches(it) }
-                    ?.let { safeValue -> key to safeValue }
+                when (key) {
+                    "failureType" -> key to safeErrorCode(value)
+                    else -> value.takeIf {
+                        it.length <= MAX_CLASSIFICATION_VALUE_LENGTH && SAFE_VALUE_PATTERN.matches(it)
+                    }?.let { key to it }
+                }
             }
             .toMap(linkedMapOf())
     }
 
+    /** 仅发送已知分类。异常、脚本正文与动态原因归到固定的未知错误。 */
+    internal fun safeErrorCode(value: String?): String = when {
+        value.isNullOrBlank() -> ""
+        value in SAFE_ERROR_CODES -> value
+        else -> "unknown"
+    }
+
+    /** 报告序列化边界校验用户授权及正文摘要，禁止未授权或完整性不符的正文离开客户端。 */
+    internal fun consentedSample(sample: SanitizedSample?): SanitizedSample? {
+        if (sample == null || !sample.hasUserConsent) return null
+        val content = sample.content?.takeIf { it.isNotBlank() } ?: return null
+        val hash = MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return sample.takeIf { it.contentSha256 == hash }
+    }
+
+    private val SAFE_ERROR_CODES = setOf(
+        "no_entry", "script_exception", "timeout", "empty_result", "schema_invalid",
+        "duplicate_ratio_high", "do_not_continue", "harness_missing", "result_too_large",
+        "parser_crash", "parser_empty", "extractor_empty", "unsupported_format", "cloud_failed", "unknown"
+    )
     private val ALLOWED_CLASSIFICATION_KEYS = setOf("scriptName", "schoolSystemType", "failureType")
     private val SAFE_VALUE_PATTERN = Regex("[A-Za-z0-9._-]*")
     private const val MAX_CLASSIFICATION_VALUE_LENGTH = 128

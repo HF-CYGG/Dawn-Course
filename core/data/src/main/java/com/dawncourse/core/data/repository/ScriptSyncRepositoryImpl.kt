@@ -413,7 +413,8 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         finalResult: String?,
         failureType: String?,
         schoolSystemType: String?,
-        attemptedParsers: List<String>
+        attemptedParsers: List<String>,
+        isWebVpn: Boolean?,
     ): Boolean {
         return withContext(Dispatchers.IO) {
             val safeCategory = normalizePathSegment(category) ?: return@withContext false
@@ -424,7 +425,7 @@ class ScriptSyncRepositoryImpl @Inject constructor(
                 .put("category", safeCategory)
                 .put("scriptVersion", scriptVersion)
                 .put("success", success)
-                .put("errorMessage", errorMessage ?: "")
+                .put("errorMessage", DiagnosticReportMetadataPolicy.safeErrorCode(errorMessage))
                 // 教务当前 URL 可能带 SSO ticket / token / 学号（在 userinfo、路径、查询或
                 // fragment 里）。服务端只用到 host 与 origin 级关键词，且会原样入库/记日志，
                 // 因此这里与解析报告一致，只提交规范化 origin，剥离其余部分。
@@ -432,9 +433,10 @@ class ScriptSyncRepositoryImpl @Inject constructor(
                 .put("parseSessionId", parseSessionId ?: "")
                 .put("isSessionFinal", isSessionFinal)
                 .put("finalResult", finalResult ?: "")
-                .put("failureType", failureType ?: "")
+                .put("failureType", DiagnosticReportMetadataPolicy.safeErrorCode(failureType))
                 .put("schoolSystemType", schoolSystemType ?: "")
                 .put("attemptedParsers", JSONArray(attemptedParsers))
+                .apply { isWebVpn?.let { put("isWebVpn", it) } }
                 .toString()
             val body = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
             feedbackBaseUrls.any { baseUrl ->
@@ -737,7 +739,7 @@ class ScriptSyncRepositoryImpl @Inject constructor(
                 .put("schoolId", result.scopeId.takeIf { result.scopeKind == "school" }.orEmpty())
                 .put("schoolSystemType", result.schoolSystemType)
                 .put("eventType", eventType)
-                .put("errorCode", errorCode.take(80))
+                .put("errorCode", DiagnosticReportMetadataPolicy.safeErrorCode(errorCode))
                 .toString()
             val body = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
             activationEventUrls.any { url -> postActivationEvent(url, body) }

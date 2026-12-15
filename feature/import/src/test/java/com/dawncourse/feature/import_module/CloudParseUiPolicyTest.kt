@@ -33,7 +33,7 @@ class CloudParseUiPolicyTest {
 
     @Test
     fun `含课表提示的页面没有可上传表格时结束加载`() {
-        val projection = projectCloudTimetable("<p>请进入个人课程表</p>")
+        val projection = buildSanitizedDiagnosticExport("<p>请进入个人课程表</p>")
         assertTrue(projection.isBlank())
         val state = ImportUiState(
             isLoading = true,

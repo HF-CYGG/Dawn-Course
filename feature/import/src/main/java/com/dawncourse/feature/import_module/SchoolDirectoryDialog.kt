@@ -128,12 +128,19 @@ internal fun SchoolDirectoryDialog(
 
 /** 通用入口由用户选择随包提供方，直接进入手动网址和本地解析流程。 */
 @Composable
-internal fun GenericTimetableDialog(onDismiss: () -> Unit, onChoose: (TimetableHtmlProvider) -> Unit) {
+internal fun GenericTimetableDialog(
+    onDismiss: () -> Unit,
+    onChoose: (TimetableHtmlProvider) -> Unit,
+    onSmart: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("选择通用教务系统") },
         text = {
             Column {
+                TextButton(onClick = onSmart, modifier = Modifier.fillMaxWidth()) {
+                    Text("智能识别", modifier = Modifier.fillMaxWidth())
+                }
                 TimetableHtmlProvider.entries.forEach { provider ->
                     TextButton(onClick = { onChoose(provider) }, modifier = Modifier.fillMaxWidth()) {
                         Text(provider.label, modifier = Modifier.fillMaxWidth())

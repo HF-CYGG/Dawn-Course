@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "catalogRevision": 1,
+  "cases": [
+    {
+      "name": "empty",
+      "signals": [],
+      "systemType": "UNKNOWN",
+      "variant": null,
+      "score": 0,
+      "canCorrect": false
+    },
+    {
+      "name": "cas_and_unrecognized_ids",
+      "signals": [
+        "cas.login",
+        "webvpn",
+        "injected.selector"
+      ],
+      "systemType": "UNKNOWN",
+      "variant": null,
+      "score": 0,
+      "canCorrect": false
+    },
+    {
+      "name": "below_threshold",
+      "signals": [
+        "zf.table1"
+      ],
+      "systemType": "UNKNOWN",
+      "variant": null,
+      "score": 35,
+      "canCorrect": false
+    },
+    {
+      "name": "route_alone_and_same_kind",
+      "signals": [
+        "zf.jwglxt",
+        "zf.xskbcx_index",
+        "zf.jwglxt"
+      ],
+      "systemType": "ZF",
+      "variant": "ZF:v9",
+      "score": 60,
+      "canCorrect": false
+    },
+    {
+      "name": "strong_mod",
+      "signals": [
+        "qiangzhi.kbcx_azc",
+        "qiangzhi.kbcontent1"
+      ],
+      "systemType": "QIANGZHI",
+      "variant": "QIANGZHI:mod",
+      "score": 100,
+      "canCorrect": true
+    },
+    {
+      "name": "conflicting_strong",
+      "signals": [
+        "zf.jwglxt",
+        "zf.kbgrid",
+        "qiangzhi.jsxsd"
+      ],
+      "systemType": "ZF",
+      "variant": "ZF:v9",
+      "score": 100,
+      "canCorrect": false
+    },
+    {
+      "name": "tie_by_system_code",
+      "signals": [
+        "zf.jwglxt",
+        "qiangzhi.jsxsd"
+      ],
+      "systemType": "QIANGZHI",
+      "variant": "QIANGZHI:jsxsd",
+      "score": 60,
+      "canCorrect": false
+    },
+    {
+      "name": "tie_by_variant_id",
+      "signals": [
+        "zf.jwglxt",
+        "zf.xskbcx_aspx"
+      ],
+      "systemType": "ZF",
+      "variant": "ZF:legacy_aspx",
+      "score": 60,
+      "canCorrect": false
+    },
+    {
+      "name": "ZF",
+      "signals": [
+        "zf.jwglxt",
+        "zf.kbgrid"
+      ],
+      "systemType": "ZF",
+      "variant": "ZF:v9",
+      "score": 100,
+      "canCorrect": true
+    },
+    {
+      "name": "QIANGZHI",
+      "signals": [
+        "qiangzhi.jsxsd",
+        "qiangzhi.kbtable"
+      ],
+      "systemType": "QIANGZHI",
+      "variant": "QIANGZHI:jsxsd",
+      "score": 100,
+      "canCorrect": true
+    },
+    {
+      "name": "KINGOSOFT",
+      "signals": [
+        "kingosoft.jwweb",
+        "kingosoft.pagerept"
+      ],
+      "systemType": "KINGOSOFT",
+      "variant": "KINGOSOFT:classic",
+      "score": 95,
+      "canCorrect": true
+    },
+    {
+      "name": "SHUWEI",
+      "signals": [
+        "shuwei.eams",
+        "shuwei.eams_ui"
+      ],
+      "systemType": "SHUWEI",
+      "variant": "SHUWEI:eams",
+      "score": 95,
+      "canCorrect": true
+    },
+    {
+      "name": "URP",
+      "signals": [
+        "urp.thissemestercurriculum",
+        "urp.curriculum"
+      ],
+      "systemType": "URP",
+      "variant": "URP:new",
+      "score": 95,
+      "canCorrect": true
+    },
+    {
+      "name": "WISEDU",
+      "signals": [
+        "wisedu.wdkb",
+        "wisedu.wdkb_element"
+      ],
+      "systemType": "WISEDU",
+      "variant": "WISEDU:jwapp",
+      "score": 95,
+      "canCorrect": true
+    },
+    {
+      "name": "CHAOXING",
+      "signals": [
+        "chaoxing.curriculum",
+        "chaoxing.chaoxing"
+      ],
+      "systemType": "CHAOXING",
+      "variant": "CHAOXING:kb",
+      "score": 100,
+      "canCorrect": true
+    },
+    {
+      "name": "QIDI",
+      "signals": [
+        "qidi.qdjw",
+        "qidi.qidi"
+      ],
+      "systemType": "QIDI",
+      "variant": "QIDI:default",
+      "score": 95,
+      "canCorrect": true
+    },
+    {
+      "name": "LIANYI",
+      "signals": [
+        "lianyi.lyuap",
+        "lianyi.lianyi"
+      ],
+      "systemType": "LIANYI",
+      "variant": "LIANYI:lyuap",
+      "score": 95,
+      "canCorrect": true
+    },
+    {
+      "name": "QINGYUAN",
+      "signals": [
+        "qingyuan.qyxx",
+        "qingyuan.qingyuan"
+      ],
+      "systemType": "QINGYUAN",
+      "variant": "QINGYUAN:default",
+      "score": 95,
+      "canCorrect": true
+    },
+    {
+      "name": "YUYOU",
+      "signals": [
+        "yuyou.yuyou",
+        "yuyou.yuyou_element"
+      ],
+      "systemType": "YUYOU",
+      "variant": "YUYOU:default",
+      "score": 95,
+      "canCorrect": true
+    },
+    {
+      "name": "NEUSOFT",
+      "signals": [
+        "neusoft.neuedu.route",
+        "neusoft.neuedu.selector"
+      ],
+      "systemType": "NEUSOFT",
+      "variant": "NEUSOFT:default",
+      "score": 95,
+      "canCorrect": true
+    },
+    {
+      "name": "neusoft_route_only",
+      "signals": [
+        "neusoft.neuedu.route"
+      ],
+      "systemType": "NEUSOFT",
+      "variant": "NEUSOFT:default",
+      "score": 60,
+      "canCorrect": false
+    },
+    {
+      "name": "neusoft_selector_only",
+      "signals": [
+        "neusoft.neuedu.selector"
+      ],
+      "systemType": "UNKNOWN",
+      "variant": null,
+      "score": 35,
+      "canCorrect": false
+    },
+    {
+      "name": "neusoft_old_draft_id",
+      "signals": [
+        "neusoft.neuedu"
+      ],
+      "systemType": "UNKNOWN",
+      "variant": null,
+      "score": 0,
+      "canCorrect": false
+    }
+  ]
+}

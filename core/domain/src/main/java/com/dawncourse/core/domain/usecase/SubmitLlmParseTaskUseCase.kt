@@ -33,7 +33,8 @@ class SubmitLlmParseTaskUseCase @Inject constructor(
         failureType: String? = null,
         clientVersion: String? = null,
         issueId: String? = null,
-        attemptedParsers: List<String> = emptyList()
+        attemptedParsers: List<String> = emptyList(),
+        isWebVpn: Boolean? = null,
     ): LlmParseTaskResult {
         return repository.submitParseTask(
             sample = sample,
@@ -48,7 +49,8 @@ class SubmitLlmParseTaskUseCase @Inject constructor(
             failureType = failureType,
             clientVersion = clientVersion,
             issueId = issueId,
-            attemptedParsers = attemptedParsers
+            attemptedParsers = attemptedParsers,
+            isWebVpn = isWebVpn,
         )
     }
 }

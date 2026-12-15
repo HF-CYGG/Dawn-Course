@@ -1,6 +1,7 @@
 package com.dawncourse.feature.import_module.engine
 
 import com.dawncourse.core.domain.model.RemoteScriptDescriptor
+import com.dawncourse.core.domain.model.SchoolSystemType
 import com.dawncourse.core.domain.model.ScriptDependency
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -13,6 +14,26 @@ import org.junit.Test
  * 依赖解析与离线降级。这些规则直接决定学校专属脚本能否被执行。
  */
 class ParserSelectionPolicyTest {
+
+    @Test
+    fun smartCandidatesRequireExactSystemAndSupportedContracts() {
+        val eligible = descriptor("zhengfang.js")
+        val cases = listOf(
+            eligible.copy(schoolIds = listOf("school-a")),
+            eligible.copy(scopeKind = "school", scopeId = "school-a"),
+            eligible.copy(scopeKind = "global"),
+            eligible.copy(schoolSystemType = "QIANGZHI"),
+            eligible.copy(runnerContractVersion = 0),
+            eligible.copy(parserApiVersion = 2),
+            eligible.copy(releaseId = ""),
+        )
+        assertTrue(ParserSelectionPolicy.smartCandidates(cases, SchoolSystemType.ZF, 1, 1).isEmpty())
+        assertEquals(listOf(eligible), ParserSelectionPolicy.smartCandidates(cases + eligible, SchoolSystemType.ZF, 1, 1))
+        assertEquals(
+            listOf("zhengfang.js", "qiangzhi.js", "kingosoft.js"),
+            smartFallbackProviders(listOf(SchoolSystemType.ZF, SchoolSystemType.NEUSOFT)).map { it.parser },
+        )
+    }
 
     private fun descriptor(
         name: String,

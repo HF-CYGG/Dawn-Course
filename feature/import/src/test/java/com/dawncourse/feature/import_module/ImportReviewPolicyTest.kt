@@ -101,13 +101,13 @@ class ImportReviewPolicyTest {
               </td></tr>
             </table>
         """.trimIndent()
-        val payload = projectCloudTimetable(DiagnosticHtmlSanitizer.sanitize(page).content)
+        val payload = buildSanitizedDiagnosticExport(page)
         assertTrue(payload.contains("合成课") && payload.contains("1-8周") && payload.contains("rowspan=\"2\""))
         for (removed in listOf("测试用户", "测试账号", "非课表正文", "测试票据", "测试姓名", "ticket=", "href=", "合成隐藏正文")) {
             assertFalse(removed, payload.contains(removed))
         }
-        assertTrue(projectCloudTimetable("<form><label>密码</label><input /></form>").isBlank())
-        assertTrue(projectCloudTimetable("<p>请打开课程表</p>").isBlank())
+        assertTrue(buildSanitizedDiagnosticExport("<form><label>密码</label><input /></form>").isBlank())
+        assertTrue(buildSanitizedDiagnosticExport("<p>请打开课程表</p>").isBlank())
     }
 
     private fun calendar(existing: List<Course>, policy: CourseCalendarPolicy = CourseCalendarPolicy()) =

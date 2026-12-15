@@ -106,6 +106,7 @@ import com.dawncourse.feature.import_module.model.findTimetableTerms
 import com.dawncourse.feature.import_module.catalog.SchoolCapturePolicy
 import com.dawncourse.feature.import_module.catalog.SchoolNavigation
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
+import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.ui.components.BatchGenerateTimeDialog
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
@@ -187,13 +188,15 @@ fun ImportScreen(
         )
     }
 
-    LlmConsentDialog(
-        uiState = uiState,
-        onDismiss = { viewModel.cancelLlmConsent() },
-        onConfirm = { viewModel.confirmLlmConsent() },
-        onCheckedChange = { viewModel.updateLlmConsentChecked(it) },
-        onSchoolNameChange = { viewModel.updateLlmConsentSchoolName(it) }
-    )
+    if (!uiState.smartWebImport) {
+        LlmConsentDialog(
+            uiState = uiState,
+            onDismiss = { viewModel.cancelLlmConsent() },
+            onConfirm = { viewModel.confirmLlmConsent() },
+            onCheckedChange = { viewModel.updateLlmConsentChecked(it) },
+            onSchoolNameChange = { viewModel.updateLlmConsentSchoolName(it) }
+        )
+    }
 
     uiState.pendingChanges?.let { preview ->
         val destination = preview.request.destination as? ImportDestination.OverwriteSemester
@@ -287,7 +290,7 @@ fun ImportScreen(
                         showQiangZhiDialog = true
                     }
                 )
-                ImportStep.WebView -> key(uiState.webSchoolAdapter?.id, uiState.genericWebProvider) {
+                ImportStep.WebView -> key(uiState.webSchoolAdapter?.id, uiState.genericWebProvider, uiState.smartWebImport) {
                     WebViewStep(
                         viewModel = viewModel,
                         uiState = uiState,
@@ -592,6 +595,10 @@ private fun SelectionStep(
                 showGenericWeb = false
                 viewModel.openGenericTimetable(provider)
             },
+            onSmart = {
+                showGenericWeb = false
+                viewModel.openSmartTimetable()
+            },
         )
     }
     if (showWakeUp) {
@@ -823,7 +830,11 @@ private fun WebViewStep(
     val genericProvider = uiState.genericWebProvider
     // 直接进入 WebView 步骤的旧调用也先明确选择通用脚本。
     if (uiState.needsGenericTimetableChoice()) {
-        GenericTimetableDialog(onDismiss = { viewModel.setStep(ImportStep.Input) }, onChoose = viewModel::openGenericTimetable)
+        GenericTimetableDialog(
+            onDismiss = { viewModel.setStep(ImportStep.Input) },
+            onChoose = viewModel::openGenericTimetable,
+            onSmart = viewModel::openSmartTimetable,
+        )
         return
     }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -838,6 +849,12 @@ private fun WebViewStep(
     var showGenericFallback by remember { mutableStateOf(false) }
     var showSchoolTermDialog by remember { mutableStateOf(false) }
     var capturingSchool by remember { mutableStateOf(false) }
+    var smartPageCheck by remember { mutableStateOf<(suspend () -> Boolean)?>(null) }
+    fun invalidatePage() {
+        pageEpoch++
+        smartPageCheck = null
+        viewModel.invalidateSmartTimetableConsent()
+    }
     val noDataMessage = "未识别到课程数据。请确认：\n1. 已登录教务系统\n2. 位于个人课表页面\n3. 页面已完全加载"
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
@@ -920,7 +937,7 @@ private fun WebViewStep(
             return
         }
         inputUrl = safeUrl
-        pageEpoch++
+        invalidatePage()
         if (schoolAdapter == null) viewModel.updateWebUrl(safeUrl)
         webView?.loadUrl(safeUrl)
     }
@@ -965,7 +982,7 @@ private fun WebViewStep(
                                 return@launch
                             }
                             val sanitized = try {
-                                projectCloudTimetable(buildSanitizedDiagnosticExport(html))
+                                buildSanitizedDiagnosticExport(html)
                             } catch (_: Exception) {
                                 Toast.makeText(context, "页面内容超过安全处理上限，未导出", Toast.LENGTH_SHORT).show()
                                 return@launch
@@ -1050,6 +1067,24 @@ private fun WebViewStep(
         GenericTimetableDialog(
             onDismiss = { showGenericFallback = false },
             onChoose = viewModel::openGenericTimetable,
+            onSmart = viewModel::openSmartTimetable,
+        )
+    }
+    if (uiState.smartWebImport) {
+        LlmConsentDialog(
+            uiState = uiState,
+            onDismiss = {
+                smartPageCheck = null
+                viewModel.cancelLlmConsent()
+            },
+            onConfirm = {
+                smartPageCheck?.let { check ->
+                    smartPageCheck = null
+                    viewModel.confirmLlmConsent(check)
+                }
+            },
+            onCheckedChange = viewModel::updateLlmConsentChecked,
+            onSchoolNameChange = viewModel::updateLlmConsentSchoolName,
         )
     }
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1155,6 +1190,7 @@ private fun WebViewStep(
                 factory = { ctx ->
                 WebView(ctx).apply {
                     tag = {
+                        invalidatePage()
                         webView = null
                         webViewGeneration++
                     }
@@ -1224,12 +1260,17 @@ private fun WebViewStep(
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             super.onPageStarted(view, url, favicon)
-                            pageEpoch++
+                            invalidatePage()
                             isLoading = true
                             url?.let {
                                 inputUrl = it
                                 if (schoolAdapter == null) viewModel.updateWebUrl(it)
                             }
+                        }
+
+                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                            super.doUpdateVisitedHistory(view, url, isReload)
+                            if (uiState.smartWebImport) invalidatePage()
                         }
                         
                         
@@ -1266,7 +1307,10 @@ private fun WebViewStep(
                     .weight(1f)
                     .fillMaxWidth(),
                 onRelease = { view ->
-                    if (webView === view) webView = null
+                    if (webView === view) {
+                        invalidatePage()
+                        webView = null
+                    }
                     if (view.tag != null) {
                         view.tag = null
                         view.stopLoading()
@@ -1334,7 +1378,7 @@ private fun WebViewStep(
             ) {
                 OutlinedButton(
                     onClick = {
-                        pageEpoch++
+                        invalidatePage()
                         webView?.reload()
                     },
                     modifier = Modifier.weight(1f)
@@ -1355,24 +1399,42 @@ private fun WebViewStep(
                             }
                             return@extract
                         }
-                        val provider = genericProvider ?: return@extract
+                        if (genericProvider == null && !uiState.smartWebImport) return@extract
                         val current = webView ?: return@extract
                         val epoch = pageEpoch
-                        val startUrl = current.url
+                        val startUrl = current.url ?: return@extract
+                        val sameNavigation = { webView === current && pageEpoch == epoch && current.url == startUrl }
                         capturingSchool = true
                         coroutineScope.launch {
                             try {
                                 val script = withContext(Dispatchers.IO) {
                                     context.assets.open("school-catalog/generic-capture.js").bufferedReader().use { it.readText() }
                                 }
-                                if (webView !== current || pageEpoch != epoch || current.url != startUrl) return@launch
-                                val html = parseJavascriptResult(evaluateWebViewScript(current, script))
-                                if (webView !== current || pageEpoch != epoch || current.url != startUrl) {
-                                    viewModel.updateResultText("网页已切换，请打开个人课表后重新提取")
-                                } else if (html.isBlank()) {
-                                    viewModel.updateResultText(noDataMessage)
-                                } else {
-                                    viewModel.parseGenericTimetable(html, provider)
+                                if (!sameNavigation()) return@launch
+                                if (uiState.smartWebImport) {
+                                    val probeScript = WebViewEduFingerprintProbe.withTimetableCapture(script)
+                                    val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript))
+                                    if (!sameNavigation() || captured == null || captured.localHtml.isBlank()) {
+                                        viewModel.updateResultText(noDataMessage)
+                                        return@launch
+                                    }
+                                    val check: suspend () -> Boolean = {
+                                        sameNavigation() && WebViewEduFingerprintProbe.decode(
+                                            evaluateWebViewScript(current, probeScript),
+                                        ) == captured && sameNavigation()
+                                    }
+                                    smartPageCheck = check
+                                    viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)
+                                    if (!viewModel.uiState.value.showLlmConsentDialog) smartPageCheck = null
+                                } else if (genericProvider != null) {
+                                    val html = parseJavascriptResult(evaluateWebViewScript(current, script))
+                                    if (!sameNavigation()) {
+                                        viewModel.updateResultText("网页已切换，请打开个人课表后重新提取")
+                                    } else if (html.isBlank()) {
+                                        viewModel.updateResultText(noDataMessage)
+                                    } else {
+                                        viewModel.parseGenericTimetable(html, genericProvider)
+                                    }
                                 }
                             } catch (cancellation: CancellationException) {
                                 throw cancellation

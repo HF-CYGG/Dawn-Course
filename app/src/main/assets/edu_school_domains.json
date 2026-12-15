@@ -1,0 +1,2167 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "verifiedOn": "2026-12-15",
+    "verificationMethod": "两份公开域名资料逐条交叉核对，并对照教育部高校名单校核校名；重点例外使用校方官方来源。",
+    "sources": [
+      {
+        "name": "xioajiumi/Chinese_Universities",
+        "revision": "e088fddc329a6f0148ca72fd3b4d0fe069f13e3a",
+        "url": "https://github.com/xioajiumi/Chinese_Universities/tree/e088fddc329a6f0148ca72fd3b4d0fe069f13e3a",
+        "purpose": "公开高校机构事实交叉核对"
+      },
+      {
+        "name": "Demired/Domain-names-of-Chinese-universities",
+        "revision": "45278058061757eec394ca75a318538265c6e78e",
+        "url": "https://github.com/Demired/Domain-names-of-Chinese-universities/tree/45278058061757eec394ca75a318538265c6e78e",
+        "purpose": "独立域名信息源，仅用于公开机构事实交叉核对"
+      },
+      {
+        "name": "roy-tian/cn-universities",
+        "revision": "483da574f5f1c3a2898e1115cc7dfdecd2acbcfd",
+        "url": "https://github.com/roy-tian/cn-universities/tree/483da574f5f1c3a2898e1115cc7dfdecd2acbcfd",
+        "purpose": "公开高校机构事实交叉核对"
+      },
+      {
+        "name": "教育部截至2026-06-17公开高校名单",
+        "asOf": "2026-06-17",
+        "purpose": "公开学校身份来源"
+      },
+      {
+        "name": "Android现有目录稳定ID核对",
+        "files": [
+          "app/src/main/assets/school-directory/directory.json",
+          "app/src/main/assets/school-directory/upstream-preview.json"
+        ],
+        "purpose": "稳定学校ID交叉核对"
+      }
+    ],
+    "scope": "学校归类",
+    "loginVerification": "未逐一测试教务登录。",
+    "localCandidateMatch": {
+      "distinctEduCnMainDomainCount": 151,
+      "baseDirectoryAdapterMainDomainCount": 5,
+      "upstreamPreviewAdapterMainDomainCount": 146,
+      "distinctStableSchoolIdCountAcrossDirectories": 294,
+      "exactMatchedAssetRowCount": 61,
+      "comparisonBasis": "主域数从两个目录适配器的loginUrl、loginOrigins、captureOrigins提取，将www及各子域归一至.edu.cn主域后去重；基础目录5个、上游预览146个。稳定ID按两个目录学校记录去重；61条为本资产schoolId与既有目录ID的精确匹配数。",
+      "unmatchedPolicy": "未匹配项保留原目录候选，不据此认定学校身份。"
+    },
+    "license": {
+      "copyrightNotices": [
+        "Copyright (c) 2022 xioajiumi",
+        "Copyright (c) 2026 Roy Tian"
+      ],
+      "text": "MIT License\n\nCopyright (c) 2022 xioajiumi\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."
+    }
+  },
+  "schools": [
+    {
+      "rootDomain": "ahjzu.edu.cn",
+      "schoolId": "edu:ahjzu.edu.cn",
+      "name": "安徽建筑大学",
+      "sourceUrl": "https://www.ahjzu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ahpu.edu.cn",
+      "schoolId": "edu:ahpu.edu.cn",
+      "name": "安徽工程大学",
+      "sourceUrl": "https://www.ahpu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ahu.edu.cn",
+      "schoolId": "edu:ahu.edu.cn",
+      "name": "安徽大学",
+      "sourceUrl": "https://www.ahu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "aqnu.edu.cn",
+      "schoolId": "edu:aqnu.edu.cn",
+      "name": "安庆师范大学",
+      "sourceUrl": "https://www.aqnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "aust.edu.cn",
+      "schoolId": "edu:aust.edu.cn",
+      "name": "安徽理工大学",
+      "sourceUrl": "https://www.aust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ayit.edu.cn",
+      "schoolId": "edu:ayit.edu.cn",
+      "name": "安阳工学院",
+      "sourceUrl": "https://www.ayit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "aynu.edu.cn",
+      "schoolId": "edu:aynu.edu.cn",
+      "name": "安阳师范学院",
+      "sourceUrl": "https://www.aynu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bbc.edu.cn",
+      "schoolId": "edu:bbc.edu.cn",
+      "name": "蚌埠学院",
+      "sourceUrl": "https://www.bbc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bdu.edu.cn",
+      "schoolId": "edu:bdu.edu.cn",
+      "name": "保定学院",
+      "sourceUrl": "https://www.bdu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "beihua.edu.cn",
+      "schoolId": "edu:beihua.edu.cn",
+      "name": "北华大学",
+      "sourceUrl": "https://www.beihua.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "besti.edu.cn",
+      "schoolId": "edu:besti.edu.cn",
+      "name": "北京电子科技学院",
+      "sourceUrl": "https://www.besti.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bhu.edu.cn",
+      "schoolId": "edu:bhu.edu.cn",
+      "name": "渤海大学",
+      "sourceUrl": "https://www.bhu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bigc.edu.cn",
+      "schoolId": "edu:bigc.edu.cn",
+      "name": "北京印刷学院",
+      "sourceUrl": "https://www.bigc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bistu.edu.cn",
+      "schoolId": "edu:bistu.edu.cn",
+      "name": "北京信息科技大学",
+      "sourceUrl": "https://www.bistu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bit.edu.cn",
+      "schoolId": "edu:bit.edu.cn",
+      "name": "北京理工大学",
+      "sourceUrl": "https://www.bit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bjut.edu.cn",
+      "schoolId": "edu:bjut.edu.cn",
+      "name": "北京工业大学",
+      "sourceUrl": "https://www.bjut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bnu.edu.cn",
+      "schoolId": "edu:bnu.edu.cn",
+      "name": "北京师范大学",
+      "sourceUrl": "https://www.bnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "btbu.edu.cn",
+      "schoolId": "upstream-btbu",
+      "name": "北京工商大学",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/BTBU/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bua.edu.cn",
+      "schoolId": "edu:bua.edu.cn",
+      "name": "北京农学院",
+      "sourceUrl": "https://www.bua.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "buaa.edu.cn",
+      "schoolId": "edu:buaa.edu.cn",
+      "name": "北京航空航天大学",
+      "sourceUrl": "https://www.buaa.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bucea.edu.cn",
+      "schoolId": "edu:bucea.edu.cn",
+      "name": "北京建筑大学",
+      "sourceUrl": "https://www.bucea.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "buct.edu.cn",
+      "schoolId": "edu:buct.edu.cn",
+      "name": "北京化工大学",
+      "sourceUrl": "https://www.buct.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "bupt.edu.cn",
+      "schoolId": "upstream-bupt",
+      "name": "北京邮电大学",
+      "sourceUrl": "https://www.bupt.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "buu.edu.cn",
+      "schoolId": "edu:buu.edu.cn",
+      "name": "北京联合大学",
+      "sourceUrl": "https://www.buu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cafuc.edu.cn",
+      "schoolId": "edu:cafuc.edu.cn",
+      "name": "中国民用航空飞行学院",
+      "sourceUrl": "https://www.cafuc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cau.edu.cn",
+      "schoolId": "upstream-cau",
+      "name": "中国农业大学",
+      "sourceUrl": "https://www.cau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cauc.edu.cn",
+      "schoolId": "upstream-cauc",
+      "name": "中国民航大学",
+      "sourceUrl": "https://www.cauc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ccit.edu.cn",
+      "schoolId": "upstream-ccit",
+      "name": "长春工程学院",
+      "sourceUrl": "https://www.ccit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ccnu.edu.cn",
+      "schoolId": "edu:ccnu.edu.cn",
+      "name": "华中师范大学",
+      "sourceUrl": "https://www.ccnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ccu.edu.cn",
+      "schoolId": "edu:ccu.edu.cn",
+      "name": "长春大学",
+      "sourceUrl": "https://www.ccu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ccut.edu.cn",
+      "schoolId": "edu:ccut.edu.cn",
+      "name": "长春工业大学",
+      "sourceUrl": "https://www.ccut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cdnu.edu.cn",
+      "schoolId": "edu:cdnu.edu.cn",
+      "name": "成都师范学院",
+      "sourceUrl": "https://www.cdnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cdtu.edu.cn",
+      "schoolId": "edu:cdtu.edu.cn",
+      "name": "成都工业学院",
+      "sourceUrl": "https://www.cdtu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cdut.edu.cn",
+      "schoolId": "edu:cdut.edu.cn",
+      "name": "成都理工大学",
+      "sourceUrl": "https://www.cdut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "chzu.edu.cn",
+      "schoolId": "edu:chzu.edu.cn",
+      "name": "滁州学院",
+      "sourceUrl": "https://www.chzu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cjlu.edu.cn",
+      "schoolId": "upstream-cjlu",
+      "name": "中国计量大学",
+      "sourceUrl": "https://www.cjlu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cmc.edu.cn",
+      "schoolId": "upstream-cmc",
+      "name": "成都医学院",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/CMC/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cnu.edu.cn",
+      "schoolId": "edu:cnu.edu.cn",
+      "name": "首都师范大学",
+      "sourceUrl": "https://www.cnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cqie.edu.cn",
+      "schoolId": "upstream-cqie",
+      "name": "重庆工程学院",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/CQIE/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cqjtu.edu.cn",
+      "schoolId": "upstream-cqjtu",
+      "name": "重庆交通大学",
+      "sourceUrl": "https://www.cqjtu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cqnu.edu.cn",
+      "schoolId": "edu:cqnu.edu.cn",
+      "name": "重庆师范大学",
+      "sourceUrl": "https://www.cqnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cqu.edu.cn",
+      "schoolId": "upstream-cqu",
+      "name": "重庆大学",
+      "sourceUrl": "https://www.cqu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cque.edu.cn",
+      "schoolId": "edu:cque.edu.cn",
+      "name": "重庆第二师范学院",
+      "sourceUrl": "https://www.cque.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cqupt.edu.cn",
+      "schoolId": "edu:cqupt.edu.cn",
+      "name": "重庆邮电大学",
+      "sourceUrl": "https://www.cqupt.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cqut.edu.cn",
+      "schoolId": "upstream-cqut",
+      "name": "重庆理工大学",
+      "sourceUrl": "https://www.cqut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "csu.edu.cn",
+      "schoolId": "edu:csu.edu.cn",
+      "name": "中南大学",
+      "sourceUrl": "https://www.csu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "csuft.edu.cn",
+      "schoolId": "upstream-csuft",
+      "name": "中南林业科技大学",
+      "sourceUrl": "https://www.csuft.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "csust.edu.cn",
+      "schoolId": "edu:csust.edu.cn",
+      "name": "长沙理工大学",
+      "sourceUrl": "https://www.csust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cugb.edu.cn",
+      "schoolId": "edu:cugb.edu.cn",
+      "name": "中国地质大学（北京）",
+      "sourceUrl": "https://www.cugb.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cuit.edu.cn",
+      "schoolId": "upstream-cuit",
+      "name": "成都信息工程大学",
+      "sourceUrl": "https://www.cuit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cup.edu.cn",
+      "schoolId": "china-university-of-petroleum-beijing",
+      "name": "中国石油大学（北京）",
+      "sourceUrl": "https://grs.cup.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cust.edu.cn",
+      "schoolId": "upstream-cust",
+      "name": "长春理工大学",
+      "sourceUrl": "https://www.cust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cwnu.edu.cn",
+      "schoolId": "edu:cwnu.edu.cn",
+      "name": "西华师范大学",
+      "sourceUrl": "https://www.cwnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "cxtc.edu.cn",
+      "schoolId": "edu:cxtc.edu.cn",
+      "name": "楚雄师范学院",
+      "sourceUrl": "https://www.cxtc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "czc.edu.cn",
+      "schoolId": "edu:czc.edu.cn",
+      "name": "长治学院",
+      "sourceUrl": "https://www.czc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "czu.edu.cn",
+      "schoolId": "edu:czu.edu.cn",
+      "name": "池州学院",
+      "sourceUrl": "https://www.czu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "dali.edu.cn",
+      "schoolId": "edu:dali.edu.cn",
+      "name": "大理大学",
+      "sourceUrl": "https://www.dali.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "dhu.edu.cn",
+      "schoolId": "edu:dhu.edu.cn",
+      "name": "东华大学",
+      "sourceUrl": "https://www.dhu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "dlmu.edu.cn",
+      "schoolId": "edu:dlmu.edu.cn",
+      "name": "大连海事大学",
+      "sourceUrl": "https://www.dlmu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ecnu.edu.cn",
+      "schoolId": "edu:ecnu.edu.cn",
+      "name": "华东师范大学",
+      "sourceUrl": "https://www.ecnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ecust.edu.cn",
+      "schoolId": "edu:ecust.edu.cn",
+      "name": "华东理工大学",
+      "sourceUrl": "https://www.ecust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "fjsmu.edu.cn",
+      "schoolId": "edu:fjsmu.edu.cn",
+      "name": "三明学院",
+      "sourceUrl": "https://www.fjsmu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "fudan.edu.cn",
+      "schoolId": "edu:fudan.edu.cn",
+      "name": "复旦大学",
+      "sourceUrl": "https://www.fudan.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "fzu.edu.cn",
+      "schoolId": "edu:fzu.edu.cn",
+      "name": "福州大学",
+      "sourceUrl": "https://www.fzu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gdei.edu.cn",
+      "schoolId": "edu:gdei.edu.cn",
+      "name": "广东第二师范学院",
+      "sourceUrl": "https://www.gdei.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gdkm.edu.cn",
+      "schoolId": "upstream-gdkm",
+      "name": "广东科贸职业学院",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/GDKM/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gdou.edu.cn",
+      "schoolId": "upstream-gdou",
+      "name": "广东海洋大学",
+      "sourceUrl": "https://www.gdou.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gdupt.edu.cn",
+      "schoolId": "edu:gdupt.edu.cn",
+      "name": "广东石油化工学院",
+      "sourceUrl": "https://www.gdupt.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gdut.edu.cn",
+      "schoolId": "edu:gdut.edu.cn",
+      "name": "广东工业大学",
+      "sourceUrl": "https://www.gdut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "git.edu.cn",
+      "schoolId": "edu:git.edu.cn",
+      "name": "贵州理工学院",
+      "sourceUrl": "https://www.git.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "glut.edu.cn",
+      "schoolId": "edu:glut.edu.cn",
+      "name": "桂林理工大学",
+      "sourceUrl": "https://www.glut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gsau.edu.cn",
+      "schoolId": "edu:gsau.edu.cn",
+      "name": "甘肃农业大学",
+      "sourceUrl": "https://www.gsau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "guat.edu.cn",
+      "schoolId": "edu:guat.edu.cn",
+      "name": "桂林航天工业学院",
+      "sourceUrl": "https://www.guat.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gues.edu.cn",
+      "schoolId": "edu:gues.edu.cn",
+      "name": "贵州工程应用技术学院",
+      "sourceUrl": "https://www.gues.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gxmu.edu.cn",
+      "schoolId": "upstream-gxmu",
+      "name": "广西医科大学",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/GXMU/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gxnu.edu.cn",
+      "schoolId": "edu:gxnu.edu.cn",
+      "name": "广西师范大学",
+      "sourceUrl": "https://www.gxnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gxstnu.edu.cn",
+      "schoolId": "upstream-gxstnu",
+      "name": "广西科技师范学院",
+      "sourceUrl": "https://www.gxstnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gzhmu.edu.cn",
+      "schoolId": "upstream-gzhmu",
+      "name": "广州医科大学",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/GZHMU/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "gznc.edu.cn",
+      "schoolId": "edu:gznc.edu.cn",
+      "name": "贵州师范学院",
+      "sourceUrl": "https://www.gznc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hait.edu.cn",
+      "schoolId": "edu:hait.edu.cn",
+      "name": "河南工学院",
+      "sourceUrl": "https://www.hait.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "haust.edu.cn",
+      "schoolId": "upstream-haust",
+      "name": "河南科技大学",
+      "sourceUrl": "https://www.haust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "haut.edu.cn",
+      "schoolId": "upstream-haut",
+      "name": "河南工业大学",
+      "sourceUrl": "https://www.haut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hbnu.edu.cn",
+      "schoolId": "edu:hbnu.edu.cn",
+      "name": "湖北师范大学",
+      "sourceUrl": "https://www.hbnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hbu.edu.cn",
+      "schoolId": "edu:hbu.edu.cn",
+      "name": "河北大学",
+      "sourceUrl": "https://www.hbu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hcnu.edu.cn",
+      "schoolId": "edu:hcnu.edu.cn",
+      "name": "河池学院",
+      "sourceUrl": "https://www.hcnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hdc.edu.cn",
+      "schoolId": "edu:hdc.edu.cn",
+      "name": "邯郸学院",
+      "sourceUrl": "https://www.hdc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hdu.edu.cn",
+      "schoolId": "edu:hdu.edu.cn",
+      "name": "杭州电子科技大学",
+      "sourceUrl": "https://www.hdu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hebiace.edu.cn",
+      "schoolId": "edu:hebiace.edu.cn",
+      "name": "河北建筑工程学院",
+      "sourceUrl": "https://www.hebiace.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "henu.edu.cn",
+      "schoolId": "edu:henu.edu.cn",
+      "name": "河南大学",
+      "sourceUrl": "https://www.henu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hevttc.edu.cn",
+      "schoolId": "edu:hevttc.edu.cn",
+      "name": "河北科技师范学院",
+      "sourceUrl": "https://www.hevttc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hhu.edu.cn",
+      "schoolId": "edu:hhu.edu.cn",
+      "name": "河海大学",
+      "sourceUrl": "https://www.hhu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hist.edu.cn",
+      "schoolId": "edu:hist.edu.cn",
+      "name": "河南科技学院",
+      "sourceUrl": "https://www.hist.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hit.edu.cn",
+      "schoolId": "edu:hit.edu.cn",
+      "name": "哈尔滨工业大学",
+      "sourceUrl": "https://www.hit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hncj.edu.cn",
+      "schoolId": "edu:hncj.edu.cn",
+      "name": "河南城建学院",
+      "sourceUrl": "https://www.hncj.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hnfnu.edu.cn",
+      "schoolId": "edu:hnfnu.edu.cn",
+      "name": "湖南第一师范学院",
+      "sourceUrl": "https://www.hnfnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hnie.edu.cn",
+      "schoolId": "edu:hnie.edu.cn",
+      "name": "湖南工程学院",
+      "sourceUrl": "https://www.hnie.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hnit.edu.cn",
+      "schoolId": "edu:hnit.edu.cn",
+      "name": "湖南工学院",
+      "sourceUrl": "https://www.hnit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hnmu.edu.cn",
+      "schoolId": "edu:hnmu.edu.cn",
+      "name": "湖南医药学院",
+      "sourceUrl": "https://www.hnmu.edu.cn/index.htm",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hnu.edu.cn",
+      "schoolId": "edu:hnu.edu.cn",
+      "name": "湖南大学",
+      "sourceUrl": "https://www.hnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hnuahe.edu.cn",
+      "schoolId": "edu:hnuahe.edu.cn",
+      "name": "河南牧业经济学院",
+      "sourceUrl": "https://www.hnuahe.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hnzj.edu.cn",
+      "schoolId": "upstream-hnzy",
+      "name": "河南职业技术学院",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/HNZY/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hqu.edu.cn",
+      "schoolId": "edu:hqu.edu.cn",
+      "name": "华侨大学",
+      "sourceUrl": "https://www.hqu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hrbu.edu.cn",
+      "schoolId": "edu:hrbu.edu.cn",
+      "name": "哈尔滨学院",
+      "sourceUrl": "https://zsxx.hrbu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hsnc.edu.cn",
+      "schoolId": "edu:hsnc.edu.cn",
+      "name": "衡水学院",
+      "sourceUrl": "https://www.hsnc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hstc.edu.cn",
+      "schoolId": "edu:hstc.edu.cn",
+      "name": "韩山师范学院",
+      "sourceUrl": "https://www.hstc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hsu.edu.cn",
+      "schoolId": "edu:hsu.edu.cn",
+      "name": "黄山学院",
+      "sourceUrl": "https://www.hsu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "huanghuai.edu.cn",
+      "schoolId": "edu:huanghuai.edu.cn",
+      "name": "黄淮学院",
+      "sourceUrl": "https://www.huanghuai.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hubu.edu.cn",
+      "schoolId": "edu:hubu.edu.cn",
+      "name": "湖北大学",
+      "sourceUrl": "https://www.hubu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hue.edu.cn",
+      "schoolId": "edu:hue.edu.cn",
+      "name": "湖北第二师范学院",
+      "sourceUrl": "https://www.hue.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "huel.edu.cn",
+      "schoolId": "upstream-huel",
+      "name": "河南财经政法大学",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/HUEL/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hunau.edu.cn",
+      "schoolId": "edu:hunau.edu.cn",
+      "name": "湖南农业大学",
+      "sourceUrl": "https://www.hunau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hust.edu.cn",
+      "schoolId": "edu:hust.edu.cn",
+      "name": "华中科技大学",
+      "sourceUrl": "https://www.hust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hxu.edu.cn",
+      "schoolId": "edu:hxu.edu.cn",
+      "name": "河西学院",
+      "sourceUrl": "https://www.hxu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hynu.edu.cn",
+      "schoolId": "upstream-hynu",
+      "name": "衡阳师范学院",
+      "sourceUrl": "https://www.hynu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hytc.edu.cn",
+      "schoolId": "edu:hytc.edu.cn",
+      "name": "淮阴师范学院",
+      "sourceUrl": "https://www.hytc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hzau.edu.cn",
+      "schoolId": "edu:hzau.edu.cn",
+      "name": "华中农业大学",
+      "sourceUrl": "https://www.hzau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "hzu.edu.cn",
+      "schoolId": "edu:hzu.edu.cn",
+      "name": "惠州学院",
+      "sourceUrl": "https://www.hzu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "imau.edu.cn",
+      "schoolId": "edu:imau.edu.cn",
+      "name": "内蒙古农业大学",
+      "sourceUrl": "https://www.imau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "imnc.edu.cn",
+      "schoolId": "upstream-imnc",
+      "name": "呼和浩特民族学院",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/IMNC/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "imnu.edu.cn",
+      "schoolId": "edu:imnu.edu.cn",
+      "name": "内蒙古师范大学",
+      "sourceUrl": "https://www.imnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "imun.edu.cn",
+      "schoolId": "edu:imun.edu.cn",
+      "name": "内蒙古民族大学",
+      "sourceUrl": "https://www.imun.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "imut.edu.cn",
+      "schoolId": "edu:imut.edu.cn",
+      "name": "内蒙古工业大学",
+      "sourceUrl": "https://www.imut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jci.edu.cn",
+      "schoolId": "edu:jci.edu.cn",
+      "name": "景德镇陶瓷大学",
+      "sourceUrl": "https://www.jci.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jgsu.edu.cn",
+      "schoolId": "edu:jgsu.edu.cn",
+      "name": "井冈山大学",
+      "sourceUrl": "https://www.jgsu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jhun.edu.cn",
+      "schoolId": "edu:jhun.edu.cn",
+      "name": "江汉大学",
+      "sourceUrl": "https://www.jhun.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jiangnan.edu.cn",
+      "schoolId": "edu:jiangnan.edu.cn",
+      "name": "江南大学",
+      "sourceUrl": "https://www.jiangnan.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jit.edu.cn",
+      "schoolId": "edu:jit.edu.cn",
+      "name": "金陵科技学院",
+      "sourceUrl": "https://www.jit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jju.edu.cn",
+      "schoolId": "edu:jju.edu.cn",
+      "name": "九江学院",
+      "sourceUrl": "https://m.jju.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jlau.edu.cn",
+      "schoolId": "edu:jlau.edu.cn",
+      "name": "吉林农业大学",
+      "sourceUrl": "https://www.jlau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jlnu.edu.cn",
+      "schoolId": "edu:jlnu.edu.cn",
+      "name": "吉林师范大学",
+      "sourceUrl": "https://www.jlnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jlu.edu.cn",
+      "schoolId": "upstream-jlu",
+      "name": "吉林大学",
+      "sourceUrl": "https://www.jlu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jnu.edu.cn",
+      "schoolId": "upstream-jnu",
+      "name": "暨南大学",
+      "sourceUrl": "https://jnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jnxy.edu.cn",
+      "schoolId": "edu:jnxy.edu.cn",
+      "name": "济宁学院",
+      "sourceUrl": "https://www.jnxy.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jxutcm.edu.cn",
+      "schoolId": "upstream-jxutcm",
+      "name": "江西中医药大学",
+      "sourceUrl": "https://github.com/Mutx163/qingyu_warehouse/blob/708cf9f20e568529e6c1c8966efa68e7adca41db/resources/JXUTCM/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jxycu.edu.cn",
+      "schoolId": "edu:jxycu.edu.cn",
+      "name": "宜春学院",
+      "sourceUrl": "https://www.jxycu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jyu.edu.cn",
+      "schoolId": "edu:jyu.edu.cn",
+      "name": "嘉应学院",
+      "sourceUrl": "https://www.jyu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "jzxy.edu.cn",
+      "schoolId": "edu:jzxy.edu.cn",
+      "name": "晋中学院",
+      "sourceUrl": "https://www.jzxy.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "kluniv.edu.cn",
+      "schoolId": "edu:kluniv.edu.cn",
+      "name": "凯里学院",
+      "sourceUrl": "https://www.kluniv.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "kmu.edu.cn",
+      "schoolId": "edu:kmu.edu.cn",
+      "name": "昆明学院",
+      "sourceUrl": "https://www.kmu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "kmust.edu.cn",
+      "schoolId": "edu:kmust.edu.cn",
+      "name": "昆明理工大学",
+      "sourceUrl": "https://www.kmust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ksu.edu.cn",
+      "schoolId": "edu:ksu.edu.cn",
+      "name": "喀什大学",
+      "sourceUrl": "https://www.ksu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lcu.edu.cn",
+      "schoolId": "edu:lcu.edu.cn",
+      "name": "聊城大学",
+      "sourceUrl": "https://www.lcu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ldxy.edu.cn",
+      "schoolId": "edu:ldxy.edu.cn",
+      "name": "陇东学院",
+      "sourceUrl": "https://www.ldxy.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lit.edu.cn",
+      "schoolId": "upstream-lit",
+      "name": "洛阳理工学院",
+      "sourceUrl": "https://www.lit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lnist.edu.cn",
+      "schoolId": "edu:lnist.edu.cn",
+      "name": "辽宁科技学院",
+      "sourceUrl": "https://www.lnist.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lnnu.edu.cn",
+      "schoolId": "edu:lnnu.edu.cn",
+      "name": "辽宁师范大学",
+      "sourceUrl": "https://www.lnnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lnpu.edu.cn",
+      "schoolId": "edu:lnpu.edu.cn",
+      "name": "辽宁石油化工大学",
+      "sourceUrl": "https://www.lnpu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lntu.edu.cn",
+      "schoolId": "edu:lntu.edu.cn",
+      "name": "辽宁工程技术大学",
+      "sourceUrl": "https://www.lntu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lpssy.edu.cn",
+      "schoolId": "edu:lpssy.edu.cn",
+      "name": "六盘水师范学院",
+      "sourceUrl": "https://www.lpssy.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lsu.edu.cn",
+      "schoolId": "edu:lsu.edu.cn",
+      "name": "丽水学院",
+      "sourceUrl": "https://www.lsu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "luas.edu.cn",
+      "schoolId": "edu:luas.edu.cn",
+      "name": "兰州文理学院",
+      "sourceUrl": "https://www.luas.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lyu.edu.cn",
+      "schoolId": "upstream-lyu",
+      "name": "临沂大学",
+      "sourceUrl": "https://www.lyu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lyun.edu.cn",
+      "schoolId": "edu:lyun.edu.cn",
+      "name": "龙岩学院",
+      "sourceUrl": "https://www.lyun.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lzcu.edu.cn",
+      "schoolId": "edu:lzcu.edu.cn",
+      "name": "兰州城市学院",
+      "sourceUrl": "https://www.lzcu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lzit.edu.cn",
+      "schoolId": "edu:lzit.edu.cn",
+      "name": "兰州工业学院",
+      "sourceUrl": "https://www.lzit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lzjtu.edu.cn",
+      "schoolId": "edu:lzjtu.edu.cn",
+      "name": "兰州交通大学",
+      "sourceUrl": "https://www.lzjtu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "lzu.edu.cn",
+      "schoolId": "edu:lzu.edu.cn",
+      "name": "兰州大学",
+      "sourceUrl": "https://www.lzu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "mnnu.edu.cn",
+      "schoolId": "edu:mnnu.edu.cn",
+      "name": "闽南师范大学",
+      "sourceUrl": "https://www.mnnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "muhn.edu.cn",
+      "schoolId": "edu:muhn.edu.cn",
+      "name": "海南医科大学",
+      "sourceUrl": "https://muhn.edu.cn/xxgk/lsyg.htm",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nbu.edu.cn",
+      "schoolId": "edu:nbu.edu.cn",
+      "name": "宁波大学",
+      "sourceUrl": "https://www.nbu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ncepu.edu.cn",
+      "schoolId": "edu:ncepu.edu.cn",
+      "name": "华北电力大学",
+      "sourceUrl": "https://www.ncepu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nchu.edu.cn",
+      "schoolId": "edu:nchu.edu.cn",
+      "name": "南昌航空大学",
+      "sourceUrl": "https://www.nchu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nciae.edu.cn",
+      "schoolId": "edu:nciae.edu.cn",
+      "name": "北华航天工业学院",
+      "sourceUrl": "https://www.nciae.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ncwu.edu.cn",
+      "schoolId": "edu:ncwu.edu.cn",
+      "name": "华北水利水电大学",
+      "sourceUrl": "https://www.ncwu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nefu.edu.cn",
+      "schoolId": "upstream-nefu",
+      "name": "东北林业大学",
+      "sourceUrl": "https://www.nefu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nenu.edu.cn",
+      "schoolId": "upstream-nenu",
+      "name": "东北师范大学",
+      "sourceUrl": "https://www.nenu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "neu.edu.cn",
+      "schoolId": "upstream-neu",
+      "name": "东北大学",
+      "sourceUrl": "https://www.neu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "njfu.edu.cn",
+      "schoolId": "upstream-njfu",
+      "name": "南京林业大学",
+      "sourceUrl": "https://www.njfu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "njit.edu.cn",
+      "schoolId": "edu:njit.edu.cn",
+      "name": "南京工程学院",
+      "sourceUrl": "https://www.njit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "njts.edu.cn",
+      "schoolId": "edu:njts.edu.cn",
+      "name": "南京特殊教育师范学院",
+      "sourceUrl": "https://www.njts.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "njupt.edu.cn",
+      "schoolId": "upstream-njupt",
+      "name": "南京邮电大学",
+      "sourceUrl": "https://www.njupt.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "njxzc.edu.cn",
+      "schoolId": "edu:njxzc.edu.cn",
+      "name": "南京晓庄学院",
+      "sourceUrl": "https://www.njxzc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nuist.edu.cn",
+      "schoolId": "upstream-nuist",
+      "name": "南京信息工程大学",
+      "sourceUrl": "https://www.nuist.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nustti.edu.cn",
+      "schoolId": "upstream-nustti",
+      "name": "南京理工大学泰州科技学院",
+      "sourceUrl": "https://github.com/Mutx163/qingyu_warehouse/blob/708cf9f20e568529e6c1c8966efa68e7adca41db/resources/NUSTTI/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nwpu.edu.cn",
+      "schoolId": "upstream-nwpu",
+      "name": "西北工业大学",
+      "sourceUrl": "https://www.nwpu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nwsuaf.edu.cn",
+      "schoolId": "edu:nwsuaf.edu.cn",
+      "name": "西北农林科技大学",
+      "sourceUrl": "https://www.nwsuaf.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nwu.edu.cn",
+      "schoolId": "edu:nwu.edu.cn",
+      "name": "西北大学",
+      "sourceUrl": "https://www.nwu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nyist.edu.cn",
+      "schoolId": "edu:nyist.edu.cn",
+      "name": "南阳理工学院",
+      "sourceUrl": "https://www.nyist.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "nynu.edu.cn",
+      "schoolId": "upstream-nynu",
+      "name": "南阳师范学院",
+      "sourceUrl": "https://www.nynu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "oit.edu.cn",
+      "schoolId": "edu:oit.edu.cn",
+      "name": "鄂尔多斯应用技术学院",
+      "sourceUrl": "https://www.oit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "pdsu.edu.cn",
+      "schoolId": "edu:pdsu.edu.cn",
+      "name": "平顶山学院",
+      "sourceUrl": "https://www.pdsu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "pku.edu.cn",
+      "schoolId": "edu:pku.edu.cn",
+      "name": "北京大学",
+      "sourceUrl": "https://www.pku.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ptu.edu.cn",
+      "schoolId": "edu:ptu.edu.cn",
+      "name": "莆田学院",
+      "sourceUrl": "https://www.ptu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "qau.edu.cn",
+      "schoolId": "edu:qau.edu.cn",
+      "name": "青岛农业大学",
+      "sourceUrl": "https://www.qau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "qdu.edu.cn",
+      "schoolId": "upstream-qdu",
+      "name": "青岛大学",
+      "sourceUrl": "https://www.qdu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "qfnu.edu.cn",
+      "schoolId": "edu:qfnu.edu.cn",
+      "name": "曲阜师范大学",
+      "sourceUrl": "https://www.qfnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "qhnu.edu.cn",
+      "schoolId": "edu:qhnu.edu.cn",
+      "name": "青海师范大学",
+      "sourceUrl": "https://www.qhnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "qjnu.edu.cn",
+      "schoolId": "upstream-qjnu",
+      "name": "曲靖师范学院",
+      "sourceUrl": "https://www.qjnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "qlu.edu.cn",
+      "schoolId": "edu:qlu.edu.cn",
+      "name": "齐鲁工业大学",
+      "sourceUrl": "https://www.qlu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "qqhru.edu.cn",
+      "schoolId": "upstream-qqhru",
+      "name": "齐齐哈尔大学",
+      "sourceUrl": "https://www.qqhru.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "qust.edu.cn",
+      "schoolId": "edu:qust.edu.cn",
+      "name": "青岛科技大学",
+      "sourceUrl": "https://www.qust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "qztc.edu.cn",
+      "schoolId": "edu:qztc.edu.cn",
+      "name": "泉州师范学院",
+      "sourceUrl": "https://www.qztc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ruc.edu.cn",
+      "schoolId": "edu:ruc.edu.cn",
+      "name": "中国人民大学",
+      "sourceUrl": "https://www.ruc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sasu.edu.cn",
+      "schoolId": "edu:sasu.edu.cn",
+      "name": "四川文理学院",
+      "sourceUrl": "https://www.sasu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sau.edu.cn",
+      "schoolId": "edu:sau.edu.cn",
+      "name": "沈阳航空航天大学",
+      "sourceUrl": "https://www.sau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "scau.edu.cn",
+      "schoolId": "edu:scau.edu.cn",
+      "name": "华南农业大学",
+      "sourceUrl": "https://www.scau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "scnu.edu.cn",
+      "schoolId": "upstream-scnu",
+      "name": "华南师范大学",
+      "sourceUrl": "https://www.scnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "scu.edu.cn",
+      "schoolId": "edu:scu.edu.cn",
+      "name": "四川大学",
+      "sourceUrl": "https://www.scu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "scuec.edu.cn",
+      "schoolId": "upstream-scuec",
+      "name": "中南民族大学",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/SCUEC/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "scun.edu.cn",
+      "schoolId": "edu:scun.edu.cn",
+      "name": "四川民族学院",
+      "sourceUrl": "https://www.scun.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "scut.edu.cn",
+      "schoolId": "upstream-scut",
+      "name": "华南理工大学",
+      "sourceUrl": "https://www.scut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sdaeu.edu.cn",
+      "schoolId": "edu:sdaeu.edu.cn",
+      "name": "山东农业工程学院",
+      "sourceUrl": "https://www.sdaeu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sdjtu.edu.cn",
+      "schoolId": "upstream-sdjtu",
+      "name": "山东交通学院",
+      "sourceUrl": "https://www.sdjtu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sdju.edu.cn",
+      "schoolId": "edu:sdju.edu.cn",
+      "name": "上海电机学院",
+      "sourceUrl": "https://www.sdju.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sdjzu.edu.cn",
+      "schoolId": "edu:sdjzu.edu.cn",
+      "name": "山东建筑大学",
+      "sourceUrl": "https://www.sdjzu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sdmu.edu.cn",
+      "schoolId": "edu:sdmu.edu.cn",
+      "name": "山东管理学院",
+      "sourceUrl": "https://www.sdmu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sdu.edu.cn",
+      "schoolId": "edu:sdu.edu.cn",
+      "name": "山东大学",
+      "sourceUrl": "https://www.sdu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sdust.edu.cn",
+      "schoolId": "edu:sdust.edu.cn",
+      "name": "山东科技大学",
+      "sourceUrl": "https://www.sdust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sdut.edu.cn",
+      "schoolId": "edu:sdut.edu.cn",
+      "name": "山东理工大学",
+      "sourceUrl": "https://www.sdut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sdwu.edu.cn",
+      "schoolId": "edu:sdwu.edu.cn",
+      "name": "山东女子学院",
+      "sourceUrl": "https://www.sdwu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "shanghaitech.edu.cn",
+      "schoolId": "edu:shanghaitech.edu.cn",
+      "name": "上海科技大学",
+      "sourceUrl": "https://www.shanghaitech.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "shmtu.edu.cn",
+      "schoolId": "edu:shmtu.edu.cn",
+      "name": "上海海事大学",
+      "sourceUrl": "https://www.shmtu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "shnu.edu.cn",
+      "schoolId": "upstream-shnu",
+      "name": "上海师范大学",
+      "sourceUrl": "https://www.shnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "shou.edu.cn",
+      "schoolId": "edu:shou.edu.cn",
+      "name": "上海海洋大学",
+      "sourceUrl": "https://www.shou.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "shu.edu.cn",
+      "schoolId": "edu:shu.edu.cn",
+      "name": "上海大学",
+      "sourceUrl": "https://www.shu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sicau.edu.cn",
+      "schoolId": "edu:sicau.edu.cn",
+      "name": "四川农业大学",
+      "sourceUrl": "https://www.sicau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sicnu.edu.cn",
+      "schoolId": "edu:sicnu.edu.cn",
+      "name": "四川师范大学",
+      "sourceUrl": "https://www.sicnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sit.edu.cn",
+      "schoolId": "edu:sit.edu.cn",
+      "name": "上海应用技术大学",
+      "sourceUrl": "https://www.sit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sjtu.edu.cn",
+      "schoolId": "edu:sjtu.edu.cn",
+      "name": "上海交通大学",
+      "sourceUrl": "https://www.sjtu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sjzc.edu.cn",
+      "schoolId": "edu:sjzc.edu.cn",
+      "name": "石家庄学院",
+      "sourceUrl": "https://www.sjzc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sjzu.edu.cn",
+      "schoolId": "edu:sjzu.edu.cn",
+      "name": "沈阳建筑大学",
+      "sourceUrl": "https://www.sjzu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "snnu.edu.cn",
+      "schoolId": "edu:snnu.edu.cn",
+      "name": "陕西师范大学",
+      "sourceUrl": "https://www.snnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "snut.edu.cn",
+      "schoolId": "edu:snut.edu.cn",
+      "name": "陕西理工大学",
+      "sourceUrl": "https://www.snut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sqnu.edu.cn",
+      "schoolId": "edu:sqnu.edu.cn",
+      "name": "商丘师范学院",
+      "sourceUrl": "https://www.sqnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sspu.edu.cn",
+      "schoolId": "edu:sspu.edu.cn",
+      "name": "上海第二工业大学",
+      "sourceUrl": "https://www.sspu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "stdu.edu.cn",
+      "schoolId": "edu:stdu.edu.cn",
+      "name": "石家庄铁道大学",
+      "sourceUrl": "https://www.stdu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "stu.edu.cn",
+      "schoolId": "edu:stu.edu.cn",
+      "name": "汕头大学",
+      "sourceUrl": "https://www.stu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sues.edu.cn",
+      "schoolId": "edu:sues.edu.cn",
+      "name": "上海工程技术大学",
+      "sourceUrl": "https://www.sues.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sust.edu.cn",
+      "schoolId": "edu:sust.edu.cn",
+      "name": "陕西科技大学",
+      "sourceUrl": "https://www.sust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sut.edu.cn",
+      "schoolId": "edu:sut.edu.cn",
+      "name": "沈阳工业大学",
+      "sourceUrl": "https://www.sut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "swjtu.edu.cn",
+      "schoolId": "upstream-swjtu",
+      "name": "西南交通大学",
+      "sourceUrl": "https://www.swjtu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "swpu.edu.cn",
+      "schoolId": "edu:swpu.edu.cn",
+      "name": "西南石油大学",
+      "sourceUrl": "https://www.swpu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "swust.edu.cn",
+      "schoolId": "edu:swust.edu.cn",
+      "name": "西南科技大学",
+      "sourceUrl": "https://www.swust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sxau.edu.cn",
+      "schoolId": "edu:sxau.edu.cn",
+      "name": "山西农业大学",
+      "sourceUrl": "https://www.sxau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sxdtdx.edu.cn",
+      "schoolId": "edu:sxdtdx.edu.cn",
+      "name": "山西大同大学",
+      "sourceUrl": "https://www.sxdtdx.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sxnu.edu.cn",
+      "schoolId": "edu:sxnu.edu.cn",
+      "name": "山西师范大学",
+      "sourceUrl": "https://www.sxnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "syau.edu.cn",
+      "schoolId": "edu:syau.edu.cn",
+      "name": "沈阳农业大学",
+      "sourceUrl": "https://www.syau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "sylu.edu.cn",
+      "schoolId": "edu:sylu.edu.cn",
+      "name": "沈阳理工大学",
+      "sourceUrl": "https://www.sylu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "synu.edu.cn",
+      "schoolId": "edu:synu.edu.cn",
+      "name": "沈阳师范大学",
+      "sourceUrl": "https://www.synu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "syu.edu.cn",
+      "schoolId": "edu:syu.edu.cn",
+      "name": "沈阳大学",
+      "sourceUrl": "https://www.syu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "syuct.edu.cn",
+      "schoolId": "edu:syuct.edu.cn",
+      "name": "沈阳化工大学",
+      "sourceUrl": "https://www.syuct.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "szu.edu.cn",
+      "schoolId": "edu:szu.edu.cn",
+      "name": "深圳大学",
+      "sourceUrl": "https://www.szu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "taru.edu.cn",
+      "schoolId": "edu:taru.edu.cn",
+      "name": "塔里木大学",
+      "sourceUrl": "https://www.taru.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tcu.edu.cn",
+      "schoolId": "edu:tcu.edu.cn",
+      "name": "天津城建大学",
+      "sourceUrl": "https://www.tcu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "thnu.edu.cn",
+      "schoolId": "edu:thnu.edu.cn",
+      "name": "通化师范学院",
+      "sourceUrl": "https://www.thnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tit.edu.cn",
+      "schoolId": "edu:tit.edu.cn",
+      "name": "太原工业学院",
+      "sourceUrl": "https://www.tit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tjut.edu.cn",
+      "schoolId": "edu:tjut.edu.cn",
+      "name": "天津理工大学",
+      "sourceUrl": "https://www.tjut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tsc.edu.cn",
+      "schoolId": "edu:tsc.edu.cn",
+      "name": "唐山学院",
+      "sourceUrl": "https://www.tsc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tsinghua.edu.cn",
+      "schoolId": "edu:tsinghua.edu.cn",
+      "name": "清华大学",
+      "sourceUrl": "https://www.tsinghua.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tskjxy.edu.cn",
+      "schoolId": "taishan-university-of-science-and-technology",
+      "name": "泰山科技学院",
+      "sourceUrl": "https://jxky.tskjxy.edu.cn/jwxt.htm",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tstc.edu.cn",
+      "schoolId": "edu:tstc.edu.cn",
+      "name": "唐山师范学院",
+      "sourceUrl": "https://www.tstc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tsu.edu.cn",
+      "schoolId": "edu:tsu.edu.cn",
+      "name": "泰山学院",
+      "sourceUrl": "https://www.tsu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tust.edu.cn",
+      "schoolId": "edu:tust.edu.cn",
+      "name": "天津科技大学",
+      "sourceUrl": "https://www.tust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tute.edu.cn",
+      "schoolId": "edu:tute.edu.cn",
+      "name": "天津职业技术师范大学",
+      "sourceUrl": "https://www.tute.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tyu.edu.cn",
+      "schoolId": "edu:tyu.edu.cn",
+      "name": "太原学院",
+      "sourceUrl": "https://tyu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tyust.edu.cn",
+      "schoolId": "edu:tyust.edu.cn",
+      "name": "太原科技大学",
+      "sourceUrl": "https://www.tyust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "tzc.edu.cn",
+      "schoolId": "edu:tzc.edu.cn",
+      "name": "台州学院",
+      "sourceUrl": "https://www.tzc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "uestc.edu.cn",
+      "schoolId": "upstream-uestc",
+      "name": "电子科技大学",
+      "sourceUrl": "https://www.uestc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "uoh.edu.cn",
+      "schoolId": "edu:uoh.edu.cn",
+      "name": "红河学院",
+      "sourceUrl": "https://www.uoh.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "upc.edu.cn",
+      "schoolId": "upstream-upc",
+      "name": "中国石油大学（华东）",
+      "sourceUrl": "https://www.upc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "usst.edu.cn",
+      "schoolId": "edu:usst.edu.cn",
+      "name": "上海理工大学",
+      "sourceUrl": "https://www.usst.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ustc.edu.cn",
+      "schoolId": "upstream-ustc",
+      "name": "中国科学技术大学",
+      "sourceUrl": "https://www.ustc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "wbu.edu.cn",
+      "schoolId": "upstream-wbu",
+      "name": "武汉商学院",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/WBU/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "wfu.edu.cn",
+      "schoolId": "edu:wfu.edu.cn",
+      "name": "潍坊学院",
+      "sourceUrl": "https://www.wfu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "whpu.edu.cn",
+      "schoolId": "edu:whpu.edu.cn",
+      "name": "武汉轻工大学",
+      "sourceUrl": "https://www.whpu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "whu.edu.cn",
+      "schoolId": "edu:whu.edu.cn",
+      "name": "武汉大学",
+      "sourceUrl": "https://www.whu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "whut.edu.cn",
+      "schoolId": "upstream-whut",
+      "name": "武汉理工大学",
+      "sourceUrl": "https://www.whut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "wifa.edu.cn",
+      "schoolId": "edu:wifa.edu.cn",
+      "name": "武汉外语外事职业学院",
+      "sourceUrl": "https://www.wifa.edu.cn/list_2.html",
+      "aliases": []
+    },
+    {
+      "rootDomain": "wit.edu.cn",
+      "schoolId": "edu:wit.edu.cn",
+      "name": "武汉工程大学",
+      "sourceUrl": "https://www.wit.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "wsu.edu.cn",
+      "schoolId": "edu:wsu.edu.cn",
+      "name": "文山学院",
+      "sourceUrl": "https://www.wsu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "wuyiu.edu.cn",
+      "schoolId": "edu:wuyiu.edu.cn",
+      "name": "武夷学院",
+      "sourceUrl": "https://www.wuyiu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "wxc.edu.cn",
+      "schoolId": "edu:wxc.edu.cn",
+      "name": "皖西学院",
+      "sourceUrl": "https://www.wxc.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "wyu.edu.cn",
+      "schoolId": "edu:wyu.edu.cn",
+      "name": "五邑大学",
+      "sourceUrl": "https://www.wyu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xatu.edu.cn",
+      "schoolId": "edu:xatu.edu.cn",
+      "name": "西安工业大学",
+      "sourceUrl": "https://www.xatu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xauat.edu.cn",
+      "schoolId": "upstream-xauat",
+      "name": "西安建筑科技大学",
+      "sourceUrl": "https://www.xauat.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xaut.edu.cn",
+      "schoolId": "edu:xaut.edu.cn",
+      "name": "西安理工大学",
+      "sourceUrl": "https://www.xaut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xcu.edu.cn",
+      "schoolId": "upstream-xcu",
+      "name": "许昌学院",
+      "sourceUrl": "https://www.xcu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xidian.edu.cn",
+      "schoolId": "edu:xidian.edu.cn",
+      "name": "西安电子科技大学",
+      "sourceUrl": "https://www.xidian.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xjau.edu.cn",
+      "schoolId": "edu:xjau.edu.cn",
+      "name": "新疆农业大学",
+      "sourceUrl": "https://www.xjau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xjie.edu.cn",
+      "schoolId": "edu:xjie.edu.cn",
+      "name": "新疆工程学院",
+      "sourceUrl": "https://www.xjie.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xjnu.edu.cn",
+      "schoolId": "edu:xjnu.edu.cn",
+      "name": "新疆师范大学",
+      "sourceUrl": "https://www.xjnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xmut.edu.cn",
+      "schoolId": "edu:xmut.edu.cn",
+      "name": "厦门理工学院",
+      "sourceUrl": "https://www.xmut.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xpu.edu.cn",
+      "schoolId": "edu:xpu.edu.cn",
+      "name": "西安工程大学",
+      "sourceUrl": "https://www.xpu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xust.edu.cn",
+      "schoolId": "edu:xust.edu.cn",
+      "name": "西安科技大学",
+      "sourceUrl": "https://www.xust.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xxu.edu.cn",
+      "schoolId": "edu:xxu.edu.cn",
+      "name": "新乡学院",
+      "sourceUrl": "https://www.xxu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xync.edu.cn",
+      "schoolId": "edu:xync.edu.cn",
+      "name": "咸阳师范学院",
+      "sourceUrl": "https://www.xync.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "xynun.edu.cn",
+      "schoolId": "edu:xynun.edu.cn",
+      "name": "兴义民族师范学院",
+      "sourceUrl": "https://www.xynun.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "yau.edu.cn",
+      "schoolId": "edu:yau.edu.cn",
+      "name": "延安大学",
+      "sourceUrl": "https://www.yau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ybu.edu.cn",
+      "schoolId": "edu:ybu.edu.cn",
+      "name": "延边大学",
+      "sourceUrl": "https://www.ybu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ylu.edu.cn",
+      "schoolId": "edu:ylu.edu.cn",
+      "name": "玉林师范学院",
+      "sourceUrl": "https://www.ylu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ynau.edu.cn",
+      "schoolId": "edu:ynau.edu.cn",
+      "name": "云南农业大学",
+      "sourceUrl": "https://www.ynau.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ynnu.edu.cn",
+      "schoolId": "edu:ynnu.edu.cn",
+      "name": "云南师范大学",
+      "sourceUrl": "https://www.ynnu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ynu.edu.cn",
+      "schoolId": "edu:ynu.edu.cn",
+      "name": "云南大学",
+      "sourceUrl": "https://www.ynu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ynufe.edu.cn",
+      "schoolId": "upstream-ynufe",
+      "name": "云南财经大学",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/YNUFE/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "zhku.edu.cn",
+      "schoolId": "upstream-zhku",
+      "name": "仲恺农业工程学院",
+      "sourceUrl": "https://www.zhku.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "zjweu.edu.cn",
+      "schoolId": "edu:zjweu.edu.cn",
+      "name": "浙江水利水电学院",
+      "sourceUrl": "https://www.zjweu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "zknu.edu.cn",
+      "schoolId": "edu:zknu.edu.cn",
+      "name": "周口师范学院",
+      "sourceUrl": "https://www.zknu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "zqu.edu.cn",
+      "schoolId": "upstream-zqu",
+      "name": "肇庆学院",
+      "sourceUrl": "https://www.zqu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "zsc.edu.cn",
+      "schoolId": "upstream-zsc",
+      "name": "电子科技大学中山学院",
+      "sourceUrl": "https://github.com/ShiGuangSchedule/shiguang_warehouse/blob/54f1603e446645b2a6d712be3b5e7d619f27d8ed/resources/ZSC/adapters.yaml",
+      "aliases": []
+    },
+    {
+      "rootDomain": "ztu.edu.cn",
+      "schoolId": "edu:ztu.edu.cn",
+      "name": "昭通学院",
+      "sourceUrl": "https://www.ztu.edu.cn/",
+      "aliases": []
+    },
+    {
+      "rootDomain": "zut.edu.cn",
+      "schoolId": "edu:zut.edu.cn",
+      "name": "中原工学院",
+      "sourceUrl": "https://www.zut.edu.cn/",
+      "aliases": []
+    }
+  ]
+}

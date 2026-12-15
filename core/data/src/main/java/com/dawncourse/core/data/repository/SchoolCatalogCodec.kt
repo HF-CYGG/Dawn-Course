@@ -61,13 +61,7 @@ internal class SchoolCatalogCodec(pem: String) {
     /** 对原始载荷验签成功后才解析业务字段。 */
     fun decodeSigned(bytes: ByteArray, version: Int = 2): SchoolCatalogUpdate {
         val payload = try {
-            val envelope = readCatalogObject(bytes)
-            require(envelope.keySet() == setOf("alg", "payload", "signature"))
-            require(envelope.text("alg") == "rsa-sha256")
-            val payloadBytes = strictBase64(envelope.text("payload", SCHOOL_CATALOG_MAX_BYTES))
-            val signature = strictBase64(envelope.text("signature", 4096))
-            require(rsa.verify(payloadBytes, signature))
-            payloadBytes
+            verifyRawCatalogPayload(bytes, rsa)
         } catch (_: Exception) {
             throw InvalidCatalogSignature()
         }
@@ -193,6 +187,17 @@ internal class SchoolCatalogCodec(pem: String) {
         return SchoolCatalogSnapshot(1, 0, schools, adapters, SchoolCatalogSource.BUNDLED)
             .also(::validateCatalogReferences)
     }
+}
+
+/** 两个目录采用同一原字节信封，载荷解释留给各自的版本化 codec。 */
+internal fun verifyRawCatalogPayload(bytes: ByteArray, rsa: ScriptRsaSignature): ByteArray {
+    val envelope = readCatalogObject(bytes)
+    require(envelope.keySet() == setOf("alg", "payload", "signature"))
+    require(envelope.text("alg") == "rsa-sha256")
+    val payload = strictBase64(envelope.text("payload", SCHOOL_CATALOG_MAX_BYTES))
+    val signature = strictBase64(envelope.text("signature", 4096))
+    require(rsa.verify(payload, signature))
+    return payload
 }
 
 /** 对增量作按 ID 合并，基线和引用完整性在提交前校验。 */

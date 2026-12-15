@@ -1,8 +1,11 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.domain.model.SanitizedSample
 import java.io.File
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,6 +70,44 @@ class DiagnosticReportingPrivacyContractTest {
         assertFalse(source.contains(".put(\"installBucketIdHash\""))
         assertFalse(source.contains(".put(\"profileId\""))
         assertFalse(source.contains(".put(\"rawHtml\""))
+    }
+
+    /** 上报边界只返回已同意且正文哈希一致的样本。 */
+    @Test
+    fun reportSample_requiresConsentAndMatchingContentHash() {
+        val content = "<table><tr><td>合成课程</td></tr></table>"
+        val hash = MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val sample = SanitizedSample(true, 5, hash, content)
+        assertEquals(sample, DiagnosticReportMetadataPolicy.consentedSample(sample))
+        assertNull(DiagnosticReportMetadataPolicy.consentedSample(sample.copy(hasUserConsent = false)))
+        assertNull(DiagnosticReportMetadataPolicy.consentedSample(sample.copy(content = "synthetic body")))
+    }
+
+    /** 形状合法的动态错误串仍不能进入反馈或分类。 */
+    @Test
+    fun reportError_onlyKnownCodesSurviveSerializationPolicy() {
+        val unknown = "syntheticNicknameAlpha"
+        assertEquals("duplicate_ratio_high", DiagnosticReportMetadataPolicy.safeErrorCode("duplicate_ratio_high"))
+        assertEquals("unknown", DiagnosticReportMetadataPolicy.safeErrorCode(unknown))
+        assertEquals("unknown", DiagnosticReportMetadataPolicy.safeErrorCode("error-user=https://user:secret@host.test"))
+        val hints = DiagnosticReportMetadataPolicy.filterClassificationHints(mapOf("failureType" to unknown))
+        assertEquals(mapOf("failureType" to "unknown"), hints)
+        val feedback = sourceFile("ScriptSyncRepositoryImpl.kt")
+        assertTrue(feedback.contains("DiagnosticReportMetadataPolicy.safeErrorCode(errorMessage)"))
+        assertTrue(feedback.contains("DiagnosticReportMetadataPolicy.safeErrorCode(errorCode)"))
+    }
+
+    /** 最早反馈走顶层的可选布尔字段，旧调用仍只提供 origin 等原有字段。 */
+    @Test
+    fun scriptFeedbackKeepsOptionalVpnAtTopLevelAndKeepsTheUrlOriginBoundary() {
+        val feedback = sourceFile("ScriptSyncRepositoryImpl.kt")
+            .substringAfter("override suspend fun reportScriptParseFeedback(")
+            .substringBefore("private data class CloudScriptResult")
+        assertTrue(feedback.contains(".put(\"sourceUrl\", DiagnosticUrlPolicy.originOnly(sourceUrl))"))
+        assertTrue(feedback.contains("isWebVpn?.let { put(\"isWebVpn\", it) }"))
+        assertFalse(feedback.contains("pageFingerprint"))
+        assertFalse(feedback.contains("rawHtml"))
     }
 
     private fun sourceFile(name: String): String {

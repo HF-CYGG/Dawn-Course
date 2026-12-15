@@ -1,167 +1,390 @@
 package com.dawncourse.feature.import_module
 
+import java.net.URLDecoder
 import java.security.MessageDigest
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
 import org.jsoup.parser.Parser
 
-/** 脱敏后的诊断 HTML 与完整性元数据。 */
+/** 脱敏后的诊断正文与对应 UTF-8 字节的完整性元数据。 */
 data class SanitizedHtmlResult(
-    /** 脱敏规则版本。 */
     val sanitizerVersion: Int,
-    /** 脱敏内容 SHA-256。 */
     val contentSha256: String,
-    /** 仅保留诊断所需页面结构的脱敏内容。 */
     val content: String
 )
 
-/**
- * 教务页面诊断内容的唯一受信脱敏器。
- *
- * 该实现由原 `ImportViewModel.sanitizeHtmlForLlm` 原样抽出并补齐敏感表单字段，
- * 云端上传、应用私有诊断副本和用户手动导出必须共用这一入口。
- */
+/** 教务诊断正文的共享隐私边界。HTML 通过新建的表格输出，页面节点与属性不会被序列化。 */
 object DiagnosticHtmlSanitizer {
-    /** 当前脱敏规则版本。 */
-    const val VERSION = 4
-
-    /** 单次可处理的原始页面上限，避免恶意页面造成过量内存占用。 */
+    const val VERSION = 5
     const val MAX_INPUT_BYTES = 4 * 1024 * 1024
 
-    /** 将原始 HTML/文本转换为不含常见 PII 的诊断副本。 */
+    /** 直接输入的 HTML、结构化 JSON 与纯文本各自保留原有格式。 */
     fun sanitize(raw: String): SanitizedHtmlResult {
-        val rawBytes = raw.toByteArray(Charsets.UTF_8)
-        require(rawBytes.size <= MAX_INPUT_BYTES) { "diagnostic input exceeds size limit" }
-
-        // 先解码实体，避免手机号、邮箱等通过 `&#...;` / `&commat;` 绕过文本规则。
-        var text = Parser.unescapeEntities(raw, false)
-        text = text.replace(SCRIPT_PATTERN, "<script>***</script>")
-        text = text.replace(STYLE_PATTERN, "<style>***</style>")
-        text = text.replace(INPUT_TAG_PATTERN) { match -> sanitizeSensitiveInputTag(match.value) }
-        // CAS/SSO 常把票据放在 URL 里：<form action="...?ticket=ST-...">、href、
-        // <meta http-equiv="refresh" content="0;url=...?lt=..."> 等。这些不经过 input
-        // 分支，需在 URL 查询/路径参数层面统一剥离认证字段的值。
-        text = text.replace(URL_AUTH_PARAM_PATTERN, "$1***")
-        text = text.replace(SECRET_ASSIGNMENT_PATTERN, "$1=\"***\"")
-        text = text.replace(TOKEN_PAIR_PATTERN, "$1=***")
-        text = text.replace(STRUCTURED_PII_PAIR_PATTERN, "$1$2***$3")
-        text = text.replace(STUDENT_NUMBER_PATTERN, "$1$2***")
-        text = text.replace(NAME_PATTERN, "$1$2***")
-        text = text.replace(ID_CARD_PATTERN, "******************")
-        text = text.replace(MOBILE_PATTERN, "***********")
-        text = text.replace(EMAIL_PATTERN, "***@***")
-
-        // 摘要必须从已经脱敏的内容生成，禁止把 header 中的 PII 从 raw 再次引回结果。
-        val structuralSummary = buildTimetableStructureSummary(text)
-        val content = if (structuralSummary.isBlank()) text else "$text\n\n$structuralSummary"
-        return SanitizedHtmlResult(
-            sanitizerVersion = VERSION,
-            contentSha256 = sha256(content),
-            content = content
-        )
-    }
-
-    /**
-     * 清空敏感 input 的 value，保留标签结构和其它属性。
-     *
-     * 触发条件：
-     * - 任意 `type=hidden` / `type=password` 的 input —— CAS/SSO 登录页失败时，
-     *   csrf、ticket、lt、execution、SAMLResponse 等一次性票据都藏在 hidden 里，
-     *   它们对课表解析诊断没有价值，一律清空；
-     * - 名称/ID/autocomplete 命中身份或认证字段白名单的 input（覆盖非 hidden 的情况）。
-     *
-     * 同时覆盖带引号与不带引号两种 value 写法。
-     */
-    private fun sanitizeSensitiveInputTag(tag: String): String {
-        val sensitive = HIDDEN_OR_PASSWORD_INPUT_PATTERN.containsMatchIn(tag) ||
-            SENSITIVE_INPUT_MARKER_PATTERN.containsMatchIn(tag)
-        if (!sensitive) return tag
-        val quotedRedacted = tag.replace(INPUT_VALUE_PATTERN) { match ->
-            val prefix = match.groupValues[1]
-            val quote = match.groupValues[2]
-            "$prefix$quote***$quote"
+        checkInputSize(raw)
+        val content = when {
+            raw.trimStart().firstOrNull() in setOf('{', '[') -> sanitizeJson(raw)
+            htmlTag.containsMatchIn(raw) -> cleanTables(raw, timetableOnly = false)
+            else -> cleanText(raw)
         }
-        return quotedRedacted.replace(INPUT_VALUE_UNQUOTED_PATTERN, "$1\"***\"")
+        return result(content)
     }
 
-    /** 构建不含单元格正文的课表结构摘要。 */
-    private fun buildTimetableStructureSummary(raw: String): String {
-        val tableMatches = TABLE_PATTERN.findAll(raw).toList()
-        if (tableMatches.isEmpty()) return ""
-        val lines = mutableListOf("[TIMETABLE_STRUCTURE]")
-        tableMatches.take(MAX_TABLE_SUMMARIES).forEachIndexed { index, match ->
-            val tableHtml = match.groupValues.getOrNull(1).orEmpty()
-            val rowCount = TABLE_ROW_PATTERN.findAll(tableHtml).count()
-            val headerCount = TABLE_HEADER_PATTERN.findAll(tableHtml).take(MAX_TABLE_HEADERS).count()
-            lines.add("table_${index + 1}: rows=$rowCount")
-            if (headerCount > 0) {
-                // Header 正文不是解析器诊断所必需；只保留数量，避免任何未知编码重引入 PII。
-                lines.add("table_${index + 1}_header_count=$headerCount")
+    /** 上报和 SAF 仅接收可识别且仍有可用正文的课表。 */
+    internal fun sanitizeTimetable(raw: String): SanitizedHtmlResult {
+        checkInputSize(raw)
+        return result(cleanTables(raw, timetableOnly = true))
+    }
+
+    private fun checkInputSize(raw: String) {
+        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_INPUT_BYTES) {
+            "diagnostic input exceeds size limit"
+        }
+    }
+
+    private fun result(content: String): SanitizedHtmlResult =
+        SanitizedHtmlResult(VERSION, diagnosticSha256(content), content)
+
+    private fun cleanTables(raw: String, timetableOnly: Boolean): String {
+        val body = Jsoup.parse(raw).body()
+        body.select("form:has(input[type=password])").remove()
+        body.select(excludedDomSelector).remove()
+        clearHiddenContent(body)
+
+        val output = Jsoup.parseBodyFragment("")
+        output.outputSettings().prettyPrint(false)
+        val target = output.body()
+        for (table in body.select("table")) {
+            if (table.closestPrivateContainer() || table.parents().any { it.normalName() == "table" }) continue
+            val rows = table.select("tr").filter { row: Element -> row.closest("table") === table }.take(100)
+            if (timetableOnly && !isTimetable(table, rows)) continue
+            val projected = target.appendElement("table")
+            projectRows(rows, projected, table.attr(TRUNCATED_TABLE_LAYOUT_ATTRIBUTE) == "1")
+            if (projected.text().isBlank() || (timetableOnly && !hasCourseBody(projected))) projected.remove()
+            if (target.html().length >= MAX_PROJECTION_CHARS) break
+        }
+        return target.html()
+    }
+
+    /** 保留隐藏的单元格和行组占位，只清除其正文及后代。 */
+    private fun clearHiddenContent(body: Element) {
+        body.select("[hidden], [aria-hidden=true], [style], [class]").filter { element: Element ->
+            element.hasAttr("hidden") || element.attr("aria-hidden").equals("true", ignoreCase = true) ||
+                hiddenInlineStyle.containsMatchIn(element.attr("style").replace(cssComment, "")) ||
+                element.classNames().any { it.lowercase() in hiddenClasses }
+        }.forEach { element ->
+            when (element.normalName()) {
+                in cellTags -> element.clearHiddenCell()
+                in rowLayoutTags -> {
+                    val table = element.closest("table")
+                    element.select("td,th").filter { cell: Element -> cell.closest("table") === table }
+                        .forEach { it.clearHiddenCell() }
+                }
+                else -> if (element.parent() != null) element.remove()
             }
         }
-        return lines.joinToString("\n")
     }
 
-    /** 计算小写十六进制 SHA-256。 */
-    private fun sha256(content: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { byte -> "%02x".format(byte) }
+    private fun Element.clearHiddenCell() {
+        if (identityLabel.matches(decodeText(wholeText()).trim())) attr(PRIVATE_HEADER_ATTRIBUTE, "1")
+        empty()
     }
 
-    private const val MAX_TABLE_SUMMARIES = 4
-    private const val MAX_TABLE_HEADERS = 12
-    private val SCRIPT_PATTERN = Regex("(?is)<script\\b[^>]*>(.*?)</script>")
-    private val STYLE_PATTERN = Regex("(?is)<style\\b[^>]*>(.*?)</style>")
-    private val INPUT_TAG_PATTERN = Regex("(?is)<input\\b[^>]*>")
-    /** hidden / password 类型的 input，无论字段名如何一律清空 value。 */
-    private val HIDDEN_OR_PASSWORD_INPUT_PATTERN = Regex(
-        "(?i)\\btype\\s*=\\s*['\"]?(?:hidden|password)['\"]?"
+    /** 文本只来自可见单元格。保留跨行占列关系，以便身份列跨行时仍能准确遮蔽。 */
+    private fun projectRows(rows: List<Element>, projected: Element, truncatedLayout: Boolean) {
+        val occupiedUntil = IntArray(TABLE_CELL_LIMIT * 64 + TABLE_CELL_LIMIT)
+        val privateColumns = mutableSetOf<Int>()
+        val hasExplicitHeader = rows.any { it.parent()?.normalName() == "thead" }
+        var hasIdentityClue = false
+        var uncertainLayout = truncatedLayout
+        var privateHeaderWidth = 0
+        var sectionEnd = 0
+        var inferredHeaderSpanEnd = 0
+        var redactNextSingleCell = false
+        val body = projected.parent() ?: return
+        rows.forEachIndexed { rowIndex, row ->
+            val section = row.parent()
+            val inTableHead = section?.normalName() == "thead"
+            if (rowIndex == sectionEnd) {
+                // HTML 的 rowspan 只在所属行组内占列，换组后重新开始计算。
+                sectionEnd = ((rowIndex + 1) until rows.size).firstOrNull { rows[it].parent() !== section } ?: rows.size
+                occupiedUntil.fill(0)
+                inferredHeaderSpanEnd = rowIndex
+            }
+            val cells = row.children().filter { cell: Element -> cell.normalName() in cellTags }
+            if (cells.size > TABLE_CELL_LIMIT) uncertainLayout = true
+            val sourceCells = cells.take(TABLE_CELL_LIMIT)
+            val headings = sourceCells.map { decodeText(it.text()).trim() }
+            val headerCellCount = sourceCells.count { it.normalName() == "th" && it.headerScope() !in rowHeadingScopes }
+            val hasColumnNames = headings.any(::isKnownColumnHeading)
+            val headingSignals = hasColumnNames || headings.any(identityLabel::matches) ||
+                sourceCells.any { it.attr(PRIVATE_HEADER_ATTRIBUTE) == "1" || it.hasPrivateMarker() }
+            val allKnownHeadings = headings.all { it.isBlank() || isKnownColumnHeading(it) || identityLabel.matches(it) }
+            // thead 可能只有跨列总标题，tbody 的列名需要单独判断。
+            val inferredHeader = !inTableHead && (
+                (headingSignals && headerCellCount == sourceCells.size) ||
+                    (headings.any(::isTimetableHeading) && headerCellCount > 0) ||
+                    (hasColumnNames && allKnownHeadings)
+            )
+            if (!inferredHeader && rowIndex < inferredHeaderSpanEnd && privateColumns.isNotEmpty() &&
+                headings.any(String::isNotBlank)
+            ) {
+                // 旧扁平投影无法判定跨过表头的跨度原来在哪个行组结束，避免按不确定的列对齐导出。
+                projected.empty()
+                return
+            }
+            val targetRow = projected.appendElement("tr")
+            var column = 0
+            var redactNextCell = redactNextSingleCell
+            var rowHasLabelOrText = false
+            var rowHasPrivateHeading = false
+            val privateRow = row.hasPrivateMarker()
+            hasIdentityClue = hasIdentityClue || privateRow
+            sourceCells.forEach { cell ->
+                while (column < occupiedUntil.size && occupiedUntil[column] > rowIndex) column++
+                val cellColspan = span(cell, "colspan")
+                val cellRowspan = span(cell, "rowspan", sectionEnd - rowIndex)
+                if (cellColspan == null || cellRowspan == null) uncertainLayout = true
+                val colspan = cellColspan ?: 1
+                val declaredRowspan = cellRowspan ?: 1
+                // 输出行平铺后，只有跨到下一行组的跨度需要截断。
+                val rowspan = if (sectionEnd < rows.size) declaredRowspan.coerceAtMost(sectionEnd - rowIndex) else declaredRowspan
+                if (inferredHeader && !hasExplicitHeader) {
+                    inferredHeaderSpanEnd = maxOf(inferredHeaderSpanEnd, rowIndex + rowspan)
+                }
+                val columns = column until (column + colspan).coerceAtMost(occupiedUntil.size)
+                if (columns.count() != colspan || columns.any { occupiedUntil[it] > rowIndex }) uncertainLayout = true
+                columns.forEach { occupiedUntil[it] = maxOf(occupiedUntil[it], rowIndex + rowspan) }
+                column += colspan
+                // 删除嵌套表和可识别的个人信息块，避免外层单元格把它们重新收集为正文。
+                val removed = cell.select("table, [id], [class], [name]").filter { child: Element ->
+                    child !== cell && (child.normalName() == "table" || child.hasPrivateMarker())
+                }
+                removed.forEach(Node::remove)
+                val text = decodeText(cell.wholeText()).trim()
+                val hiddenLabel = cell.attr(PRIVATE_HEADER_ATTRIBUTE) == "1"
+                val label = identityLabel.matches(text) || hiddenLabel
+                val scope = cell.headerScope()
+                val explicitColumn = scope in columnHeadingScopes
+                val columnHeading = explicitColumn || (scope !in rowHeadingScopes && (inTableHead || inferredHeader))
+                val privateCell = cell.hasPrivateMarker()
+                hasIdentityClue = hasIdentityClue || label || privateCell || identityAssignment.containsMatchIn(text)
+                if (label && !columnHeading && scope !in rowHeadingScopes && (hasColumnNames || hiddenLabel) &&
+                    columns.none(privateColumns::contains)
+                ) {
+                    // 有身份线索的匿名占位可能来自已隐藏的列名，无法确认横向键值关系。
+                    uncertainLayout = true
+                }
+                val privateHeading = columnHeading && (label || privateCell ||
+                    removed.any { it.normalName() != "table" })
+                if (privateHeading) {
+                    privateColumns.addAll(columns)
+                    rowHasPrivateHeading = true
+                    hasIdentityClue = true
+                }
+                val safeText = when {
+                    label || privateCell || privateRow || columns.any(privateColumns::contains) -> ""
+                    redactNextCell && !isKnownColumnHeading(text) -> ""
+                    else -> redactText(text).take(600)
+                }
+                // 扁平旧表的标题是推断的。相邻的未知文本仍可能是横向键值，继续遮蔽。
+                if (label || text.isNotBlank()) {
+                    rowHasLabelOrText = true
+                    redactNextCell = (label && !columnHeading) || (inferredHeader && !explicitColumn && privateHeading)
+                }
+                targetRow.appendElement(cell.normalName()).apply {
+                    if (rowspan > 1) attr("rowspan", rowspan.toString())
+                    if (colspan > 1) attr("colspan", colspan.toString())
+                    text(safeText)
+                }
+            }
+            if (rowHasLabelOrText) redactNextSingleCell = redactNextCell && sourceCells.size == 1
+            if (rowHasPrivateHeading || (privateHeaderWidth > 0 && !inTableHead && !inferredHeader)) {
+                val width = occupiedUntil.indexOfLast { it > rowIndex } + 1
+                if (rowHasPrivateHeading) {
+                    privateHeaderWidth = maxOf(privateHeaderWidth, width)
+                } else if (targetRow.text().isNotBlank()) {
+                    // 行尾缺格只在身份列是连续前缀时不会改变身份值的落位。
+                    val privatePrefix = privateColumns.maxOrNull()?.plus(1) == privateColumns.size
+                    uncertainLayout = uncertainLayout || width > privateHeaderWidth ||
+                        (width < privateHeaderWidth && !privatePrefix) ||
+                        (0 until width).any { occupiedUntil[it] <= rowIndex }
+                }
+            }
+            if (uncertainLayout && hasIdentityClue) {
+                projected.empty()
+                return
+            }
+            if (body.html().length > MAX_PROJECTION_CHARS) {
+                targetRow.remove()
+                return
+            }
+        }
+    }
+
+    /** 只使用固定的课表特征作本地判断，页面给出的 ID 和类名不会进入输出。 */
+    private fun isTimetable(table: Element, rows: List<Element>): Boolean {
+        val labels = rows.asSequence().map(Element::text).filter(String::isNotBlank).take(4).joinToString(" ")
+        return timetableMarker.containsMatchIn(table.id() + " " + table.className()) ||
+            weekday.findAll(labels).map { it.value.lowercase() }.toSet().size >= 3 ||
+            timetableHeading.findAll(labels).map { it.value }.toSet().size >= 3
+    }
+
+    /** 标题、节次、空白与脱敏占位单独出现时，无法构成可解析的课表。 */
+    private fun hasCourseBody(table: Element): Boolean =
+        table.select("td,th").any { cell ->
+            val value = cell.text().trim()
+            value.isNotEmpty() && !isKnownColumnHeading(value) &&
+                !scheduleAxis.matches(value) && value.replace("[已脱敏]", "").any(Char::isLetter)
+        }
+
+    private fun isTimetableHeading(text: String): Boolean = timetableHeading.matches(text) || weekday.matches(text)
+
+    private fun isKnownColumnHeading(text: String): Boolean =
+        isTimetableHeading(text) || remarkHeading.matches(text)
+
+    private fun Element.headerScope(): String =
+        if (normalName() == "th") attr("scope").trim().lowercase() else ""
+
+    /** HTML 的 rowspan=0 延伸至当前行组末尾，出站前换算为普通跨度。 */
+    private fun span(cell: Element, key: String, rowsRemaining: Int? = null): Int? {
+        val raw = cell.attr(key).trim()
+        if (raw.isEmpty()) return 1
+        val value = raw.toIntOrNull() ?: return null
+        val span = if (value == 0) rowsRemaining ?: 1 else value
+        return span.takeIf { it in 1..64 }
+    }
+
+    private fun Element.hasPrivateMarker(): Boolean =
+        privateDomMarker.containsMatchIn(id() + " " + className() + " " + attr("name"))
+
+    private fun Element.closestPrivateContainer(): Boolean =
+        hasPrivateMarker() || parents().any { it.hasPrivateMarker() }
+
+    /** 单独解码正文，解码出的标签形状只删除，避免把实体形式的活动内容重新上传。 */
+    private fun decodeText(raw: String): String {
+        var text = raw
+        repeat(3) {
+            val decoded = encodedBytes.replace(Parser.unescapeEntities(text, false)) { match ->
+                URLDecoder.decode(match.value, Charsets.UTF_8.name())
+            }.replace(invisibleCharacters, "").replace(unicodeSpaces, " ")
+            if (decoded == text) return text
+            text = decoded
+        }
+        return text
+    }
+
+    private fun cleanText(raw: String): String = redactText(decodeText(raw))
+
+    private fun redactText(text: String): String {
+        var redactNextLine = false
+        return text.lineSequence().joinToString("\n") { line ->
+            val label = identityLabel.matches(line.trim())
+            val redactLine = redactNextLine || label || htmlTag.containsMatchIn(line)
+            if (line.isNotBlank()) redactNextLine = label
+            if (redactLine) {
+                "[已脱敏]"
+            } else {
+                line.replace(welcomeLine, "[已脱敏]")
+                    .replace(identityAssignment, "[已脱敏]")
+                    .replace(textUrl, "[已脱敏]")
+                    .replace(email, "[已脱敏]")
+                    .replace(longNumber, "[已脱敏]")
+            }
+        }
+    }
+
+    /** JSON 按字段递归处理，包括别名键、数组内对象和 JSON 转义，保留非敏感数值与布尔类型。 */
+    private fun sanitizeJson(raw: String): String {
+        val parsed = runCatching {
+            val reader = JSONTokener(raw)
+            reader.nextValue().takeIf { reader.nextClean() == '\u0000' }
+        }.getOrNull()
+        return when (parsed) {
+            is JSONObject, is JSONArray -> cleanJsonValue(parsed, depth = 0).toString()
+            else -> cleanText(raw)
+        }
+    }
+
+    private fun cleanJsonValue(value: Any?, depth: Int): Any {
+        if (depth >= 64) return "[已脱敏]"
+        return when (value) {
+            is JSONObject -> JSONObject().apply {
+                value.keys().forEach { key ->
+                    val decodedKey = decodeText(key)
+                    if (jsonIdentityKey.matches(decodedKey)) {
+                        put(key, "[已脱敏]")
+                    } else if (decodedKey == redactText(decodedKey)) {
+                        put(key, cleanJsonValue(value.opt(key), depth + 1))
+                    }
+                }
+            }
+            is JSONArray -> JSONArray().apply {
+                for (index in 0 until value.length()) put(cleanJsonValue(value.opt(index), depth + 1))
+            }
+            is String -> cleanText(value)
+            is Number -> if (longNumber.containsMatchIn(value.toString())) "[已脱敏]" else value
+            else -> value ?: JSONObject.NULL
+        }
+    }
+
+    private const val MAX_PROJECTION_CHARS = 32_000
+    private val cellTags = setOf("td", "th")
+    private val rowLayoutTags = setOf("tr", "thead", "tbody", "tfoot")
+    private val columnHeadingScopes = setOf("col", "colgroup")
+    private val rowHeadingScopes = setOf("row", "rowgroup")
+    private val hiddenClasses = setOf("hidden", "d-none", "sr-only", "visually-hidden")
+    private const val excludedDomSelector =
+        "script,style,link,meta,base,iframe,frame,object,embed,svg,math,template,noscript,input," +
+            "button,select,textarea,datalist,option,img,canvas,video,audio"
+    private val cssComment = Regex("(?s)/\\*.*?\\*/")
+    private val hiddenInlineStyle = Regex(
+        """(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?|font-size\s*:\s*0(?:px|em|rem|%)?|color\s*:\s*transparent)(?:\s*!\s*important)?\s*(?:;|$)""",
+        RegexOption.IGNORE_CASE
     )
-    private val SENSITIVE_INPUT_MARKER_PATTERN = Regex(
-        // name/id/autocomplete 的取值只要“包含”下列关键词即视为敏感（覆盖 csrf_token、
-        // loginToken、org.apache.struts...TOKEN 等变体）。诊断样本丢一个 input 的 value
-        // 不影响结构诊断，宁可多脱敏。
-        "(?i)(?:name|id|autocomplete)\\s*=\\s*['\"][^'\"]*(?:" +
-            // 身份类
-            "xh|xgh|student|username|user|account|xm|realname|full_?name|" +
-            "mobile|phone|tel|sfzh|idcard|identity|email|password|passwd|pwd|mm|hidmm|" +
-            // 认证 / 反跨站 / SSO 票据类
-            "csrf|xsrf|requestverificationtoken|authenticity_token|token|ticket|tgt|" +
-            "execution|_eventid|saml|relaystate|rsakey|encryptsalt|encrypted|croypto|" +
-            "logindata|viewstate|eventvalidation" +
-            ")[^'\"]*['\"]"
+    private val timetableMarker = Regex("kbgrid|kbtable|timetable|schedule", RegexOption.IGNORE_CASE)
+    private val weekday = Regex("""(?:星期|周)[一二三四五六日天]|\b(?:mon|tue|wed|thu|fri|sat|sun)(?:day)?\b""", RegexOption.IGNORE_CASE)
+    private val timetableHeading = Regex(
+        "课程(?:表|名称?|信息)?|课名|上课(?:时间|地点)?|节次|教室|周次|授课(?:教师)?|任课教师|星期|时间|地点|教师(?:姓名)?"
     )
-    /**
-     * URL 查询/路径参数里的认证票据：`?ticket=ST-...`、`&lt=...`、`;jsessionid=...`。
-     * 只替换值，保留参数名以维持结构诊断价值。
-     */
-    private val URL_AUTH_PARAM_PATTERN = Regex(
-        "(?i)([?&;](?:ticket|lt|execution|_eventid|samlresponse|samlrequest|relaystate|" +
-            "authenticity_token|_?csrf|xsrf|tgt|st|jsessionid|access_token|id_token)=)" +
-            // 值不得吞掉后续分隔符（? & ;），否则 `;jsessionid=A?ticket=B` 会把整串连同
-            // 后面的参数名一起替换掉，反而丢失结构信息。`=` 需保留以覆盖 base64 padding。
-            "[^&?;\"'\\s<>#]+"
+    private val remarkHeading = Regex("备注|课程备注|说明|notes?|remarks?", RegexOption.IGNORE_CASE)
+    private val scheduleAxis = Regex("""(?:第\s*)?[\d\s:：.、~～,—-]+(?:节|周)?|[-—/]+""")
+    private val htmlTag = Regex("(?is)<!--|<!doctype\\b|<\\s*/?\\s*[a-z][a-z0-9:_-]*(?:\\s|/?>)")
+    private val encodedBytes = Regex("(?:%[a-fA-F0-9]{2})+")
+    private val unicodeSpaces = Regex("""\p{Zs}""")
+    private val invisibleCharacters = Regex("[\\u00ad\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufeff]")
+    private const val chineseIdentity =
+        """(?:学生\s*姓\s*名|姓\s*名(?:\s*拼\s*音)?|学\s*(?:生\s*编\s*号|籍\s*号|号)|用\s*户\s*(?:名|号)|账\s*号|身\s*份\s*证(?:号|号码)?|手\s*机(?:号|号码)?|邮\s*箱|密\s*码|验\s*证\s*码)"""
+    private const val aliasSeparator = """[\s_.-]*"""
+    private val fieldAlias =
+        """(?:xh|xgh|xm|yhm|sfzh|mm|hidmm|student(?:${aliasSeparator}(?:id|no|number|name|code))?|user(?:${aliasSeparator}(?:id|name|code))|account(?:${aliasSeparator}(?:id|name))?|real${aliasSeparator}name|full${aliasSeparator}name|login${aliasSeparator}name|mobile|phone|tel|email|id${aliasSeparator}card|identity|password|passwd|pwd|(?:access${aliasSeparator}|id${aliasSeparator}|auth${aliasSeparator})?token|(?:csrf|xsrf)(?:${aliasSeparator}token)?|ticket|lt|session(?:${aliasSeparator}id)?|execution|saml(?:request|response)|relaystate|viewstate|eventvalidation)"""
+    internal val identityLabel =
+        Regex("""(?:$chineseIdentity|$fieldAlias|欢迎(?:您|你)?|您好|你好|welcome)\s*[:：=＝]?""", RegexOption.IGNORE_CASE)
+    private val jsonIdentityKey =
+        Regex("""(?:(?:student|user|profile)[.\[\]_-]+)?(?:$chineseIdentity|$fieldAlias)""", RegexOption.IGNORE_CASE)
+    private val identityAssignment = Regex(
+        """(?:$chineseIdentity\s*[:：=＝]?\s*\S|(?<![\p{L}\p{N}_])$fieldAlias\s*["']?\s*[:：=＝]).*""",
+        RegexOption.IGNORE_CASE
     )
-    private val INPUT_VALUE_PATTERN = Regex("(?is)(\\bvalue\\s*=\\s*)(['\"])(.*?)\\2")
-    /** 无引号写法 value=xxx（CAS/正方偶见），把 xxx 换成带引号的 *** 。 */
-    private val INPUT_VALUE_UNQUOTED_PATTERN = Regex("(?is)(\\bvalue\\s*=\\s*)(?![\"'])[^\\s>]+")
-    private val SECRET_ASSIGNMENT_PATTERN = Regex(
-        "(?i)(password|passwd|pwd|mm|hidMm|token|csrf|session(?:id)?|ticket|lt|execution|saml\\w+|relaystate|authenticity_token)\\s*=\\s*['\"][^'\"]{1,}['\"]"
-    )
-    private val TOKEN_PAIR_PATTERN = Regex(
-        "(?i)(token|csrf|session(?:id)?)\\s*[:=]\\s*['\"]?[A-Za-z0-9_\\-\\.]{6,}['\"]?"
-    )
-    private val STRUCTURED_PII_PAIR_PATTERN = Regex(
-        "(?i)(student(?:id|no|number)?|username|account|realname|full_?name|mobile|phone|tel|idcard|identity|email)" +
-            "(\\s*['\"]?\\s*[:=]\\s*['\"])[^'\"<>{}\\r\\n]{2,}(['\"]?)"
-    )
-    private val STUDENT_NUMBER_PATTERN = Regex("(?i)(学号|学籍号|账号|用户名|用户号)(\\s*[:：]?\\s*)\\w{4,}")
-    private val NAME_PATTERN = Regex("(?i)(姓名)(\\s*[:：]?\\s*)[\\u4e00-\\u9fa5A-Za-z·\\s]{2,}")
-    private val ID_CARD_PATTERN = Regex("\\b\\d{17}[0-9Xx]\\b")
-    private val MOBILE_PATTERN = Regex("\\b1[3-9]\\d{9}\\b")
-    private val EMAIL_PATTERN = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val TABLE_PATTERN = Regex("(?is)<table\\b[^>]*>(.*?)</table>")
-    private val TABLE_ROW_PATTERN = Regex("(?is)<tr\\b")
-    private val TABLE_HEADER_PATTERN = Regex("(?is)<th\\b[^>]*>(.*?)</th>")
+    private val welcomeLine = Regex("""^\s*(?:欢迎(?:您|你)?|您好|你好|welcome\b).*""", RegexOption.IGNORE_CASE)
+    private val textUrl = Regex("""(?i)(?:(?:[a-z][a-z0-9+.-]*://|www\.|(?:data|javascript|mailto|blob):)[^\s<>]+|(?:^|\s|[("'=])(?:/|\.\.?/)[^\s<>]+|\S+[?;&][^\s<>]*=[^\s<>]+)""")
+    private val email = Regex("""[\w.%+-]+@[\w.-]+\.[\p{L}]{2,}""")
+    private val longNumber = Regex("""(?<![\p{Nd}A-Za-z])\p{Nd}{8,}[Xx]?(?![\p{Nd}A-Za-z])""")
 }
 
-/** 用户手动导出诊断副本时也只允许使用共享脱敏器的结果。 */
-fun buildSanitizedDiagnosticExport(raw: String): String = DiagnosticHtmlSanitizer.sanitize(raw).content
+/** 浏览器投影和原始 HTML 清洗共同识别教务系统的个人资料容器。 */
+internal val privateDomMarker = Regex(
+    """(?:^|[\s_:-])(?:xh|xgh|xm|yhm|sfzh|profile|avatar|userinfo|user[-_]?info|user[-_]?name|student[-_]?(?:id|no|name)|welcome)(?:$|[\s_:-])""",
+    RegexOption.IGNORE_CASE
+)
+
+/** 对实际序列化的 UTF-8 文本计算小写十六进制 SHA-256。 */
+internal fun diagnosticSha256(content: String): String =
+    MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8))
+        .joinToString("") { byte -> "%02x".format(byte) }
+
+/** 用户手动导出与云端同意预览共用相同的课表投影。 */
+fun buildSanitizedDiagnosticExport(raw: String): String = DiagnosticHtmlSanitizer.sanitizeTimetable(raw).content

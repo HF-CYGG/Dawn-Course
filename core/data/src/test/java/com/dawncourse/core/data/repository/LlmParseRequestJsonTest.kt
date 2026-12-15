@@ -20,21 +20,7 @@ class LlmParseRequestJsonTest {
             content = content
         )
 
-        val json = JsonParser.parseString(LlmParseRequestJson.encode(
-            sample = sample,
-            consentAt = 1_800_000_000_000L,
-            schoolId = "school",
-            schoolName = "某大学",
-            schoolSystemType = "zhengfang",
-            sourceUrl = "https://student:secret@example.edu.cn:8443/kb?token=must-not-upload#private",
-            scriptName = "zf",
-            scriptVersion = 1,
-            scriptSource = "remote",
-            failureType = "parser_empty",
-            clientVersion = "android/test",
-            issueId = null,
-            attemptedParsers = listOf("zf")
-        )).asJsonObject
+        val json = encode(sample)
 
         assertEquals("姓名：***", json.get("sanitizedContent").asString)
         assertEquals(sample.importSessionId, json.get("importSessionId").asString)
@@ -51,6 +37,20 @@ class LlmParseRequestJsonTest {
         assertFalse(json.has("html"))
         assertFalse(json.has("rawHtml"))
         assertFalse(json.has("parseSessionId"))
+        assertFalse(json.has("isWebVpn"))
+    }
+
+    @Test
+    fun encode_preservesEitherConfirmedWebVpnBooleanAtTopLevel() {
+        val body = "<table><tr><td>合成课表</td></tr></table>"
+        val sample = SanitizedDiagnosticSample("11111111-1111-4111-8111-111111111111", 5, sha256(body), body)
+        for (expected in listOf(true, false)) {
+            val json = encode(sample, expected)
+            assertTrue(json.getAsJsonPrimitive("isWebVpn").isBoolean)
+            assertEquals(expected, json.get("isWebVpn").asBoolean)
+            assertEquals("https://example.edu.cn:8443", json.get("sourceUrl").asString)
+            assertFalse(json.has("pageFingerprint"))
+        }
     }
 
     /** 结构正确但与内容不匹配的 hash 必须在网络编码前拒绝。 */
@@ -90,6 +90,24 @@ class LlmParseRequestJsonTest {
         assertEquals("", DiagnosticUrlPolicy.originOnly("file:///private/page.html"))
         assertEquals("", DiagnosticUrlPolicy.originOnly("not a url"))
     }
+
+    private fun encode(sample: SanitizedDiagnosticSample, isWebVpn: Boolean? = null) =
+        JsonParser.parseString(LlmParseRequestJson.encode(
+            sample = sample,
+            consentAt = 1_800_000_000_000L,
+            schoolId = "school",
+            schoolName = "某大学",
+            schoolSystemType = "zhengfang",
+            sourceUrl = "https://student:secret@example.edu.cn:8443/kb?token=must-not-upload#private",
+            scriptName = "zf",
+            scriptVersion = 1,
+            scriptSource = "remote",
+            failureType = "parser_empty",
+            clientVersion = "android/test",
+            issueId = null,
+            attemptedParsers = listOf("zf"),
+            isWebVpn = isWebVpn,
+        )).asJsonObject
 
     private fun sha256(content: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8))

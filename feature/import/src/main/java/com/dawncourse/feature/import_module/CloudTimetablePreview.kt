@@ -1,62 +1,14 @@
 package com.dawncourse.feature.import_module
 
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
-import org.jsoup.parser.Tag
+/** 只在本机投影中标记正文已被移除的隐私表头。 */
+internal const val PRIVATE_HEADER_ATTRIBUTE = "data-dawn-private-header"
 
-private val weekday = Regex("(?:星期|周)[一二三四五六日天]|\\b(?:mon|tue|wed|thu|fri|sat|sun)(?:day)?\\b", RegexOption.IGNORE_CASE)
-private val timetableFields = Regex("课[程表名]|上课|节次|教室|周次|授课|星期")
-private val identityFields = Regex("学籍号|学号|账号|用户名|用户号|姓名|身份证|验证码|密码|student\\s*id", RegexOption.IGNORE_CASE)
-private val cssComment = Regex("(?s)/\\*.*?\\*/")
-private val hiddenInlineStyle = Regex(
-    """(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?)(?:\s*!\s*important)?\s*(?:;|$)""",
-    RegexOption.IGNORE_CASE,
-)
-private const val CLOUD_PREVIEW_CHARS = 32_000
+/** 标记本机投影因单行单元格数量上限而丢失列结构。 */
+internal const val TRUNCATED_TABLE_LAYOUT_ATTRIBUTE = "data-dawn-truncated-layout"
+internal const val TABLE_CELL_LIMIT = 16
 
-/** 只投影可识别课表的单元格与跨度。预览、诊断副本和解析请求共用同一串文本。 */
-internal fun projectCloudTimetable(sanitizedHtml: String): String {
-    val document = Jsoup.parse(sanitizedHtml)
-    document.select("script,style,form,input,textarea,select,button,iframe,noscript,template,[hidden],[aria-hidden=true]").remove()
-    document.select("[style]").asSequence().filter {
-        hiddenInlineStyle.containsMatchIn(it.attr("style").replace(cssComment, ""))
-    }.toList().forEach { it.remove() }
-    val output = Jsoup.parseBodyFragment("").body()
-    output.ownerDocument()?.outputSettings()?.prettyPrint(false)
-    for (table in document.select("table")) {
-        if (table.parents().any { it.normalName() == "table" }) continue
-        val rows = table.select("tr").asSequence().filter { row -> row.closest("table") === table }.toList()
-        val tableKey = (table.id() + " " + table.className()).lowercase()
-        val labels = rows.take(4).joinToString(" ") { it.text() }
-        val timetable = weekday.findAll(labels).map { it.value }.toSet().size >= 3 ||
-            listOf("kbgrid", "kbtable", "timetable", "schedule").any(tableKey::contains) ||
-            (timetableFields.findAll(labels).map { it.value }.toSet().size >= 3)
-        if (!timetable) continue
-        val projected = output.appendElement("table")
-        rows.take(100).forEach { row ->
-            val cells = row.children().asSequence().filter { it.normalName() == "td" || it.normalName() == "th" }.toList()
-            if (cells.isEmpty() || cells.any { identityFields.containsMatchIn(it.text()) }) return@forEach
-            val targetRow = projected.appendElement("tr")
-            cells.take(16).forEach { cell ->
-                val target = targetRow.appendElement(cell.normalName())
-                listOf("rowspan", "colspan").forEach { attr ->
-                    cell.attr(attr).toIntOrNull()?.takeIf { it in 2..64 }?.let { target.attr(attr, it.toString()) }
-                }
-                // text() 去掉链接地址和页面属性；wholeText 保留课程卡片里的换行。
-                cell.select("table").remove()
-                cell.select("br").forEach { it.after(Element(Tag.valueOf("span"), "").text("\n")) }
-                target.text(cell.wholeText().trim().take(600))
-            }
-            if (output.html().length > CLOUD_PREVIEW_CHARS) {
-                targetRow.remove()
-                if (projected.text().isBlank()) projected.remove()
-                return output.html().takeIf { output.text().isNotBlank() }.orEmpty()
-            }
-        }
-        if (projected.text().isBlank()) projected.remove()
-    }
-    return output.html()
-}
+/** 同一 WebView 文档上的可见课表投影与已确认的 VPN 标志。 */
+internal data class CloudTimetablePreview(val html: String, val isWebVpn: Boolean?)
 
 /** 从正在渲染的页面采集课表投影，以浏览器计算样式判定隐藏内容。 */
 internal val cloudVisibleTimetableScript = """
@@ -64,9 +16,15 @@ internal val cloudVisibleTimetableScript = """
     try {
         var output = document.createElement('div');
         var chars = 0, tableCount = 0, visited = 0;
-        var excluded = /^(SCRIPT|STYLE|FORM|INPUT|TEXTAREA|SELECT|BUTTON|NOSCRIPT|TEMPLATE)$/;
+        var excluded = /^(SCRIPT|STYLE|INPUT|TEXTAREA|SELECT|BUTTON|DATALIST|NOSCRIPT|TEMPLATE|OBJECT|EMBED|SVG|MATH|CANVAS|VIDEO|AUDIO|IMG)$/;
+        var privateMarker = new RegExp(${org.json.JSONObject.quote(privateDomMarker.pattern)}, 'i');
+        var identityLabel = new RegExp('^(?:' + ${org.json.JSONObject.quote(DiagnosticHtmlSanitizer.identityLabel.pattern)} + ')$', 'i');
+        function hasPrivateMarker(element) {
+            return privateMarker.test([element.id, element.getAttribute('class'), element.getAttribute('name')].join(' '));
+        }
         function visible(element) {
-            if (element.hidden || element.getAttribute('aria-hidden') === 'true' || excluded.test(element.tagName)) return false;
+            if (element.hidden || String(element.getAttribute('aria-hidden')).toLowerCase() === 'true' || excluded.test(element.tagName) || hasPrivateMarker(element)) return false;
+            if (element.tagName === 'FORM' && element.querySelector('input[type=password]')) return false;
             var style = element.ownerDocument.defaultView.getComputedStyle(element);
             return style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse' &&
                 style.contentVisibility !== 'hidden' && Number(style.opacity) > 0 &&
@@ -78,16 +36,18 @@ internal val cloudVisibleTimetableScript = """
             }
             return true;
         }
-        function visibleText(node, remaining, depth) {
+        function visibleText(node, remaining, depth, heading) {
             if (remaining <= 0 || depth > 36 || ++visited > 20000) return '';
             if (node.nodeType === 3) return node.nodeValue.slice(0, remaining);
-            if (node.nodeType !== 1 || /^(TABLE|IFRAME|FRAME)$/.test(node.tagName) || !visible(node)) return '';
+            if (node.nodeType !== 1 || /^(TABLE|IFRAME|FRAME)$/.test(node.tagName)) return '';
+            if (heading && hasPrivateMarker(node)) heading.setAttribute('$PRIVATE_HEADER_ATTRIBUTE', '1');
+            if (!visible(node)) return '';
             var style = node.ownerDocument.defaultView.getComputedStyle(node);
             if (style.fontSize === '0px' || /^(transparent|rgba\([^,]*,[^,]*,[^,]*,\s*0\))$/.test(style.color)) return '';
             if (node.tagName === 'BR') return '\n';
             var value = '';
             for (var child = node.firstChild; child && value.length < remaining; child = child.nextSibling) {
-                value += visibleText(child, remaining - value.length, depth + 1);
+                value += visibleText(child, remaining - value.length, depth + 1, heading);
             }
             return /^(DIV|P|LI)$/.test(node.tagName) && value && value.length < remaining ? value + '\n' : value;
         }
@@ -102,24 +62,41 @@ internal val cloudVisibleTimetableScript = """
                 if (/kbgrid|kbtable|timetable|schedule/i.test(table.id + ' ' + table.className)) {
                     projected.id = 'dawn-timetable';
                 }
+                var sourceSection = null, targetSection = null;
                 for (var j = 0; j < table.rows.length && j < 100 && chars < 31500; j++) {
                     var row = table.rows[j];
-                    if (!visiblePath(row)) continue;
+                    var visibleRow = visiblePath(row);
+                    var section = row.parentElement;
                     var targetRow = document.createElement('tr');
-                    for (var k = 0; k < row.cells.length && k < 16; k++) {
+                    if (row.cells.length > $TABLE_CELL_LIMIT) projected.setAttribute('$TRUNCATED_TABLE_LAYOUT_ATTRIBUTE', '1');
+                    // 隐藏格和行仍参与表格定位，本机投影保留空白占位和原跨度。
+                    for (var k = 0; k < row.cells.length && k < $TABLE_CELL_LIMIT; k++) {
                         var cell = row.cells[k];
-                        if (!visible(cell)) continue;
                         var target = document.createElement(cell.tagName === 'TH' ? 'th' : 'td');
-                        if (cell.rowSpan > 1 && cell.rowSpan <= 64) target.rowSpan = cell.rowSpan;
-                        if (cell.colSpan > 1 && cell.colSpan <= 64) target.colSpan = cell.colSpan;
-                        target.textContent = visibleText(cell, 600, 0).trim();
+                        if (cell.rowSpan !== 1) target.rowSpan = cell.rowSpan;
+                        if (cell.colSpan > 1) target.colSpan = cell.colSpan;
+                        var scope = String(cell.getAttribute('scope') || '').trim().toLowerCase();
+                        if (cell.tagName === 'TH' && /^(col|colgroup|row|rowgroup)$/.test(scope)) target.setAttribute('scope', scope);
+                        var heading = section.tagName === 'THEAD' || cell.tagName === 'TH' ? target : null;
+                        if (visibleRow) target.textContent = visibleText(cell, 600, 0, heading).trim();
+                        if (!target.textContent && ((heading && hasPrivateMarker(cell)) ||
+                            identityLabel.test(cell.textContent.trim().slice(0, 128)))) {
+                            target.setAttribute('$PRIVATE_HEADER_ATTRIBUTE', '1');
+                        }
                         targetRow.appendChild(target);
                     }
-                    if (targetRow.children.length === 0) continue;
                     var length = targetRow.outerHTML.length;
                     if (chars + length > 31500) break;
                     chars += length;
-                    projected.appendChild(targetRow);
+                    // 保留行分组，让本机清洗能区分列标题与普通的横向键值对。
+                    if (section !== sourceSection) {
+                        sourceSection = section;
+                        targetSection = document.createElement(
+                            section.tagName === 'THEAD' ? 'thead' : section.tagName === 'TFOOT' ? 'tfoot' : 'tbody'
+                        );
+                        projected.appendChild(targetSection);
+                    }
+                    targetSection.appendChild(targetRow);
                 }
                 if (projected.textContent.trim()) output.appendChild(projected);
             }

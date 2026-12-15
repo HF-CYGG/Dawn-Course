@@ -302,6 +302,11 @@ abstract class RepositoryModule {
         impl: com.dawncourse.core.data.repository.SchoolCatalogRepositoryImpl
     ): com.dawncourse.core.domain.repository.SchoolCatalogRepository
 
+    @Binds
+    abstract fun bindEduFingerprintRepository(
+        impl: com.dawncourse.core.data.repository.EduFingerprintRepositoryImpl
+    ): com.dawncourse.core.domain.repository.EduFingerprintRepository
+
     /**
      * 绑定 [LlmParseRepository] 接口到 [LlmParseRepositoryImpl] 实现
      * 负责 LLM 异步解析任务的提交与状态查询

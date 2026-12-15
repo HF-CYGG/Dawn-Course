@@ -1,0 +1,593 @@
+{
+  "kind": "dawn-edu-fingerprints",
+  "schemaVersion": 1,
+  "revision": 1,
+  "expiresAt": "2027-12-15T00:00:00Z",
+  "systems": [
+    {
+      "systemType": "ZF",
+      "displayName": "正方教务",
+      "isThreeMajor": true,
+      "defaultParser": "zhengfang.js",
+      "variants": [
+        {
+          "id": "ZF:v9",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "zf.jwglxt",
+              "kind": "route",
+              "value": "jwglxt",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "zf.xskbcx_index",
+              "kind": "route",
+              "value": "xskbcx_cxxskbcxindex.html",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "zf.kbgrid",
+              "kind": "selector",
+              "value": "#kbgrid_table_0",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "zf.timetable_con",
+              "kind": "selector",
+              "value": ".timetable_con",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "zf.xskbcx",
+              "kind": "global",
+              "value": "xskbcx",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        },
+        {
+          "id": "ZF:legacy_aspx",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "zf.xskbcx_aspx",
+              "kind": "route",
+              "value": "xskbcx.aspx",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "zf.table1",
+              "kind": "selector",
+              "value": "#Table1",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "zf.dopostback",
+              "kind": "global",
+              "value": "__doPostBack",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        },
+        {
+          "id": "ZF:mod",
+          "isModified": true,
+          "signals": [
+            {
+              "id": "zf.zfca",
+              "kind": "route",
+              "value": "zfca",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "zf.cx_xskb",
+              "kind": "route",
+              "value": "cx_xskb",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "zf.kblist",
+              "kind": "selector",
+              "value": "#kblist",
+              "weight": 40,
+              "strong": false
+            },
+            {
+              "id": "zf.xskbcx",
+              "kind": "global",
+              "value": "xskbcx",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "QIANGZHI",
+      "displayName": "强智教务",
+      "isThreeMajor": true,
+      "defaultParser": "qiangzhi.js",
+      "variants": [
+        {
+          "id": "QIANGZHI:jsxsd",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "qiangzhi.jsxsd",
+              "kind": "route",
+              "value": "jsxsd",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "qiangzhi.xskb_list_do",
+              "kind": "route",
+              "value": "xskb_list.do",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "qiangzhi.kbtable",
+              "kind": "selector",
+              "value": "#kbtable",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "qiangzhi.kbcontent",
+              "kind": "selector",
+              "value": ".kbcontent",
+              "weight": 35,
+              "strong": false
+            }
+          ]
+        },
+        {
+          "id": "QIANGZHI:mod",
+          "isModified": true,
+          "signals": [
+            {
+              "id": "qiangzhi.kbcx_azc",
+              "kind": "route",
+              "value": "kbcx_azc",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "qiangzhi.kbcontent1",
+              "kind": "selector",
+              "value": ".kbcontent1",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "qiangzhi.kbtable_global",
+              "kind": "global",
+              "value": "kbtable",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "KINGOSOFT",
+      "displayName": "青果教务",
+      "isThreeMajor": true,
+      "defaultParser": "kingosoft.js",
+      "variants": [
+        {
+          "id": "KINGOSOFT:classic",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "kingosoft.jwweb",
+              "kind": "route",
+              "value": "jwweb",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "kingosoft.kbfb_classsel",
+              "kind": "route",
+              "value": "kbfb_classsel.aspx",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "kingosoft.pagerept",
+              "kind": "selector",
+              "value": "#PageRept",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "kingosoft.encrypt",
+              "kind": "global",
+              "value": "setKingoEncrypt",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "SHUWEI",
+      "displayName": "树维教务",
+      "isThreeMajor": false,
+      "defaultParser": null,
+      "variants": [
+        {
+          "id": "SHUWEI:eams",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "shuwei.eams",
+              "kind": "route",
+              "value": "eams",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "shuwei.eams5_student",
+              "kind": "route",
+              "value": "eams5-student",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "shuwei.coursetableforstd",
+              "kind": "route",
+              "value": "coursetableforstd.action",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "shuwei.eams_ui",
+              "kind": "selector",
+              "value": ".eams-ui",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "shuwei.taskactivity",
+              "kind": "global",
+              "value": "TaskActivity",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "URP",
+      "displayName": "URP 综合教务",
+      "isThreeMajor": false,
+      "defaultParser": null,
+      "variants": [
+        {
+          "id": "URP:new",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "urp.thissemestercurriculum",
+              "kind": "route",
+              "value": "thissemestercurriculum",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "urp.curriculum",
+              "kind": "selector",
+              "value": "#thisSemesterCurriculum",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "urp.timeandplacelist",
+              "kind": "global",
+              "value": "timeAndPlaceList",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        },
+        {
+          "id": "URP:legacy",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "urp.xkaction",
+              "kind": "route",
+              "value": "xkaction.do",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "urp.displaytag",
+              "kind": "selector",
+              "value": ".displaytag",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "urp.xkaction_global",
+              "kind": "global",
+              "value": "xkAction",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "WISEDU",
+      "displayName": "金智教务",
+      "isThreeMajor": false,
+      "defaultParser": null,
+      "variants": [
+        {
+          "id": "WISEDU:jwapp",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "wisedu.wdkb",
+              "kind": "route",
+              "value": "wdkb",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "wisedu.xskcbapp",
+              "kind": "route",
+              "value": "xskcbapp",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "wisedu.wdkb_element",
+              "kind": "selector",
+              "value": "#wdkb",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "wisedu.xszxkb",
+              "kind": "global",
+              "value": "xszxkb",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "CHAOXING",
+      "displayName": "超星教务",
+      "isThreeMajor": false,
+      "defaultParser": null,
+      "variants": [
+        {
+          "id": "CHAOXING:kb",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "chaoxing.curriculum",
+              "kind": "selector",
+              "value": ".cx-curriculum",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "chaoxing.chaoxing",
+              "kind": "global",
+              "value": "chaoxing",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "QIDI",
+      "displayName": "启迪教务",
+      "isThreeMajor": false,
+      "defaultParser": null,
+      "variants": [
+        {
+          "id": "QIDI:default",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "qidi.qdjw",
+              "kind": "route",
+              "value": "qdjw",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "qidi.qidi",
+              "kind": "selector",
+              "value": "#qidi",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "qidi.qidi_global",
+              "kind": "global",
+              "value": "qidi",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "LIANYI",
+      "displayName": "联奕教务",
+      "isThreeMajor": false,
+      "defaultParser": null,
+      "variants": [
+        {
+          "id": "LIANYI:lyuap",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "lianyi.lyuap",
+              "kind": "route",
+              "value": "lyuap",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "lianyi.ly_jw",
+              "kind": "route",
+              "value": "ly-jw",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "lianyi.lianyi",
+              "kind": "selector",
+              "value": "#lianyi",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "lianyi.lyuap_global",
+              "kind": "global",
+              "value": "lyuap",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "QINGYUAN",
+      "displayName": "清元教务",
+      "isThreeMajor": false,
+      "defaultParser": null,
+      "variants": [
+        {
+          "id": "QINGYUAN:default",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "qingyuan.qyxx",
+              "kind": "route",
+              "value": "qyxx",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "qingyuan.qingyuan",
+              "kind": "selector",
+              "value": "#qingyuan",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "qingyuan.qingyuan_global",
+              "kind": "global",
+              "value": "qingyuan",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "YUYOU",
+      "displayName": "育友教务",
+      "isThreeMajor": false,
+      "defaultParser": null,
+      "variants": [
+        {
+          "id": "YUYOU:default",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "yuyou.yuyou",
+              "kind": "route",
+              "value": "yuyou",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "yuyou.yuyou_element",
+              "kind": "selector",
+              "value": "#yuyou",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "yuyou.yuyou_global",
+              "kind": "global",
+              "value": "yuyou",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "systemType": "NEUSOFT",
+      "displayName": "东软教务",
+      "isThreeMajor": false,
+      "defaultParser": null,
+      "variants": [
+        {
+          "id": "NEUSOFT:default",
+          "isModified": false,
+          "signals": [
+            {
+              "id": "neusoft.neuedu.route",
+              "kind": "route",
+              "value": "neuedu",
+              "weight": 60,
+              "strong": true
+            },
+            {
+              "id": "neusoft.neuedu.selector",
+              "kind": "selector",
+              "value": "#neuedu",
+              "weight": 35,
+              "strong": false
+            },
+            {
+              "id": "neusoft.neusoft",
+              "kind": "global",
+              "value": "neusoft",
+              "weight": 45,
+              "strong": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "schools": []
+}
