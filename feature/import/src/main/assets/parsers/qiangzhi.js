@@ -1,5 +1,5 @@
 /**
- * @version 3
+ * @version 4
  * 强智教务系统 (QiangZhi) 解析脚本
  * 基于新版正方教务系统解析逻辑提取，并针对强智系统特性进行优化。
  * 包含针对新版页面结构变更（内容在 span 标签内）的兼容性支持。
@@ -8,14 +8,128 @@
  */
 
 function scheduleHtmlParser(html) {
+    var projection = parseTimetableProjection(html);
+    if (projection !== null) return JSON.stringify(projection);
     // 强智系统逻辑与新版正方高度一致，均基于 id="day-section" 或 class="timetable_con" 识别
-    var courses = parseQiangZhi(html);
-    courses = dedupeCourses(courses);
+    var courses = dedupeIdenticalLessons(parseQiangZhi(html).concat(parseStandardQiangZhiTable(html)));
     // 诊断用来源标记（grid/list）在对外返回前剥掉，避免污染下游 schema 校验与落库
     for (var i = 0; i < courses.length; i++) {
         if (courses[i] && courses[i]._src !== undefined) delete courses[i]._src;
     }
     return JSON.stringify(courses);
+}
+
+function parseStandardQiangZhiTable(html) {
+    var courses = [];
+    var tablePattern = /<table\b([^>]*)>([\s\S]*?)<\/table>/gi;
+    var table;
+    while ((table = tablePattern.exec(html)) !== null) {
+        if (timetableAttribute(table[1], "id").toLowerCase() !== "kbtable") continue;
+        var rows = timetableRows(table[2]);
+        var days = Object.create(null);
+        for (var r = 0; r < rows.length; r++) {
+            var cells = rows[r].cells;
+            for (var c = 0; c < cells.length; c++) {
+                var cell = cells[c];
+                var headerDay = timetableHeaderDay(stripTags(cell.html));
+                if (headerDay && cell.width === 1) days[cell.column] = headerDay;
+                var day = days[cell.column];
+                if (!day || cell.width !== 1) continue;
+                var blocks = qiangzhiContentBlocks(cell.html);
+                for (var b = 0; b < blocks.length; b++) {
+                    var lessons = blocks[b].split(/-{8,}(?:\s*<br\s*\/?>)?/i);
+                    for (var lesson = 0; lesson < lessons.length; lesson++) {
+                        var course = parseStandardQiangZhiCourse(lessons[lesson], day, rows, r, cell, days);
+                        if (course) courses.push(course);
+                    }
+                }
+            }
+        }
+    }
+    return courses;
+}
+
+function qiangzhiContentBlocks(html) {
+    var blocks = [];
+    var divPattern = /<div\b([^>]*)>|<\/div\s*>/gi;
+    var stack = [];
+    var match;
+    while ((match = divPattern.exec(html)) !== null) {
+        if (match[1] !== undefined) {
+            var classes = timetableAttribute(match[1], "class").split(/\s+/);
+            stack.push(classes.some(function (name) {
+                return /^(?:kbcontent1?|timetable_con)$/i.test(name);
+            }) ? divPattern.lastIndex : -1);
+        } else {
+            var start = stack.pop();
+            if (start >= 0) blocks.push(html.slice(start, match.index));
+        }
+    }
+    return blocks;
+}
+
+function parseStandardQiangZhiCourse(html, day, rows, rowIndex, cell, days) {
+    var lines = html.split(/<br\s*\/?>/gi).map(stripTags).filter(Boolean);
+    var name = extractName(html) || lines[0];
+    if (!name || /^(?:[-—]+|&nbsp;)$/.test(name)) return null;
+    var fields = {};
+    var fontPattern = /<(font|span)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+    var match;
+    while ((match = fontPattern.exec(html)) !== null) {
+        var label = timetableAttribute(match[2], "title").trim();
+        if (label) fields[label] = stripTags(match[3]);
+    }
+
+    var teacher = fields["老师"] || fields["教师"] || fields["任课教师"] || "";
+    var position = fields["教室"] || fields["上课地点"] || "";
+    var time = fields["周次(节次)"] || fields["周次（节次）"] || fields["节/周"] || fields["周次"] || "";
+    var details = [];
+    for (var i = 1; i < lines.length; i++) {
+        var line = lines[i];
+        var labeled = /^(老师|教师|任课教师|教室|地点|上课地点)\s*[:：]\s*(.+)$/.exec(line);
+        if (labeled) {
+            if (/师$/.test(labeled[1])) teacher = teacher || labeled[2];
+            else position = position || labeled[2];
+        } else if (/^(?:[（(\[]\s*)?(?:第)?\s*\d|^周次/.test(line) && /周|节/.test(line)) {
+            time = time || line;
+        } else if (line !== teacher && line !== position && line !== time) {
+            details.push(line);
+        }
+    }
+    if (!teacher && !position && details.length === 2) {
+        teacher = details[0];
+        position = details[1];
+    } else if (details.length === 1) {
+        if (position && !teacher) teacher = details[0];
+        else if (teacher && !position) position = details[0];
+    }
+
+    var compact = /^(\d{1,2}(?:[-,，]\d{1,2})*\s*(?:周|[(（][单双]?周[)）])?(?:[(（][单双]周?[)）])?)\s*[[(（]([\d,，\-\s]+)节?[\])）]$/.exec(time);
+    var sectionsText = fields["节次"] || (compact ? compact[2] : extractSectionsStr(time));
+    var weeksText = compact ? compact[1] : extractWeeksStr(time);
+    var weeks = weeksText ? parseWeeks(weeksText) : [];
+    var sections = sectionsText ? timetableSections(sectionsText) : [];
+    if (!sectionsText) {
+        for (var r = rowIndex; r < Math.min(rows.length, rowIndex + cell.height); r++) {
+            var firstDayColumn = rows[rowIndex].columns.findIndex(function (_, column) { return days[column]; });
+            var labels = rows[r].columns.slice(0, firstDayColumn);
+            for (var c = 0; c < labels.length; c++) {
+                if (!labels[c]) continue;
+                // 节次标签位于星期列之前，带上午/下午文字的分组标签不会通过。
+                var rowSections = timetableSections(stripTags(labels[c].html));
+                if (!rowSections.length) continue;
+                rowSections.forEach(function (section) {
+                    if (sections.indexOf(section) < 0) sections.push(section);
+                });
+                break;
+            }
+        }
+    }
+    if (!weeks.length || !sections.length) {
+        reportDropped(!weeks.length ? "no_weeks" : "no_sections");
+        return null;
+    }
+    return { name: name, teacher: teacher, position: position, day: day, weeks: weeks, sections: sections };
 }
 
 /**
@@ -30,7 +144,8 @@ function parseQiangZhi(html) {
     var match;
 
     while ((match = tdRegex.exec(html)) !== null) {
-        var day = parseInt(match[1]);
+        var day = parseInt(match[1], 10);
+        if (day < 1 || day > 7) continue;
         var cellContent = match[3];
 
         // 单元格内可能包含多门课程，通常用 class="timetable_con" 分隔

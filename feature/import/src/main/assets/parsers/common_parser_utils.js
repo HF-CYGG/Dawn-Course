@@ -1,5 +1,5 @@
 /**
- * @version 2
+ * @version 3
  * 通用教务系统解析工具函数库
  * 包含：HTML清洗、实体解码、周次/节次解析、通用提取逻辑
  * 
@@ -391,6 +391,286 @@ function dedupeCourses(courses) {
         }
     }
     return result;
+}
+
+// 三大解析器只合并字段一致的同一课槽。校区前缀属于地点身份。
+function dedupeIdenticalLessons(courses) {
+    var seen = Object.create(null);
+    return courses.filter(function (course) {
+        course.teacher = normalizeMergeField(course.teacher);
+        course.position = String(course.position || "").replace(/\s+/g, " ").trim();
+        var slot = [course.name, course.day, course.weeks, course.sections];
+        var key = JSON.stringify(slot.concat(course.teacher, course.position));
+        if (seen[key]) return false;
+        seen[key] = true;
+        return true;
+    });
+}
+
+function timetableAttribute(attributes, name) {
+    var match = new RegExp("(?:^|\\s)" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i").exec(attributes);
+    return match ? (match[1] || match[2] || match[3] || "") : "";
+}
+
+function timetableSpan(attributes, name) {
+    var value = timetableAttribute(attributes, name);
+    return /^\d{1,2}$/.test(value) ? Math.max(1, Number(value)) : 1;
+}
+
+// 输出每个单元格在表中的实际列，并保留上一行跨行占用的单元格。
+function timetableRows(html, strict) {
+    var rows = [];
+    var carried = [];
+    var rowPattern = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    var rowMatch;
+    while ((rowMatch = rowPattern.exec(html)) !== null) {
+        var columns = [];
+        var cells = [];
+        for (var i = 0; i < carried.length; i++) {
+            if (carried[i] && carried[i].until > rows.length) columns[i] = carried[i].cell;
+        }
+        var index = 0;
+        var cellPattern = /<(td|th)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+        var match;
+        while ((match = cellPattern.exec(rowMatch[1])) !== null) {
+            while (columns[index]) index++;
+            var cell = {
+                html: match[3],
+                column: index,
+                isHeader: match[1].toLowerCase() === "th",
+                width: timetableSpan(match[2], "colspan"),
+                height: timetableSpan(match[2], "rowspan")
+            };
+            cells.push(cell);
+            for (var offset = 0; offset < cell.width; offset++) {
+                if (strict && columns[index]) return null;
+                columns[index] = cell;
+                carried[index++] = { cell: cell, until: rows.length + cell.height };
+            }
+        }
+        rows.push({ cells: cells, columns: columns });
+    }
+    if (strict && carried.some(function (entry) { return entry && entry.until > rows.length; })) return null;
+    return rows;
+}
+
+function timetableHeaderDay(text) {
+    var match = /^(?:星期|周)?([一二三四五六日天])$/.exec(text);
+    return match ? Math.min(7, "一二三四五六日天".indexOf(match[1]) + 1) : 0;
+}
+
+function timetableSections(text) {
+    if (typeof text !== "string") return [];
+    var parts = text.trim().replace(/^(?:节次\s*[:：]?|第)\s*/, "").replace(/\s*节$/, "")
+        .replace(/[至~～—–－]/g, "-").split(/[,，、]/);
+    var result = [];
+    for (var i = 0; i < parts.length; i++) {
+        var match = /^(\d{1,2})(?:\s*-\s*(\d{1,2}))?$/.exec(parts[i].trim());
+        if (!match) return [];
+        var start = Number(match[1]);
+        var end = Number(match[2] || match[1]);
+        if (start < 1 || end < start || end > 64) return [];
+        for (var section = start; section <= end; section++) {
+            if (result.indexOf(section) < 0) result.push(section);
+        }
+    }
+    return result.sort(function (a, b) { return a - b; });
+}
+
+// v5 诊断正文的独立入口。仅允许纯表格、合法跨度和单元格文本。
+// null 表示输入不是这种投影，[] 表示投影没有可无歧义回放的课程。
+function parseTimetableProjection(html) {
+    var attrs = '(?: (?:rowspan|colspan)="(?:[1-9]|[1-5]\\d|6[0-4])"){0,2}';
+    var cell = "(?:<td" + attrs + ">[^<]*</td>|<th" + attrs + ">[^<]*</th>)";
+    var row = '<tr>(?:\\s*' + cell + ')*\\s*</tr>';
+    var group = ["thead", "tbody", "tfoot"].map(function (name) {
+        return "<" + name + ">(?:\\s*" + row + ")*\\s*</" + name + ">";
+    }).join("|");
+    var pattern = /<table>[\s\S]*?<\/table>/gi;
+    var tables = html.match(pattern);
+    if (!tables || html.replace(pattern, "").trim()) return null;
+    var flatTable = new RegExp("^<table>(?:\\s*" + row + ")*\\s*</table>$", "i");
+    var groupedTable = new RegExp("^<table>(?:\\s*(?:" + group + "))*\\s*</table>$", "i");
+    if (tables.some(function (table) {
+        return /\b(rowspan|colspan)="\d+"\s+\1=/i.test(table) || (!flatTable.test(table) && !groupedTable.test(table));
+    })) return null;
+
+    var courses = [];
+    for (var i = 0; i < tables.length; i++) {
+        var groups = tables[i].match(/<(thead|tbody|tfoot)>[\s\S]*?<\/\1>/gi) || [tables[i]];
+        var rowGroups = groups.map(function (part) { return timetableRows(part, true); });
+        if (rowGroups.some(function (rows) { return rows === null; })) continue;
+        courses = courses.concat(parseProjectionRows([].concat.apply([], rowGroups)));
+    }
+    return dedupeIdenticalLessons(courses);
+}
+
+function projectionColumn(text) {
+    if (/^(?:课程(?:名|名称)?|科目(?:名称)?)$/.test(text)) return "name";
+    if (/^(?:星期(?:几)?|上课日)$/.test(text)) return "day";
+    if (/^周[次数](?:[（(]节次[）)])?$/.test(text)) return "weeks";
+    if (/^(?:上课)?节次$/.test(text)) return "sections";
+    if (/^(?:老师|教师|任课教师)$/.test(text)) return "teacher";
+    if (/^(?:教室|地点|上课地点)$/.test(text)) return "position";
+    return "";
+}
+
+function parseProjectionRows(rows) {
+    for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var labels = Object.create(null);
+        var days = Object.create(null);
+        var usedDays = Object.create(null);
+        var ambiguous = false;
+        for (var c = 0; c < row.columns.length; c++) {
+            var cell = row.columns[c];
+            if (!cell || cell.column !== c) continue;
+            var text = projectionValue(cell.html);
+            var label = projectionColumn(text);
+            var day = /^(?:星期|周)/.test(text) ? timetableHeaderDay(text) : 0;
+            if ((label || day) && (cell.width !== 1 || (label && labels[label] !== undefined) || usedDays[day])) {
+                ambiguous = true;
+                break;
+            }
+            if (label) labels[label] = cell.column;
+            if (day) {
+                days[cell.column] = day;
+                usedDays[day] = true;
+            }
+        }
+        if (ambiguous) continue;
+        if (["name", "day", "weeks"].every(function (label) { return labels[label] !== undefined; })) {
+            return parseProjectionList(rows.slice(i + 1), labels, row.columns.length);
+        }
+        var columns = Object.keys(days).map(Number);
+        if (labels.sections !== undefined && columns.length && columns.every(function (column, index) {
+            return column > labels.sections && column === columns[0] + index;
+        })) {
+            return parseProjectionGrid(rows.slice(i + 1), labels.sections, days, row.columns.length);
+        }
+    }
+    return [];
+}
+
+function isCompleteProjectionRow(row, width) {
+    if (row.columns.length !== width) return false;
+    for (var c = 0; c < width; c++) {
+        if (!row.columns[c]) return false;
+    }
+    return true;
+}
+
+function parseProjectionList(rows, labels, width) {
+    var courses = [];
+    for (var r = 0; r < rows.length; r++) {
+        var row = rows[r];
+        if (!isCompleteProjectionRow(row, width)) continue;
+        function value(label) {
+            var cell = row.columns[labels[label]];
+            return cell && cell.width === 1 ? projectionValue(cell.html) : "";
+        }
+        var name = value("name");
+        if (projectionColumn(name) === "name") break;
+        var rawDay = value("day");
+        var day = timetableHeaderDay(rawDay) || (/^[1-7]$/.test(rawDay) ? Number(rawDay) : 0);
+        var time = projectionTime(value("weeks"), value("sections"));
+        if (isProjectedCourseName(name) && day && time && time.weeks.length && time.sections.length) {
+            courses.push({ name: name, day: day, weeks: time.weeks, sections: time.sections,
+                teacher: value("teacher"), position: value("position") });
+        }
+    }
+    return courses;
+}
+
+function parseProjectionGrid(rows, sectionColumn, days, width) {
+    var courses = [];
+    for (var r = 0; r < rows.length; r++) {
+        var row = rows[r];
+        if (!isCompleteProjectionRow(row, width)) continue;
+        var axisLabel = projectionValue(row.columns[sectionColumn].html);
+        if (projectionColumn(axisLabel) === "sections") break;
+        for (var c = 0; c < row.cells.length; c++) {
+            var cell = row.cells[c];
+            var day = days[cell.column];
+            if (!day || cell.width !== 1 || !cell.html.trim()) continue;
+            var sections = [];
+            for (var rr = r; rr < r + cell.height; rr++) {
+                var occupied = rows[rr];
+                var axis = occupied && occupied.columns[sectionColumn];
+                var range = axis && axis.width === 1 && isCompleteProjectionRow(occupied, width)
+                    ? timetableSections(projectionValue(axis.html)) : [];
+                if (!range.length) { sections = []; break; }
+                range.forEach(function (section) {
+                    if (sections.indexOf(section) === -1) sections.push(section);
+                });
+            }
+            if (!sections.length) continue;
+            sections.sort(function (a, b) { return a - b; });
+            var course = parseProjectionCell(cell.html, day, sections);
+            if (course) courses.push(course);
+        }
+    }
+    return courses;
+}
+
+function projectionValue(raw) {
+    var text = decodeHtmlEntities(raw).trim();
+    return /[<>]|\[已脱敏\]|[\r\n]/.test(text) ? "" : text;
+}
+
+function isProjectedCourseName(name) {
+    return /[a-z\u3400-\u9fff]/i.test(name) && !projectionColumn(name) && !timetableHeaderDay(name)
+        && !/^(?:空|空闲|无课|停课|课表|时间段|上午|下午|晚上)$/.test(name)
+        && !/[:：]|^(?:第?\d+[\s\d,，-]*[周节])/.test(name);
+}
+
+function parseProjectionCell(raw, day, sections) {
+    var lines = raw.split(/\r?\n/).map(function (line) { return line.trim(); }).filter(Boolean);
+    var name = projectionValue(lines.shift() || "").replace(/^(?:课程(?:名称|名)?|科目(?:名称)?)\s*[:：]\s*/, "");
+    if (!isProjectedCourseName(name)) return null;
+    var fields = Object.create(null);
+    for (var i = 0; i < lines.length; i++) {
+        var optionalRedaction = /^(老师|教师|任课教师|教室|地点|上课地点)\s*[:：]\s*\[已脱敏\]$/.exec(lines[i]);
+        var line = optionalRedaction ? optionalRedaction[1] + ":" : projectionValue(lines[i]);
+        if (!line) return null;
+        var labeled = /^([^:：]+)\s*[:：]\s*(.*)$/.exec(line);
+        var key = labeled ? projectionColumn(labeled[1].trim()) : /周/.test(line) ? "weeks" : "";
+        var value = labeled ? labeled[2] : line;
+        if (!key || key === "name" || key === "day" || fields[key] !== undefined) return null;
+        fields[key] = value;
+    }
+    var time = projectionTime(fields.weeks || "", fields.sections || "");
+    if (!time || !time.weeks.length || (time.sections.length && String(time.sections) !== String(sections))) return null;
+    return { name: name, day: day, weeks: time.weeks, sections: sections,
+        teacher: fields.teacher || "", position: fields.position || "" };
+}
+
+function projectionTime(weekText, sectionText) {
+    var embedded = /[（(\[]\s*(\d{1,2}(?:\s*-\s*\d{1,2})?)\s*节\s*[）)\]]/.exec(weekText);
+    var sections = timetableSections(sectionText || (embedded ? embedded[1] : ""));
+    if (sectionText && !sections.length) return null;
+    if (embedded) {
+        if (String(sections) !== String(timetableSections(embedded[1])) || !sections.length) return null;
+        weekText = weekText.replace(embedded[0], "").trim();
+    }
+    return { weeks: parseExplicitWeeks(weekText), sections: sections };
+}
+
+function parseExplicitWeeks(text) {
+    var parts = text.replace(/[至~～—–－]/g, "-").split(/[,，、;；]/);
+    var weeks = [];
+    for (var i = 0; i < parts.length; i++) {
+        var part = parts[i].trim();
+        var match = /^(?:第\s*)?(\d{1,2})(?:\s*-\s*(\d{1,2}))?\s*周?\s*(?:[（(]\s*([单双])周?\s*[）)])?$/.exec(part);
+        if (!match) return [];
+        var start = Number(match[1]);
+        var end = Number(match[2] || match[1]);
+        if (start < 1 || end < start || end > 53) return [];
+        parseWeeks(part).forEach(function (week) {
+            if (weeks.indexOf(week) < 0) weeks.push(week);
+        });
+    }
+    return weeks.sort(function (a, b) { return a - b; });
 }
 
 // ---------------- 测试导出（仅 Node 环境生效，App 内 QuickJS 下 module 为 undefined，此段为死代码） ----------------

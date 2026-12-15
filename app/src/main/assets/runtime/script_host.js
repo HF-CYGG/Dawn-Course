@@ -1,5 +1,5 @@
 /**
- * @version 2
+ * @version 3
  * Dawn Course 脚本执行契约（共享 Harness）
  *
  * 设计目标：
@@ -183,37 +183,86 @@
     return hasWeek && hasSection;
   }
 
+  function courseIdentityText(value) {
+    if (typeof value !== 'string') return '';
+    var text = value.replace(/\s+/g, ' ').trim();
+    return /^(未知(?:教师|教室|地点)?|待定|null|undefined|-+)$/i.test(text) ? '' : text;
+  }
+
+  function courseTimeNumber(value) {
+    if (typeof value !== 'string' && typeof value !== 'number') return 0;
+    var number = Number(value);
+    return Number.isSafeInteger(number) && number > 0 ? number : 0;
+  }
+
+  function listedTimeKey(values, sectionAxis) {
+    if (!Array.isArray(values)) return null;
+    var numbers = Array.from(new Set(values.map(function (value) {
+      return courseTimeNumber(sectionAxis && value && typeof value === 'object' ? value.section : value);
+    }).filter(Boolean))).sort(function (a, b) { return a - b; });
+    if (!numbers.length) return null;
+    var first = numbers[0];
+    var step = !sectionAxis && numbers[1] - first === 2 ? 2 : 1;
+    var uniform = numbers.every(function (value, index) { return value === first + index * step; });
+    return uniform ? [first, numbers[numbers.length - 1], step] : [numbers];
+  }
+
+  function sectionTimeKey(course) {
+    var first = courseTimeNumber(course.startSection);
+    var duration = courseTimeNumber(course.duration);
+    var last = courseTimeNumber(duration ? first + (duration - 1) : course.endSection);
+    return first && last >= first ? [first, last, 1] : null;
+  }
+
+  function weekTimeKey(course) {
+    var first = courseTimeNumber(course.startWeek);
+    var last = courseTimeNumber(course.endWeek);
+    if (!first || last < first) return null;
+    var weekType = Number(course.weekType);
+    if (weekType !== 1 && weekType !== 2) return [first, last, 1];
+    var parity = weekType === 1 ? 1 : 0;
+    if (first % 2 !== parity) first += 1;
+    if (last % 2 !== parity) last -= 1;
+    return first <= last ? [first, last, first === last ? 1 : 2] : null;
+  }
+
   /** 计算重复课程占比，用于识别「解析器把同一格子重复抓取」这类退化输出 */
   function duplicateRatio(courses) {
     if (courses.length <= 1) return 0;
-    var seen = {};
-    var unique = 0;
+    var slots = new Map();
     for (var i = 0; i < courses.length; i++) {
       var course = courses[i] || {};
-      var day = course.dayOfWeek === undefined ? course.day : course.dayOfWeek;
-      var weeks = Array.isArray(course.weeks) ? course.weeks.join(',') : '';
-      var sections = Array.isArray(course.sections) ? course.sections.join(',') : '';
-      // 解析器输出（小爱形态）用离散 weeks / sections 数组；dawn 原生形态用
-      // startSection / startWeek / endWeek。按实际存在的字段构造时间键，两种形态都能识别重复
-      // ——原实现固定取 startSection/startWeek/endWeek，对解析器输出（这几个字段不存在）等于恒空。
-      var timeKey = (weeks || sections)
-        ? weeks + '#' + sections
-        : [
-            course.startSection === undefined ? '' : course.startSection,
-            course.duration === undefined ? '' : course.duration,
-            course.startWeek === undefined ? '' : course.startWeek,
-            course.endWeek === undefined ? '' : course.endWeek
-          ].join('#');
-      var key = [
-        course.name === undefined ? '' : course.name,
-        day === undefined ? '' : day,
-        timeKey
-      ].join('|');
-      if (!Object.prototype.hasOwnProperty.call(seen, key)) {
-        seen[key] = true;
-        unique += 1;
+      var day = Number(course.dayOfWeek == null ? course.day : course.dayOfWeek);
+      // 连续范围与等价数组共享时间键，保留离散节次和单双周的不同含义。
+      var sections = listedTimeKey(course.sections, true) || sectionTimeKey(course);
+      var weeks = listedTimeKey(course.weeks, false) || weekTimeKey(course);
+      var key = JSON.stringify([course.name, day, sections, weeks]);
+      var teacher = courseIdentityText(course.teacher);
+      var location = courseIdentityText(course.position) || courseIdentityText(course.location);
+      var slot = slots.get(key);
+      if (!slot) {
+        slot = { pairs: new Set(), teachers: new Set(), locations: new Set(),
+          teacherOnly: new Set(), locationOnly: new Set() };
+        slots.set(key, slot);
+      }
+      if (teacher && location) {
+        slot.pairs.add(JSON.stringify([teacher, location]));
+        slot.teachers.add(teacher);
+        slot.locations.add(location);
+      } else if (teacher) {
+        slot.teacherOnly.add(teacher);
+      } else if (location) {
+        slot.locationOnly.add(location);
       }
     }
+
+    var unique = 0;
+    slots.forEach(function (slot) {
+      slot.teachers.forEach(function (teacher) { slot.teacherOnly.delete(teacher); });
+      slot.locations.forEach(function (location) { slot.locationOnly.delete(location); });
+      // 缺字段不是独立课程的证据。剩余单字段记录可以相互补全。
+      unique += Math.max(1, slot.pairs.size + Math.max(slot.teacherOnly.size, slot.locationOnly.size));
+    });
     return 1 - unique / courses.length;
   }
 

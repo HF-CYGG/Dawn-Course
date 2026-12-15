@@ -1,5 +1,5 @@
 /**
- * @version 2
+ * @version 3
  * 青果 (Kingosoft) 教务系统解析脚本
  * 适配 Dawn Course 架构 (QuickJS 环境，无 DOM API)
  *
@@ -13,87 +13,63 @@
  */
 
 function scheduleHtmlParser(html) {
-    var courses = [];
-    // 预处理：去除换行符，简化正则匹配
+    var projection = parseTimetableProjection(html);
+    if (projection !== null) return projection;
     var cleanHtml = html.replace(/[\r\n]/g, "");
-
-    // 1. 提取所有表格行 (tr)
-    var trRegex = /<tr[^>]*>(.*?)<\/tr>/gi;
-    var trMatch;
-    var rows = [];
-    while ((trMatch = trRegex.exec(cleanHtml)) !== null) {
-        rows.push(trMatch[1]);
-    }
-
-    // 2. 寻找表头行并建立索引映射
-    var dayMap = {}; 
-    var headerFound = false;
-
-    // 辅助函数：提取行中的单元格内容 (td)
-    function getCells(rowHtml) {
-        var cells = [];
-        var tdRegex = /<(td|th)[^>]*>(.*?)<\/\1>/gi;
-        var match;
-        while ((match = tdRegex.exec(rowHtml)) !== null) {
-            cells.push(match[2]);
+    var tables = cleanHtml.match(/<table\b[^>]*>[\s\S]*?<\/table>/gi) || [cleanHtml];
+    var courses = [];
+    for (var i = 0; i < tables.length; i++) {
+        var rows = timetableRows(tables[i]);
+        var list = parseListTable(rows);
+        if (list !== null) {
+            courses = courses.concat(list);
+            continue;
         }
-        return cells;
+        var grid = parseKingoGrid(rows);
+        courses = courses.concat(grid === null ? parseWithLegacyLogic(tables[i]) : grid);
     }
+    return dedupeIdenticalLessons(courses);
+}
 
-    var listCourses = parseListTable(cleanHtml);
-    if (listCourses && listCourses.length > 0) {
-        return dedupeCourses(listCourses);
-    }
-
-    // 3. 遍历每一行进行解析
+function parseKingoGrid(rows) {
+    var courses = [];
+    var days = null;
+    var timeHeading = /^(?:上课)?(?:时间|时段|节次|节数|星期)(?:\s*[/／]\s*(?:星期|节次))?$/;
     for (var r = 0; r < rows.length; r++) {
-        var rowContent = rows[r];
-        var cells = getCells(rowContent);
-
-        if (!headerFound) {
-            // 阶段一：寻找表头
-            for (var c = 0; c < cells.length; c++) {
-                // 使用通用 stripTags 获取纯文本
-                var text = stripTags(cells[c]);
-                var reverseIdx = cells.length - 1 - c;
-                
-                if (text.indexOf("星期一") !== -1 || text.indexOf("周一") !== -1) dayMap[reverseIdx] = 1;
-                else if (text.indexOf("星期二") !== -1 || text.indexOf("周二") !== -1) dayMap[reverseIdx] = 2;
-                else if (text.indexOf("星期三") !== -1 || text.indexOf("周三") !== -1) dayMap[reverseIdx] = 3;
-                else if (text.indexOf("星期四") !== -1 || text.indexOf("周四") !== -1) dayMap[reverseIdx] = 4;
-                else if (text.indexOf("星期五") !== -1 || text.indexOf("周五") !== -1) dayMap[reverseIdx] = 5;
-                else if (text.indexOf("星期六") !== -1 || text.indexOf("周六") !== -1) dayMap[reverseIdx] = 6;
-                else if (text.indexOf("星期日") !== -1 || text.indexOf("周日") !== -1 || text.indexOf("星期天") !== -1) dayMap[reverseIdx] = 7;
-            }
-            
-            if (Object.keys(dayMap).length > 0) {
-                headerFound = true;
-                continue; 
-            }
-        } else {
-            // 阶段二：解析数据行
-            for (var c = 0; c < cells.length; c++) {
-                var reverseIdx = cells.length - 1 - c;
-                var day = dayMap[reverseIdx];
-                if (!day) continue; 
-
-                var cellContent = cells[c];
-                var parsedList = parseCell(cellContent, day);
-                if (parsedList && parsedList.length > 0) {
-                    for(var k=0; k<parsedList.length; k++) {
-                        courses.push(parsedList[k]);
-                    }
-                }
+        var cells = rows[r].cells;
+        var headers = {};
+        var explicitDay = false;
+        var explicitDayHeading = false;
+        var onlyAxisLabels = true;
+        for (var c = 0; c < cells.length; c++) {
+            var heading = cells[c];
+            var label = stripTags(heading.html);
+            var day = timetableHeaderDay(label);
+            var dayColumn = day && heading.width === 1;
+            if (dayColumn) headers[heading.column] = day;
+            if (dayColumn && /^(?:星期|周)/.test(label)) {
+                explicitDay = true;
+                explicitDayHeading = heading.isHeader;
+            } else if (label && !timeHeading.test(label)) {
+                onlyAxisLabels = false;
             }
         }
+        var dayCount = Object.keys(headers).length;
+        // 单星期的普通单元格需要整行表头语境，避免把明细中的星期当成列标题。
+        if (dayCount >= 2 || (dayCount === 1 && explicitDay && (explicitDayHeading || onlyAxisLabels))) {
+            days = headers;
+            continue;
+        }
+        if (!days) continue;
+        for (var i = 0; i < cells.length; i++) {
+            var cell = cells[i];
+            var cellDay = days[cell.column];
+            // 跨多个星期的单元格不提供明确的上课日。
+            if (!cellDay || cell.width !== 1) continue;
+            courses = courses.concat(parseCell(cell.html, cellDay));
+        }
     }
-    
-    // 4. 兜底策略：如果没找到表头，尝试使用旧版逻辑
-    if (!headerFound) {
-        return dedupeCourses(parseWithLegacyLogic(html));
-    }
-
-    return dedupeCourses(courses);
+    return days ? courses : null;
 }
 
 /**
@@ -331,84 +307,45 @@ function parseZhengfangStyleCell(cellContent, day) {
     return courses;
 }
 
-function parseListTable(cleanHtml) {
-    var rows = [];
-    var trRegex = /<tr[^>]*>(.*?)<\/tr>/gi;
-    var trMatch;
-    while ((trMatch = trRegex.exec(cleanHtml)) !== null) {
-        rows.push(trMatch[1]);
-    }
-
-    var headerIndex = -1;
-    var headerCells = null;
-    for (var i = 0; i < rows.length; i++) {
-        var cells = getRowCells(rows[i]);
-        if (!cells || cells.length === 0) continue;
-        var headerText = stripTags(cells.join(" "));
-        if (headerText.indexOf("课程") !== -1 && (headerText.indexOf("周次") !== -1 || headerText.indexOf("星期") !== -1 || headerText.indexOf("节次") !== -1 || headerText.indexOf("上课") !== -1)) {
-            headerIndex = i;
-            headerCells = cells;
-            break;
-        }
-    }
-
-    if (headerIndex === -1 || !headerCells) return [];
-
-    var indexMap = buildHeaderIndex(headerCells);
-    if (indexMap.name < 0) return [];
-
+function parseListTable(rows) {
+    var indexMap = null;
     var courses = [];
-    for (var r = headerIndex + 1; r < rows.length; r++) {
-        var rowCells = getRowCells(rows[r]);
-        if (!rowCells || rowCells.length === 0) continue;
-        var nameText = getCellText(rowCells, indexMap.name);
+    for (var r = 0; r < rows.length; r++) {
+        var cells = rows[r].columns.map(function (cell) { return cell.html; });
+        var candidate = buildHeaderIndex(cells);
+        if (candidate.name >= 0 && candidate.day >= 0 && (candidate.weeks >= 0 || candidate.sections >= 0)) {
+            indexMap = candidate;
+            continue;
+        }
+        if (!indexMap) continue;
+        var nameText = getCellText(cells, indexMap.name);
         if (!nameText) continue;
-        var teacher = getCellText(rowCells, indexMap.teacher);
-        var location = getCellText(rowCells, indexMap.location);
-        var weeksText = getCellText(rowCells, indexMap.weeks);
-        var sectionsText = getCellText(rowCells, indexMap.sections);
-        var dayText = getCellText(rowCells, indexMap.day);
+        var teacher = getCellText(cells, indexMap.teacher);
+        var location = getCellText(cells, indexMap.location);
+        var weeksText = getCellText(cells, indexMap.weeks);
+        var sectionsText = getCellText(cells, indexMap.sections);
+        var dayText = getCellText(cells, indexMap.day);
+        var rowText = stripTags(cells.join(" "));
+        var day = parseDayFromText(dayText);
 
-        var rowText = stripTags(rowCells.join(" "));
         if (!weeksText) weeksText = extractWeeksStr(rowText);
-        if (!sectionsText) sectionsText = extractSectionsStr(rowText);
-        var day = parseDayFromText(dayText || rowText);
-
-        // nameText 在上面已用 if (!nameText) continue 保证非空
-        if (!day) { reportDropped("no_day"); continue; }
-        if (!weeksText) { reportDropped("no_weeks"); continue; }
-        if (!sectionsText) { reportDropped("no_sections"); continue; }
-
+        if (!sectionsText) sectionsText = extractSectionsStr(weeksText) || extractSectionsStr(rowText);
         var weeks = parseWeeks(weeksText);
-        var sections = parseSections(sectionsText);
-        if (weeks.length === 0) { reportDropped("no_weeks"); continue; }
-        if (sections.length === 0) { reportDropped("no_sections"); continue; }
-
+        var sections = timetableSections(sectionsText);
+        if (!day || !weeks.length || !sections.length) {
+            reportDropped(!day ? "no_day" : !weeks.length ? "no_weeks" : "no_sections");
+            continue;
+        }
         courses.push({
-            name: nameText,
-            teacher: teacher,
-            position: location,
-            day: day,
-            weeks: weeks,
-            sections: sections
+            name: nameText, teacher: teacher, position: location, day: day, weeks: weeks, sections: sections
         });
     }
-    return courses;
-}
-
-function getRowCells(rowHtml) {
-    var cells = [];
-    var tdRegex = /<(td|th)[^>]*>(.*?)<\/\1>/gi;
-    var match;
-    while ((match = tdRegex.exec(rowHtml)) !== null) {
-        cells.push(match[2]);
-    }
-    return cells;
+    return indexMap ? courses : null;
 }
 
 function getCellText(cells, index) {
     if (index === undefined || index === null || index < 0) return "";
-    if (index >= cells.length) return "";
+    if (index >= cells.length || cells[index] === undefined) return "";
     return stripTags(cells[index]);
 }
 
@@ -422,12 +359,12 @@ function buildHeaderIndex(headerCells) {
         day: -1
     };
     for (var i = 0; i < headerCells.length; i++) {
-        var text = stripTags(headerCells[i]);
-        if (indexMap.name === -1 && /课程|科目/.test(text)) indexMap.name = i;
+        var text = getCellText(headerCells, i);
+        if (indexMap.name === -1 && /^(?:课程(?:名称|名)?|科目(?:名称|名)?)$/.test(text)) indexMap.name = i;
         if (indexMap.teacher === -1 && /教师|任课|讲师/.test(text)) indexMap.teacher = i;
         if (indexMap.location === -1 && /地点|教室|校区|上课地点/.test(text)) indexMap.location = i;
         if (indexMap.weeks === -1 && /周次|周数/.test(text)) indexMap.weeks = i;
-        if (indexMap.sections === -1 && /节次|节数|节/.test(text)) indexMap.sections = i;
+        if (indexMap.sections === -1 && /^(?:节次|节数|节|上课节次)$/.test(text)) indexMap.sections = i;
         if (indexMap.day === -1 && /星期|周几|星期几|上课日/.test(text)) indexMap.day = i;
     }
     return indexMap;
