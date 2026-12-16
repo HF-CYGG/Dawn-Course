@@ -55,4 +55,5 @@
     <string name="crash_report_copy">复制崩溃信息</string>
     <string name="crash_report_ignore">忽略</string>
     <string name="crash_report_copied">已复制到剪贴板</string>
+    <string name="crash_report_clipboard_label">Dawn Course 崩溃报告</string>
 </resources>

@@ -56,4 +56,5 @@
     <string name="crash_report_copy">Copy crash information</string>
     <string name="crash_report_ignore">Ignore</string>
     <string name="crash_report_copied">Copied to clipboard</string>
+    <string name="crash_report_clipboard_label">Dawn Course crash report</string>
 </resources>

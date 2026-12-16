@@ -1,5 +1,9 @@
 package com.dawncourse.app.crash
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,17 +21,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.dawncourse.app.R
 import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
+import kotlinx.coroutines.launch
 
 /**
  * 展示上次捕获的崩溃报告，由用户主动复制或忽略。
@@ -39,8 +45,9 @@ fun CrashReportDialog(
     report: String,
     onDismiss: () -> Unit
 ) {
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
 
     DawnActionDialog(
@@ -56,8 +63,17 @@ fun CrashReportDialog(
             Button(
                 enabled = enabled,
                 onClick = {
-                    clipboardManager.setText(AnnotatedString(report))
-                    Toast.makeText(context, R.string.crash_report_copied, Toast.LENGTH_SHORT).show()
+                    // 堆栈只在用户点击后进入系统剪贴板，敏感标记隐藏系统的内容预览。
+                    val clip = ClipData.newPlainText(context.getString(R.string.crash_report_clipboard_label), report)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                    }
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(clip))
+                        Toast.makeText(context, R.string.crash_report_copied, Toast.LENGTH_SHORT).show()
+                    }
                 },
             ) {
                 Text(stringResource(R.string.crash_report_copy))
