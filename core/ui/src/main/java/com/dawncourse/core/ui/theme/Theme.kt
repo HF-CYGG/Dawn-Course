@@ -38,18 +38,90 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-// 深色模式配色方案
+// 非动态默认配色使用低色度蓝灰。每组角色同时提供前景和容器，避免继承紫色残留。
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
-)
+    primary = Color(0xFFABC8E1),
+    onPrimary = Color(0xFF12334A),
+    primaryContainer = Color(0xFF2A4961),
+    onPrimaryContainer = Color(0xFFCEE5FC),
+    inversePrimary = Color(0xFF405E76),
+    secondary = Color(0xFFB9C8D4),
+    onSecondary = Color(0xFF24333D),
+    secondaryContainer = Color(0xFF3B4A54),
+    onSecondaryContainer = Color(0xFFD5E4F0),
+    tertiary = Color(0xFFB0CDCA),
+    onTertiary = Color(0xFF193534),
+    tertiaryContainer = Color(0xFF304C4A),
+    onTertiaryContainer = Color(0xFFCCE9E6),
+    background = DawnDarkPage,
+    onBackground = DawnDarkTitle,
+    surface = DawnDarkPage,
+    onSurface = DawnDarkTitle,
+    surfaceVariant = Color(0xFF43474C),
+    onSurfaceVariant = Color(0xFFC2C7CE),
+    surfaceTint = Color(0xFFABC8E1),
+    inverseSurface = Color(0xFFE3E6EA),
+    inverseOnSurface = Color(0xFF2C3035),
+    outline = Color(0xFF8D939A),
+    outlineVariant = Color(0xFF43474C),
+    surfaceDim = DawnDarkPage,
+    surfaceBright = DawnDarkInset,
+    surfaceContainerLowest = Color(0xFF0E0F11),
+    surfaceContainerLow = Color(0xFF1B1D20),
+    surfaceContainer = DawnDarkCard,
+    surfaceContainerHigh = DawnDarkBlock,
+    surfaceContainerHighest = DawnDarkInset,
+).withDawnFixedColors()
 
-// 浅色模式配色方案
+// 浅色方案用明度分出页面与卡片，标题与次级文本各有对应前景。
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
+    primary = Color(0xFF405E76),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD2E6F8),
+    onPrimaryContainer = Color(0xFF173346),
+    inversePrimary = Color(0xFFABC8E1),
+    secondary = Color(0xFF52616D),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD5E4F0),
+    onSecondaryContainer = Color(0xFF20313D),
+    tertiary = Color(0xFF466461),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFCCE9E6),
+    onTertiaryContainer = Color(0xFF183735),
+    background = Color(0xFFF8F9FC),
+    onBackground = Color(0xFF191C20),
+    surface = Color(0xFFF8F9FC),
+    onSurface = Color(0xFF191C20),
+    surfaceVariant = Color(0xFFDFE4EB),
+    onSurfaceVariant = Color(0xFF43484F),
+    surfaceTint = Color(0xFF405E76),
+    inverseSurface = Color(0xFF2D3035),
+    inverseOnSurface = Color(0xFFF0F2F6),
+    outline = Color(0xFF737981),
+    outlineVariant = Color(0xFFC3C8D0),
+    surfaceDim = Color(0xFFD9DDE3),
+    surfaceBright = Color(0xFFF8F9FC),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF2F4F8),
+    surfaceContainer = Color(0xFFECEEF2),
+    surfaceContainerHigh = Color(0xFFE6E9EE),
+    surfaceContainerHighest = Color(0xFFE0E3E9),
+).withDawnFixedColors()
+
+/** 固定色角色跨深浅模式共享，也使用同一低色度来源。 */
+private fun ColorScheme.withDawnFixedColors(): ColorScheme = copy(
+    primaryFixed = Color(0xFFD2E6F8),
+    primaryFixedDim = Color(0xFFABC8E1),
+    onPrimaryFixed = Color(0xFF173346),
+    onPrimaryFixedVariant = Color(0xFF2A4961),
+    secondaryFixed = Color(0xFFD5E4F0),
+    secondaryFixedDim = Color(0xFFB9C8D4),
+    onSecondaryFixed = Color(0xFF20313D),
+    onSecondaryFixedVariant = Color(0xFF3B4A54),
+    tertiaryFixed = Color(0xFFCCE9E6),
+    tertiaryFixedDim = Color(0xFFB0CDCA),
+    onTertiaryFixed = Color(0xFF183735),
+    onTertiaryFixedVariant = Color(0xFF304C4A),
 )
 
 val LocalAppSettings = staticCompositionLocalOf { AppSettings() }
