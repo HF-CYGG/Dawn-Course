@@ -272,14 +272,10 @@ fun SettingsScreen(
         }
     }
 
-    var lastActionMessage by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(webDavActionResult) {
-        val actionResult = webDavActionResult
-        if (actionResult != null) {
-            if (!actionResult.message.isNullOrBlank() && actionResult.message != lastActionMessage) {
-                Toast.makeText(context, actionResult.message, Toast.LENGTH_SHORT).show()
-                lastActionMessage = actionResult.message
-            }
+    // 每次 WebDAV 操作都可以提示，相同结果仍保留独立的交付。
+    LaunchedEffect(viewModel, context) {
+        viewModel.webDavMessages.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
 

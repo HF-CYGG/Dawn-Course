@@ -364,6 +364,14 @@ class SettingsViewModel @Inject constructor(
      */
     private val _webDavActionResult = MutableStateFlow<WebDavSyncResult?>(null)
     val webDavActionResult: StateFlow<WebDavSyncResult?> = _webDavActionResult.asStateFlow()
+    /** 用户操作提示逐次发出，与保留远端确认令牌的状态流独立。 */
+    private val webDavMessageChannel = Channel<String>(Channel.BUFFERED)
+    internal val webDavMessages = webDavMessageChannel.receiveAsFlow()
+
+    private fun publishWebDavActionResult(result: WebDavSyncResult) {
+        _webDavActionResult.value = result
+        if (result.message.isNotBlank()) webDavMessageChannel.trySend(result.message)
+    }
 
     /**
      * 本地备份与还原状态
@@ -915,13 +923,13 @@ class SettingsViewModel @Inject constructor(
     fun saveWebDavCredentials(serverUrl: String, username: String, password: String, onSaved: () -> Unit) {
         runWebDavOperation {
             if (serverUrl.isBlank()) {
-                _webDavActionResult.emit(
+                publishWebDavActionResult(
                     WebDavSyncResult(false, "服务器地址无效", SyncErrorCode.UNKNOWN)
                 )
                 return@runWebDavOperation
             }
             if (username.isBlank() || password.isBlank()) {
-                _webDavActionResult.emit(
+                publishWebDavActionResult(
                     WebDavSyncResult(false, "账号或密码不能为空", SyncErrorCode.UNKNOWN)
                 )
                 return@runWebDavOperation
@@ -931,7 +939,7 @@ class SettingsViewModel @Inject constructor(
                     WebDavCredentials(serverUrl, username.trim(), password),
                 )
             }
-            _webDavActionResult.emit(
+            publishWebDavActionResult(
                 when (saved.exceptionOrNull()) {
                     null -> WebDavSyncResult(true, "已保存 WebDAV 账号")
                     is IllegalArgumentException -> WebDavSyncResult(false, "服务器地址无效", SyncErrorCode.UNKNOWN)
@@ -955,7 +963,7 @@ class SettingsViewModel @Inject constructor(
             val cleared = runSuspendCatching {
                 webDavCredentialsRepository.clearCredentials()
             }.isSuccess
-            _webDavActionResult.emit(
+            publishWebDavActionResult(
                 if (cleared) WebDavSyncResult(true, "已清除 WebDAV 账号") else webDavOperationFailureResult(),
             )
             if (cleared) {
@@ -982,7 +990,7 @@ class SettingsViewModel @Inject constructor(
     fun previewWebDavHistory(historyId: String) {
         val id = historyId.trim().lowercase()
         if (!id.matches(Regex("[a-f0-9]{64}"))) {
-            _webDavActionResult.value = WebDavSyncResult(false, "请输入完整的 64 位历史备份 ID")
+            publishWebDavActionResult(WebDavSyncResult(false, "请输入完整的 64 位历史备份 ID"))
             return
         }
         runWebDavOperation { loadWebDavPreview(WebDavBackupSource.History(id)) }
@@ -1008,7 +1016,7 @@ class SettingsViewModel @Inject constructor(
                 uploadWebDavBackupUseCase(request)
             }.getOrElse { webDavOperationFailureResult() }
             result.historyId?.let { _webDavLastArchivedId.value = it }
-            _webDavActionResult.value = result
+            publishWebDavActionResult(result)
         }
     }
 
@@ -1024,9 +1032,10 @@ class SettingsViewModel @Inject constructor(
         val revision = confirmed.restoreRevision ?: return
         runWebDavOperation {
             _webDavRemoteInfo.value = null
-            _webDavActionResult.value = runSuspendCatching {
+            val result = runSuspendCatching {
                 webDavSyncRepository.downloadBackup(revision)
             }.getOrElse { webDavOperationFailureResult() }
+            publishWebDavActionResult(result)
         }
     }
 
