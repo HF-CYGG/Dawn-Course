@@ -1,10 +1,19 @@
 package com.dawncourse.core.data.local.startup
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
@@ -105,4 +114,61 @@ class DawnStartupTraceTest {
 
         assertEquals("业务结果", result)
     }
+
+    @Test
+    fun coursesQueryClosesAtFirstEmptyResultAndKeepsTheSameSubscriptionForUpdates() = runBlocking {
+        val events = mutableListOf<String>()
+        val courses = traceCourses(events) {
+            events += "createQuery"
+            flow {
+                events += "subscribe"
+                emit(emptyList())
+                emit(listOf(21))
+            }
+        }
+
+        assertTrue(events.isEmpty())
+        assertEquals(listOf(emptyList<Int>(), listOf(21)), courses.onEach { events += "result:$it" }.toList())
+        assertEquals(listOf(
+            "begin:Dawn#StartupCoursesQuery:51", "createQuery", "subscribe", "firstResultBegin",
+            "end:Dawn#StartupCoursesQuery:51", "firstResultEnd", "result:[]", "result:[21]",
+        ), events)
+    }
+
+    @Test
+    fun coursesQueryFailureBeforeFirstResultClosesWithoutFirstResultMarker() = runBlocking {
+        val events = mutableListOf<String>()
+        val failure = IllegalStateException("课程读取失败")
+
+        val outcome = runCatching { traceCourses(events) { flow { throw failure } }.toList() }
+
+        assertSame(failure, outcome.exceptionOrNull())
+        assertEquals(listOf("begin:Dawn#StartupCoursesQuery:51", "end:Dawn#StartupCoursesQuery:51"), events)
+    }
+
+    @Test
+    fun coursesQueryCancellationBeforeFirstResultClosesWithoutFirstResultMarker() = runBlocking {
+        val events = mutableListOf<String>()
+        val collecting = launch(start = CoroutineStart.UNDISPATCHED) {
+            traceCourses(events) { flow { awaitCancellation() } }.toList()
+        }
+        assertEquals(listOf("begin:Dawn#StartupCoursesQuery:51"), events)
+
+        collecting.cancelAndJoin()
+
+        assertEquals(listOf("begin:Dawn#StartupCoursesQuery:51", "end:Dawn#StartupCoursesQuery:51"), events)
+    }
+
+    private fun traceCourses(events: MutableList<String>, query: () -> Flow<List<Int>>): Flow<List<Int>> =
+        DawnStartupTrace.coursesQuery(
+            query = query,
+            cookie = 51,
+            beginAsyncSection = { label, cookie -> events += "begin:$label:$cookie" },
+            endAsyncSection = { label, cookie -> events += "end:$label:$cookie" },
+            firstResultSection = { end ->
+                events += "firstResultBegin"
+                end()
+                events += "firstResultEnd"
+            },
+        )
 }

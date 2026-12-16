@@ -143,7 +143,10 @@ class DatabaseStartupRuntimeController<T : Any>(
             when (outcome) {
                 is DatabaseStartupInitialization.Ready -> {
                     synchronized(handleLock) {
-                        publish(Publication(DatabaseRuntimeState.Ready, outcome.handle))
+                        // 只标记已退出启动临界区且正式对外发布 Ready 的时点。
+                        DawnStartupTrace.section(DawnStartupTrace.DATABASE_READY) {
+                            publish(Publication(DatabaseRuntimeState.Ready, outcome.handle))
+                        }
                     }
                     outcome.postReadyAction?.let { action ->
                         // 独立协程保证 Ready 发布不等待后台双扫描；action 返回 Recovery 前已经

@@ -102,6 +102,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import com.dawncourse.core.data.local.startup.DatabaseRuntimeState
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
+import com.dawncourse.core.data.local.startup.DawnStartupTrace
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
 import com.dawncourse.core.data.repository.StartupSnapshotRuntimeState
 import com.dawncourse.feature.timetable.StartupTimetableContent
@@ -155,9 +156,11 @@ class MainActivity : ComponentActivity() {
         startupSnapshotRuntime.state.mapLatest { state ->
             if (state !is StartupSnapshotRuntimeState.Available) return@mapLatest null
             withContext(Dispatchers.Default) {
-                ProjectedSnapshot(
-                    state, state.snapshot.toStartupTimetablePresentation(LocalDate.now(ZoneId.of(state.snapshot.zoneId))),
-                )
+                DawnStartupTrace.section(DawnStartupTrace.SNAPSHOT_PROJECTION) {
+                    ProjectedSnapshot(
+                        state, state.snapshot.toStartupTimetablePresentation(LocalDate.now(ZoneId.of(state.snapshot.zoneId))),
+                    )
+                }
             }
         }
     }

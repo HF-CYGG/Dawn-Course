@@ -14,6 +14,7 @@ import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
+import com.dawncourse.core.data.local.startup.DawnStartupTrace
 import com.dawncourse.core.data.repository.StartupSnapshotRefresh
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
 import com.dawncourse.core.domain.model.createStartupSnapshot
@@ -254,7 +255,7 @@ internal fun pairActiveSemesterSchedule(
                 }
             emitAll(policy)
         }
-        val coursesQuery = coursesBySemester(semester.id)
+        val coursesQuery = DawnStartupTrace.coursesQuery { coursesBySemester(semester.id) }
         combine(coursesQuery, calendar) { courses, policy ->
             ActiveSemesterSchedule(
                 profileId = context.profile.id,
@@ -273,21 +274,23 @@ internal fun scheduleRevisionFlow(
     activeSemesterSchedule: Flow<ActiveSemesterSchedule>,
     computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ): Flow<MainUiState> = combine(settings, activeSemesterSchedule) { currentSettings, activeSchedule ->
-    val state: MainUiState = MainUiState.Success(
-        settings = currentSettings,
-        scheduleRevision = ScheduleRevision.create(
+    // 量出两个数据源齐备后的聚合开销。课次投影另有独立异步区段。
+    DawnStartupTrace.section<MainUiState>(DawnStartupTrace.LIVE_AGGREGATE) {
+        MainUiState.Success(
             settings = currentSettings,
-            semester = activeSchedule.semester,
-            courses = activeSchedule.courses,
-            profileId = activeSchedule.profileId,
-            profileUuid = activeSchedule.activeTimetableContext?.profile?.uuid,
-        ),
-        activeTimetableContext = activeSchedule.activeTimetableContext,
-        activeCourses = activeSchedule.courses,
-        calendarPolicy = activeSchedule.calendarPolicy,
-        timetable = if (activeSchedule.calendarPolicy == null) TimetableUiState.Error else null,
-    )
-    state
+            scheduleRevision = ScheduleRevision.create(
+                settings = currentSettings,
+                semester = activeSchedule.semester,
+                courses = activeSchedule.courses,
+                profileId = activeSchedule.profileId,
+                profileUuid = activeSchedule.activeTimetableContext?.profile?.uuid,
+            ),
+            activeTimetableContext = activeSchedule.activeTimetableContext,
+            activeCourses = activeSchedule.courses,
+            calendarPolicy = activeSchedule.calendarPolicy,
+            timetable = if (activeSchedule.calendarPolicy == null) TimetableUiState.Error else null,
+        )
+    }
 }.flowOn(computationDispatcher)
     .catch { failure ->
         // Flow 的取消属于结构化并发控制信号，不能被映射成“加载失败”。
@@ -384,10 +387,12 @@ class MainViewModel @Inject constructor(
                     mutationRevision,
                 )
                 val projection = projectionCache.project(input) {
-                    projectTimetable(
-                        resolveOccurrences, input.semester, input.profileUuid, input.courses,
-                        input.calendar, input.sectionTimes, input.zone,
-                    )
+                    DawnStartupTrace.asyncSection(DawnStartupTrace.LIVE_PROJECTION) {
+                        projectTimetable(
+                            resolveOccurrences, input.semester, input.profileUuid, input.courses,
+                            input.calendar, input.sectionTimes, input.zone,
+                        )
+                    }
                 }
                 state.copy(timetable = projection)
             }

@@ -1,36 +1,31 @@
 package com.dawncourse.feature.timetable
 
-import com.dawncourse.core.domain.model.Course
-import java.time.LocalDate
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 验证性能测试仅在真实课表内容已经由 UiState 渲染后继续。 */
+/** 就绪标记与 fully drawn 共用选中周的实际绘制记录。 */
 class TimetableBenchmarkContractTest {
+    private val empty = TimetableUiState.Success(courses = emptyList(), currentWeek = 1)
 
     @Test
-    fun `加载中不能声明课表已就绪`() {
-        assertFalse(TimetableBenchmarkContract.isContentReady(TimetableUiState.Loading))
+    fun `加载和错误态不能继承旧画面的就绪记录`() {
+        val drawn = DrawnTimetableWeek(empty, 1)
+        assertFalse(TimetableBenchmarkContract.isContentReady(TimetableUiState.Loading, 1, drawn))
+        assertFalse(TimetableBenchmarkContract.isContentReady(TimetableUiState.Error, 1, drawn))
     }
 
     @Test
-    fun `成功状态可以声明课表已就绪`() {
-        val success = TimetableUiState.Success(
-            courses = listOf(
-                Course(
-                    name = "性能测试课程",
-                    dayOfWeek = 1,
-                    startSection = 1,
-                    duration = 2,
-                    startWeek = 1,
-                    endWeek = 20
-                )
-            ),
-            currentWeek = 1,
-            semesterStartDate = LocalDate.of(2026, 8, 24)
-        )
-
-        assertTrue(TimetableBenchmarkContract.isContentReady(success))
+    fun `真实空课表必须实际绘制选中周才能就绪`() {
+        assertFalse(TimetableBenchmarkContract.isContentReady(empty, 1, null))
+        assertFalse(TimetableBenchmarkContract.isContentReady(empty, 1, DrawnTimetableWeek(empty, 2)))
+        assertFalse(TimetableBenchmarkContract.isContentReady(empty, null, DrawnTimetableWeek(empty, 1)))
+        assertTrue(TimetableBenchmarkContract.isContentReady(empty, 1, DrawnTimetableWeek(empty, 1)))
     }
+
+    @Test
+    fun `恢复后的新投影必须由自己的绘制回调确认`() {
+        assertFalse(TimetableBenchmarkContract.isContentReady(empty.copy(), 1, DrawnTimetableWeek(empty, 1)))
+    }
+
 }

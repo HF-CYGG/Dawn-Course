@@ -3,9 +3,22 @@ package com.dawncourse.core.data.local.startup
 import android.os.Trace
 import androidx.annotation.RequiresApi
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 
 /** Dawn 冷启动关键路径的系统 Trace；任何业务异常都必须闭合对应 section。 */
-internal object DawnStartupTrace {
+object DawnStartupTrace {
+    internal const val SNAPSHOT_READ = "Dawn#StartupSnapshotRead"
+    internal const val DATABASE_READY = "Dawn#StartupDatabaseReady"
+    const val SNAPSHOT_PROJECTION = "Dawn#StartupSnapshotProjection"
+    const val LIVE_AGGREGATE = "Dawn#StartupLiveAggregate"
+    const val LIVE_PROJECTION = "Dawn#StartupLiveProjection"
+    internal const val COURSES_QUERY = "Dawn#StartupCoursesQuery"
+    internal const val COURSES_QUERY_FIRST_RESULT = "Dawn#StartupCoursesQueryFirstResult"
     const val FILE_LOCK = "Dawn#FileLock"
     const val RECOVERY_CHECK = "Dawn#RecoveryCheck"
     const val KEYSTORE_UNSEAL = "Dawn#KeystoreUnseal"
@@ -18,6 +31,7 @@ internal object DawnStartupTrace {
     const val RESOLVE_PROFILE_SELECTION = "Dawn#ResolveProfileSelection"
 
     private val nextAsyncCookie = AtomicInteger(1)
+    private val coursesQueryEndLock = Any()
 
     /** 使用 finally 保证 beginSection/endSection 在所有异常路径配对。 */
     inline fun <T> section(label: String, block: () -> T): T = section(
@@ -80,6 +94,60 @@ internal object DawnStartupTrace {
             block()
         } finally {
             if (started) runCatching { endAsyncSection(label, cookie) }
+        }
+    }
+
+    /**
+     * 从订阅活动学期的课程 Flow 开始，量到同一订阅的第一个结果。后续变更继续走原订阅。
+     * 有效区段的异步结束时间必须落在同进程的 [COURSES_QUERY_FIRST_RESULT] 同步区段内。
+     */
+    fun <T> coursesQuery(query: () -> Flow<T>): Flow<T> = flow {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q ||
+            !runCatching { Trace.isEnabled() }.getOrDefault(false)
+        ) {
+            emitAll(query())
+        } else {
+            emitAll(coursesQuery(
+                query = query,
+                cookie = nextAsyncCookie.getAndIncrement(),
+                beginAsyncSection = Api29Trace::beginAsyncSection,
+                endAsyncSection = Api29Trace::endAsyncSection,
+                firstResultSection = { end -> section(COURSES_QUERY_FIRST_RESULT, block = end) },
+            ))
+        }
+    }
+
+    /** 供 JVM 测试替换 Trace 事件，验证首条结果、失败和取消的收口。 */
+    internal fun <T> coursesQuery(
+        query: () -> Flow<T>,
+        cookie: Int,
+        beginAsyncSection: (String, Int) -> Unit,
+        endAsyncSection: (String, Int) -> Unit,
+        firstResultSection: (() -> Unit) -> Unit,
+    ): Flow<T> = flow {
+        var tracing = runCatching { beginAsyncSection(COURSES_QUERY, cookie) }.isSuccess
+        fun finish(firstResult: Boolean) {
+            if (!tracing) return
+            tracing = false
+            // 只串行化 Trace 结束事件，确保一个首结果标记不会包含另一订阅的取消或失败。
+            synchronized(coursesQueryEndLock) {
+                val end: () -> Unit = {
+                    runCatching { endAsyncSection(COURSES_QUERY, cookie) }
+                }
+                if (firstResult) firstResultSection(end) else end()
+            }
+        }
+
+        try {
+            query().collect { courses ->
+                if (tracing) {
+                    currentCoroutineContext().ensureActive()
+                    finish(firstResult = true)
+                }
+                emit(courses)
+            }
+        } finally {
+            finish(firstResult = false)
         }
     }
 

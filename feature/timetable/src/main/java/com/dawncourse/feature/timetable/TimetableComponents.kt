@@ -1,5 +1,6 @@
 package com.dawncourse.feature.timetable
 
+import android.os.Trace
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -86,7 +87,7 @@ import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.DividerType
 import com.dawncourse.core.domain.model.SectionTime
-import com.dawncourse.core.ui.components.AnimatedDropdownMenu
+import com.dawncourse.core.ui.components.AnimatedDropdownMenuWithVisibleDraw
 import com.dawncourse.core.ui.theme.LocalWallpaperContrastColor
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.ui.theme.LocalAppSettings
@@ -97,6 +98,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -173,7 +175,10 @@ fun TimetableTopBar(
     holidayWeek: Int? = null,
     firstGridWeek: Int = 1,
 ) {
-    var showWeekMenu by remember { mutableStateOf(false) }
+    // 每次打开都有独立标记，菜单退场中重新打开也能记录新一轮绘制。
+    var weekMenuOpening by remember { mutableStateOf<AtomicBoolean?>(null) }
+    val opening = weekMenuOpening
+    val showWeekMenu = opening != null
     val hasMenuActions = onReturnToCurrentWeek != null || onShowAdjustmentRecords != null
     val todayActionLabel = stringResource(R.string.timetable_today_courses)
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
@@ -205,7 +210,9 @@ fun TimetableTopBar(
                             }
                         }
                         .testTag(TimetableBenchmarkContract.WEEK_SWITCH_TEST_TAG)
-                        .clickable { showWeekMenu = true }
+                        .clickable {
+                            if (weekMenuOpening == null) weekMenuOpening = AtomicBoolean(true)
+                        }
                 ) {
                     Text(
                         text = if (isHolidayMode) stringResource(R.string.timetable_holiday)
@@ -241,13 +248,25 @@ fun TimetableTopBar(
                     )
                 }
                 
-                AnimatedDropdownMenu(
+                AnimatedDropdownMenuWithVisibleDraw(
                     expanded = showWeekMenu,
-                    onDismissRequest = { showWeekMenu = false },
+                    onDismissRequest = { weekMenuOpening = null },
                     modifier = Modifier
                         .heightIn(max = 576.dp)
                         .width(220.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(16.dp)),
+                    drawVisibleContent = {
+                        if (opening != null && weekMenuOpening === opening && opening.compareAndSet(true, false)) {
+                            Trace.beginSection("Dawn#StartupWeekMenuFirstDraw")
+                            try {
+                                drawContent()
+                            } finally {
+                                Trace.endSection()
+                            }
+                        } else {
+                            drawContent()
+                        }
+                    },
                 ) {
                     // 周次独立滚动，常用操作留在下方。极矮窗口仍可滚动整个弹层。
                     Column(
@@ -321,7 +340,7 @@ fun TimetableTopBar(
                                     }
                                 )
                         )
-                        for (i in 1..totalWeeks) {
+                        for (i in firstGridWeek..totalWeeks) {
                             val isDisplayedWeek = i == displayedWeek
                             val isRealCurrent = i == realCurrentWeek
                             DropdownMenuItem(
@@ -359,7 +378,7 @@ fun TimetableTopBar(
                                 },
                                 onClick = {
                                     onWeekSelected(i)
-                                    showWeekMenu = false
+                                    weekMenuOpening = null
                                 },
                                 modifier = Modifier
                                     .semantics {
@@ -385,7 +404,7 @@ fun TimetableTopBar(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.timetable_return_to_this_week)) },
                                 onClick = {
-                                    showWeekMenu = false
+                                    weekMenuOpening = null
                                     onReturnToCurrentWeek()
                                 },
                             )
@@ -691,8 +710,8 @@ internal fun TimetableGrid(
         }
     }
 
-    val layoutItems = remember(weekLayout, courses, currentWeek, settings.hideNonThisWeek, settings.showWeekend, maxNodes) {
-        weekLayout?.items ?: TimetableLayoutEngine.calculateLayoutItems(
+    val layoutItems = weekLayout?.items ?: remember(courses, currentWeek, settings.hideNonThisWeek, settings.showWeekend, maxNodes) {
+        TimetableLayoutEngine.calculateLayoutItems(
             courses = courses,
             currentWeek = currentWeek,
             maxNodes = maxNodes,

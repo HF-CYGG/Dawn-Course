@@ -3,8 +3,7 @@ package com.dawncourse.feature.timetable
 /**
  * 课表首帧完成契约。
  *
- * `Success` 仅在当前学期与课程 Repository Flow 已组合完成后产生；实际供 Macrobenchmark
- * 等待的标记附着在 Success 分支中的 [TimetableGrid]，因此不会把加载期顶部工具栏当作内容就绪。
+ * 实时投影与选中周的绘制回调必须属于同一个页面。该页可以是空课表或假期页。
  */
 object TimetableBenchmarkContract {
     const val READY_TEST_TAG = "timetable_content_ready"
@@ -14,6 +13,9 @@ object TimetableBenchmarkContract {
     /** 周选项由两个采集 APK 按资源 ID 查找，文案可跟随系统语言。 */
     internal fun weekOptionTag(week: Int): String = "timetable_week_option_$week"
 
-    fun isContentReady(uiState: TimetableUiState): Boolean =
-        uiState is TimetableUiState.Success
+    internal fun isContentReady(uiState: TimetableUiState, selectedWeek: Int?, drawn: DrawnTimetableWeek?): Boolean =
+        drawn != null && drawn.state === uiState && drawn.week == selectedWeek
 }
+
+/** 使用同一份实时投影及实际绘制的周号识别当前页，预组合页不会产生此记录。 */
+internal class DrawnTimetableWeek(val state: TimetableUiState.Success, val week: Int)

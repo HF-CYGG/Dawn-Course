@@ -1,5 +1,6 @@
 package com.dawncourse.feature.timetable
 
+import android.os.Trace
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,10 +32,12 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -58,6 +62,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val CurrentTimeFormat = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -203,9 +208,12 @@ internal fun TimetableScreen(
         if (isWallpaperLight) Color(0xFF1A1A1A) else Color.White
     }
 
-    // 只在 Repository 驱动的真实 Success 已进入可渲染课表分支时上报 fully drawn。
-    // Macrobenchmark 对应等待的 testTag 同样只附着在该分支，避免误等加载期周次按钮。
-    ReportDrawnWhen { TimetableBenchmarkContract.isContentReady(uiState) }
+    val firstContentDraw = remember { AtomicBoolean(true) }
+    val view = LocalView.current
+    // 绘制回调按投影实例作废，内容相等的新投影也要能更新此引用。
+    val currentReadyState by remember { mutableStateOf(readyState, referentialEqualityPolicy()) }
+        .apply { value = readyState }
+    var drawnWeek by remember { mutableStateOf<DrawnTimetableWeek?>(null) }
 
     // 显示 Snackbar
     LaunchedEffect(userMessage) {
@@ -284,6 +292,13 @@ internal fun TimetableScreen(
             motion
         } else null
         val todayListVisible = !wide && readyState != null && showToday
+        val weekIsVisible by rememberUpdatedState(!todayListVisible)
+        val currentWeekPages by rememberUpdatedState(weekPages)
+        // Fully drawn 和资源标记共用实际绘制记录，避免将预组合、加载或退场页面算作就绪。
+        ReportDrawnWhen {
+            val selected = displayedWeek.takeIf { weekIsVisible && !pagerState.isScrollInProgress }
+            TimetableBenchmarkContract.isContentReady(uiState, selected, drawnWeek)
+        }
         val switchPage: (Boolean) -> Unit = { today ->
             if (today != showToday) {
                 pageMotion?.switchFrom(showToday)
@@ -413,6 +428,39 @@ internal fun TimetableScreen(
                                 val week = weekPages.weekAt(page)
                                 // 翻周过程中，由 Pager 独占横向切换。
                                 val isSettledPage = { pagerState.settledPage == page && !pagerState.isScrollInProgress }
+                                val isSelectedWeek = {
+                                    weekIsVisible && isSettledPage() && currentWeekPages.pageFor(week) == page &&
+                                        (hasScrolledToCurrentWeek || semesterStartDate == null || page == currentWeekPages.currentPage)
+                                }
+                                val selectedWeek = week.takeIf { isSelectedWeek() }
+                                val readyModifier = if (readyState == null) Modifier else {
+                                    val ready = TimetableBenchmarkContract.isContentReady(readyState, selectedWeek, drawnWeek)
+                                    // 绑定整页，空网格与真实假期页也能报告。在绘制结束后才更新 Compose 状态。
+                                    Modifier.drawWithContent {
+                                        val canRecord = size.width > 0 && size.height > 0 && selectedWeek != null &&
+                                            isSelectedWeek() && currentReadyState === readyState
+                                        if (canRecord && firstContentDraw.compareAndSet(true, false)) {
+                                            Trace.beginSection("Dawn#FirstLiveTimetableDraw")
+                                            try {
+                                                drawContent()
+                                            } finally {
+                                                Trace.endSection()
+                                            }
+                                        } else {
+                                            drawContent()
+                                        }
+                                        if (canRecord && !ready) view.post {
+                                            // 等待消息出队时可能已翻周、切换课表或退回加载。
+                                            if (view.isAttachedToWindow && isSelectedWeek() && currentReadyState === readyState) {
+                                                drawnWeek = DrawnTimetableWeek(readyState, week)
+                                            }
+                                        }
+                                    }.then(
+                                        if (ready) Modifier.semantics { testTagsAsResourceId = true }
+                                            .testTag(TimetableBenchmarkContract.READY_TEST_TAG)
+                                        else Modifier,
+                                    )
+                                }
 
                                 if (weekPages.isHoliday(week)) {
                                     val daysUntilSemesterStart = if (week == 0) {
@@ -421,7 +469,7 @@ internal fun TimetableScreen(
                                         null
                                     }
                                     HolidayView(
-                                        modifier = Modifier.fillMaxSize().timetableEdgeSwipe(
+                                        modifier = Modifier.fillMaxSize().then(readyModifier).timetableEdgeSwipe(
                                             direction = TimetableSwipeDirection.Down,
                                             touchSequence = touchSequence,
                                             canSwipe = isSettledPage,
@@ -442,17 +490,22 @@ internal fun TimetableScreen(
                                             readyState.fallbackSectionTimes, readyState.zone, showPreviews,
                                             settings.maxDailySections, settings.courseItemHeightDp,
                                         ) {
-                                            val previews = if (!showPreviews) emptyList() else {
-                                                TimetableLayoutEngine.previewCourses(
-                                                    readyState.courses, week,
-                                                    weekDates.map { it.dayOfWeek.value },
+                                            Trace.beginSection("Dawn#StartupWeekLayout")
+                                            try {
+                                                val previews = if (!showPreviews) emptyList() else {
+                                                    TimetableLayoutEngine.previewCourses(
+                                                        readyState.courses, week,
+                                                        weekDates.map { it.dayOfWeek.value },
+                                                    )
+                                                }
+                                                layoutWeekOccurrences(
+                                                    weekDates, readyState.occurrences, previews, readyState.calendar,
+                                                    readyState.fallbackSectionTimes, readyState.zone,
+                                                    settings.maxDailySections, settings.courseItemHeightDp.toFloat(),
                                                 )
+                                            } finally {
+                                                Trace.endSection()
                                             }
-                                            layoutWeekOccurrences(
-                                                weekDates, readyState.occurrences, previews, readyState.calendar,
-                                                readyState.fallbackSectionTimes, readyState.zone,
-                                                settings.maxDailySections, settings.courseItemHeightDp.toFloat(),
-                                            )
                                         }
                                     } else null
                                     // 分钟信号由轴标记的组合和网格绘制阶段分别读取。
@@ -472,7 +525,7 @@ internal fun TimetableScreen(
                                     }
                                     val scrollState = rememberScrollState()
                                     Column(
-                                        modifier = Modifier.fillMaxSize().timetableEdgeSwipe(
+                                        modifier = Modifier.fillMaxSize().then(readyModifier).timetableEdgeSwipe(
                                             direction = TimetableSwipeDirection.Down,
                                             touchSequence = touchSequence,
                                             canSwipe = isSettledPage,
@@ -515,13 +568,7 @@ internal fun TimetableScreen(
                                                     courses = courses,
                                                     currentWeek = week,
                                                     interactive = weekActive,
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        // 仅导出 resource-id 供 UiAutomator 等待，不写入无障碍文案。
-                                                        .then(if (weekActive) Modifier
-                                                            .semantics { testTagsAsResourceId = true }
-                                                            .testTag(TimetableBenchmarkContract.READY_TEST_TAG)
-                                                        else Modifier),
+                                                    modifier = Modifier.weight(1f),
                                                     onCourseClick = { course ->
                                                         selectedOccurrence = null
                                                         selectedCourse = courses.firstOrNull { it.id == course.id } ?: course

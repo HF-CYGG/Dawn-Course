@@ -1,5 +1,6 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.data.local.startup.DawnStartupTrace
 import com.dawncourse.core.domain.model.StartupSnapshot
 import com.dawncourse.core.domain.model.StartupSnapshotRevision
 import com.dawncourse.core.domain.model.contentIdentity
@@ -88,11 +89,13 @@ class StartupSnapshotRuntime(
                 scheduleEpoch to mutationGeneration.get()
             }
             val result = runCatching {
-                repository.read(
-                    expectedProfileId = activeProfileSelectionStore.activeProfileId.first(),
-                    nowEpochMillis = nowEpochMillis(),
-                    expectedZoneId = zoneId(),
-                )
+                DawnStartupTrace.asyncSection(DawnStartupTrace.SNAPSHOT_READ) {
+                    repository.read(
+                        expectedProfileId = activeProfileSelectionStore.activeProfileId.first(),
+                        nowEpochMillis = nowEpochMillis(),
+                        expectedZoneId = zoneId(),
+                    )
+                }
             }.getOrDefault(StartupSnapshotReadResult.Missing)
             // Recovery/Blocked 可能在 Keystore/文件读取期间到达。此时晚到的可用结果绝不能
             // 重新暴露已撤下的快照，即使底层读取实现没有协作响应 cancel。
