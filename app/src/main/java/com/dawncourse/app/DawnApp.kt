@@ -9,7 +9,10 @@ import com.dawncourse.app.crash.CrashReporter
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.data.local.startup.DatabaseRuntimeState
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
+import com.dawncourse.core.domain.util.runSuspendCatching
+import com.dawncourse.feature.timetable.notification.CourseStatusSurface
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
+import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -40,6 +43,10 @@ class DawnApp : Application(), Configuration.Provider {
     /** 仅从 DataStore 和 no-backup 文件读取，绝不触发 AppDatabase 或 DAO。 */
     @Inject
     lateinit var startupSnapshotRuntime: StartupSnapshotRuntime
+
+    /** 仅恢复态需要撤下旧的课程状态通知与展示边界。 */
+    @Inject
+    lateinit var courseStatusSurface: Lazy<CourseStatusSurface>
 
     /** 应用级根协程只记录异常类型，避免 collector 载荷或数据细节进入日志。 */
     private val startupRuntimeExceptionHandler = CoroutineExceptionHandler { _, failure ->
@@ -88,8 +95,17 @@ class DawnApp : Application(), Configuration.Provider {
                                     runCatching {
                                         WidgetSyncManager.enterRecoveryState(this@DawnApp)
                                     }.onFailure { failure ->
-                                        Log.w(TAG, "enter recovery-safe Widget state failed", failure)
+                                        Log.w(TAG, "enter recovery-safe Widget state failed type=${failure.javaClass.simpleName}")
                                     }
+                                },
+                                clearCourseStatus = {
+                                    runSuspendCatching { courseStatusSurface.get().refresh() }
+                                        .onSuccess { cleared ->
+                                            if (!cleared) Log.w(TAG, "recovery-safe course status was not cleared")
+                                        }
+                                        .onFailure { failure ->
+                                            Log.w(TAG, "clear recovery-safe course status failed type=${failure.javaClass.simpleName}")
+                                        }
                                 },
                                 invalidateSnapshot = startupSnapshotRuntime::invalidate,
                             )

@@ -60,4 +60,22 @@ class DailySchedulerFailureBoundaryContractTest {
         assertTrue(source.substring(acknowledgeIndex).contains("shouldRetry = true"))
     }
 
+    @Test
+    fun `恢复态和停用通知取消失败时都保留同一重试期限`() {
+        val status = File(
+            "src/main/java/com/dawncourse/feature/timetable/notification/CourseStatusSurface.kt",
+        ).readText()
+        val refresh = status.substringAfter("suspend fun refresh()").substringBefore("private suspend fun publishSelectedLocked")
+        val clear = status.substringAfter("private fun clearLocked()").substringBefore("private suspend fun publish(")
+        val publish = status.substringAfter("private suspend fun publish(").substringBefore("private fun text(")
+        assertTrue(refresh.contains("OperationalDataReadiness.RECOVERY_REQUIRED -> clearLocked()"))
+        assertTrue(publish.substringBefore("val zone").contains("return clearLocked()"))
+        val failureReturn = clear.indexOf("return NextBoundary(retryAt, completed = false)")
+        val clearPublished = clear.indexOf("published = null")
+        assertTrue(failureReturn in 0 until clearPublished)
+        assertTrue(clear.substring(0, failureReturn).contains("cancellationRetryAtMillis ?:"))
+        assertTrue(clear.substring(clearPublished).contains("return NextBoundary(null)"))
+        assertTrue(refresh.contains("boundaries.setBoundary(CourseSurface.STATUS_NOTIFICATION, result.nextAtMillis)"))
+        assertTrue(refresh.contains("result.completed"))
+    }
 }

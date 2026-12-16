@@ -126,7 +126,15 @@ class DailySchedulerWorker @AssistedInject constructor(
             OperationalDataReadiness.STARTING -> return Result.retry()
             OperationalDataReadiness.RECOVERY_REQUIRED -> {
                 followedCourseNotification.invalidateReal()
-                return if (shouldRetry) Result.retry() else Result.success()
+                val surfaceReady = try {
+                    courseStatusSurface.refresh()
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (failure: Exception) {
+                    Log.w(TAG, "恢复态课程状态通知撤下失败: ${failure.javaClass.simpleName}")
+                    false
+                }
+                return if (shouldRetry || !surfaceReady) Result.retry() else Result.success()
             }
             OperationalDataReadiness.READY -> Unit
         }
