@@ -77,10 +77,12 @@ internal fun resolveSemesterOccurrences(
     val first = Instant.ofEpochMilli(semester.startDate).atZone(zone).toLocalDate()
     val last = first.plusWeeks(semester.effectiveTeachingWeekCount(courses).toLong()).minusDays(1)
     // 稀疏的跨学期调整单独按日查询，避免将某个很远的日期扩成连续查询。
-    val outside = (policy.occurrenceOverrides.map { it.actualDate } + policy.teachingDayOverrides.map { it.firstDate })
-        .filterNot { it in first..last }.distinct()
-    return (resolve(semester, courses, first, last, zone, sectionTimes, policy) +
-        outside.flatMap { date -> resolve(semester, courses, date, date, zone, sectionTimes, policy) })
+    val inSemester = resolve(semester, courses, first, last, zone, sectionTimes, policy)
+    val outside = (policy.occurrenceOverrides.asSequence().map { it.actualDate } +
+        policy.teachingDayOverrides.asSequence().map { it.firstDate })
+        .filterNot { it in first..last }.toSet()
+    if (outside.isEmpty()) return inSemester // 解析器已按日期、时间、节次和 stableKey 排序。
+    return (inSemester + outside.flatMap { date -> resolve(semester, courses, date, date, zone, sectionTimes, policy) })
         .sortedWith(compareBy({ it.actualDate }, { it.startAt }, { it.course.startSection }))
 }
 
@@ -106,20 +108,31 @@ internal fun layoutWeekOccurrences(
     sectionHeight: Float,
 ): WeekOccurrenceLayout {
     val timesByDate = dates.map { calendar.sectionTimesOn(it, fallbackTimes) }
-    val days = dates.mapIndexed { index, date ->
-        val dayStart = date.atStartOfDay(zone).toInstant()
-        val dayEnd = date.plusDays(1).atStartOfDay(zone).toInstant()
-        val windows = readSectionWindows(date, zone, timesByDate[index].take(sectionCount), dayEnd)
-        val courses = occurrences.mapNotNull { occurrence ->
-            val start = occurrence.startAt
-            val end = occurrence.endAt
-            if (start == null || end == null) {
-                occurrence.takeIf { it.actualDate == date }?.let { DayCourse(it, null, null) }
-            } else if (start < dayEnd && end > dayStart) {
-                DayCourse(occurrence, maxOf(start, dayStart), minOf(end, dayEnd))
-            } else null
+    val dayBounds = dates.associateWith { date ->
+        date.atStartOfDay(zone).toInstant() to date.plusDays(1).atStartOfDay(zone).toInstant()
+    }
+    val coursesByDate = dates.associateWith { mutableListOf<DayCourse>() }
+    val firstVisibleInstant = dayBounds.values.minOfOrNull { it.first }
+    val lastVisibleInstant = dayBounds.values.maxOfOrNull { it.second }
+    // 学期课次只扫一遍。先筛选与可见区间相交的课次，再以本地日的真实起止处理跨午夜和 DST。
+    if (firstVisibleInstant != null && lastVisibleInstant != null) for (occurrence in occurrences) {
+        val start = occurrence.startAt
+        val end = occurrence.endAt
+        if (start == null || end == null) {
+            coursesByDate[occurrence.actualDate]?.add(DayCourse(occurrence, null, null))
+        } else if (start < lastVisibleInstant && end > firstVisibleInstant) {
+            for ((date, bounds) in dayBounds) {
+                val (dayStart, dayEnd) = bounds
+                if (start < dayEnd && end > dayStart) {
+                    coursesByDate.getValue(date).add(DayCourse(occurrence, maxOf(start, dayStart), minOf(end, dayEnd)))
+                }
+            }
         }
-        WeekDayClock(dayStart, dayEnd, windows, courses)
+    }
+    val days = dates.mapIndexed { index, date ->
+        val (dayStart, dayEnd) = dayBounds.getValue(date)
+        val windows = readSectionWindows(date, zone, timesByDate[index].take(sectionCount), dayEnd)
+        WeekDayClock(dayStart, dayEnd, windows, coursesByDate.getValue(date))
     }
     val gaps = FloatArray(sectionCount)
     days.forEach { day ->

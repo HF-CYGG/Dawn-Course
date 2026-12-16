@@ -40,6 +40,45 @@ class WeekOccurrenceLayoutTest {
     }
 
     @Test
+    fun semesterProjectionKeepsResolverTieOrderWhenJoiningExternalDates() {
+        val templates = listOf(course(2, 1, 1), course(10, 1, 1))
+        val withinTerm = resolveSemesterOccurrences(resolve, semester, templates, zone, times, CourseCalendarPolicy())
+        val outside = monday.minusDays(1)
+        val policy = CourseCalendarPolicy(
+            teachingDayOverrides = listOf(TeachingDayOverride(outside, teachingDate = monday)),
+        )
+        val merged = resolveSemesterOccurrences(resolve, semester, templates, zone, times, policy)
+
+        assertEquals(listOf(10L, 2L), withinTerm.take(2).map { it.course.id })
+        assertEquals(listOf(10L, 2L), merged.filter { it.actualDate == outside }.map { it.course.id })
+        assertTrue(merged.filter { it.actualDate == outside }.all { it.teachingDate == monday })
+        assertEquals(withinTerm, merged.filterNot { it.actualDate == outside })
+    }
+
+    @Test
+    fun weekLayoutClipsFromPreviousDateAcrossFallbackAndUsesActualDateWhenClockIsMissing() {
+        val dstZone = ZoneId.of("America/New_York")
+        val sunday = LocalDate.of(2026, 11, 1)
+        val saturday = sunday.minusDays(1)
+        val term = Semester(5, 7, "秋季", saturday.atStartOfDay(dstZone).toInstant().toEpochMilli(), 2)
+        val templates = listOf(course(21, 6, 1), course(22, 7, 2), course(23, 6, 3))
+        val clocks = listOf(SectionTime("23:30", "02:30"), SectionTime("", ""), SectionTime("23:00", "24:00"))
+        val occurrences = resolve(term, templates, saturday, sunday, dstZone, clocks)
+        val grid = layoutWeekOccurrences(listOf(sunday), occurrences, emptyList(), CourseCalendarPolicy(), clocks, dstZone, 3, 60f)
+
+        assertEquals(setOf(21L, 22L), grid.items.map { it.course.id }.toSet())
+        val crossing = grid.items.single { it.course.id == 21L }
+        assertEquals(saturday, crossing.occurrence?.actualDate)
+        assertEquals(saturday, crossing.occurrence?.teachingDate)
+        assertEquals(Instant.parse("2026-11-01T04:00:00Z"), crossing.intervalStart)
+        assertEquals(Instant.parse("2026-11-01T07:30:00Z"), crossing.intervalEnd)
+        val untimed = grid.items.single { it.course.id == 22L }
+        assertEquals(sunday, untimed.occurrence?.actualDate)
+        assertNull(untimed.intervalStart)
+        assertNull(untimed.intervalEnd)
+    }
+
+    @Test
     fun movedCourseUsesActualAfternoonOnSpecialClockAndConflictsOnlyWithRealOverlap() {
         val tuesday = monday.plusDays(1)
         val moved = course(21, 1, 1)
