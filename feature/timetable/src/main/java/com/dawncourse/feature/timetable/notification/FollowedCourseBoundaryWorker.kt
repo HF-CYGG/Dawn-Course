@@ -47,8 +47,14 @@ class FollowedCourseBoundaryWorker @AssistedInject constructor(
             if (target == null) {
                 followed.refreshTest(token)
             } else {
-                when (readiness.readiness()) {
-                    OperationalDataReadiness.STARTING -> return@runSuspendCatching Result.retry()
+                when (readiness.awaitReadiness(DATABASE_READY_AWAIT_TIMEOUT_MS)) {
+                    OperationalDataReadiness.STARTING -> {
+                        // 只在当前通知仍有有效窗口时补试；交由系统超时撤下已结束通知。
+                        val remaining = followed.sessionForBoundary(token, Instant.now())
+                        if (remaining != null && runAttemptCount < MAX_DATABASE_STARTUP_RETRIES) {
+                            return@runSuspendCatching Result.retry()
+                        }
+                    }
                     OperationalDataReadiness.RECOVERY_REQUIRED -> followed.stop(token)
                     OperationalDataReadiness.READY -> refreshReal(session, target)
                 }
@@ -84,6 +90,8 @@ class FollowedCourseBoundaryWorker @AssistedInject constructor(
         private const val TOKEN = "token"
         private const val AT = "at"
         private const val LOG_TAG = "FollowedCourseBoundary"
+        private const val DATABASE_READY_AWAIT_TIMEOUT_MS = 8_000L
+        private const val MAX_DATABASE_STARTUP_RETRIES = 2
 
         /** 延迟任务可以迟到，系统超时仍负责撤下已结束的通知。 */
         fun schedule(context: Context, session: FollowedCourseSession) = runSafely {
