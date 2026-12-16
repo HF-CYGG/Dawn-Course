@@ -29,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -53,6 +54,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import java.util.Locale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +110,8 @@ import java.time.Instant
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -115,17 +119,20 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Language
 import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.zIndex
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
@@ -926,6 +933,13 @@ private fun ImportResultVisibility(message: String, content: @Composable (String
     ImportVisibility(visible = message.isNotBlank()) { content(message.ifBlank { lastMessage }) }
 }
 
+private data class WebAddressObservation(
+    val browser: WebView,
+    val navigation: Any,
+    val url: String,
+)
+
+/** 探针必须仍属于同一浏览器、导航和触发窗口。 */
 private data class WebImportHintRequest(
     val browser: WebView,
     val epoch: Int,
@@ -981,8 +995,15 @@ private fun WebViewStep(
     val coroutineScope = rememberCoroutineScope()
     var webView: WebView? by remember { mutableStateOf(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
-    var inputUrl by remember { mutableStateOf(uiState.webUrl) }
+    var browserAddress by remember { mutableStateOf(uiState.webUrl) }
+    var addressDraft by remember { mutableStateOf<String?>(null) }
+    val inputUrl by remember { derivedStateOf { addressDraft ?: browserAddress } }
     var isLoading by remember { mutableStateOf(false) }
+    var webProgress by remember { mutableIntStateOf(0) }
+    // 地址栏的提交证据独立于采集使用的 pageEpoch。
+    var connectionNavigation by remember { mutableStateOf(Any()) }
+    var committedAddress by remember { mutableStateOf<WebAddressObservation?>(null) }
+    var finishedSecureAddress by remember { mutableStateOf<WebAddressObservation?>(null) }
     var pageLoadFailed by remember { mutableStateOf(false) }
     var showNoDataDialog by remember { mutableStateOf(false) }
     var pendingHtmlForExport by remember { mutableStateOf("") }
@@ -1059,6 +1080,41 @@ private fun WebViewStep(
         }
     }
 
+    fun clearConnectionIndicator() {
+        connectionNavigation = Any()
+        committedAddress = null
+        finishedSecureAddress = null
+    }
+
+    fun verifiedAddress(view: WebView?): WebAddressObservation? {
+        if (view == null || view !== webView || !ownsBrowser() || pageLoadFailed) return null
+        val committed = committedAddress ?: return null
+        return committed.takeIf {
+            it.browser === view && it.navigation === connectionNavigation &&
+                it == finishedSecureAddress && view.certificate != null
+        }
+    }
+
+    fun resetConnectionForNavigation(view: WebView?, targetUrl: String, isRedirect: Boolean = false) {
+        val previous = verifiedAddress(view)
+        if (isRedirect || previous == null || view?.url != previous.url ||
+            !isWebAddressFragmentChange(previous.url, targetUrl)
+        ) {
+            clearConnectionIndicator()
+        }
+    }
+
+    fun adoptVerifiedFragment(view: WebView, url: String): Boolean {
+        if (view.url != url) return false
+        val previous = verifiedAddress(view) ?: return false
+        if (!isWebAddressFragmentChange(previous.url, url)) return false
+        val current = previous.copy(url = url)
+        committedAddress = current
+        finishedSecureAddress = current
+        browserAddress = url
+        return true
+    }
+
     fun invalidatePage() {
         pageEpoch++
         smartPageCheck = null
@@ -1112,8 +1168,10 @@ private fun WebViewStep(
     LaunchedEffect(uiState.webUrl) {
         if (ownsBrowser() && uiState.webUrl.isNotBlank()) {
             val normalized = normalizeUrl(uiState.webUrl) ?: uiState.webUrl
-            if (normalized != inputUrl) {
-                inputUrl = normalized
+            val browser = webView
+            val displayed = verifiedAddress(browser)
+            if (normalized != browserAddress && (displayed == null || displayed.url != browser?.url)) {
+                browserAddress = normalized
             }
         }
     }
@@ -1156,7 +1214,9 @@ private fun WebViewStep(
             viewModel.updateResultText(if (schoolAdapter == null) "请输入有效网址" else "学校入口仅支持 HTTPS 页面")
             return
         }
-        inputUrl = safeUrl
+        browserAddress = safeUrl
+        addressDraft = null
+        resetConnectionForNavigation(webView, safeUrl)
         val sameDocument = webView?.url?.let { isWebAddressFragmentChange(it, safeUrl) } == true
         hintSession.submitAddress(safeUrl, sameDocument)
         pageLoadFailed = hintSession.hasFailed
@@ -1323,48 +1383,32 @@ private fun WebViewStep(
         val scheme = MaterialTheme.colorScheme
         val surfaces = rememberDawnSurfacePalette()
         val addressWidth = if (LocalConfiguration.current.screenWidthDp >= 840) Modifier.widthIn(max = 600.dp) else Modifier
-        // 顶部地址栏
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 2.dp,
-            modifier = Modifier.zIndex(1f)
-        ) {
-            Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = inputUrl,
-                    onValueChange = { if (ownsBrowser()) inputUrl = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("请输入教务系统网址") },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        imeAction = androidx.compose.ui.text.input.ImeAction.Go
-                    ),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                        onGo = { loadUrlIfValid(inputUrl) }
-                    ),
-                    trailingIcon = {
-                        if (inputUrl.isNotEmpty()) {
-                            IconButton(onClick = { if (ownsBrowser()) inputUrl = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "清除")
-                            }
-                        }
-                    }
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = { loadUrlIfValid(inputUrl) },
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+        val browser = webView
+        val secureAddress = if (active && !isLoading && addressDraft == null) verifiedAddress(browser) else null
+        val showSecureConnection = secureAddress != null &&
+            secureAddress.url == browser?.url && secureAddress.url == browserAddress
+        Surface(color = surfaces.pageBackground, modifier = Modifier.fillMaxWidth()) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    modifier = addressWidth.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("前往")
+                    ImportAddressField(
+                        value = inputUrl,
+                        enabled = active,
+                        showSecureConnection = showSecureConnection,
+                        onChange = { if (ownsBrowser()) addressDraft = it },
+                        onGo = { loadUrlIfValid(inputUrl) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = { loadUrlIfValid(inputUrl) },
+                        enabled = active,
+                        modifier = Modifier.heightIn(min = 44.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                    ) { Text(stringResource(R.string.import_v2_go)) }
                 }
-            }
                 pageHint?.takeIf { active }?.let { hint ->
                     Surface(
                         modifier = addressWidth.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
@@ -1453,6 +1497,7 @@ private fun WebViewStep(
                     tag = {
                         if (webView === this) {
                             awaitHintNavigation()
+                            clearConnectionIndicator()
                             invalidatePage()
                             webView = null
                             if (ownsBrowser()) webViewGeneration++
@@ -1490,6 +1535,7 @@ private fun WebViewStep(
                     webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             if (!ownsBrowser() || view !== webView) return
+                            webProgress = newProgress.coerceIn(0, 100)
                             isLoading = newProgress < 100
                         }
                     }
@@ -1515,12 +1561,14 @@ private fun WebViewStep(
                             if (url == "about:blank") {
                                 if (view === webView && request?.isForMainFrame == true) {
                                     awaitHintNavigation(url)
+                                    clearConnectionIndicator()
                                 }
                                 return false
                             }
                             val blocked = !isAllowedNavigation(url, request?.isForMainFrame == true)
                             if (!blocked && view === webView && request?.isForMainFrame == true) {
                                 prepareHintNavigation(view, url, request.isRedirect)
+                                resetConnectionForNavigation(view, url, request.isRedirect)
                             }
                             return blocked
                         }
@@ -1532,12 +1580,14 @@ private fun WebViewStep(
                             if (targetUrl == "about:blank") {
                                 if (view === webView) {
                                     awaitHintNavigation(targetUrl)
+                                    clearConnectionIndicator()
                                 }
                                 return false
                             }
                             val blocked = !isAllowedNavigation(targetUrl)
                             if (!blocked && view === webView) {
                                 prepareHintNavigation(view, targetUrl)
+                                clearConnectionIndicator()
                             }
                             return blocked
                         }
@@ -1566,6 +1616,7 @@ private fun WebViewStep(
                             if (!hintSession.failNavigation(request.url.toString())) return false
                             pageLoadFailed = true
                             clearPageHint()
+                            clearConnectionIndicator()
                             viewModel.updateResultText("页面加载失败，请检查网络或网址后重试。")
                             return true
                         }
@@ -1576,12 +1627,14 @@ private fun WebViewStep(
                             hintSession.startNavigation(url)
                             pageLoadFailed = hintSession.hasFailed
                             clearPageHint()
+                            clearConnectionIndicator()
                             invalidatePage()
                             if (!pageLoadFailed) {
+                                webProgress = 0
                                 isLoading = true
                             }
                             url?.let {
-                                inputUrl = it
+                                browserAddress = it
                                 if (schoolAdapter == null) viewModel.updateWebUrl(it)
                             }
                         }
@@ -1589,6 +1642,12 @@ private fun WebViewStep(
                         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                             super.doUpdateVisitedHistory(view, url, isReload)
                             if (ownsBrowser() && view === webView) {
+                                if (view != null && view.url == url &&
+                                    (url == null || isReload || !adoptVerifiedFragment(view, url))
+                                ) {
+                                    if (committedAddress?.url != url) committedAddress = null
+                                    if (finishedSecureAddress?.url != url) finishedSecureAddress = null
+                                }
                                 if (uiState.smartWebImport) invalidatePage()
                                 if (view != null && view.url == url) requestHint(view, clear = true)
                             }
@@ -1600,6 +1659,9 @@ private fun WebViewStep(
                             val visibleUrl = view.url ?: return
                             if (visibleUrl != url && !isWebAddressFragmentChange(url, visibleUrl)) return
                             if (!hintSession.commitVisible(url)) return
+                            if (visibleUrl == url) {
+                                committedAddress = WebAddressObservation(view, connectionNavigation, url)
+                            }
                             requestHint(view)
                         }
 
@@ -1610,7 +1672,18 @@ private fun WebViewStep(
                             ) return
                             isLoading = false
                             if (view.url == url) {
-                                inputUrl = url
+                                // 证书只取自当前 WebView 的主页面。地址文本本身不能证明连接状态。
+                                if (!adoptVerifiedFragment(view, url)) {
+                                    finishedSecureAddress = if (
+                                        !pageLoadFailed && Uri.parse(url).scheme.equals("https", ignoreCase = true) &&
+                                        view.certificate != null
+                                    ) {
+                                        WebAddressObservation(view, connectionNavigation, url)
+                                    } else {
+                                        null
+                                    }
+                                    browserAddress = url
+                                }
                                 // 加载结束若落在已有窗口中，复用后续采样。极慢主文档只额外触发一次。
                                 if (hintRequest == null && pageHint == WebImportPageHint.UNKNOWN) requestHint(view)
                             }
@@ -1631,8 +1704,9 @@ private fun WebViewStep(
                     if (ownsBrowser() && uiState.webUrl.isNotBlank()) {
                         val safeUrl = normalizeHttpUrl(uiState.webUrl)
                         if (safeUrl != null && isAllowedNavigation(safeUrl)) {
-                            inputUrl = safeUrl
+                            browserAddress = safeUrl
                             awaitHintNavigation(safeUrl)
+                            clearConnectionIndicator()
                             loadUrl(safeUrl)
                         } else {
                             viewModel.updateResultText("请输入有效网址")
@@ -1654,6 +1728,7 @@ private fun WebViewStep(
                 onRelease = { view ->
                     if (webView === view) {
                         awaitHintNavigation()
+                        clearConnectionIndicator()
                         invalidatePage()
                         webView = null
                     }
@@ -1727,6 +1802,7 @@ private fun WebViewStep(
                     onClick = {
                         if (ownsBrowser()) {
                             awaitHintNavigation(webView?.url)
+                            clearConnectionIndicator()
                             invalidatePage()
                             webView?.reload()
                         }
@@ -1807,6 +1883,81 @@ private fun WebViewStep(
             }
         }
     }
+}
+
+/** 紧凑地址输入保留键盘前往、清除和 URL 校验的原入口。 */
+@Composable
+private fun ImportAddressField(
+    value: String,
+    enabled: Boolean,
+    showSecureConnection: Boolean,
+    onChange: (String) -> Unit,
+    onGo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val surfaces = rememberDawnSurfacePalette()
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val label = stringResource(R.string.import_v2_address)
+    val connectionLabel = if (showSecureConnection) stringResource(R.string.import_v2_secure_connection) else null
+    val shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium)
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        enabled = enabled,
+        modifier = modifier.semantics {
+            contentDescription = label
+            if (connectionLabel != null) stateDescription = connectionLabel
+        },
+        interactionSource = interaction,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+        cursorBrush = SolidColor(scheme.primary),
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { onGo() }),
+        decorationBox = { innerTextField ->
+            Surface(
+                shape = shape,
+                color = surfaces.cardBackground,
+                border = if (focused) BorderStroke(1.dp, scheme.primary) else dawnCardBorder(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (showSecureConnection) Icons.Default.Lock else Icons.Default.Language,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = scheme.onSurfaceVariant,
+                    )
+                    Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        if (value.isEmpty()) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        innerTextField()
+                    }
+                    if (value.isNotEmpty()) {
+                        IconButton(
+                            enabled = enabled,
+                            onClick = { onChange("") },
+                            modifier = Modifier.size(44.dp),
+                        ) { Icon(Icons.Default.Close, stringResource(R.string.import_v2_clear_address)) }
+                    } else {
+                        Spacer(Modifier.width(4.dp))
+                    }
+                }
+            }
+        },
+    )
 }
 
 /** 旧窗口回调可能已入队，调用前再检查它是否仍拥有浏览器。 */

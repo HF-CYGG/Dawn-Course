@@ -25,6 +25,10 @@
     <string name="import_v2_read_schedule">读取课表</string>
     <string name="import_v2_term_instruction">请抄录当前个人课表显示的学年学期，例如 2026-2027-1。</string>
     <string name="import_v2_term_label">网页学年学期</string>
+    <string name="import_v2_address">请输入教务系统网址</string>
+    <string name="import_v2_clear_address">清除网址</string>
+    <string name="import_v2_secure_connection">当前页面使用 HTTPS 连接</string>
+    <string name="import_v2_go">前往</string>
     <string name="import_v2_export_success">已保存脱敏诊断副本</string>
     <string name="import_v2_export_write_error">保存失败，请重试</string>
     <string name="import_v2_file_picker_error">无法打开课表文件选择器</string>

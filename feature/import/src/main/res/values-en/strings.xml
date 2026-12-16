@@ -25,6 +25,10 @@
     <string name="import_v2_read_schedule">Read timetable</string>
     <string name="import_v2_term_instruction">Enter the term shown in your personal timetable, for example 2026-2027-1.</string>
     <string name="import_v2_term_label">Term shown on the webpage</string>
+    <string name="import_v2_address">Enter school portal URL</string>
+    <string name="import_v2_clear_address">Clear URL</string>
+    <string name="import_v2_secure_connection">Current page uses an HTTPS connection</string>
+    <string name="import_v2_go">Go</string>
     <string name="import_v2_export_success">Redacted diagnostic copy saved</string>
     <string name="import_v2_export_write_error">Could not save the copy. Try again.</string>
     <string name="import_v2_file_picker_error">Could not open the timetable file picker</string>
