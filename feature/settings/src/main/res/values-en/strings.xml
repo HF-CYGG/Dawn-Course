@@ -5,6 +5,7 @@
     <string name="settings_widget_add">Add</string>
     <string name="settings_widget_add_description">Add home screen widget</string>
     <string name="settings_widget_manual_add">Adding from the app is unavailable. Touch and hold an empty spot on the home screen, open Widgets, then add Timetable.</string>
+    <string name="settings_app_version">Version %1$s</string>
     <string name="course_status_notification_title">Course status notification</string>
     <string name="course_status_notification_description">Continuously show the current and next course</string>
     <string name="notification_permission_denied">Could not enable notifications: grant notification permission first</string>

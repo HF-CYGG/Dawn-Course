@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="storage_webdav_setup_help">配置 WebDAV 账号后，可在设备之间备份或恢复课表与应用设置。</string>
+    <string name="storage_webdav_add_account">配置账号</string>
     <string name="storage_webdav_account">WebDAV 账号</string>
     <string name="storage_webdav_checking">正在处理</string>
     <string name="storage_webdav_reachable">服务器可达</string>

@@ -77,6 +77,396 @@ import java.util.Date
 import java.util.TimeZone
 import kotlinx.coroutines.delay
 
+/** 数据页内联备份入口；只处理预览和确认，SAF 与恢复状态由设置壳负责。 */
+@Composable
+internal fun LocalBackupSection(
+    state: LocalBackupUiState,
+    previewState: LocalBackupPreviewUiState,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+    onConfirmImport: () -> Unit,
+) {
+    val isProcessing = state.isProcessing || previewState.isLoading
+    val canOperate = !isProcessing && !state.recoveryRequired
+    val ownsPage = LocalSettingsPageInteraction.current
+    val active = ownsPage()
+    var confirmation by remember { mutableStateOf<LocalBackupPreviewUiState?>(null) }
+    val latestPreview by rememberUpdatedState(previewState)
+    val latestCanOperate by rememberUpdatedState(canOperate)
+    val formatter = rememberBackupDateFormatter()
+
+    LaunchedEffect(active) {
+        if (!active) confirmation = null
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // 还原失败且补偿也失败：数据库内容已不一致，必须立刻重启进入 Recovery。
+        // 启动流程已持久化恢复标记，下次冷启动会强制进入恢复引导；这里明确告知
+        // 用户不要继续使用当前会话，避免在不一致数据上继续写入。
+        if (state.recoveryRequired) {
+            val scheme = MaterialTheme.colorScheme
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(12.dp).semantics { liveRegion = LiveRegionMode.Assertive },
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
+                color = scheme.errorContainer,
+                contentColor = scheme.onErrorContainer,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.sheets_v2_recovery_title), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.sheets_v2_recovery_help), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        if (isProcessing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        SettingRow(
+            title = stringResource(R.string.sheets_v2_export_title),
+            description = stringResource(R.string.sheets_v2_export_help),
+            icon = { Icon(Icons.Default.Save, contentDescription = null) },
+            onClick = if (canOperate) ({ if (ownsPage() && latestCanOperate) onExport() }) else null,
+            showDivider = true,
+        )
+        SettingRow(
+            title = stringResource(R.string.sheets_v2_import_title),
+            description = stringResource(R.string.sheets_v2_import_help),
+            icon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+            onClick = if (canOperate) ({ if (ownsPage() && latestCanOperate) onImport() }) else null,
+            showDivider = true,
+        )
+        if (previewState.message.isNotBlank() || state.message.isNotBlank() || previewState.preview != null) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (previewState.message.isNotBlank()) SettingsNote(previewState.message, error = previewState.success == false)
+                if (state.message.isNotBlank()) SettingsNote(state.message, error = state.success == false)
+                previewState.preview?.let { preview ->
+                    Text(stringResource(R.string.sheets_v2_preview_title), style = MaterialTheme.typography.titleMedium)
+                    BackupPreviewDetails(preview, formatter, cloud = false, fullNames = false)
+                    Button(
+                        onClick = {
+                            if (ownsPage() && latestCanOperate && latestPreview === previewState &&
+                                previewState.success == true && previewState.pendingUri != null
+                            ) {
+                                confirmation = previewState
+                            }
+                        },
+                        enabled = canOperate && previewState.success == true && previewState.pendingUri != null,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text(stringResource(R.string.sheets_v2_start_restore)) }
+                }
+            }
+            HorizontalDivider(
+                thickness = DawnDesignTokens.ListHairline,
+                color = rememberDawnSettingsSurfacePalette().divider,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+    }
+
+    // 还原操作需要二次确认，并且只能提交用户打开确认时核对的 SAF 预览。
+    confirmation?.takeIf { active }?.let { snapshot ->
+        val preview = snapshot.preview
+        if (preview != null) {
+            val canConfirm = canOperate && snapshot === previewState && snapshot.pendingUri != null
+            val dismiss = { confirmation = null }
+            DawnActionDialog(
+                title = stringResource(R.string.sheets_v2_local_confirm),
+                icon = Icons.Default.Warning,
+                onDismissRequest = dismiss,
+                onClose = dismiss,
+                isSaving = isProcessing,
+                footer = { enabled ->
+                    SettingsConfirmationActions(
+                        confirmLabel = R.string.sheets_v2_continue_restore,
+                        onDismiss = dismiss,
+                        actionsEnabled = enabled,
+                        confirmEnabled = canConfirm,
+                        destructive = true,
+                    ) {
+                        if (ownsPage() && confirmation === snapshot && snapshot === latestPreview && latestCanOperate) {
+                            confirmation = null
+                            onConfirmImport()
+                        }
+                    }
+                },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsNote(stringResource(R.string.sheets_v2_local_confirm_warning), error = true)
+                    BackupPreviewDetails(preview, formatter, cloud = false, fullNames = true)
+                    if (snapshot !== previewState) SettingsNote(stringResource(R.string.sheets_v2_preview_changed), error = true)
+                }
+            }
+        }
+    }
+}
+
+/** 本地与云端备份共用的明确预览，确认窗口显示完整学期名。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BackupPreviewDetails(
+    preview: LocalBackupPreview,
+    formatter: SimpleDateFormat,
+    cloud: Boolean,
+    fullNames: Boolean,
+) {
+    val stamp = formatter.format(Date(preview.exportTime))
+    val version = if (cloud) {
+        stringResource(R.string.sheets_v2_format_version, preview.version)
+    } else {
+        val name = preview.appVersionName.ifBlank { stringResource(R.string.sheets_v2_unknown) }
+        stringResource(R.string.settings_app_version, name)
+    }
+    val scheme = MaterialTheme.colorScheme
+    Text(stringResource(R.string.sheets_v2_exported_at, stamp), style = MaterialTheme.typography.bodyMedium.tabularNumbers())
+    Text(version, style = MaterialTheme.typography.bodyMedium.tabularNumbers(), color = scheme.onSurfaceVariant)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (cloud) {
+            DawnStatusPill(stringResource(R.string.sheets_v2_profile_count, preview.profileCount), scheme.primaryContainer, scheme.onPrimaryContainer)
+        }
+        DawnStatusPill(stringResource(R.string.sheets_v2_semester_count, preview.semesterCount), scheme.secondaryContainer, scheme.onSecondaryContainer)
+        DawnStatusPill(stringResource(R.string.sheets_v2_course_count, preview.courseCount), scheme.secondaryContainer, scheme.onSecondaryContainer)
+    }
+    if (cloud) {
+        SettingsNote(stringResource(R.string.sheets_v2_rule_count, preview.calendarPolicyCount, preview.dateExceptionCount))
+    }
+    val names = preview.semesterNames
+    if (fullNames && names.isNotEmpty()) {
+        SettingsNote(names.joinToString(" · "))
+    } else if (!fullNames && names.isNotEmpty()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            names.take(3).forEach { name ->
+                DawnStatusPill(name, scheme.surfaceContainerHigh, scheme.onSurface)
+            }
+        }
+    } else if (!cloud && names.isEmpty()) {
+        SettingsNote(stringResource(R.string.sheets_v2_no_semester_names))
+    }
+}
+
+/** WebDAV 设置页复用现有服务契约，页面返回由设置壳统一消费。 */
+@Composable
+internal fun WebDavSyncSettingsPage(
+    settings: AppSettings,
+    credentials: WebDavCredentials?,
+    remoteInfo: WebDavSyncResult?,
+    actionResult: WebDavSyncResult?,
+    source: WebDavBackupSource,
+    archivedId: String?,
+    busy: Boolean,
+    isBusy: () -> Boolean,
+    context: Context,
+    onSave: (serverUrl: String, username: String, password: String, onSaved: () -> Unit) -> Unit,
+    onClear: () -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
+    onSetAutoSyncMode: (WebDavAutoSyncMode) -> Unit,
+    onSetAutoSyncFixedAt: (Long) -> Unit,
+    onSetAutoSyncIntervalValue: (Int) -> Unit,
+    onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
+    onRefreshRemote: () -> Unit,
+    onUpload: (WebDavUploadRequest) -> Unit,
+    onDismissUpload: (WebDavUploadRevision) -> Unit,
+    onPreviewCurrent: () -> Unit,
+    onPreviewHistory: (String) -> Unit,
+    onPreviewVersion: (Int) -> Unit,
+    onDownload: (WebDavSyncResult) -> Unit,
+) {
+    var showEditPanel by remember { mutableStateOf(false) }
+    var clearingAccount by remember { mutableStateOf(false) }
+    var restoreConfirmation by remember { mutableStateOf<WebDavSyncResult?>(null) }
+    var handledUpload by remember { mutableStateOf<WebDavUploadRevision?>(null) }
+    val latestRemote by rememberUpdatedState(remoteInfo)
+    val latestResult by rememberUpdatedState(actionResult)
+    val ownsPage = LocalSettingsPageInteraction.current
+    val active = ownsPage()
+    val usable = active && !busy
+    val zoneId = ZoneId.systemDefault()
+    val formatter = rememberBackupDateFormatter(zoneId)
+
+    LaunchedEffect(active, credentials, clearingAccount) {
+        if (!active || (clearingAccount && credentials == null)) {
+            showEditPanel = false
+            clearingAccount = false
+        }
+        if (!active) restoreConfirmation = null
+    }
+    // 切换编辑区时保留所选历史 ID，恢复与冲突确认也独立于连接卡片的生命周期。
+    val historyId = (source as? WebDavBackupSource.History)?.id
+    var historyText by remember(historyId) { mutableStateOf(historyId.orEmpty()) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        val configured = credentials
+        if (configured == null) {
+            DawnSectionCard(title = stringResource(R.string.sheets_v2_webdav_setup), icon = Icons.Default.Link) {
+                SettingsNote(stringResource(R.string.storage_webdav_setup_help))
+                Button(
+                    onClick = { if (ownsPage() && !isBusy()) showEditPanel = true },
+                    enabled = usable,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.storage_webdav_add_account)) }
+            }
+        } else {
+            WebDavConnectionCard(configured, remoteInfo, busy, usable) {
+                if (ownsPage() && !isBusy()) showEditPanel = true
+            }
+            WebDavBackupCard(
+                remoteInfo = remoteInfo,
+                source = source,
+                archivedId = archivedId,
+                busy = !usable,
+                formatter = formatter,
+                historyText = historyText,
+                onHistoryChange = { historyText = it.take(128) },
+                onCopyId = { id ->
+                    if (ownsPage()) {
+                        context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
+                            clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.sheets_v2_history_id), id))
+                            Toast.makeText(context, R.string.sheets_v2_history_id_copied, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onRefreshRemote = { if (ownsPage() && !isBusy()) onRefreshRemote() },
+                onUpload = { if (ownsPage() && !isBusy()) onUpload(WebDavUploadRequest.Manual) },
+                onPreviewCurrent = { if (ownsPage() && !isBusy()) onPreviewCurrent() },
+                onPreviewHistory = { if (ownsPage() && !isBusy()) onPreviewHistory(it) },
+                onPreviewVersion = { if (ownsPage() && !isBusy()) onPreviewVersion(it) },
+                onRestore = {
+                    val snapshot = latestRemote
+                    if (ownsPage() && !isBusy() && snapshot === remoteInfo && snapshot?.success == true &&
+                        snapshot.restoreRevision != null && snapshot.preview != null
+                    ) {
+                        restoreConfirmation = snapshot
+                    }
+                },
+            )
+            WebDavScheduleCard(
+                settings = settings,
+                busy = !usable,
+                formatter = formatter,
+                zoneId = zoneId,
+                onToggleAutoSync = { if (ownsPage() && !isBusy()) onToggleAutoSync(it) },
+                onSetAutoSyncMode = { if (ownsPage() && !isBusy()) onSetAutoSyncMode(it) },
+                onSetAutoSyncFixedAt = { if (ownsPage() && !isBusy()) onSetAutoSyncFixedAt(it) },
+                onSetAutoSyncIntervalValue = { if (ownsPage() && !isBusy()) onSetAutoSyncIntervalValue(it) },
+                onSetAutoSyncIntervalUnit = { if (ownsPage() && !isBusy()) onSetAutoSyncIntervalUnit(it) },
+            )
+        }
+    }
+    // 冲突确认从当前操作结果取得，而非由一次性副作用复制，弹层重开仍会核对同一个 revision。
+    val uploadConflict = actionResult
+    val uploadRevision = uploadConflict?.uploadRevision
+    if (!active) return
+    if (uploadConflict != null && uploadRevision != null && handledUpload != uploadRevision) {
+        val dismiss: () -> Unit = {
+            if (ownsPage() && !isBusy() && latestResult?.uploadRevision == uploadRevision && handledUpload != uploadRevision) {
+                handledUpload = uploadRevision
+                onDismissUpload(uploadRevision)
+            }
+        }
+        DawnActionDialog(
+            title = stringResource(R.string.sheets_v2_overwrite_title),
+            icon = Icons.Default.Warning,
+            onDismissRequest = dismiss,
+            onClose = dismiss,
+            isSaving = busy,
+            footer = { enabled ->
+                DawnDialogActions(
+                    actions = listOf(
+                        DawnDialogAction(
+                            label = stringResource(R.string.sheets_v2_force_upload),
+                            onClick = {
+                                if (ownsPage() && !isBusy() && latestResult?.uploadRevision == uploadRevision &&
+                                    handledUpload != uploadRevision
+                                ) {
+                                    handledUpload = uploadRevision
+                                    onUpload(WebDavUploadRequest.Confirm(uploadRevision))
+                                }
+                            },
+                            kind = DawnDialogActionKind.Destructive,
+                        ),
+                        // 取消须在点击时消费当前令牌，排在末尾可在纵排时沉底。
+                        DawnDialogAction(
+                            label = stringResource(CoreUiR.string.dawn_cancel),
+                            onClick = dismiss,
+                            kind = DawnDialogActionKind.Secondary,
+                        ),
+                    ),
+                    actionsEnabled = enabled,
+                )
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                uploadConflict.remoteLastModified?.let {
+                    Text(
+                        stringResource(R.string.sheets_v2_exported_at, formatter.format(Date(it))),
+                        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                    )
+                }
+                SettingsNote(stringResource(R.string.sheets_v2_overwrite_warning), error = true)
+            }
+        }
+    } else if (showEditPanel) {
+        WebDavAccountForm(
+            credentials = credentials,
+            busy = busy,
+            canSubmit = { ownsPage() && !isBusy() },
+            onDismiss = { if (ownsPage() && !isBusy()) showEditPanel = false },
+            onSave = { endpoint, name, secret ->
+                onSave(endpoint, name, secret) { showEditPanel = false }
+            },
+            onClear = {
+                clearingAccount = true
+                onClear()
+            },
+        )
+    } else {
+        restoreConfirmation?.let { snapshot ->
+            snapshot.preview?.let { preview ->
+                val canRestore = !busy && snapshot === remoteInfo && snapshot.restoreRevision != null
+                val dismiss = { restoreConfirmation = null }
+                DawnActionDialog(
+                    title = stringResource(R.string.sheets_v2_cloud_confirm),
+                    icon = Icons.Default.Warning,
+                    onDismissRequest = dismiss,
+                    onClose = dismiss,
+                    isSaving = busy,
+                    footer = { enabled ->
+                        SettingsConfirmationActions(
+                            confirmLabel = R.string.sheets_v2_confirm_download,
+                            onDismiss = dismiss,
+                            actionsEnabled = enabled,
+                            confirmEnabled = canRestore,
+                            destructive = true,
+                        ) {
+                            // 再次检查最新预览的对象身份，仅提交展示过的快照和其中的 restoreRevision。
+                            if (ownsPage() && !isBusy() && restoreConfirmation === snapshot &&
+                                snapshot === latestRemote && snapshot.restoreRevision != null
+                            ) {
+                                restoreConfirmation = null
+                                onDownload(snapshot)
+                            }
+                        }
+                    },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        snapshot.restoreRevision?.let {
+                            Text(webDavSourceLabel(it.source), style = MaterialTheme.typography.titleSmall.tabularNumbers())
+                        }
+                        BackupPreviewDetails(preview, formatter, cloud = true, fullNames = true)
+                        SettingsNote(stringResource(R.string.sheets_v2_cloud_restore_warning), error = true)
+                        if (snapshot !== remoteInfo) SettingsNote(stringResource(R.string.sheets_v2_preview_changed), error = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** 表单草稿只放在内存中，错误文案不回显地址和凭据。 */
 @Composable
 private fun WebDavAccountForm(
@@ -237,6 +627,289 @@ private fun WebDavConnectionCard(
         FilledTonalButton(onClick = onEdit, enabled = canEdit, modifier = Modifier.align(Alignment.End)) {
             Text(stringResource(R.string.sheets_v2_edit))
         }
+    }
+}
+
+/** 云端版本、历史 ID 和备份/恢复入口属于同一张卡。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WebDavBackupCard(
+    remoteInfo: WebDavSyncResult?,
+    source: WebDavBackupSource,
+    archivedId: String?,
+    busy: Boolean,
+    formatter: SimpleDateFormat,
+    historyText: String,
+    onHistoryChange: (String) -> Unit,
+    onCopyId: (String) -> Unit,
+    onRefreshRemote: () -> Unit,
+    onUpload: () -> Unit,
+    onPreviewCurrent: () -> Unit,
+    onPreviewHistory: (String) -> Unit,
+    onPreviewVersion: (Int) -> Unit,
+    onRestore: () -> Unit,
+) {
+    var showLegacyVersions by remember { mutableStateOf(false) }
+    val latestBusy by rememberUpdatedState(busy)
+    val scheme = MaterialTheme.colorScheme
+    DawnSectionCard(title = stringResource(R.string.sheets_v2_cloud_title), icon = Icons.Default.Cloud) {
+        val backupSource = remoteInfo?.restoreRevision?.source ?: source
+        DawnStatusPill(webDavSourceLabel(backupSource), scheme.secondaryContainer, scheme.onSecondaryContainer)
+        val remoteTimestamp = remoteInfo?.remoteLastModified
+        val status = when {
+            busy -> stringResource(R.string.sheets_v2_cloud_busy)
+            remoteInfo == null -> stringResource(R.string.sheets_v2_cloud_preview_hint)
+            !remoteInfo.success -> remoteInfo.message
+            remoteTimestamp == null -> stringResource(R.string.sheets_v2_cloud_empty)
+            else -> stringResource(R.string.sheets_v2_exported_at, formatter.format(Date(remoteTimestamp)))
+        }
+        SettingsNote(status, error = !busy && remoteInfo?.success == false)
+
+        archivedId?.let { id ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.sheets_v2_archived_id), style = MaterialTheme.typography.labelMedium)
+                Text(id, style = MaterialTheme.typography.bodyMedium.tabularNumbers())
+                TextButton(onClick = { onCopyId(id) }) { Text(stringResource(R.string.sheets_v2_copy_id)) }
+            }
+        }
+        OutlinedTextField(
+            value = historyText,
+            onValueChange = onHistoryChange,
+            label = { Text(stringResource(R.string.sheets_v2_history_id)) },
+            singleLine = true,
+            enabled = !busy,
+            shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+            textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FilterChip(
+                selected = source == WebDavBackupSource.Latest, onClick = onPreviewCurrent, enabled = !busy,
+                label = { Text(stringResource(R.string.sheets_v2_latest)) },
+            )
+            FilterChip(
+                selected = source is WebDavBackupSource.History, onClick = { onPreviewHistory(historyText) },
+                enabled = !busy && historyText.isNotBlank(),
+                label = { Text(stringResource(R.string.sheets_v2_history)) },
+            )
+            Box {
+                FilterChip(
+                    selected = source is WebDavBackupSource.Version,
+                    onClick = { showLegacyVersions = true }, enabled = !busy,
+                    label = { Text(stringResource(R.string.sheets_v2_old_version)) },
+                    trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
+                )
+                AnimatedDropdownMenu(
+                    expanded = showLegacyVersions && !busy,
+                    onDismissRequest = { showLegacyVersions = false },
+                    transformOrigin = TransformOrigin(0.8f, 0f),
+                ) {
+                    for (version in WebDavBackup.CURRENT_VERSION - 1 downTo 1) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(R.string.sheets_v2_version_file, version),
+                                    style = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+                                )
+                            },
+                            enabled = showLegacyVersions && !busy,
+                            onClick = {
+                                if (showLegacyVersions && !latestBusy) {
+                                    showLegacyVersions = false
+                                    onPreviewVersion(version)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        if (source != WebDavBackupSource.Latest) {
+            TextButton(onClick = onRefreshRemote, enabled = !busy) { Text(stringResource(R.string.sheets_v2_refresh_source)) }
+        }
+        DawnDialogActions(
+            listOf(
+                DawnDialogAction(stringResource(R.string.sheets_v2_backup_now), onUpload),
+                DawnDialogAction(
+                    label = stringResource(R.string.sheets_v2_review_restore),
+                    onClick = onRestore,
+                    kind = DawnDialogActionKind.Secondary,
+                    enabled = remoteInfo?.success == true && remoteInfo.restoreRevision != null && remoteInfo.preview != null,
+                ),
+            ),
+            actionsEnabled = !busy,
+        )
+    }
+}
+
+/** 显示本次预览命中的实际文件或历史 ID。 */
+@Composable
+private fun webDavSourceLabel(source: WebDavBackupSource): String = when (source) {
+    WebDavBackupSource.Latest -> stringResource(R.string.sheets_v2_latest_backup)
+    is WebDavBackupSource.Version -> stringResource(R.string.sheets_v2_version_file, source.version)
+    is WebDavBackupSource.History -> stringResource(R.string.sheets_v2_named_history, source.id)
+}
+
+/** 固定时刻和间隔设置均沿用现有回调；选中的日期只在 UI 边界使用 UTC 表示。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun WebDavScheduleCard(
+    settings: AppSettings,
+    busy: Boolean,
+    formatter: SimpleDateFormat,
+    zoneId: ZoneId,
+    onToggleAutoSync: (Boolean) -> Unit,
+    onSetAutoSyncMode: (WebDavAutoSyncMode) -> Unit,
+    onSetAutoSyncFixedAt: (Long) -> Unit,
+    onSetAutoSyncIntervalValue: (Int) -> Unit,
+    onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
+) {
+    val reduced = LocalReducedMotion.current
+    val pageActive = LocalSettingsPageInteraction.current()
+    val latestBusy by rememberUpdatedState(busy)
+    val mode = settings.webDavAutoSyncMode
+    val autoSync = settings.enableWebDavAutoSync
+    val autoSyncLabel = stringResource(R.string.sheets_v2_autosync)
+    val fixedAt = settings.webDavAutoSyncFixedAt.takeIf { it > 0 }
+    val fixedLocal = fixedAt?.let { Instant.ofEpochMilli(it).atZone(zoneId) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var pendingDate by remember { mutableStateOf<LocalDate?>(null) }
+    // 输入中的空串保留为草稿；外部更新时同步，并只提交有效的间隔。
+    var intervalValueText by remember { mutableStateOf(settings.webDavAutoSyncIntervalValue.toString()) }
+    LaunchedEffect(settings.webDavAutoSyncIntervalValue) {
+        intervalValueText = settings.webDavAutoSyncIntervalValue.toString()
+    }
+    val modeLabels = listOf(
+        stringResource(R.string.sheets_v2_fixed_mode),
+        stringResource(R.string.sheets_v2_interval_mode),
+    )
+    val modes = listOf(WebDavAutoSyncMode.FIXED_TIME, WebDavAutoSyncMode.INTERVAL)
+
+    DawnSectionCard(title = stringResource(R.string.sheets_v2_autosync), icon = Icons.Default.Schedule) {
+        Row(
+            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.sheets_v2_autosync_help), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Switch(
+                checked = autoSync,
+                onCheckedChange = onToggleAutoSync,
+                enabled = !busy,
+                modifier = Modifier.semantics {
+                    // 开关与标题关联，避免读屏只提示开关状态。
+                    contentDescription = autoSyncLabel
+                },
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = autoSync,
+            modifier = if (autoSync) Modifier else Modifier.semantics { hideFromAccessibility() },
+            enter = if (reduced) fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS)) else
+                expandVertically(DawnMotionTokens.smoothSpring()) + fadeIn(tween(200, delayMillis = 40)),
+            exit = if (reduced) fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS)) else
+                shrinkVertically(DawnMotionTokens.snappySpring()) + fadeOut(tween(120)),
+        ) {
+            val enabled = autoSync && !busy
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DawnSegmentedControl(
+                    options = modes,
+                    selectedIndex = modes.indexOf(mode),
+                    labelOf = { item -> modeLabels[modes.indexOf(item)] },
+                    onSelect = { _, item -> if (enabled && !latestBusy) onSetAutoSyncMode(item) },
+                    modifier = if (enabled) Modifier else Modifier.semantics { disabled() },
+                )
+                if (mode == WebDavAutoSyncMode.FIXED_TIME) {
+                    val stamp = fixedAt?.let { formatter.format(Date(it)) }
+                        ?: stringResource(R.string.sheets_v2_not_set)
+                    Text(
+                        stringResource(R.string.sheets_v2_sync_at, stamp),
+                        style = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+                    )
+                    OutlinedButton(
+                        onClick = { showDatePicker = true }, enabled = enabled,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text(stringResource(R.string.sheets_v2_pick_sync_date)) }
+                } else {
+                    OutlinedTextField(
+                        value = intervalValueText,
+                        onValueChange = { value ->
+                            if (enabled && !latestBusy && value.length <= 4 && value.all(Char::isDigit)) {
+                                intervalValueText = value
+                                value.toIntOrNull()?.takeIf { it > 0 }?.let(onSetAutoSyncIntervalValue)
+                            }
+                        },
+                        label = { Text(stringResource(R.string.sheets_v2_interval_amount)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        enabled = enabled,
+                        singleLine = true,
+                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                        textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WebDavAutoSyncIntervalUnit.entries.forEach { unit ->
+                            val label = when (unit) {
+                                WebDavAutoSyncIntervalUnit.MINUTES -> R.string.sheets_v2_minutes
+                                WebDavAutoSyncIntervalUnit.HOURS -> R.string.sheets_v2_hours
+                                WebDavAutoSyncIntervalUnit.DAYS -> R.string.sheets_v2_days
+                            }
+                            FilterChip(
+                                selected = settings.webDavAutoSyncIntervalUnit == unit,
+                                onClick = { if (enabled && !latestBusy) onSetAutoSyncIntervalUnit(unit) },
+                                enabled = enabled,
+                                label = { Text(stringResource(label)) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 固定日期选择：先选日期，再选时间，组合为最终时间戳。
+    if (pageActive && showDatePicker) {
+        val initialDate = fixedLocal?.toLocalDate() ?: LocalDate.now(zoneId)
+        val dateState = rememberDatePickerState(
+            initialSelectedDateMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+        DawnDatePickerDialog(
+            state = dateState,
+            onDismissRequest = { showDatePicker = false },
+            onConfirm = {
+                showDatePicker = false
+                if (!latestBusy) {
+                    pendingDate = dateState.selectedDateMillis?.let { millis ->
+                        Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC).toLocalDate()
+                    }
+                }
+            },
+            title = stringResource(R.string.sheets_v2_pick_sync_date),
+        )
+    }
+
+    pendingDate?.takeIf { pageActive }?.let { date ->
+        OptimizedTimePickerDialog(
+            initialTime = fixedLocal?.toLocalTime() ?: LocalTime.of(8, 0),
+            onDismiss = { pendingDate = null },
+            onConfirm = { time ->
+                if (pendingDate == date && !latestBusy) {
+                    // 以本地时区组装完整时间戳，并切换为固定日期模式。
+                    val timestamp = date.atTime(time).atZone(zoneId).toInstant().toEpochMilli()
+                    pendingDate = null
+                    onSetAutoSyncMode(WebDavAutoSyncMode.FIXED_TIME)
+                    onSetAutoSyncFixedAt(timestamp)
+                }
+            },
+        )
+    }
+}
+
+/** LocalConfiguration 会随界面语言更新，键中包含 locale 以同步刷新格式化结果。 */
+@Composable
+private fun rememberBackupDateFormatter(zoneId: ZoneId = ZoneId.systemDefault()): SimpleDateFormat {
+    val locale = LocalConfiguration.current.locales[0]
+    return remember(locale, zoneId) {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", locale).apply { timeZone = TimeZone.getTimeZone(zoneId) }
     }
 }
 

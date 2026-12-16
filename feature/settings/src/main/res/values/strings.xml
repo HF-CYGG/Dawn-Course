@@ -5,6 +5,7 @@
     <string name="settings_widget_add">添加</string>
     <string name="settings_widget_add_description">添加桌面小组件</string>
     <string name="settings_widget_manual_add">当前桌面不支持在应用内添加。长按桌面空白处，打开“小组件”，添加“课程表”。</string>
+    <string name="settings_app_version">版本 %1$s</string>
     <string name="course_status_notification_title">课程状态通知</string>
     <string name="course_status_notification_description">持续显示当前课程与下一节课程</string>
     <string name="notification_permission_denied">开启通知失败：请授予通知权限</string>

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="storage_webdav_setup_help">Set up WebDAV to back up or restore timetables and app settings across devices.</string>
+    <string name="storage_webdav_add_account">Set up account</string>
     <string name="storage_webdav_account">WebDAV account</string>
     <string name="storage_webdav_checking">Working…</string>
     <string name="storage_webdav_reachable">Server reachable</string>
