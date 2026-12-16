@@ -429,8 +429,27 @@ class MainViewModel @Inject constructor(
     suspend fun refreshStartupSnapshot(successState: MainUiState.Success) {
         val expected = successState.activeTimetableContext ?: return
         runSuspendCatching {
+            // 旧聚合可以证明已有缓存无需续写，不能授权写入。正式写入仍重新读活动范围、规则和课程。
+            val hint = runSuspendCatching {
+                withContext(Dispatchers.Default) {
+                    val calendar = successState.calendarPolicy
+                    when {
+                        calendar == null || successState.timetable !is TimetableUiState.Success -> StartupSnapshotRefresh.Skip
+                        !calendar.supportsRecurringStartupSnapshot() -> StartupSnapshotRefresh.Discard
+                        else -> StartupSnapshotRefresh.Replace(
+                            createStartupSnapshot(
+                                activeContext = expected,
+                                courses = successState.activeCourses,
+                                settings = successState.settings,
+                                createdAtEpochMillis = System.currentTimeMillis(),
+                                zoneId = ZoneId.systemDefault().id,
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(StartupSnapshotRefresh.Skip)
             // 先领取缓存代际，再读取当前选择和规则。恢复或日期写入之后不能用旧 Flow replay 回填。
-            startupSnapshotRuntime.refreshLatest snapshot@{
+            startupSnapshotRuntime.refreshLatest(hint) snapshot@{
                 val current = profileRepository.getActiveContext()?.takeIf {
                     it.profile.id == expected.profile.id && it.profile.uuid == expected.profile.uuid &&
                         it.semester?.id == expected.semester?.id

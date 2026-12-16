@@ -338,6 +338,80 @@ class StartupSnapshotRuntimeTest {
     }
 
     @Test
+    fun `同输入只跳过续写点之前的复核`() = runBlocking {
+        val repository = CountingRepository()
+        var now = CREATED_AT
+        val runtime = StartupSnapshotRuntime(
+            repository, ActiveProfileSelectionStore(InMemoryPreferencesDataStore()), { now }, { "Asia/Shanghai" },
+        )
+        val first = signedSnapshot()
+        assertTrue(runtime.replaceLatest(first))
+        val expected = StartupSnapshotRefresh.Replace(first)
+        assertTrue(runtime.refreshLatest(expected) { error("已确认的同内容无需重读实时数据") })
+        assertEquals(1, repository.replaceCount)
+
+        now = EXPIRES_AT - StartupSnapshot.TTL_MILLIS / 2
+        val renewed = resign(first.copy(createdAtEpochMillis = now, expiresAtEpochMillis = now + StartupSnapshot.TTL_MILLIS))
+        assertTrue(runtime.refreshLatest(expected) { StartupSnapshotRefresh.Replace(renewed) })
+        assertEquals(2, repository.replaceCount)
+
+        runtime.withScheduleMutation { }
+        assertTrue(runtime.refreshLatest(expected) { StartupSnapshotRefresh.Replace(renewed) })
+        assertEquals(3, repository.replaceCount)
+    }
+
+    @Test
+    fun `旧写入改变文件后不能用旧签名跳过最新复核`() = runBlocking {
+        val first = signedSnapshot()
+        val newer = signedSnapshot(profileUuid = "other-profile")
+        val oldWriteStarted = CompletableDeferred<Unit>()
+        val allowOldWrite = CompletableDeferred<Unit>()
+        var persisted: StartupSnapshot? = null
+        val runtime = runtime(object : StartupSnapshotRepository {
+            override suspend fun read(expectedProfileId: Long?, nowEpochMillis: Long, expectedZoneId: String) =
+                StartupSnapshotReadResult.Missing
+
+            override suspend fun replace(snapshot: StartupSnapshot): Boolean {
+                if (snapshot == newer) {
+                    oldWriteStarted.complete(Unit)
+                    allowOldWrite.await()
+                }
+                persisted = snapshot
+                return true
+            }
+
+            override suspend fun invalidate() = Unit
+        })
+        assertTrue(runtime.replaceLatest(first))
+        val old = async { runtime.replaceLatest(newer) }
+        oldWriteStarted.await()
+        val latest = async(start = CoroutineStart.UNDISPATCHED) {
+            val hint = StartupSnapshotRefresh.Replace(first)
+            runtime.refreshLatest(hint) { hint }
+        }
+        allowOldWrite.complete(Unit)
+
+        assertFalse(old.await())
+        assertTrue(latest.await())
+        assertEquals(first, persisted)
+    }
+
+    @Test
+    fun `只有成功撤下才可以跳过同一轮无快照复核`() = runBlocking {
+        val repository = CountingRepository()
+        val runtime = runtime(repository)
+        val discard = StartupSnapshotRefresh.Discard
+
+        assertTrue(runtime.refreshLatest(discard) { discard })
+        assertTrue(runtime.refreshLatest(discard) { error("成功撤下后无需重复读库或删文件") })
+        assertEquals(1, repository.invalidateCount)
+
+        runtime.withScheduleMutation { }
+        assertTrue(runtime.refreshLatest(discard) { discard })
+        assertEquals(3, repository.invalidateCount)
+    }
+
+    @Test
     fun `内容变化仍然立即写入`() = runBlocking {
         val repository = CountingRepository()
         val runtime = StartupSnapshotRuntime(
@@ -506,6 +580,7 @@ class StartupSnapshotRuntimeTest {
         private val result: StartupSnapshotReadResult = StartupSnapshotReadResult.Missing,
     ) : StartupSnapshotRepository {
         var replaceCount = 0
+        var invalidateCount = 0
 
         override suspend fun read(
             expectedProfileId: Long?,
@@ -518,7 +593,9 @@ class StartupSnapshotRuntimeTest {
             return true
         }
 
-        override suspend fun invalidate() = Unit
+        override suspend fun invalidate() {
+            invalidateCount += 1
+        }
     }
 
     private class RecordingRepository(

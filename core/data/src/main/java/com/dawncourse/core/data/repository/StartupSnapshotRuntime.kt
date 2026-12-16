@@ -70,6 +70,8 @@ class StartupSnapshotRuntime(
     @Volatile private var readJob: Job? = null
     /** 只在 [mutationMutex] 内读写；用于跳过内容未变的重复加密写入。 */
     private var lastCommitted: CommittedSnapshot? = null
+    /** 仅当显式撤下已成功完成，且之后未领取写入或收到数据变更时成立。 */
+    private var cacheDiscarded = false
     private val mutableState = MutableStateFlow<StartupSnapshotRuntimeState>(StartupSnapshotRuntimeState.Loading)
 
     /** UI 与 Splash 只订阅这个稳定 StateFlow，不直接访问文件或 Keystore。 */
@@ -81,9 +83,9 @@ class StartupSnapshotRuntime(
     fun start() {
         if (!started.compareAndSet(false, true)) return
         readJob = scope.launch {
-            val epoch = mutationMutex.withLock {
+            val (epoch, generation) = mutationMutex.withLock {
                 if (invalidated.get() || activeScheduleMutations != 0) return@launch
-                scheduleEpoch
+                scheduleEpoch to mutationGeneration.get()
             }
             val result = runCatching {
                 repository.read(
@@ -106,7 +108,9 @@ class StartupSnapshotRuntime(
                         }
                     }
                     // 播种磁盘快照的指纹，避免首次实时渲染重复加密相同内容。
-                    if (lastCommitted == null && result is StartupSnapshotReadResult.Available) {
+                    if (lastCommitted == null && generation == mutationGeneration.get() &&
+                        result is StartupSnapshotReadResult.Available
+                    ) {
                         lastCommitted = CommittedSnapshot.of(result.snapshot)
                     }
                 }
@@ -123,11 +127,27 @@ class StartupSnapshotRuntime(
         if (snapshot == null) StartupSnapshotRefresh.Skip else StartupSnapshotRefresh.Replace(snapshot)
     }
 
-    suspend fun refreshLatest(buildRefresh: suspend () -> StartupSnapshotRefresh): Boolean {
+    suspend fun refreshLatest(buildRefresh: suspend () -> StartupSnapshotRefresh): Boolean =
+        refreshLatest(StartupSnapshotRefresh.Skip, buildRefresh)
+
+    /**
+     * 撤下与替换使用同一门禁。实时聚合只提供去重提示，正式写入仍由 [buildRefresh] 复核。
+     * 只有磁盘已有同内容且尚未到续写点，或上次已成功撤下时，才跳过重复读取实时数据。
+     */
+    suspend fun refreshLatest(
+        expected: StartupSnapshotRefresh,
+        buildRefresh: suspend () -> StartupSnapshotRefresh,
+    ): Boolean {
         if (invalidated.get()) return false
         val requestGeneration = mutationGeneration.incrementAndGet()
-        val canBuild = mutationMutex.withLock { canReplace(requestGeneration) }
-        if (!canBuild) return false
+        val expectedIdentity = (expected as? StartupSnapshotRefresh.Replace)?.let {
+            withContext(Dispatchers.Default) { it.snapshot.contentIdentity() }
+        }
+        mutationMutex.withLock {
+            if (!canReplace(requestGeneration)) return false
+            if (expected == StartupSnapshotRefresh.Discard && cacheDiscarded) return true
+            if (expectedIdentity != null && isFresh(expectedIdentity)) return true
+        }
         val refresh = buildRefresh()
         return mutationMutex.withLock {
             if (!canReplace(requestGeneration)) {
@@ -136,24 +156,24 @@ class StartupSnapshotRuntime(
             val snapshot = when (refresh) {
                 StartupSnapshotRefresh.Skip -> return@withLock false
                 StartupSnapshotRefresh.Discard -> {
+                    if (cacheDiscarded) return@withLock true
                     scheduleEpoch++
                     lastCommitted = null
                     mutableState.value = StartupSnapshotRuntimeState.Missing
                     withContext(NonCancellable) { repository.invalidate() }
+                    cacheDiscarded = true
                     return@withLock true
                 }
                 is StartupSnapshotRefresh.Replace -> refresh.snapshot
             }
             // 内容未变时不重复付出 Keystore + AES-GCM + 原子写的代价；但仍必须在既有快照
             // 临近过期前续写一次，否则长期不改课表的用户会在 TTL 到期后失去冷启动加速。
-            val identity = snapshot.contentIdentity()
-            val committed = lastCommitted
-            if (committed != null &&
-                committed.identity == identity &&
-                nowEpochMillis() < committed.refreshAfterEpochMillis
-            ) {
+            if (isFresh(snapshot.contentIdentity())) {
                 return@withLock true
             }
+            // 原子写可能已经改变文件，但在结束时因更新的请求被判为过时。不能继续拿旧指纹去重。
+            cacheDiscarded = false
+            lastCommitted = null
             val replaced = try {
                 repository.replace(snapshot)
             } catch (cancellation: CancellationException) {
@@ -173,6 +193,10 @@ class StartupSnapshotRuntime(
     private fun canReplace(requestGeneration: Long): Boolean =
         !invalidated.get() && activeScheduleMutations == 0 && mutationGeneration.get() == requestGeneration
 
+    private fun isFresh(identity: StartupSnapshotRevision): Boolean = lastCommitted?.let {
+        it.identity == identity && nowEpochMillis() < it.refreshAfterEpochMillis
+    } == true
+
     /**
      * 改写日历、替换课表或恢复前，撤下内存快照并确认已删除磁盘文件。
      * 数据事务执行期间继续阻止重新落盘。调用方可持有数据层锁，本方法不读 Room。
@@ -183,6 +207,7 @@ class StartupSnapshotRuntime(
             mutationGeneration.incrementAndGet()
             mutableState.value = StartupSnapshotRuntimeState.Missing
             lastCommitted = null
+            cacheDiscarded = false
             repository.invalidate()
             activeScheduleMutations++
         }
