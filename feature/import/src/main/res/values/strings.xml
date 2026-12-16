@@ -9,4 +9,23 @@
     <string name="import_overwrite_confirm_message">将覆盖“%1$s”的“%2$s”，替换 %3$d 条现有课程。其他课表和学期不会受影响。</string>
     <string name="import_overwrite_confirm_action">确认覆盖</string>
     <string name="import_overwrite_cancel">取消</string>
+    <!-- 导入三步页面 -->
+    <string name="import_v2_cancel">取消</string>
+    <string name="import_v2_back">返回</string>
+    <string name="import_v2_diagnostic_title">需要帮助解析吗？</string>
+    <string name="import_v2_close">关闭</string>
+    <string name="import_v2_page_read_error">页面读取失败，请稍后重试</string>
+    <string name="import_v2_no_visible_schedule">当前页面没有可见课表</string>
+    <string name="import_v2_export_limit">页面内容超过安全处理上限，未导出</string>
+    <string name="import_v2_no_exportable_schedule">当前页面没有可导出的课表</string>
+    <string name="import_v2_export_picker_error">无法打开文件保存界面，请稍后重试</string>
+    <string name="import_v2_export_sanitized">导出脱敏副本</string>
+    <string name="import_v2_diagnostic_body">可以导出当前页面中可见课表的脱敏副本，便于提交给开发者定位问题。提交前请检查副本内容。</string>
+    <string name="import_v2_term_title">核对网页学期</string>
+    <string name="import_v2_read_schedule">读取课表</string>
+    <string name="import_v2_term_instruction">请抄录当前个人课表显示的学年学期，例如 2026-2027-1。</string>
+    <string name="import_v2_term_label">网页学年学期</string>
+    <string name="import_v2_export_success">已保存脱敏诊断副本</string>
+    <string name="import_v2_export_write_error">保存失败，请重试</string>
+    <string name="import_v2_file_picker_error">无法打开课表文件选择器</string>
 </resources>

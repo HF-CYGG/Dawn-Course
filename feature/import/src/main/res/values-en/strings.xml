@@ -9,4 +9,23 @@
     <string name="import_overwrite_confirm_message">This replaces %3$d existing course entries in “%1$s · %2$s”. Other timetables and semesters are unchanged.</string>
     <string name="import_overwrite_confirm_action">Overwrite</string>
     <string name="import_overwrite_cancel">Cancel</string>
+    <!-- 导入三步页面 -->
+    <string name="import_v2_cancel">Cancel</string>
+    <string name="import_v2_back">Back</string>
+    <string name="import_v2_diagnostic_title">Need help with this timetable?</string>
+    <string name="import_v2_close">Close</string>
+    <string name="import_v2_page_read_error">Could not read the page. Try again.</string>
+    <string name="import_v2_no_visible_schedule">No visible timetable was found on this page</string>
+    <string name="import_v2_export_limit">The page is too large to export safely</string>
+    <string name="import_v2_no_exportable_schedule">No timetable on this page could be exported</string>
+    <string name="import_v2_export_picker_error">Could not open the save dialog. Try again.</string>
+    <string name="import_v2_export_sanitized">Export redacted copy</string>
+    <string name="import_v2_diagnostic_body">Export a redacted copy of the visible timetable to help diagnose the issue. Review the copy before sharing it.</string>
+    <string name="import_v2_term_title">Verify school term</string>
+    <string name="import_v2_read_schedule">Read timetable</string>
+    <string name="import_v2_term_instruction">Enter the term shown in your personal timetable, for example 2026-2027-1.</string>
+    <string name="import_v2_term_label">Term shown on the webpage</string>
+    <string name="import_v2_export_success">Redacted diagnostic copy saved</string>
+    <string name="import_v2_export_write_error">Could not save the copy. Try again.</string>
+    <string name="import_v2_file_picker_error">Could not open the timetable file picker</string>
 </resources>

@@ -1,8 +1,12 @@
- package com.dawncourse.feature.import_module
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package com.dawncourse.feature.import_module
 
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.content.Intent
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.URLUtil
@@ -17,67 +21,49 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material.icons.filled.WbTwilight
-import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalConfiguration
-import android.content.res.Configuration
 import java.util.Locale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.ImportApplyMode
@@ -91,9 +77,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.filled.Tune
@@ -107,24 +90,42 @@ import com.dawncourse.feature.import_module.catalog.SchoolCapturePolicy
 import com.dawncourse.feature.import_module.catalog.SchoolNavigation
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
 import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
-import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.ui.components.BatchGenerateTimeDialog
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
-import com.dawncourse.core.ui.util.CourseColorUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONTokener
-import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.Instant
-import java.time.LocalDate
-import kotlin.coroutines.resume
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
 
 /**
  * 导入功能主屏幕
@@ -146,11 +147,43 @@ fun ImportScreen(
     sharedInput: Intent? = null,
     onSharedInputConsumed: () -> Unit = {},
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    var showQiangZhiDialog by remember { mutableStateOf(false) }
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var qiangZhiDialogStep by remember { mutableStateOf<ImportStep?>(null) }
     var qiangZhiBaseUrl by remember { mutableStateOf("") }
     var qiangZhiStudentId by remember { mutableStateOf("") }
     var qiangZhiPassword by remember { mutableStateOf("") }
+    var schoolFileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var filePickerPending by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val selected = schoolFileId
+        schoolFileId = null
+        filePickerPending = false
+        if (uri != null && viewModel.uiState.value.step == ImportStep.Input) {
+            if (selected == null) viewModel.importLocalFile(uri) else viewModel.importSchoolFile(uri, selected)
+        }
+    }
+
+    fun openFile(selectedSchoolId: String?) {
+        val current = viewModel.uiState.value
+        if (current.step != ImportStep.Input || current.isLoading || filePickerPending) return
+        schoolFileId = selectedSchoolId
+        filePickerPending = true
+        try {
+            fileLauncher.launch(arrayOf("*/*"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            filePickerPending = false
+            schoolFileId = null
+            viewModel.updateResultText(context.getString(R.string.import_v2_file_picker_error))
+        }
+    }
+
+    fun openQiangZhiDialog(step: ImportStep, defaultUrl: String) {
+        val current = viewModel.uiState.value
+        if (current.step != step || current.isLoading) return
+        if (defaultUrl.isNotBlank()) qiangZhiBaseUrl = defaultUrl
+        qiangZhiDialogStep = step
+    }
 
     // 导入页面一进入就捕获目标；解析期间用户切换课表也不会重新定向本次提交。
     LaunchedEffect(targetProfileId) {
@@ -189,12 +222,22 @@ fun ImportScreen(
     }
 
     if (!uiState.smartWebImport) {
+        val consentState = uiState
+        val ownsConsent = {
+            val live = viewModel.uiState.value
+            live.showLlmConsentDialog && !live.smartWebImport && live.step == consentState.step &&
+                live.llmConsentSourceUrl == consentState.llmConsentSourceUrl &&
+                live.llmConsentPreview == consentState.llmConsentPreview &&
+                live.llmConsentLength == consentState.llmConsentLength
+        }
         LlmConsentDialog(
-            uiState = uiState,
-            onDismiss = { viewModel.cancelLlmConsent() },
-            onConfirm = { viewModel.confirmLlmConsent() },
-            onCheckedChange = { viewModel.updateLlmConsentChecked(it) },
-            onSchoolNameChange = { viewModel.updateLlmConsentSchoolName(it) }
+            uiState = consentState,
+            onDismiss = { if (ownsConsent()) viewModel.cancelLlmConsent() },
+            onConfirm = {
+                if (viewModel.uiState.value === consentState && ownsConsent()) viewModel.confirmLlmConsent()
+            },
+            onCheckedChange = { if (ownsConsent()) viewModel.updateLlmConsentChecked(it) },
+            onSchoolNameChange = { if (ownsConsent()) viewModel.updateLlmConsentSchoolName(it) },
         )
     }
 
@@ -213,7 +256,8 @@ fun ImportScreen(
     // 提交和撤销期间留在检查页，直到事务返回结果。
     BackHandler(enabled = uiState.step == ImportStep.Review && uiState.isLoading) {}
 
-    if (showQiangZhiDialog) {
+    val apiDialogStep = qiangZhiDialogStep
+    if (apiDialogStep == uiState.step) {
         QiangZhiApiImportDialog(
             baseUrl = qiangZhiBaseUrl,
             studentId = qiangZhiStudentId,
@@ -221,11 +265,13 @@ fun ImportScreen(
             onBaseUrlChange = { qiangZhiBaseUrl = it },
             onStudentIdChange = { qiangZhiStudentId = it },
             onPasswordChange = { qiangZhiPassword = it },
-            onDismiss = { showQiangZhiDialog = false },
+            onDismiss = { qiangZhiDialogStep = null },
             onConfirm = {
+                val current = viewModel.uiState.value
+                if (current.step != apiDialogStep || current.isLoading) return@QiangZhiApiImportDialog
                 val fallbackBaseUrl = deriveQiangZhiBaseUrl(uiState.webUrl)
                 val baseUrl = if (qiangZhiBaseUrl.isBlank()) fallbackBaseUrl else qiangZhiBaseUrl
-                showQiangZhiDialog = false
+                qiangZhiDialogStep = null
                 if (baseUrl.isBlank() || qiangZhiStudentId.isBlank() || qiangZhiPassword.isBlank()) {
                     viewModel.updateResultText("强智 API 导入失败：请填写教务系统地址、学号和密码")
                     return@QiangZhiApiImportDialog
@@ -240,6 +286,9 @@ fun ImportScreen(
         )
     }
 
+    val reducedMotion = LocalReducedMotion.current
+    val surfaces = rememberDawnSurfacePalette()
+    val currentState = uiState
     Scaffold(
         topBar = {
             TopAppBar(
@@ -254,63 +303,104 @@ fun ImportScreen(
                     ) 
                 },
                 navigationIcon = {
-                    // 非首页步骤显示返回按钮
-                    if (uiState.step != ImportStep.Input) {
-                        IconButton(onClick = { viewModel.setStep(ImportStep.Input) }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                        }
-                    } else {
-                         IconButton(onClick = { onImportSuccess() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                        }
+                    IconButton(
+                        enabled = currentState.step == ImportStep.Input || !currentState.isLoading,
+                        onClick = {
+                            if (viewModel.uiState.value.step == ImportStep.Input) onImportSuccess()
+                            else viewModel.setStep(ImportStep.Input)
+                        },
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.import_v2_back))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                )
+                    containerColor = surfaces.pageBackground,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
             )
         },
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = surfaces.pageBackground,
     ) { padding ->
-        Box(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-        ) {
-            // 根据当前步骤显示对应的子屏幕
-            when (uiState.step) {
-                ImportStep.Input -> SelectionStep(
-                    viewModel = viewModel,
-                    uiState = uiState,
-                    onOpenQiangZhiDialog = { defaultUrl ->
-                        if (defaultUrl.isNotBlank()) {
-                            qiangZhiBaseUrl = defaultUrl
-                        }
-                        showQiangZhiDialog = true
-                    }
-                )
-                ImportStep.WebView -> key(uiState.webSchoolAdapter?.id, uiState.genericWebProvider, uiState.smartWebImport) {
-                    WebViewStep(
+        AnimatedContent(
+            targetState = currentState.step,
+            modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+            transitionSpec = {
+                DawnMotionTokens.horizontalStepTransform(targetState.ordinal > initialState.ordinal, reducedMotion)
+            },
+            label = "importStepContent",
+        ) { step ->
+            val active = currentState.step == step
+            val latestActive by rememberUpdatedState(active)
+            // 退场只用该步骤最后一次活跃快照，来源清空时不会重建旧浏览器。
+            var lastActiveState by remember { mutableStateOf(currentState) }
+            if (active) SideEffect { lastActiveState = currentState }
+            val uiState = if (active) currentState else lastActiveState
+            val ownsStep = { latestActive && viewModel.uiState.value.step == step }
+            Box(modifier = Modifier.fillMaxSize().importStepInteraction(active)) {
+                when (step) {
+                    ImportStep.Input -> SelectionStep(
                         viewModel = viewModel,
                         uiState = uiState,
-                        onOpenQiangZhiDialog = { defaultUrl ->
-                            if (defaultUrl.isNotBlank()) {
-                                qiangZhiBaseUrl = defaultUrl
-                            }
-                            showQiangZhiDialog = true
-                        },
+                        active = active,
+                        ownsStep = ownsStep,
+                        onOpenFile = ::openFile,
+                        onOpenQiangZhiDialog = { openQiangZhiDialog(ImportStep.Input, it) },
                     )
+                    ImportStep.WebView -> key(uiState.webSchoolAdapter?.id, uiState.genericWebProvider, uiState.smartWebImport) {
+                        // 动画反转时，同一来源也必须获得新的浏览器实例和授权。
+                        var visit by remember { mutableIntStateOf(0) }
+                        var wasActive by remember { mutableStateOf(active) }
+                        val currentVisit = visit + if (active && !wasActive) 1 else 0
+                        val latestVisit by rememberUpdatedState(currentVisit)
+                        SideEffect {
+                            visit = currentVisit
+                            wasActive = active
+                        }
+                        key(currentVisit) {
+                            WebViewStep(
+                                viewModel = viewModel,
+                                uiState = uiState,
+                                active = active,
+                                ownsStep = { ownsStep() && latestVisit == currentVisit },
+                                onOpenQiangZhiDialog = { openQiangZhiDialog(ImportStep.WebView, it) },
+                            )
+                        }
+                    }
+                    ImportStep.Review -> {
+                        // 退场动画反转时，新一轮导入也须获得自己的检查快照与视图状态。
+                        var reviewVisit by remember { mutableIntStateOf(0) }
+                        var wasReviewActive by remember { mutableStateOf(active) }
+                        val currentVisit = reviewVisit + if (active && !wasReviewActive) 1 else 0
+                        val latestVisit by rememberUpdatedState(currentVisit)
+                        SideEffect {
+                            reviewVisit = currentVisit
+                            wasReviewActive = active
+                        }
+                        key(currentVisit) {
+                            ReviewStep(
+                                viewModel = viewModel,
+                                uiState = uiState,
+                                active = active,
+                                ownsStep = { ownsStep() && latestVisit == currentVisit },
+                                onDone = onImportSuccess,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
                 }
-                ImportStep.Review -> ReviewStep(
-                    viewModel = viewModel,
-                    onDone = onImportSuccess,
-                    modifier = Modifier.fillMaxSize()
-                )
             }
         }
     }
 }
+
+private fun Modifier.importStepInteraction(active: Boolean): Modifier = if (active) this else {
+    semantics { hideFromAccessibility() }.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
+}
+
 
 @Composable
 private fun ParsedCourseList(
@@ -514,27 +604,26 @@ private fun QiangZhiApiImportDialog(
  * 2. 强智 API 导入：使用学号密码拉取课表
  * 3. 文件导入：调用系统文件选择器读取 .ics 文件
  */
+
 @Composable
 private fun SelectionStep(
     viewModel: ImportViewModel,
     uiState: ImportUiState,
-    onOpenQiangZhiDialog: (String) -> Unit
+    active: Boolean,
+    ownsStep: () -> Boolean,
+    onOpenFile: (String?) -> Unit,
+    onOpenQiangZhiDialog: (String) -> Unit,
 ) {
     var showDirectory by remember { mutableStateOf(false) }
     var showGenericWeb by remember { mutableStateOf(false) }
     var showWakeUp by remember { mutableStateOf(false) }
-    var schoolFileId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val selected = schoolFileId
-        schoolFileId = null
-        if (uri != null) {
-            if (selected == null) viewModel.importLocalFile(uri) else viewModel.importSchoolFile(uri, selected)
-        }
-    }
-    uiState.htmlFileTerm?.let { term ->
+    val enabled = active && !uiState.isLoading
+    val canSelect = { ownsStep() && !viewModel.uiState.value.isLoading }
+
+    uiState.htmlFileTerm?.takeIf { active }?.let { term ->
         var provider by remember(term, uiState.htmlFileProvider) { mutableStateOf(uiState.htmlFileProvider) }
         AlertDialog(
-            onDismissRequest = viewModel::dismissHtmlFile,
+            onDismissRequest = { if (ownsStep()) viewModel.dismissHtmlFile() },
             title = { Text("核对网页课表") },
             text = {
                 Column {
@@ -554,13 +643,13 @@ private fun SelectionStep(
             confirmButton = {
                 TextButton(
                     enabled = provider != null,
-                    onClick = { provider?.let(viewModel::confirmHtmlFile) },
+                    onClick = { if (ownsStep()) provider?.let(viewModel::confirmHtmlFile) },
                 ) { Text("预览课程") }
             },
-            dismissButton = { TextButton(onClick = viewModel::dismissHtmlFile) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { if (ownsStep()) viewModel.dismissHtmlFile() }) { Text("取消") } },
         )
     }
-    if (showDirectory) {
+    if (active && showDirectory) {
         SchoolDirectoryDialog(
             state = uiState,
             onDismiss = { showDirectory = false },
@@ -568,24 +657,22 @@ private fun SelectionStep(
                 showDirectory = false
                 showGenericWeb = true
             },
-            onRefresh = { viewModel.loadSchoolDirectory(refresh = true) },
+            onRefresh = { if (canSelect()) viewModel.loadSchoolDirectory(refresh = true) },
             onOpen = { id ->
                 showDirectory = false
-                viewModel.openSchool(id)
+                if (canSelect()) viewModel.openSchool(id)
             },
             onFile = { id ->
                 showDirectory = false
-                schoolFileId = id
-                fileLauncher.launch(arrayOf("*/*"))
+                onOpenFile(id)
             },
             onGenericFile = {
                 showDirectory = false
-                schoolFileId = null
-                fileLauncher.launch(arrayOf("*/*"))
+                onOpenFile(null)
             },
         )
     }
-    if (showGenericWeb) {
+    if (active && showGenericWeb) {
         GenericTimetableDialog(
             onDismiss = {
                 showGenericWeb = false
@@ -593,15 +680,15 @@ private fun SelectionStep(
             },
             onChoose = { provider ->
                 showGenericWeb = false
-                viewModel.openGenericTimetable(provider)
+                if (canSelect()) viewModel.openGenericTimetable(provider)
             },
             onSmart = {
                 showGenericWeb = false
-                viewModel.openSmartTimetable()
+                if (canSelect()) viewModel.openSmartTimetable()
             },
         )
     }
-    if (showWakeUp) {
+    if (active && showWakeUp) {
         var text by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showWakeUp = false },
@@ -620,7 +707,7 @@ private fun SelectionStep(
                     enabled = text.isNotBlank(),
                     onClick = {
                         showWakeUp = false
-                        viewModel.importWakeUpText(text)
+                        if (canSelect()) viewModel.importWakeUpText(text)
                     },
                 ) { Text("检查课程") }
             },
@@ -662,7 +749,7 @@ private fun SelectionStep(
             description = "按学校、校区和学生身份选择入口",
             icon = Icons.Default.Search,
             onClick = {
-                if (!uiState.isLoading) {
+                if (canSelect()) {
                     viewModel.loadSchoolDirectory()
                     showDirectory = true
                 }
@@ -674,23 +761,23 @@ private fun SelectionStep(
             title = "强智 API 导入（学号/密码）",
             description = "适用于强智教务系统，账号密码换取 token 后拉取课表",
             icon = Icons.Default.Security,
-            onClick = { if (!uiState.isLoading) onOpenQiangZhiDialog(deriveQiangZhiBaseUrl(uiState.webUrl)) }
+            onClick = { if (canSelect()) onOpenQiangZhiDialog(deriveQiangZhiBaseUrl(uiState.webUrl)) }
         )
         ImportOptionCard(
             title = "课表文件导入",
             description = "支持网页课表 HTML、.xlsx、CSV UTF-8、.ics 和 WakeUp 导出文件",
             icon = Icons.Default.DateRange,
-            onClick = { if (!uiState.isLoading) fileLauncher.launch(arrayOf("*/*")) }
+            onClick = { if (canSelect()) onOpenFile(null) }
         )
         ImportOptionCard(
             title = "WakeUp 分享",
             description = "粘贴 WakeUp 分享文本或口令",
             icon = Icons.AutoMirrored.Filled.ArrowForward,
-            onClick = { if (!uiState.isLoading) showWakeUp = true },
+            onClick = { if (canSelect()) showWakeUp = true },
         )
 
         if (uiState.lastBatchId != null) {
-            OutlinedButton(onClick = viewModel::undoLastImport, enabled = !uiState.isLoading) {
+            OutlinedButton(onClick = { if (canSelect()) viewModel.undoLastImport() }, enabled = !uiState.isLoading) {
                 Text("撤销上次导入")
             }
         }
@@ -811,6 +898,24 @@ private fun ImportOptionCard(
     }
 }
 
+@Composable
+private fun ImportVisibility(visible: Boolean, content: @Composable () -> Unit) {
+    val reducedMotion = LocalReducedMotion.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (reducedMotion) fadeIn(tween(150)) else expandVertically(DawnMotionTokens.smoothSpring()) + fadeIn(tween(200)),
+        exit = if (reducedMotion) fadeOut(tween(150)) else shrinkVertically(DawnMotionTokens.snappySpring()) + fadeOut(tween(120)),
+    ) { content() }
+}
+
+/** 文案清空时保留最后一次内容完成退场，业务状态仍由调用方读取。 */
+@Composable
+private fun ImportResultVisibility(message: String, content: @Composable (String) -> Unit) {
+    var lastMessage by remember { mutableStateOf("") }
+    if (message.isNotBlank()) SideEffect { lastMessage = message }
+    ImportVisibility(visible = message.isNotBlank()) { content(message.ifBlank { lastMessage }) }
+}
+
 /**
  * 步骤二：内置浏览器抓取
  *
@@ -819,22 +924,36 @@ private fun ImportOptionCard(
  * 2. WebView 容器
  * 3. 底部操作栏（刷新、一键提取）
  */
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 private fun WebViewStep(
     viewModel: ImportViewModel,
     uiState: ImportUiState,
-    onOpenQiangZhiDialog: (String) -> Unit
+    active: Boolean,
+    ownsStep: () -> Boolean,
+    onOpenQiangZhiDialog: (String) -> Unit,
 ) {
     val schoolAdapter = uiState.webSchoolAdapter
     val genericProvider = uiState.genericWebProvider
+    val smart = uiState.smartWebImport
+    val latestOwnsStep by rememberUpdatedState(ownsStep)
+    var disposed by remember { mutableStateOf(false) }
+    fun ownsBrowser(): Boolean {
+        val live = viewModel.uiState.value
+        return !disposed && latestOwnsStep() && live.webSchoolAdapter?.id == schoolAdapter?.id &&
+            live.genericWebProvider == genericProvider && live.smartWebImport == smart
+    }
+    DisposableEffect(Unit) { onDispose { disposed = true } }
+
     // 直接进入 WebView 步骤的旧调用也先明确选择通用脚本。
     if (uiState.needsGenericTimetableChoice()) {
-        GenericTimetableDialog(
-            onDismiss = { viewModel.setStep(ImportStep.Input) },
-            onChoose = viewModel::openGenericTimetable,
-            onSmart = viewModel::openSmartTimetable,
-        )
+        if (active && ownsBrowser()) {
+            GenericTimetableDialog(
+                onDismiss = { if (ownsBrowser()) viewModel.setStep(ImportStep.Input) },
+                onChoose = { if (ownsBrowser()) viewModel.openGenericTimetable(it) },
+                onSmart = guardedSmartAction(ownsBrowser = ::ownsBrowser, onSmart = viewModel::openSmartTimetable),
+            )
+        }
         return
     }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -853,13 +972,20 @@ private fun WebViewStep(
     fun invalidatePage() {
         pageEpoch++
         smartPageCheck = null
-        viewModel.invalidateSmartTimetableConsent()
+        if (ownsBrowser()) viewModel.invalidateSmartTimetableConsent()
+    }
+    // 退出动画不延长捕获或上传同意的有效期。
+    LaunchedEffect(active) {
+        if (!active) {
+            coroutineScope.coroutineContext.cancelChildren()
+            smartPageCheck = null
+        }
     }
     val noDataMessage = "未识别到课程数据。请确认：\n1. 已登录教务系统\n2. 位于个人课表页面\n3. 页面已完全加载"
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri: Uri? ->
-        if (uri == null) {
+        if (uri == null || !ownsBrowser()) {
             pendingHtmlForExport = ""
             return@rememberLauncherForActivityResult
         }
@@ -867,6 +993,7 @@ private fun WebViewStep(
         val contentToExport = pendingHtmlForExport
         pendingHtmlForExport = ""
         coroutineScope.launch {
+            if (!ownsBrowser()) return@launch
             val exported = runSuspendCatching {
                 withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openOutputStream(uri) ?: return@withContext false
@@ -874,11 +1001,13 @@ private fun WebViewStep(
                     true
                 }
             }.getOrDefault(false)
-            Toast.makeText(
-                context,
-                if (exported) "已保存脱敏诊断副本" else "保存失败，请重试",
-                Toast.LENGTH_SHORT,
-            ).show()
+            if (ownsBrowser()) {
+                Toast.makeText(
+                    context,
+                    context.getString(if (exported) R.string.import_v2_export_success else R.string.import_v2_export_write_error),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
 
@@ -891,7 +1020,7 @@ private fun WebViewStep(
     }
 
     LaunchedEffect(uiState.webUrl) {
-        if (uiState.webUrl.isNotBlank()) {
+        if (ownsBrowser() && uiState.webUrl.isNotBlank()) {
             val normalized = normalizeUrl(uiState.webUrl) ?: uiState.webUrl
             if (normalized != inputUrl) {
                 inputUrl = normalized
@@ -900,7 +1029,7 @@ private fun WebViewStep(
     }
 
     LaunchedEffect(uiState.resultText) {
-        if (uiState.resultText == noDataMessage) {
+        if (ownsBrowser() && uiState.resultText == noDataMessage) {
             showNoDataDialog = true
         }
     }
@@ -931,6 +1060,7 @@ private fun WebViewStep(
             ?: isSafeHttpUrl(url)
 
     fun loadUrlIfValid(raw: String) {
+        if (!ownsBrowser()) return
         val safeUrl = normalizeHttpUrl(raw)
         if (safeUrl == null || !isAllowedNavigation(safeUrl)) {
             viewModel.updateResultText(if (schoolAdapter == null) "请输入有效网址" else "学校入口仅支持 HTTPS 页面")
@@ -951,44 +1081,42 @@ private fun WebViewStep(
         }
     }
 
-    suspend fun evaluateJs(script: String): String {
-        val currentWebView = webView ?: return "null"
-        return evaluateWebViewScript(currentWebView, script)
-    }
-
-    if (showNoDataDialog) {
-        AlertDialog(
+    if (active && showNoDataDialog) {
+        DawnActionDialog(
             onDismissRequest = { showNoDataDialog = false },
-            title = { Text("需要帮助解析吗？") },
-            text = {
-                Text(
-                    "可以导出当前页面中可见课表的脱敏副本，便于提交给开发者定位问题。" +
-                        "\n提交前请检查副本内容。" +
-                        "\n不想提交可以直接关闭。"
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
+            title = stringResource(R.string.import_v2_diagnostic_title),
+            actions = { available ->
+                TextButton(onClick = { showNoDataDialog = false }, enabled = available) {
+                    Text(stringResource(R.string.import_v2_close))
+                }
+                Button(
+                    enabled = available,
+                    onClick = export@{
+                        if (!ownsBrowser() || !showNoDataDialog) return@export
+                        val current = webView ?: return@export
+                        val epoch = pageEpoch
+                        val url = current.url
+                        showNoDataDialog = false
                         coroutineScope.launch {
                             val html = runSuspendCatching {
-                                parseJavascriptResult(evaluateJs(cloudVisibleTimetableScript))
+                                parseJavascriptResult(evaluateWebViewScript(current, cloudVisibleTimetableScript))
                             }.getOrElse {
-                                Toast.makeText(context, "页面读取失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                                if (ownsBrowser()) Toast.makeText(context, context.getString(R.string.import_v2_page_read_error), Toast.LENGTH_SHORT).show()
                                 return@launch
                             }
+                            if (!ownsBrowser() || webView !== current || pageEpoch != epoch || current.url != url) return@launch
                             if (html.isBlank()) {
-                                Toast.makeText(context, "当前页面没有可见课表", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.import_v2_no_visible_schedule), Toast.LENGTH_SHORT).show()
                                 return@launch
                             }
                             val sanitized = try {
                                 buildSanitizedDiagnosticExport(html)
                             } catch (_: Exception) {
-                                Toast.makeText(context, "页面内容超过安全处理上限，未导出", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.import_v2_export_limit), Toast.LENGTH_SHORT).show()
                                 return@launch
                             }
                             if (sanitized.isBlank()) {
-                                Toast.makeText(context, "当前页面没有可导出的课表", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.import_v2_no_exportable_schedule), Toast.LENGTH_SHORT).show()
                                 return@launch
                             }
                             pendingHtmlForExport = sanitized
@@ -996,56 +1124,51 @@ private fun WebViewStep(
                                 exportLauncher.launch("dawn_diagnostic_sanitized.txt")
                             } catch (_: Exception) {
                                 pendingHtmlForExport = ""
-                                Toast.makeText(context, "无法打开文件保存界面，请稍后重试", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.import_v2_export_picker_error), Toast.LENGTH_SHORT).show()
                             }
                         }
-                        showNoDataDialog = false
-                    }
-                ) {
-                    Text("导出脱敏副本")
-                }
+                    },
+                ) { Text(stringResource(R.string.import_v2_export_sanitized)) }
             },
-            dismissButton = {
-                TextButton(onClick = { showNoDataDialog = false }) {
-                    Text("关闭")
-                }
-            }
-        )
+        ) {
+            Text(stringResource(R.string.import_v2_diagnostic_body))
+        }
     }
     val qiangZhiBaseUrl = deriveQiangZhiBaseUrl(uiState.webUrl)
     val showQiangZhiHint = schoolAdapter == null && isQiangZhiHost(uiState.webUrl)
-    if (showSchoolTermDialog && schoolAdapter != null) {
+    if (active && showSchoolTermDialog && schoolAdapter != null) {
         var termInput by remember { mutableStateOf("") }
         val term = findTimetableTerms(termInput).singleOrNull()
-        AlertDialog(
+        DawnActionDialog(
             onDismissRequest = { showSchoolTermDialog = false },
-            title = { Text("核对网页学期") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("请抄录当前个人课表显示的学年学期，例如 2026-2027-1。")
-                    OutlinedTextField(
-                        value = termInput, onValueChange = { termInput = it.take(32) },
-                        label = { Text("网页学年学期") }, singleLine = true,
-                    )
+            title = stringResource(R.string.import_v2_term_title),
+            actions = { available ->
+                TextButton(onClick = { showSchoolTermDialog = false }, enabled = available) {
+                    Text(stringResource(R.string.import_v2_cancel))
                 }
-            },
-            confirmButton = {
-                TextButton(enabled = term != null, onClick = {
-                    val confirmed = term ?: return@TextButton
-                    val currentWebView = webView ?: return@TextButton
+                Button(enabled = available && term != null, onClick = read@{
+                    if (!ownsBrowser() || capturingSchool || viewModel.uiState.value.isLoading) return@read
+                    val confirmed = term ?: return@read
+                    val currentWebView = webView ?: return@read
                     val epoch = pageEpoch
+                    val url = currentWebView.url
+                    val stillOnPage = { ownsBrowser() && webView === currentWebView && pageEpoch == epoch && currentWebView.url == url }
                     showSchoolTermDialog = false
                     capturingSchool = true
                     coroutineScope.launch {
                         try {
-                            runSuspendCatching {
+                            if (!stillOnPage()) return@launch
+                            val result = runSuspendCatching {
                                 viewModel.verifySchoolCapture(schoolAdapter)
+                                if (!stillOnPage()) return@runSuspendCatching null
                                 captureSchoolSchedule(
                                     currentWebView, schoolAdapter, semesterConfirmed = true, confirmedTerm = confirmed,
-                                    sameNavigation = { webView === currentWebView && pageEpoch == epoch },
+                                    sameNavigation = stillOnPage,
                                 ).getOrThrow()
-                            }.fold(
-                                onSuccess = { viewModel.parseSelectedSchool(it, confirmed) },
+                            }
+                            if (!stillOnPage()) return@launch
+                            result.fold(
+                                onSuccess = { capture -> if (capture != null) viewModel.parseSelectedSchool(capture, confirmed) },
                                 onFailure = { error ->
                                     val catalogError = error as? SchoolCatalogImportException
                                     viewModel.updateResultText(
@@ -1058,42 +1181,61 @@ private fun WebViewStep(
                             capturingSchool = false
                         }
                     }
-                }) { Text("读取课表") }
+                }) { Text(stringResource(R.string.import_v2_read_schedule)) }
             },
-            dismissButton = { TextButton(onClick = { showSchoolTermDialog = false }) { Text("取消") } },
-        )
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.import_v2_term_instruction))
+                OutlinedTextField(
+                    value = termInput,
+                    onValueChange = { termInput = it.take(32) },
+                    label = { Text(stringResource(R.string.import_v2_term_label)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
-    if (showGenericFallback) {
+    if (active && showGenericFallback) {
         GenericTimetableDialog(
             onDismiss = { showGenericFallback = false },
-            onChoose = viewModel::openGenericTimetable,
-            onSmart = viewModel::openSmartTimetable,
+            onChoose = { if (ownsBrowser()) viewModel.openGenericTimetable(it) },
+            onSmart = guardedSmartAction(ownsBrowser = ::ownsBrowser, onSmart = viewModel::openSmartTimetable),
         )
     }
-    if (uiState.smartWebImport) {
+    if (active && uiState.smartWebImport) {
         LlmConsentDialog(
             uiState = uiState,
             onDismiss = {
-                smartPageCheck = null
-                viewModel.cancelLlmConsent()
-            },
-            onConfirm = {
-                smartPageCheck?.let { check ->
+                if (ownsBrowser()) {
                     smartPageCheck = null
-                    viewModel.confirmLlmConsent(check)
+                    viewModel.cancelLlmConsent()
                 }
             },
-            onCheckedChange = viewModel::updateLlmConsentChecked,
-            onSchoolNameChange = viewModel::updateLlmConsentSchoolName,
+            onConfirm = {
+                if (ownsBrowser()) {
+                    smartPageCheck?.let { check ->
+                        smartPageCheck = null
+                        viewModel.confirmLlmConsent(check)
+                    }
+                }
+            },
+            onCheckedChange = { if (ownsBrowser()) viewModel.updateLlmConsentChecked(it) },
+            onSchoolNameChange = { if (ownsBrowser()) viewModel.updateLlmConsentSchoolName(it) },
         )
     }
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().imePadding()) {
+        val scheme = MaterialTheme.colorScheme
+        val surfaces = rememberDawnSurfacePalette()
+        val addressWidth = if (LocalConfiguration.current.screenWidthDp >= 840) Modifier.widthIn(max = 600.dp) else Modifier
         // 顶部地址栏
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 2.dp,
             modifier = Modifier.zIndex(1f)
         ) {
+            Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1102,7 +1244,7 @@ private fun WebViewStep(
             ) {
                 OutlinedTextField(
                     value = inputUrl,
-                    onValueChange = { inputUrl = it },
+                    onValueChange = { if (ownsBrowser()) inputUrl = it },
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("请输入教务系统网址") },
                     singleLine = true,
@@ -1115,7 +1257,7 @@ private fun WebViewStep(
                     ),
                     trailingIcon = {
                         if (inputUrl.isNotEmpty()) {
-                            IconButton(onClick = { inputUrl = "" }) {
+                            IconButton(onClick = { if (ownsBrowser()) inputUrl = "" }) {
                                 Icon(Icons.Default.Close, contentDescription = "清除")
                             }
                         }
@@ -1128,6 +1270,7 @@ private fun WebViewStep(
                 ) {
                     Text("前往")
                 }
+            }
             }
         }
 
@@ -1175,7 +1318,7 @@ private fun WebViewStep(
                     modifier = Modifier.weight(1f)
                 )
                 SuggestionChip(
-                    onClick = { onOpenQiangZhiDialog(qiangZhiBaseUrl) },
+                    onClick = { if (ownsBrowser()) onOpenQiangZhiDialog(qiangZhiBaseUrl) },
                     label = { Text("改用强智 API") },
                     colors = SuggestionChipDefaults.suggestionChipColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -1189,10 +1332,17 @@ private fun WebViewStep(
             AndroidView(
                 factory = { ctx ->
                 WebView(ctx).apply {
+                    // 活动页面仍由 WebView 处理触摸，退场页面只保留画面。
+                    setOnTouchListener { _, event ->
+                        val blocked = !ownsBrowser()
+                        blocked
+                    }
                     tag = {
-                        invalidatePage()
-                        webView = null
-                        webViewGeneration++
+                        if (webView === this) {
+                            invalidatePage()
+                            webView = null
+                            if (ownsBrowser()) webViewGeneration++
+                        }
                     }
                     // 开启安全浏览（API 26+）
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -1225,12 +1375,14 @@ private fun WebViewStep(
                     settings.userAgentString = settings.userAgentString.replace("wv", "")
                     webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                            if (!ownsBrowser() || view !== webView) return
                             isLoading = newProgress < 100
                         }
                     }
 
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            if (!ownsBrowser()) return true
                             val url = request?.url?.toString().orEmpty()
                             if (url == "about:blank") {
                                 return false
@@ -1240,6 +1392,7 @@ private fun WebViewStep(
 
                         @Deprecated("Deprecated in Java")
                         override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                            if (!ownsBrowser()) return true
                             val targetUrl = url.orEmpty()
                             if (targetUrl == "about:blank") {
                                 return false
@@ -1252,7 +1405,7 @@ private fun WebViewStep(
                             request: WebResourceRequest?,
                             error: WebResourceError?
                         ) {
-                            if (request?.isForMainFrame == true) {
+                            if (ownsBrowser() && view === webView && request?.isForMainFrame == true) {
                                 isLoading = false
                                 viewModel.updateResultText("页面加载失败，请检查网络或网址后重试。")
                             }
@@ -1260,6 +1413,7 @@ private fun WebViewStep(
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             super.onPageStarted(view, url, favicon)
+                            if (!ownsBrowser() || view !== webView) return
                             invalidatePage()
                             isLoading = true
                             url?.let {
@@ -1270,28 +1424,33 @@ private fun WebViewStep(
 
                         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                             super.doUpdateVisitedHistory(view, url, isReload)
-                            if (uiState.smartWebImport) invalidatePage()
+                            if (ownsBrowser() && view === webView) {
+                                if (uiState.smartWebImport) invalidatePage()
+                            }
                         }
-                        
-                        
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
+                            if (!ownsBrowser() || view !== webView || url == null) return
                             isLoading = false
-                            url?.let {
-                                inputUrl = it
-                                if (schoolAdapter == null) viewModel.updateWebUrl(it)
+                            if (view.url == url) {
+                                inputUrl = url
                             }
+                            if (schoolAdapter == null) viewModel.updateWebUrl(url)
                         }
 
                         override fun onRenderProcessGone(
                             view: WebView,
                             detail: android.webkit.RenderProcessGoneDetail
                         ): Boolean {
-                            viewModel.updateResultText("网页脚本进程已重建，请重试提取。")
+                            if (ownsBrowser() && view === webView) {
+                                viewModel.updateResultText("网页脚本进程已重建，请重试提取。")
+                            }
                             return resetWebViewAfterRendererLoss(view)
                         }
                     }
-                    if (uiState.webUrl.isNotBlank()) {
+                    webView = this
+                    if (ownsBrowser() && uiState.webUrl.isNotBlank()) {
                         val safeUrl = normalizeHttpUrl(uiState.webUrl)
                         if (safeUrl != null && isAllowedNavigation(safeUrl)) {
                             inputUrl = safeUrl
@@ -1300,8 +1459,15 @@ private fun WebViewStep(
                             viewModel.updateResultText("请输入有效网址")
                         }
                     }
-                    webView = this
                 }
+                },
+                update = { browser ->
+                    if (!active) {
+                        browser.clearFocus()
+                        browser.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    } else {
+                        browser.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    }
                 },
                 modifier = Modifier
                     .weight(1f)
@@ -1359,8 +1525,8 @@ private fun WebViewStep(
         
         if (schoolAdapter != null && !capturingSchool && !uiState.isLoading) {
             Row(Modifier.padding(horizontal = 12.dp)) {
-                TextButton(onClick = { showGenericFallback = true }) { Text("通用教务导入") }
-                TextButton(onClick = { viewModel.setStep(ImportStep.Input) }) { Text("返回选择课表文件") }
+                TextButton(onClick = { if (ownsBrowser()) showGenericFallback = true }) { Text("通用教务导入") }
+                TextButton(onClick = { if (ownsBrowser()) viewModel.setStep(ImportStep.Input) }) { Text("返回选择课表文件") }
             }
         }
 
@@ -1377,11 +1543,14 @@ private fun WebViewStep(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 OutlinedButton(
+                    enabled = active,
                     onClick = {
-                        invalidatePage()
-                        webView?.reload()
+                        if (ownsBrowser()) {
+                            invalidatePage()
+                            webView?.reload()
+                        }
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1389,8 +1558,9 @@ private fun WebViewStep(
                 }
                 
                 Button(
-                    enabled = !capturingSchool && !isLoading && !uiState.isLoading,
+                    enabled = active && !capturingSchool && !isLoading && !uiState.isLoading,
                     onClick = extract@{
+                        if (!ownsBrowser() || capturingSchool || isLoading || viewModel.uiState.value.isLoading) return@extract
                         if (schoolAdapter != null) {
                             if (SchoolCapturePolicy.canCapture(schoolAdapter, webView?.url.orEmpty())) {
                                 showSchoolTermDialog = true
@@ -1403,7 +1573,7 @@ private fun WebViewStep(
                         val current = webView ?: return@extract
                         val epoch = pageEpoch
                         val startUrl = current.url ?: return@extract
-                        val sameNavigation = { webView === current && pageEpoch == epoch && current.url == startUrl }
+                        val sameNavigation = { ownsBrowser() && webView === current && pageEpoch == epoch && current.url == startUrl }
                         capturingSchool = true
                         coroutineScope.launch {
                             try {
@@ -1414,6 +1584,7 @@ private fun WebViewStep(
                                 if (uiState.smartWebImport) {
                                     val probeScript = WebViewEduFingerprintProbe.withTimetableCapture(script)
                                     val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript))
+                                    if (!ownsBrowser()) return@launch
                                     if (!sameNavigation() || captured == null || captured.localHtml.isBlank()) {
                                         viewModel.updateResultText(noDataMessage)
                                         return@launch
@@ -1428,6 +1599,7 @@ private fun WebViewStep(
                                     if (!viewModel.uiState.value.showLlmConsentDialog) smartPageCheck = null
                                 } else if (genericProvider != null) {
                                     val html = parseJavascriptResult(evaluateWebViewScript(current, script))
+                                    if (!ownsBrowser()) return@launch
                                     if (!sameNavigation()) {
                                         viewModel.updateResultText("网页已切换，请打开个人课表后重新提取")
                                     } else if (html.isBlank()) {
@@ -1439,7 +1611,7 @@ private fun WebViewStep(
                             } catch (cancellation: CancellationException) {
                                 throw cancellation
                             } catch (_: Exception) {
-                                viewModel.updateResultText("课表提取失败，请稍后重试")
+                                if (ownsBrowser()) viewModel.updateResultText("课表提取失败，请稍后重试")
                             } finally {
                                 capturingSchool = false
                             }
@@ -1454,6 +1626,11 @@ private fun WebViewStep(
             }
         }
     }
+}
+
+/** 旧窗口回调可能已入队，调用前再检查它是否仍拥有浏览器。 */
+private fun guardedSmartAction(ownsBrowser: () -> Boolean, onSmart: () -> Unit): () -> Unit = {
+    if (ownsBrowser()) onSmart()
 }
 
 /**
@@ -1472,10 +1649,12 @@ private fun WebViewStep(
 @Composable
 private fun ReviewStep(
     viewModel: ImportViewModel,
+    uiState: ImportUiState,
+    active: Boolean,
+    ownsStep: () -> Boolean,
     onDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val uiState by viewModel.uiState.collectAsState()
     
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimeSettingDialog by remember { mutableStateOf(false) }
