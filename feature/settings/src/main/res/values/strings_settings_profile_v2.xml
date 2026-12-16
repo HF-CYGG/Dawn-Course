@@ -9,8 +9,10 @@
     <string name="profile_v2_semester_weeks_warning">缩短学期会隐藏部分课程。</string>
     <string name="profile_v2_semester_confirm_title">确认缩短学期？</string>
     <string name="profile_v2_semester_confirm_message">第 %1$d 周仍有课程。设置为 %2$d 周后，部分课程将无法显示。</string>
+    <string name="profile_v2_calendar_title">当前学期作息</string>
     <string name="profile_v2_date_button">%1$s · %2$s</string>
     <string name="profile_v2_date_unselected">请选择</string>
+    <string name="profile_v2_rules_title">整日教学安排</string>
     <string name="profile_v2_color_title">选择网格线颜色</string>
     <string name="profile_v2_color_hex">自定义 Hex 色值</string>
     <string name="profile_v2_color_invalid_hex">请输入六位色值，例如 #A9C7D8。</string>

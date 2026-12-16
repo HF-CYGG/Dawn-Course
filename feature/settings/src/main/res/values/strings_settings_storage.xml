@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="storage_cloud_group">云端同步</string>
+    <string name="storage_local_group">本地备份与导出</string>
+    <string name="storage_education_group">教务账号绑定</string>
     <string name="storage_webdav_setup_help">配置 WebDAV 账号后，可在设备之间备份或恢复课表与应用设置。</string>
     <string name="storage_webdav_add_account">配置账号</string>
     <string name="storage_webdav_account">WebDAV 账号</string>

@@ -1,6 +1,5 @@
 package com.dawncourse.feature.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -624,59 +623,4 @@ fun UpdateSettingItem(
         onClick = onCheckUpdate,
         showArrow = true,
     )
-}
-
-
-/**
- * 平滑滑杆设置项（滑动结束后回调）
- */
-@Composable
-fun SmoothSliderSetting(
-    title: String,
-    value: Float,
-    onValueChangeFinished: (Float) -> Unit,
-    valueRange: ClosedFloatingPointRange<Float>,
-    valueText: (Float) -> String,
-    description: String? = null,
-    showDivider: Boolean = false
-) {
-    var sliderValue by remember(value) { mutableFloatStateOf(value) }
-    
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Text(
-                text = valueText(sliderValue),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        if (description != null) {
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Slider(
-            value = sliderValue,
-            onValueChange = { sliderValue = it },
-            onValueChangeFinished = { onValueChangeFinished(sliderValue) },
-            valueRange = valueRange
-        )
-        if (showDivider) {
-            HorizontalDivider()
-        }
-    }
 }

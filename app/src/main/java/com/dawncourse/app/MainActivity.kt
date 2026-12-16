@@ -116,6 +116,13 @@ import androidx.compose.ui.platform.LocalView
 import android.os.Trace
 import java.util.concurrent.atomic.AtomicBoolean
 import com.dawncourse.core.domain.util.runSuspendCatching
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Warning
@@ -125,6 +132,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import kotlin.math.roundToInt
 
 /**
  * 应用程序主 Activity
@@ -604,9 +614,15 @@ class MainActivity : ComponentActivity() {
                             }
                             pendingWidgetCourse = null
                         }
+                        // 仅实时导航图过渡，启动决策与快照立即切换。
+                        val reducedMotion = LocalReducedMotion.current
                         NavHost(
                             navController = navController,
-                            startDestination = "timetable"
+                            startDestination = "timetable",
+                            enterTransition = { liveNavEnter(reducedMotion, 0.18f, DawnMotionTokens.DURATION_PAGE_MS) },
+                            exitTransition = { liveNavExit(reducedMotion, -0.08f, 240, targetAlpha = 0.85f) },
+                            popEnterTransition = { liveNavEnter(reducedMotion, -0.08f, 240, initialAlpha = 0.85f) },
+                            popExitTransition = { liveNavExit(reducedMotion, 0.18f, DawnMotionTokens.DURATION_PAGE_MS) },
                         ) {
                             // 课程表主页面
                             composable("timetable") {
@@ -1131,6 +1147,34 @@ private fun Modifier.onFirstStartupDraw(section: String, onDrawn: (() -> Unit)? 
             if (callback != null) view.post { callback?.invoke() }
         }
     }
+}
+
+/** 实时导航进入过渡，减弱动效时只使用固定时长的淡入。 */
+private fun liveNavEnter(
+    reducedMotion: Boolean,
+    offsetFraction: Float,
+    durationMillis: Int,
+    initialAlpha: Float = 0f,
+): EnterTransition {
+    if (reducedMotion) return fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
+    return slideInHorizontally(
+        animationSpec = tween(durationMillis, easing = DawnMotionTokens.EaseDrawer),
+        initialOffsetX = { (it * offsetFraction).roundToInt() },
+    ) + fadeIn(tween(durationMillis, easing = DawnMotionTokens.EaseDrawer), initialAlpha)
+}
+
+/** 实时导航退出过渡，返回时按进入路径的反方向移动。 */
+private fun liveNavExit(
+    reducedMotion: Boolean,
+    offsetFraction: Float,
+    durationMillis: Int,
+    targetAlpha: Float = 0f,
+): ExitTransition {
+    if (reducedMotion) return fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS))
+    return slideOutHorizontally(
+        animationSpec = tween(durationMillis, easing = DawnMotionTokens.EaseDrawer),
+        targetOffsetX = { (it * offsetFraction).roundToInt() },
+    ) + fadeOut(tween(durationMillis, easing = DawnMotionTokens.EaseDrawer), targetAlpha)
 }
 
 /** 根数据流失败时的最小安全界面；此处不创建任何导航或功能 ViewModel。 */

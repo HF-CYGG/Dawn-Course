@@ -9,8 +9,10 @@
     <string name="profile_v2_semester_weeks_warning">Shortening the semester will hide some classes.</string>
     <string name="profile_v2_semester_confirm_title">Shorten the semester?</string>
     <string name="profile_v2_semester_confirm_message">Classes are scheduled in week %1$d. Setting the semester to %2$d weeks will hide some classes.</string>
+    <string name="profile_v2_calendar_title">Semester schedule</string>
     <string name="profile_v2_date_button">%1$s · %2$s</string>
     <string name="profile_v2_date_unselected">Select a date</string>
+    <string name="profile_v2_rules_title">Teaching day rules</string>
     <string name="profile_v2_color_title">Grid line color</string>
     <string name="profile_v2_color_hex">Custom Hex color</string>
     <string name="profile_v2_color_invalid_hex">Enter six Hex digits, such as #A9C7D8.</string>

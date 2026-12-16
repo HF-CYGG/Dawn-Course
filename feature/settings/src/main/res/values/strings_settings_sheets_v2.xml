@@ -1,5 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="sheets_v2_no_semester">未选择学期</string>
+    <string name="sheets_v2_no_semester_help">请先导入或创建学期，再修改学期设置。</string>
+    <string name="sheets_v2_batch_title">批量更新课程时长</string>
+    <string name="sheets_v2_batch_warning">所有现有课程的时长都将改为 %1$d 节。此操作将覆盖当前时长，且不可撤销。</string>
+    <string name="sheets_v2_bind_zf">绑定正方教务</string>
+    <string name="sheets_v2_bind_provider_help">仅支持正方教务账号绑定，绑定后可自动更新课表。</string>
+    <string name="sheets_v2_unbind_title">确认解绑</string>
+    <string name="sheets_v2_unbind_warning">确定要解除与 %1$s 的绑定吗？解绑后将无法自动同步课程数据。</string>
+    <string name="sheets_v2_unbind">确定解绑</string>
+    <string name="sheets_v2_clear_title">确认清空</string>
+    <string name="sheets_v2_clear_warning">确定要清空所有本地数据吗？此操作不可恢复。</string>
+    <string name="sheets_v2_clear">清空</string>
+    <string name="sheets_v2_cleared">已清空</string>
+    <string name="sheets_v2_permission_title">需要勿扰权限</string>
+    <string name="sheets_v2_permission_help">自动静音期望已保存。授予勿扰权限后会使用 Dawn Course 应用级勿扰，暂不授权时将降级为震动。</string>
+    <string name="sheets_v2_permission_grant">去授权</string>
+    <string name="sheets_v2_open_settings_failed">无法打开设置页面</string>
     <string name="sheets_v2_local_title">备份与还原</string>
     <string name="sheets_v2_recovery_title">数据需要恢复</string>
     <string name="sheets_v2_recovery_help">还原失败且未能回滚到原数据，当前课表内容可能不完整。请立即完全退出并重新打开应用，届时会自动进入数据恢复引导。在此之前请不要继续编辑课表。</string>
@@ -9,6 +26,7 @@
     <string name="sheets_v2_import_title">从本地文件恢复</string>
     <string name="sheets_v2_import_help">选择之前导出的备份文件进行恢复。</string>
     <string name="sheets_v2_import_warning">还原将覆盖当前的全部数据。</string>
+    <string name="sheets_v2_pick_file">选择备份文件</string>
     <string name="sheets_v2_preview_title">备份预览</string>
     <string name="sheets_v2_start_restore">开始还原</string>
     <string name="sheets_v2_local_confirm">确认还原本地备份</string>
@@ -23,6 +41,7 @@
     <string name="sheets_v2_course_count">%1$d 条课程</string>
     <string name="sheets_v2_rule_count">%1$d 份学期规则 · %2$d 项日期例外</string>
     <string name="sheets_v2_no_semester_names">未包含学期名称</string>
+    <string name="sheets_v2_webdav_title">WebDAV 同步</string>
     <string name="sheets_v2_webdav_setup">配置 WebDAV 账号</string>
     <string name="sheets_v2_server_url">服务器地址</string>
     <string name="sheets_v2_server_example">https://dav.example.com/dav/</string>
@@ -36,6 +55,7 @@
     <string name="sheets_v2_cloud_confirm">确认恢复云端备份</string>
     <string name="sheets_v2_confirm_download">确认下载并恢复</string>
     <string name="sheets_v2_cloud_restore_warning">恢复会用这份备份替换本地课表和应用设置。</string>
+    <string name="sheets_v2_connected">已连接到服务器</string>
     <string name="sheets_v2_edit">编辑</string>
     <string name="sheets_v2_cloud_title">云端备份与版本</string>
     <string name="sheets_v2_cloud_busy">正在处理云端备份…</string>
@@ -65,4 +85,13 @@
     <string name="sheets_v2_minutes">分钟</string>
     <string name="sheets_v2_hours">小时</string>
     <string name="sheets_v2_days">天</string>
+    <string name="sheets_v2_bind">绑定</string>
+    <string name="sheets_v2_zf_endpoint">教务地址</string>
+    <string name="sheets_v2_zf_example">例如：https://jwgl.example.edu.cn</string>
+    <string name="sheets_v2_zf_address_error">暂时只支持正方教务系统，请填写正方教务入口地址。</string>
+    <string name="sheets_v2_student_number">学号</string>
+    <string name="sheets_v2_password">密码</string>
+    <string name="sheets_v2_brand_note">永久免费 · GPL-3.0 · 离线优先</string>
+    <string name="sheets_v2_repository">源码仓库</string>
+    <string name="sheets_v2_license">GPL-3.0</string>
 </resources>

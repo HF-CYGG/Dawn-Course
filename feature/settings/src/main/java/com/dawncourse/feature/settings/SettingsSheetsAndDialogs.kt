@@ -77,6 +77,126 @@ import java.util.Date
 import java.util.TimeZone
 import kotlinx.coroutines.delay
 
+/** 设置壳持有唯一弹窗状态，二级页通过同一组入口请求弹层。 */
+internal sealed class SettingsDialogState {
+    data object None : SettingsDialogState()
+    data object SectionTime : SettingsDialogState()
+    data object BatchUpdateDuration : SettingsDialogState()
+    data object BindZf : SettingsDialogState()
+    data object ClearAllData : SettingsDialogState()
+    data object Permission : SettingsDialogState()
+    data class UnbindConfirm(val provider: SyncProviderType) : SettingsDialogState()
+}
+
+/** 独立窗口沿用设置 ViewModel 的入口，当前学期编辑已由壳持有固定目标。 */
+@Composable
+internal fun SettingsDialogManager(
+    dialogState: SettingsDialogState,
+    settings: AppSettings,
+    viewModel: SettingsViewModel,
+    context: Context,
+    onDismiss: () -> Unit,
+) {
+    when (dialogState) {
+        SettingsDialogState.None -> Unit
+        SettingsDialogState.SectionTime -> SectionTimeSettingsDialog(
+            settings = settings,
+            onSaveTimes = viewModel::setSectionTimes,
+            onDismissRequest = onDismiss,
+        )
+        SettingsDialogState.BatchUpdateDuration -> SettingsConfirmation(
+            title = stringResource(R.string.sheets_v2_batch_title),
+            message = stringResource(R.string.sheets_v2_batch_warning, settings.defaultCourseDuration),
+            confirmLabel = CoreUiR.string.dawn_confirm,
+            destructive = true,
+            onDismiss = onDismiss,
+            onConfirm = {
+                viewModel.updateAllCoursesDuration(settings.defaultCourseDuration)
+                onDismiss()
+            },
+        )
+        SettingsDialogState.BindZf -> BindAccountDialog(
+            title = stringResource(R.string.sheets_v2_bind_zf),
+            onDismiss = onDismiss,
+            onConfirm = { endpoint, username, password ->
+                viewModel.bindZfCredentials(endpoint = endpoint, username = username, password = password)
+                onDismiss()
+            },
+        )
+        is SettingsDialogState.UnbindConfirm -> SettingsConfirmation(
+            title = stringResource(R.string.sheets_v2_unbind_title),
+            message = stringResource(R.string.sheets_v2_unbind_warning, dialogState.provider.name),
+            confirmLabel = R.string.sheets_v2_unbind,
+            destructive = true,
+            onDismiss = onDismiss,
+            onConfirm = {
+                viewModel.clearSyncCredentials()
+                onDismiss()
+            },
+        )
+        SettingsDialogState.ClearAllData -> SettingsConfirmation(
+            title = stringResource(R.string.sheets_v2_clear_title),
+            message = stringResource(R.string.sheets_v2_clear_warning),
+            confirmLabel = R.string.sheets_v2_clear,
+            destructive = true,
+            onDismiss = onDismiss,
+            onConfirm = {
+                viewModel.clearAllData()
+                onDismiss()
+                Toast.makeText(context, R.string.sheets_v2_cleared, Toast.LENGTH_SHORT).show()
+            },
+        )
+        SettingsDialogState.Permission -> SettingsConfirmation(
+            title = stringResource(R.string.sheets_v2_permission_title),
+            message = stringResource(R.string.sheets_v2_permission_help),
+            confirmLabel = R.string.sheets_v2_permission_grant,
+            onDismiss = onDismiss,
+            onConfirm = {
+                onDismiss()
+                val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                try {
+                    context.startActivity(intent)
+                } catch (_: Exception) {
+                    Toast.makeText(context, R.string.sheets_v2_open_settings_failed, Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+    }
+}
+
+/** 对危险操作保留独立确认窗口和明确的主、次按钮。 */
+@Composable
+private fun SettingsConfirmation(
+    title: String,
+    message: String,
+    confirmLabel: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    destructive: Boolean = false,
+) {
+    var submitted by remember(title, confirmLabel) { mutableStateOf(false) }
+    DawnActionDialog(
+        title = title,
+        icon = if (destructive) Icons.Default.Warning else null,
+        onDismissRequest = onDismiss,
+        onClose = onDismiss,
+        footer = { enabled ->
+            SettingsConfirmationActions(
+                confirmLabel = confirmLabel,
+                onDismiss = onDismiss,
+                actionsEnabled = enabled,
+                confirmEnabled = !submitted,
+                destructive = destructive,
+            ) {
+                if (!submitted) {
+                    submitted = true
+                    onConfirm()
+                }
+            }
+        },
+    ) { Text(message, style = MaterialTheme.typography.bodyLarge.tabularNumbers()) }
+}
+
 /** 数据页内联备份入口；只处理预览和确认，SAF 与恢复状态由设置壳负责。 */
 @Composable
 internal fun LocalBackupSection(
@@ -902,6 +1022,87 @@ private fun WebDavScheduleCard(
             },
         )
     }
+}
+
+/**
+ * 绑定教务账号对话框。
+ *
+ * 负责收集入口地址、学号与密码，并在提交时进行正方入口校验。
+ *
+ * @param title 对话框标题
+ * @param onDismiss 关闭回调
+ * @param onConfirm 校验通过后的提交回调
+ */
+@Composable
+internal fun BindAccountDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    onConfirm: (endpoint: String, username: String, password: String) -> Unit
+) {
+    var endpoint by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var attempted by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+    val issue = storageRequiredField(endpoint, username, password)
+        ?: R.string.sheets_v2_zf_address_error.takeUnless { isZfEndpoint(endpoint) }
+    DawnFormSheet(
+        title = title,
+        onDismissRequest = onDismiss,
+        error = if (attempted) issue?.let { stringResource(it) } else null,
+        actions = { enabled ->
+            DawnDialogActions(
+                listOf(
+                    DawnDialogAction(stringResource(CoreUiR.string.dawn_cancel), onDismiss, DawnDialogActionKind.Cancel),
+                    DawnDialogAction(stringResource(R.string.sheets_v2_bind), {
+                        // 保留原正方入口判定，仍提交原始输入给现有绑定流程。
+                        attempted = true
+                        if (issue == null && !submitted) {
+                            submitted = true
+                            onConfirm(endpoint, username, password)
+                        }
+                    }),
+                ),
+                actionsEnabled = enabled && !submitted,
+            )
+        },
+    ) {
+        StorageAccountField(
+            endpoint, { endpoint = it }, R.string.sheets_v2_zf_endpoint, enabled = true,
+            keyboardType = KeyboardType.Uri, placeholder = stringResource(R.string.sheets_v2_zf_example),
+        )
+        StorageAccountField(username, { username = it }, R.string.sheets_v2_student_number, enabled = true)
+        StorageAccountField(
+            password, { password = it }, R.string.sheets_v2_password, enabled = true,
+            keyboardType = KeyboardType.Password, secret = true,
+        )
+    }
+}
+
+/**
+ * 判断入口地址是否符合正方教务系统特征
+ *
+ * 规则：
+ * - 允许用户省略 scheme（自动补全为 https）
+ * - 必须是合法的网络 URL
+ * - host/path 中包含 “jwgl” 关键字（覆盖常见正方入口）
+ */
+internal fun isZfEndpoint(raw: String): Boolean {
+    val trimmed = raw.trim().trimEnd('/')
+    if (trimmed.isBlank()) return false
+    val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+    val candidate = if (URLUtil.isNetworkUrl(withScheme)) withScheme else URLUtil.guessUrl(withScheme)
+    if (!URLUtil.isNetworkUrl(candidate)) return false
+    return runCatching {
+        val uri = Uri.parse(candidate)
+        val host = uri.host.orEmpty()
+        val path = uri.path.orEmpty()
+        (host + path).lowercase().contains("jwgl")
+    }.getOrDefault(false)
 }
 
 /** LocalConfiguration 会随界面语言更新，键中包含 locale 以同步刷新格式化结果。 */
