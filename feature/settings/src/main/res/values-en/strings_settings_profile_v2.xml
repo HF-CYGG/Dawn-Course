@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_v2_date_button">%1$s · %2$s</string>
+    <string name="profile_v2_date_unselected">Select a date</string>
+</resources>

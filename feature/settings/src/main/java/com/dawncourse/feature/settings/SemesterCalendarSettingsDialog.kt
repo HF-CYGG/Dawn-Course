@@ -1,32 +1,48 @@
 package com.dawncourse.feature.settings
 
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material3.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.DatedSectionTimes
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
-import java.time.LocalDate
+import com.dawncourse.core.domain.util.runSuspendCatching
+import com.dawncourse.core.ui.components.DawnDatePickerContent
+import com.dawncourse.core.ui.components.DawnDatePickerDialog
+import com.dawncourse.core.ui.components.DawnFormSheet
+import com.dawncourse.core.ui.components.DawnSheetBackHandler
+import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.tabularNumbers
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 /** 从同一活动上下文固定编辑目标与原规则。 */
 internal data class SettingsCalendarTarget(
@@ -181,3 +197,74 @@ internal fun SemesterCalendarSettingsDialog(
 }
 
 private fun parseRuleDate(input: String): LocalDate? = runCatching { LocalDate.parse(input) }.getOrNull()
+
+
+/** 旧资料页仍可手输 ISO 日期或打开原来的独立日期选择器。 */
+@Composable
+internal fun SettingsDateTextField(
+    value: String,
+    label: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean = true,
+) {
+    var showPicker by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    ScheduleDateInput(value, label, onValueChange, enabled) {
+        focus.clearFocus()
+        showPicker = true
+    }
+    if (showPicker && enabled) {
+        SettingsDatePicker(label, parseRuleDate(value.trim()), onDismiss = { showPicker = false }) {
+            onValueChange(it.toString())
+            showPicker = false
+        }
+    }
+}
+
+/** 日期按钮置入完整字段名和日期，使窄屏换行时仍能识别编辑对象。 */
+@Composable
+internal fun SettingsDateButton(label: String, date: LocalDate?, onClick: () -> Unit) {
+    SettingsDateButton(label, date, enabled = true, onClick = onClick)
+}
+
+/** 保存时禁用当前表单的日期入口。 */
+@Composable
+internal fun SettingsDateButton(label: String, date: LocalDate?, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(
+                stringResource(
+                    R.string.profile_v2_date_button,
+                    label,
+                    date?.toString() ?: stringResource(R.string.profile_v2_date_unselected),
+                ),
+                style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+            )
+        }
+    }
+}
+
+/** Material3 日历用 UTC 表达选中的自然日，往返转换都保持该约定。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SettingsDatePicker(
+    label: String,
+    date: LocalDate?,
+    onDismiss: () -> Unit,
+    onSelect: (LocalDate) -> Unit,
+) {
+    val state = rememberScheduleDatePickerState(date)
+    DawnDatePickerDialog(
+        state = state,
+        title = label,
+        onDismissRequest = onDismiss,
+        onConfirm = {
+            state.selectedDateMillis?.toScheduleDate()?.let(onSelect)
+        },
+    )
+}

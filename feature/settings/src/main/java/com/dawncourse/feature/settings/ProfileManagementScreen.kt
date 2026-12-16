@@ -1,30 +1,48 @@
 package com.dawncourse.feature.settings
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -38,6 +56,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -50,13 +69,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dawncourse.core.ui.components.AnimatedDropdownMenu
+import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.DawnDialogAction
+import com.dawncourse.core.ui.components.DawnDialogActionKind
+import com.dawncourse.core.ui.components.DawnDialogActions
+import com.dawncourse.core.ui.components.DawnFormSheet
+import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.DawnStatusPill
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.dawnCardBorder
+import com.dawncourse.core.ui.theme.pressScale
+import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
+import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
+import com.dawncourse.core.ui.theme.tabularNumbers
+import java.time.ZoneId
 
 /**
  * 独立多课表管理页面。
@@ -133,8 +174,13 @@ fun ProfileManagementContent(
     onCreateSemester: (Long, String, String, String) -> Unit,
     onConfirmDeletion: () -> Unit,
 ) {
+    val surfaces = rememberDawnSurfacePalette()
+    val reducedMotion = LocalReducedMotion.current
+    val itemFade = if (reducedMotion) tween<Float>(DawnMotionTokens.DURATION_REDUCED_MS)
+    else DawnMotionTokens.snappySpring<Float>()
     Scaffold(
         modifier = Modifier.testTag(ProfileManagementTestTags.SCREEN),
+        containerColor = surfaces.pageBackground,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.profile_management_title)) },
@@ -147,7 +193,7 @@ fun ProfileManagementContent(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = surfaces.pageBackground,
                 ),
             )
         },
@@ -192,35 +238,42 @@ fun ProfileManagementContent(
                 Text(stringResource(R.string.profile_management_empty))
             }
 
-            else -> LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .testTag(ProfileManagementTestTags.PROFILE_LIST),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            else -> Box(
+                modifier = Modifier.fillMaxSize().padding(paddingValues),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                item {
-                    Text(
-                        text = stringResource(R.string.profile_management_switch_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                LazyColumn(
+                    modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()
+                        .testTag(ProfileManagementTestTags.PROFILE_LIST),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item(key = "switch_hint") {
+                        Text(
+                            text = stringResource(R.string.profile_management_switch_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items(uiState.profiles, key = ProfileRowUiModel::id) { profile ->
+                        ProfileCard(
+                            profile = profile,
+                            canDelete = uiState.profiles.size > 1,
+                            isMutating = uiState.isMutating,
+                            onSwitch = { onSwitchProfile(profile.id) },
+                            onRename = { onOpenRename(profile.id, profile.name) },
+                            onSelectSemester = { onOpenSemesterPicker(profile.id) },
+                            onCreateSemester = { onOpenCreateSemester(profile.id) },
+                            onImport = { onImport(profile.id) },
+                            onDelete = { onRequestDeletion(profile.id) },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = itemFade,
+                                placementSpec = if (reducedMotion) null else DawnMotionTokens.smoothSpring(),
+                                fadeOutSpec = itemFade,
+                            ),
+                        )
+                    }
                 }
-                items(uiState.profiles, key = ProfileRowUiModel::id) { profile ->
-                    ProfileCard(
-                        profile = profile,
-                        canDelete = uiState.profiles.size > 1,
-                        isMutating = uiState.isMutating,
-                        onSwitch = { onSwitchProfile(profile.id) },
-                        onRename = { onOpenRename(profile.id, profile.name) },
-                        onSelectSemester = { onOpenSemesterPicker(profile.id) },
-                        onCreateSemester = { onOpenCreateSemester(profile.id) },
-                        onImport = { onImport(profile.id) },
-                        onDelete = { onRequestDeletion(profile.id) },
-                    )
-                }
-                item { Spacer(Modifier.height(72.dp)) }
             }
         }
     }
@@ -239,6 +292,7 @@ fun ProfileManagementContent(
 }
 
 /** 单套课表卡片及其作用域内操作。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProfileCard(
     profile: ProfileRowUiModel,
@@ -250,38 +304,73 @@ private fun ProfileCard(
     onCreateSemester: () -> Unit,
     onImport: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    Card(
+    val interactionSource = remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val surfaces = rememberDawnSurfacePalette()
+    val reducedMotion = LocalReducedMotion.current
+    val colorMotion = if (reducedMotion) snap<Color>() else tween<Color>(DawnMotionTokens.DURATION_QUICK_MS)
+    val background by animateColorAsState(
+        if (profile.isActive) colors.primaryContainer.copy(alpha = 0.38f).compositeOver(surfaces.cardBackground)
+        else surfaces.cardBackground,
+        animationSpec = colorMotion,
+        label = "ProfileBackground",
+    )
+    val borderColor by animateColorAsState(
+        if (profile.isActive) colors.primary.copy(alpha = 0.45f) else surfaces.cardBorder,
+        animationSpec = colorMotion,
+        label = "ProfileBorder",
+    )
+    val markColor by animateColorAsState(
+        if (profile.isActive) colors.primary else colors.primary.copy(alpha = 0f),
+        animationSpec = colorMotion,
+        label = "ProfileIndicator",
+    )
+    LaunchedEffect(isMutating) {
+        if (isMutating) menuExpanded = false
+    }
+    Surface(
         onClick = onSwitch,
         enabled = !isMutating,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .pressScale(interactionSource, enabled = !isMutating, pressedScale = 0.975f)
+            .semantics { selected = profile.isActive }
             .testTag(ProfileManagementTestTags.profile(profile.id)),
-        colors = CardDefaults.cardColors(
-            containerColor = if (profile.isActive) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-        ),
+        color = background,
+        contentColor = colors.onSurface,
+        shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
+        border = if (profile.isActive) BorderStroke(1.2.dp, borderColor) else dawnCardBorder(borderColor),
+        interactionSource = interactionSource,
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.width(4.dp).height(32.dp).background(markColor, RoundedCornerShape(4.dp)))
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             text = profile.name,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        if (profile.isActive) {
-                            Spacer(Modifier.width(8.dp))
-                            Icon(Icons.Default.CheckCircle, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text(
+                        AnimatedVisibility(
+                            visible = profile.isActive,
+                            enter = fadeIn(tween(if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 200)),
+                            exit = fadeOut(tween(if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 120)),
+                        ) {
+                            DawnStatusPill(
                                 text = stringResource(R.string.profile_management_current),
-                                style = MaterialTheme.typography.labelMedium,
+                                containerColor = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer,
                             )
                         }
                     }
@@ -294,13 +383,13 @@ private fun ProfileCard(
                     profile.courseCount?.let { courseCount ->
                         Text(
                             text = stringResource(R.string.profile_management_course_count, courseCount),
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 Box {
-                    IconButton(onClick = { menuExpanded = true }) {
+                    IconButton(onClick = { menuExpanded = true }, enabled = !isMutating) {
                         Icon(
                             Icons.Default.MoreVert,
                             contentDescription = stringResource(
@@ -309,57 +398,82 @@ private fun ProfileCard(
                             ),
                         )
                     }
-                    DropdownMenu(
-                        expanded = menuExpanded,
+                    AnimatedDropdownMenu(
+                        expanded = menuExpanded && !isMutating,
                         onDismissRequest = { menuExpanded = false },
+                        transformOrigin = TransformOrigin(0.92f, 0f),
                     ) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.profile_management_rename)) },
+                            enabled = !isMutating,
                             onClick = { menuExpanded = false; onRename() },
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.profile_management_select_semester)) },
+                            enabled = !isMutating,
                             onClick = { menuExpanded = false; onSelectSemester() },
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.profile_management_create_semester)) },
+                            enabled = !isMutating,
                             onClick = { menuExpanded = false; onCreateSemester() },
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.profile_management_delete)) },
                             leadingIcon = { Icon(Icons.Default.DeleteForever, contentDescription = null) },
-                            enabled = canDelete,
+                            enabled = canDelete && !isMutating,
                             onClick = { menuExpanded = false; onDelete() },
                         )
                     }
                 }
             }
 
-            if (profile.isEmptyProfile) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                Text(
-                    text = stringResource(R.string.profile_management_semester_empty),
-                    modifier = Modifier.testTag(ProfileManagementTestTags.EMPTY_SEMESTER),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onCreateSemester,
-                        modifier = Modifier.weight(1f),
-                    ) { Text(stringResource(R.string.profile_management_create_semester)) }
-                    Button(
-                        onClick = onImport,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag(ProfileManagementTestTags.import(profile.id)),
-                    ) { Text(stringResource(R.string.profile_management_import)) }
+            AnimatedVisibility(
+                visible = profile.isEmptyProfile,
+                enter = settingsExpand(reducedMotion),
+                exit = settingsCollapse(reducedMotion),
+            ) {
+                Column {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = surfaces.divider)
+                    Text(
+                        text = stringResource(R.string.profile_management_semester_empty),
+                        modifier = Modifier.testTag(ProfileManagementTestTags.EMPTY_SEMESTER),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onCreateSemester,
+                            enabled = !isMutating && profile.isEmptyProfile,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(stringResource(R.string.profile_management_create_semester)) }
+                        Button(
+                            onClick = onImport,
+                            enabled = !isMutating && profile.isEmptyProfile,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                                .testTag(ProfileManagementTestTags.import(profile.id)),
+                        ) { Text(stringResource(R.string.profile_management_import)) }
+                    }
                 }
             }
         }
     }
+}
+
+/** 设置表单共用条件区动效，减弱动画时仅进行短淡入淡出。 */
+internal fun settingsExpand(reducedMotion: Boolean) = if (reducedMotion) {
+    fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
+} else {
+    expandVertically(DawnMotionTokens.smoothSpring()) + fadeIn(tween(200, delayMillis = 40))
+}
+
+internal fun settingsCollapse(reducedMotion: Boolean) = if (reducedMotion) {
+    fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS))
+} else {
+    shrinkVertically(DawnMotionTokens.snappySpring()) + fadeOut(tween(120))
 }
 
 /** 根据 ViewModel 对话框状态展示创建、重命名、学期选择和删除确认。 */
@@ -379,6 +493,7 @@ private fun ProfileManagementDialogs(
         ProfileManagementDialog.None -> Unit
         is ProfileManagementDialog.Create -> CreateProfileDialog(
             draft = dialog.draft,
+            activeProfileId = uiState.activeProfileId,
             isMutating = uiState.isMutating,
             onDismiss = onDismiss,
             onDraftChange = onUpdateCreateDraft,
@@ -403,18 +518,21 @@ private fun ProfileManagementDialogs(
             onDismiss = onDismiss,
             onConfirm = onCreateSemester,
         )
-        is ProfileManagementDialog.DeletePreviewLoading -> AlertDialog(
+        is ProfileManagementDialog.DeletePreviewLoading -> DawnActionDialog(
             onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.profile_management_delete_title)) },
-            text = { CircularProgressIndicator() },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.profile_management_cancel)) }
+            title = stringResource(R.string.profile_management_delete_title),
+            actions = { enabled ->
+                TextButton(onClick = onDismiss, enabled = enabled) {
+                    Text(stringResource(R.string.profile_management_cancel))
+                }
             },
-        )
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
         is ProfileManagementDialog.DeleteConfirmation -> DeleteConfirmationDialog(
             impact = dialog.impact,
-            enabled = uiState.canConfirmDeletion && !uiState.isMutating,
+            canConfirmDeletion = uiState.canConfirmDeletion,
+            isMutating = uiState.isMutating,
             onDismiss = onDismiss,
             onConfirm = onConfirmDeletion,
         )
@@ -425,53 +543,82 @@ private fun ProfileManagementDialogs(
 @Composable
 private fun CreateProfileDialog(
     draft: ProfileCreationDraft,
+    activeProfileId: Long?,
     isMutating: Boolean,
     onDismiss: () -> Unit,
     onDraftChange: (ProfileCreationDraft) -> Unit,
     onConfirm: () -> Unit,
 ) {
-    AlertDialog(
+    // 错误只属于本次提交的草稿及复制来源，切换输入或来源后清除。
+    val cloneSourceId = activeProfileId.takeIf { draft.mode == ProfileCreationMode.CLONE_CURRENT }
+    var formError by remember(draft, cloneSourceId) { mutableStateOf<ProfileFormError?>(null) }
+    DawnFormSheet(
         modifier = Modifier.testTag(ProfileManagementTestTags.CREATE_DIALOG),
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.profile_management_create)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        title = stringResource(R.string.profile_management_create),
+        error = formError?.let { stringResource(it.stringResourceId()) },
+        isSaving = isMutating,
+        actions = { enabled ->
+            ProfileFormActions(
+                confirmLabel = R.string.profile_management_confirm_create,
+                onDismiss = onDismiss,
+                onConfirm = {
+                    val error = validateProfileForm {
+                        (draft.buildRequest(cloneSourceId, ZoneId.systemDefault()) as? ProfileCreationBuildResult.Error)
+                            ?.error
+                    }
+                    formError = error
+                    if (error == null) onConfirm()
+                },
+                enabled = enabled,
+            )
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.selectableGroup()) {
                 ProfileCreationMode.entries.forEach { mode ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
                             selected = draft.mode == mode,
+                            enabled = !isMutating,
+                            role = Role.RadioButton,
                             onClick = { onDraftChange(draft.copy(mode = mode)) },
-                        )
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = draft.mode == mode, onClick = null, enabled = !isMutating)
                         Text(stringResource(mode.stringResourceId()))
                     }
                 }
-                OutlinedTextField(
-                    value = draft.profileName,
-                    onValueChange = { onDraftChange(draft.copy(profileName = it)) },
-                    label = { Text(stringResource(R.string.profile_management_profile_name)) },
-                    singleLine = true,
+            }
+            OutlinedTextField(
+                value = draft.profileName,
+                onValueChange = { onDraftChange(draft.copy(profileName = it)) },
+                label = { Text(stringResource(R.string.profile_management_profile_name)) },
+                enabled = !isMutating,
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            val reducedMotion = LocalReducedMotion.current
+            AnimatedVisibility(
+                visible = draft.mode == ProfileCreationMode.WITH_SEMESTER,
+                enter = settingsExpand(reducedMotion),
+                exit = settingsCollapse(reducedMotion),
+            ) {
+                SemesterFields(
+                    name = draft.semesterName,
+                    date = draft.startDate,
+                    weekCount = draft.weekCount,
+                    enabled = !isMutating,
+                    onNameChange = { onDraftChange(draft.copy(semesterName = it)) },
+                    onDateChange = { onDraftChange(draft.copy(startDate = it)) },
+                    onWeekCountChange = { onDraftChange(draft.copy(weekCount = it)) },
                 )
-                if (draft.mode == ProfileCreationMode.WITH_SEMESTER) {
-                    SemesterFields(
-                        name = draft.semesterName,
-                        date = draft.startDate,
-                        weekCount = draft.weekCount,
-                        onNameChange = { onDraftChange(draft.copy(semesterName = it)) },
-                        onDateChange = { onDraftChange(draft.copy(startDate = it)) },
-                        onWeekCountChange = { onDraftChange(draft.copy(weekCount = it)) },
-                    )
-                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm, enabled = !isMutating) {
-                Text(stringResource(R.string.profile_management_confirm_create))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.profile_management_cancel)) }
-        },
-    )
+        }
+    }
 }
 
 /** Profile 重命名弹窗。 */
@@ -483,27 +630,36 @@ private fun RenameProfileDialog(
     onConfirm: (Long, String) -> Unit,
 ) {
     var name by remember(dialog.profileId) { mutableStateOf(dialog.currentName) }
-    AlertDialog(
+    DawnActionDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.profile_management_rename)) },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text(stringResource(R.string.profile_management_profile_name)) },
-                singleLine = true,
+        title = stringResource(R.string.profile_management_rename),
+        isSaving = isMutating,
+        footer = { enabled ->
+            DawnDialogActions(
+                actions = listOf(
+                    DawnDialogAction(
+                        stringResource(R.string.profile_management_cancel), onDismiss, DawnDialogActionKind.Cancel,
+                    ),
+                    DawnDialogAction(
+                        label = stringResource(R.string.profile_management_confirm_rename),
+                        onClick = { onConfirm(dialog.profileId, name) },
+                        enabled = name.isNotBlank(),
+                    ),
+                ),
+                actionsEnabled = enabled,
             )
         },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(dialog.profileId, name) },
-                enabled = !isMutating && name.isNotBlank(),
-            ) { Text(stringResource(R.string.profile_management_confirm_rename)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.profile_management_cancel)) }
-        },
-    )
+    ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text(stringResource(R.string.profile_management_profile_name)) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !isMutating,
+            shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+            singleLine = true,
+        )
+    }
 }
 
 /** 指定 Profile 的活动学期选择。 */
@@ -556,33 +712,74 @@ private fun CreateSemesterDialog(
     onDismiss: () -> Unit,
     onConfirm: (Long, String, String, String) -> Unit,
 ) {
-    var name by remember(profileId) { mutableStateOf("") }
-    var date by remember(profileId) { mutableStateOf("") }
-    var weekCount by remember(profileId) { mutableStateOf("20") }
-    AlertDialog(
+    var draft by remember(profileId) { mutableStateOf(SemesterCreationDraft("", "", "20")) }
+    var formError by remember(profileId) { mutableStateOf<ProfileFormError?>(null) }
+    // 输入变化时同步清除旧错误，重组前再次提交也会校验最新草稿。
+    val updateDraft: (SemesterCreationDraft) -> Unit = { updated ->
+        if (updated != draft) {
+            draft = updated
+            formError = null
+        }
+    }
+    DawnFormSheet(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.profile_management_create_semester)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SemesterFields(
-                    name = name,
-                    date = date,
-                    weekCount = weekCount,
-                    onNameChange = { name = it },
-                    onDateChange = { date = it },
-                    onWeekCountChange = { weekCount = it },
-                )
-            }
+        title = stringResource(R.string.profile_management_create_semester),
+        error = formError?.let { stringResource(it.stringResourceId()) },
+        isSaving = isMutating,
+        actions = { enabled ->
+            ProfileFormActions(
+                confirmLabel = R.string.profile_management_confirm_create,
+                onDismiss = onDismiss,
+                onConfirm = {
+                    val submittedDraft = draft
+                    val error = validateProfileForm {
+                        (submittedDraft.buildSpec(ZoneId.systemDefault()) as? SemesterCreationBuildResult.Error)?.error
+                    }
+                    formError = error
+                    if (error == null) {
+                        onConfirm(
+                            profileId, submittedDraft.semesterName, submittedDraft.startDate, submittedDraft.weekCount,
+                        )
+                    }
+                },
+                enabled = enabled,
+            )
         },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(profileId, name, date, weekCount) },
-                enabled = !isMutating,
-            ) { Text(stringResource(R.string.profile_management_confirm_create)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.profile_management_cancel)) }
-        },
+    ) {
+        SemesterFields(
+            name = draft.semesterName,
+            date = draft.startDate,
+            weekCount = draft.weekCount,
+            enabled = !isMutating,
+            onNameChange = { updateDraft(draft.copy(semesterName = it)) },
+            onDateChange = { updateDraft(draft.copy(startDate = it)) },
+            onWeekCountChange = { updateDraft(draft.copy(weekCount = it)) },
+        )
+    }
+}
+
+/** 可解析但超出时间戳范围的日期也在当前表单内提示。 */
+private inline fun validateProfileForm(validation: () -> ProfileFormError?): ProfileFormError? = try {
+    validation()
+} catch (_: ArithmeticException) {
+    ProfileFormError.INVALID_DATE
+}
+
+/** 新建与学期选择共用固定操作区，提交时跟随 ViewModel 的忙碌状态。 */
+@Composable
+private fun ProfileFormActions(
+    @StringRes confirmLabel: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    enabled: Boolean,
+    @StringRes cancelLabel: Int = R.string.profile_management_cancel,
+) {
+    DawnDialogActions(
+        listOf(
+            DawnDialogAction(stringResource(cancelLabel), onDismiss, DawnDialogActionKind.Cancel),
+            DawnDialogAction(stringResource(confirmLabel), onConfirm),
+        ),
+        actionsEnabled = enabled,
     )
 }
 
@@ -592,64 +789,97 @@ private fun SemesterFields(
     name: String,
     date: String,
     weekCount: String,
+    enabled: Boolean,
     onNameChange: (String) -> Unit,
     onDateChange: (String) -> Unit,
     onWeekCountChange: (String) -> Unit,
 ) {
-    OutlinedTextField(
-        value = name,
-        onValueChange = onNameChange,
-        label = { Text(stringResource(R.string.profile_management_semester_name)) },
-        singleLine = true,
-    )
-    OutlinedTextField(
-        value = date,
-        onValueChange = onDateChange,
-        label = { Text(stringResource(R.string.profile_management_start_date)) },
-        singleLine = true,
-    )
-    OutlinedTextField(
-        value = weekCount,
-        onValueChange = onWeekCountChange,
-        label = { Text(stringResource(R.string.profile_management_week_count)) },
-        singleLine = true,
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = onNameChange,
+            label = { Text(stringResource(R.string.profile_management_semester_name)) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+            shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+            singleLine = true,
+        )
+        SettingsDateTextField(
+            value = date,
+            label = stringResource(R.string.profile_management_start_date),
+            onValueChange = onDateChange,
+            enabled = enabled,
+        )
+        OutlinedTextField(
+            value = weekCount,
+            onValueChange = onWeekCountChange,
+            label = { Text(stringResource(R.string.profile_management_week_count)) },
+            textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+            shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+            singleLine = true,
+        )
+    }
 }
 
 /** 永久删除二次确认，完整展示真实影响计数。 */
 @Composable
 private fun DeleteConfirmationDialog(
     impact: ProfileDeletionImpactUiModel,
-    enabled: Boolean,
+    canConfirmDeletion: Boolean,
+    isMutating: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    AlertDialog(
+    val surfaces = rememberDawnSurfacePalette()
+    DawnActionDialog(
         modifier = Modifier.testTag(ProfileManagementTestTags.DELETE_DIALOG),
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.profile_management_delete_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.profile_management_delete_warning))
-                Text(stringResource(R.string.profile_management_delete_profile, impact.profileName))
-                Text(stringResource(R.string.profile_management_delete_semesters, impact.semesterCount))
-                Text(stringResource(R.string.profile_management_delete_courses, impact.courseCount))
-                Text(stringResource(R.string.profile_management_delete_bindings, impact.sourceBindingCount))
-                Text(stringResource(R.string.profile_management_delete_accounts, impact.credentialCount))
-            }
+        title = stringResource(R.string.profile_management_delete_title),
+        isSaving = isMutating,
+        footer = { enabled ->
+            DawnDialogActions(
+                actions = listOf(
+                    DawnDialogAction(
+                        stringResource(R.string.profile_management_cancel), onDismiss, DawnDialogActionKind.Cancel,
+                    ),
+                    DawnDialogAction(
+                        label = stringResource(R.string.profile_management_delete_confirm),
+                        onClick = onConfirm,
+                        kind = DawnDialogActionKind.Destructive,
+                        enabled = canConfirmDeletion,
+                    ),
+                ),
+                actionsEnabled = enabled,
+            )
         },
-        confirmButton = {
-            TextButton(onClick = onConfirm, enabled = enabled) {
-                Text(
-                    text = stringResource(R.string.profile_management_delete_confirm),
-                    color = MaterialTheme.colorScheme.error,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.profile_management_delete_warning))
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .background(surfaces.cardMutedBackground, RoundedCornerShape(DawnDesignTokens.RadiusMedium))
+                    .padding(12.dp),
+            ) {
+                val rows = listOf(
+                    stringResource(R.string.profile_management_delete_profile, impact.profileName),
+                    stringResource(R.string.profile_management_delete_semesters, impact.semesterCount),
+                    stringResource(R.string.profile_management_delete_courses, impact.courseCount),
+                    stringResource(R.string.profile_management_delete_bindings, impact.sourceBindingCount),
+                    stringResource(R.string.profile_management_delete_accounts, impact.credentialCount),
                 )
+                rows.forEachIndexed { index, row ->
+                    if (index > 0) HorizontalDivider(color = surfaces.divider)
+                    Text(
+                        row,
+                        modifier = Modifier.padding(vertical = 6.dp),
+                        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                    )
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.profile_management_cancel)) }
-        },
-    )
+        }
+    }
 }
 
 /** 创建模式对应的本地化名称。 */
