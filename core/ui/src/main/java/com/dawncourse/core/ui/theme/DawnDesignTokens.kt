@@ -1,14 +1,12 @@
 package com.dawncourse.core.ui.theme
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +19,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,13 +34,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.dawncourse.core.ui.components.rememberDawnPressIndication
 
 /**
  * Dawn Course 统一视觉设计令牌（Surface Ladder、圆角阶梯、间距标尺）
@@ -214,9 +213,9 @@ fun <T> DawnSegmentedControl(
             .padding(trackPadding),
     ) {
         val segmentWidth = maxWidth / options.size
-        val targetOffset = segmentWidth * safeSelected
-        val indicatorOffset = animateDpAsState(
-            targetValue = targetOffset,
+        // 在段索引空间保留瞬时速度，窗口宽度变化时直接用新段宽换算位置。
+        val indicatorIndex = animateFloatAsState(
+            targetValue = safeSelected.toFloat(),
             animationSpec = if (reducedMotion) snap() else DawnMotionTokens.playfulSpring(),
             label = "segmentedIndicatorOffset",
         )
@@ -226,8 +225,8 @@ fun <T> DawnSegmentedControl(
             modifier = Modifier
                 .offset {
                     // 在放置阶段读取动画值；系统关闭动效时立即对齐目标。
-                    val offset = if (reducedMotion) targetOffset else indicatorOffset.value
-                    IntOffset(offset.roundToPx(), 0)
+                    val index = if (reducedMotion) safeSelected.toFloat() else indicatorIndex.value
+                    IntOffset((segmentWidth * index.coerceIn(0f, options.lastIndex.toFloat())).roundToPx(), 0)
                 }
                 .width(segmentWidth)
                 .fillMaxHeight()
@@ -237,7 +236,7 @@ fun <T> DawnSegmentedControl(
         )
 
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().selectableGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Start,
         ) {
@@ -253,16 +252,15 @@ fun <T> DawnSegmentedControl(
                     animationSpec = if (reducedMotion) snap() else tween(DawnMotionTokens.DURATION_QUICK_MS),
                     label = "segmentedTextColor",
                 )
-                val interactionSource = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(innerRadius))
-                        .semantics { selected = isSelected }
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
+                        .selectable(
+                            selected = isSelected,
+                            interactionSource = null,
+                            indication = rememberDawnPressIndication(inScrollableContainer = false),
                             role = Role.Tab,
                         ) {
                             if (!isSelected) {
