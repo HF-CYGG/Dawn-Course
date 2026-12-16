@@ -111,6 +111,30 @@ class ProfileManagementViewModelTest {
     }
 
     @Test
+    fun semesterPickerCannotBeDismissedOrReplacedWhileSelectionIsSaving() = runBlocking {
+        val pending = CompletableDeferred<ProfileMutationResult>()
+        val repository = FakeProfileRepository(
+            initialSummaries = summary(),
+            initialContext = activeContext,
+            semesters = mapOf(profile.id to listOf(semester)),
+            pendingSemesterSelection = pending,
+        )
+        val viewModel = createViewModel(repository)
+        viewModel.openSemesterPicker(profile.id)
+        viewModel.setActiveSemester(profile.id, semester.id)
+        withTimeout(1_000L) { viewModel.uiState.first { it.isMutating } }
+
+        viewModel.dismissDialog()
+        viewModel.openCreateSemesterDialog(profile.id)
+        assertEquals(ProfileManagementDialog.SemesterPicker(profile.id), viewModel.uiState.value.dialog)
+
+        pending.complete(ProfileMutationResult.Rejected("模拟学期保存失败"))
+        withTimeout(1_000L) { viewModel.uiState.first { !it.isMutating } }
+        viewModel.dismissDialog()
+        assertEquals(ProfileManagementDialog.None, viewModel.uiState.value.dialog)
+    }
+
+    @Test
     fun deletionRequiresPreviewAndShowsAllImpactCounts() = runBlocking {
         val second = profile.copy(
             id = 2L,
@@ -229,6 +253,7 @@ class ProfileManagementViewModelTest {
         semesters: Map<Long, List<Semester>>,
         private val deletionImpact: ProfileDeletionImpact? = null,
         private val pendingPreviews: Iterator<CompletableDeferred<ProfileDeletionImpact?>>? = null,
+        private val pendingSemesterSelection: CompletableDeferred<ProfileMutationResult>? = null,
     ) : TimetableProfileRepository {
         private val profilesFlow = MutableStateFlow(initialSummaries.map(TimetableProfileSummary::profile))
         private val summariesFlow = MutableStateFlow(initialSummaries)
@@ -254,6 +279,7 @@ class ProfileManagementViewModelTest {
         }
         override suspend fun setActiveSemester(profileId: Long, semesterId: Long?): ProfileMutationResult {
             activeSemesters += profileId to semesterId
+            if (pendingSemesterSelection != null) return pendingSemesterSelection.await()
             return ProfileMutationResult.Success(contextFlow.value ?: error("missing context"))
         }
         override suspend fun create(request: ProfileCreationRequest): ProfileMutationResult {

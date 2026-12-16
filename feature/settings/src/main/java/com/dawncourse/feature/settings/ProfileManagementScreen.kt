@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -94,8 +93,8 @@ import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.pressScale
-import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
+import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import com.dawncourse.core.ui.theme.tabularNumbers
 import java.time.ZoneId
 
@@ -508,6 +507,7 @@ private fun ProfileManagementDialogs(
         is ProfileManagementDialog.SemesterPicker -> SemesterPickerDialog(
             profileId = dialog.profileId,
             semesters = uiState.semestersByProfile[dialog.profileId].orEmpty(),
+            isMutating = uiState.isMutating,
             onDismiss = onDismiss,
             onCreateSemester = onOpenCreateSemester,
             onSelect = onSetActiveSemester,
@@ -667,41 +667,76 @@ private fun RenameProfileDialog(
 private fun SemesterPickerDialog(
     profileId: Long,
     semesters: List<ProfileSemesterUiModel>,
+    isMutating: Boolean,
     onDismiss: () -> Unit,
     onCreateSemester: (Long) -> Unit,
     onSelect: (Long, Long) -> Unit,
 ) {
-    AlertDialog(
+    var query by remember(profileId) { mutableStateOf("") }
+    val filtered = remember(semesters, query) { semesters.filter { it.name.contains(query.trim(), ignoreCase = true) } }
+    val listState = rememberLazyListState(semesters.indexOfFirst { it.isActive }.coerceAtLeast(0))
+    DawnFormSheet(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.profile_management_select_semester)) },
-        text = {
-            Column {
-                if (semesters.isEmpty()) {
-                    Text(stringResource(R.string.profile_management_semester_empty))
-                } else {
-                    semesters.forEach { semester ->
-                        TextButton(
-                            onClick = { onSelect(profileId, semester.id) },
-                            modifier = Modifier.fillMaxWidth(),
+        title = stringResource(R.string.profile_management_select_semester),
+        isSaving = isMutating,
+        scrollContent = false,
+        actions = { enabled ->
+            ProfileFormActions(
+                R.string.profile_management_create_semester, onDismiss, { onCreateSemester(profileId) }, enabled,
+                cancelLabel = R.string.profile_management_close,
+            )
+        },
+    ) {
+        val surfaces = rememberDawnSettingsSurfacePalette()
+        val scheme = MaterialTheme.colorScheme
+        if (semesters.size >= 8 || query.isNotEmpty()) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text(stringResource(R.string.storage_search_semesters)) },
+                enabled = !isMutating,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (filtered.isEmpty()) {
+            val message = if (semesters.isEmpty()) R.string.profile_management_semester_empty else R.string.storage_no_semester_matches
+            Text(stringResource(message))
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f).selectableGroup(),
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(filtered, key = { it.id }) { semester ->
+                    Surface(
+                        selected = semester.isActive,
+                        onClick = { onSelect(profileId, semester.id) },
+                        enabled = !isMutating,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                        color = surfaces.card,
+                        contentColor = surfaces.onSurface,
+                    ) {
+                        Row(
+                            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(semester.name, modifier = Modifier.weight(1f))
                             if (semester.isActive) {
-                                Text(stringResource(R.string.profile_management_current))
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = stringResource(R.string.profile_management_current),
+                                    tint = scheme.primary,
+                                )
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onCreateSemester(profileId) }) {
-                Text(stringResource(R.string.profile_management_create_semester))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.profile_management_close)) }
-        },
-    )
+        }
+    }
 }
 
 /** 在指定 Profile 内创建并激活一个新学期。 */

@@ -224,7 +224,8 @@ class ProfileManagementViewModel private constructor(
     /** 打开指定 Profile 的新学期弹窗。 */
     fun openCreateSemesterDialog(profileId: Long) {
         interactionState.update {
-            it.copy(dialog = ProfileManagementDialog.CreateSemester(profileId))
+            if (it.dialog is ProfileManagementDialog.SemesterPicker && it.isMutating) it
+            else it.copy(dialog = ProfileManagementDialog.CreateSemester(profileId))
         }
     }
 
@@ -306,9 +307,12 @@ class ProfileManagementViewModel private constructor(
         ) { profileRepository.delete(impact.profileId) }
     }
 
-    /** 关闭任意管理弹窗。 */
+    /** 关闭当前弹窗。学期选择实际写入时拦截重组前到达的关闭事件。 */
     fun dismissDialog() {
-        interactionState.update { it.copy(dialog = ProfileManagementDialog.None) }
+        interactionState.update {
+            if (it.dialog is ProfileManagementDialog.SemesterPicker && it.isMutating) it
+            else it.copy(dialog = ProfileManagementDialog.None)
+        }
     }
 
     /** 组合各 Profile 的学期 Flow，并保持 Profile 边界。 */
