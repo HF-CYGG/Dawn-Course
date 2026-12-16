@@ -38,11 +38,11 @@ class DawnApp : Application(), Configuration.Provider {
 
     /** 主进程唯一数据库启动 Runtime；隔离脚本进程不会启动它。 */
     @Inject
-    lateinit var databaseStartupRuntime: DatabaseStartupRuntime
+    lateinit var databaseStartupRuntime: Lazy<DatabaseStartupRuntime>
 
     /** 仅从 DataStore 和 no-backup 文件读取，绝不触发 AppDatabase 或 DAO。 */
     @Inject
-    lateinit var startupSnapshotRuntime: StartupSnapshotRuntime
+    lateinit var startupSnapshotRuntime: Lazy<StartupSnapshotRuntime>
 
     /** 仅恢复态需要撤下旧的课程状态通知与展示边界。 */
     @Inject
@@ -82,11 +82,9 @@ class DawnApp : Application(), Configuration.Provider {
             requireHiltWorkerFactoryInjected()
             val processName = ApplicationProcessNameResolver.resolve(this)
             if (ApplicationProcessPolicy.shouldInitializeSystemSurfaces(packageName, processName)) {
-                // 两者各自提交 IO 后立即返回；快照读取从不等待或打开 Room。
-                startupSnapshotRuntime.start()
-                databaseStartupRuntime.start()
+                // 观察安全状态，覆盖首次由后台入口按需打开数据库的进程。
                 startupRuntimeScope.launch {
-                    databaseStartupRuntime.state.collect { state ->
+                    databaseStartupRuntime.get().state.collect { state ->
                         if (state is DatabaseRuntimeState.RecoveryRequired ||
                             state == DatabaseRuntimeState.StartupBlocked
                         ) {
@@ -107,7 +105,7 @@ class DawnApp : Application(), Configuration.Provider {
                                             Log.w(TAG, "clear recovery-safe course status failed type=${failure.javaClass.simpleName}")
                                         }
                                 },
-                                invalidateSnapshot = startupSnapshotRuntime::invalidate,
+                                invalidateSnapshot = { startupSnapshotRuntime.get().invalidate() },
                             )
                         }
                     }

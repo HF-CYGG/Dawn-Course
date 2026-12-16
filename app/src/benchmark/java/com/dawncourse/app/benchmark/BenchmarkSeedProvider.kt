@@ -174,6 +174,7 @@ class BenchmarkSeedProvider : ContentProvider() {
             appContext,
             BenchmarkEntryPoint::class.java
         ).databaseStartupRuntime()
+        runtime.start()
         runBlocking {
             withTimeout(BENCHMARK_DATABASE_READY_TIMEOUT_MS) {
                 runtime.state.filter { state -> state !is DatabaseRuntimeState.Starting }.first()

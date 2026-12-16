@@ -180,6 +180,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) pendingWidgetCourse = WidgetCourseLink.read(intent)
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        startupSnapshotRuntime.start()
+        databaseStartupRuntime.start()
         if (savedInstanceState == null) enqueueSharedTimetable(intent)
 
         // 开启 Edge-to-Edge 沉浸式模式

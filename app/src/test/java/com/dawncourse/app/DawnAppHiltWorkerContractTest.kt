@@ -35,17 +35,19 @@ class DawnAppHiltWorkerContractTest {
     }
 
     @Test
-    fun `主进程并行启动快照读取且恢复状态会撤销快照`() {
+    fun `主进程只观察恢复事件 课表入口并行启动两条路径`() {
         val source = projectFile("src/main/java/com/dawncourse/app/DawnApp.kt").readText()
+        val activity = projectFile("src/main/java/com/dawncourse/app/MainActivity.kt").readText()
 
         assertTrue(source.contains("StartupSnapshotRuntime"))
-        assertTrue(source.contains("startupSnapshotRuntime.start()"))
-        assertTrue(source.contains("invalidateSnapshot = startupSnapshotRuntime::invalidate"))
+        assertFalse(source.contains("startupSnapshotRuntime.start()"))
+        assertFalse(source.contains("databaseStartupRuntime.start()"))
+        assertTrue(source.contains("startupSnapshotRuntime.get().invalidate()"))
         assertTrue(source.contains("WidgetSyncManager.enterRecoveryState"))
-        assertTrue(
-            source.indexOf("startupSnapshotRuntime.start()") <
-                source.indexOf("databaseStartupRuntime.start()")
-        )
+        val snapshotStart = activity.indexOf("startupSnapshotRuntime.start()")
+        val dbStart = activity.indexOf("databaseStartupRuntime.start()")
+        assertTrue(snapshotStart >= 0 && dbStart > snapshotStart)
+        assertTrue(activity.indexOf("setContent {") > dbStart)
     }
 
     @Test

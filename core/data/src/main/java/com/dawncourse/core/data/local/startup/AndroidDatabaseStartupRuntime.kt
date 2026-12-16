@@ -103,7 +103,7 @@ class DatabaseStartupRuntime @Inject constructor(
     /** Compose 只观察稳定状态；数据库句柄不会进入状态对象。 */
     val state: StateFlow<DatabaseRuntimeState> = controller.state
 
-    /** 主进程 Application 提交唯一 IO 初始化；脚本隔离进程不得调用。 */
+    /** UI 或需要业务数据的后台入口提交唯一 IO 初始化；脚本隔离进程不得调用。 */
     fun start() {
         controller.start(applicationScope)
     }
@@ -117,8 +117,9 @@ class DatabaseStartupRuntime @Inject constructor(
     /** Worker/Widget/Receiver 的无阻塞启动守卫。 */
     override fun readiness(): OperationalDataReadiness = controller.readiness()
 
-    /** 一次性广播（AlarmManager）用的有限等待；超时后回落到彼时的即时状态。 */
+    /** 冷进程后台入口按需开库；超时只结束调用方的等待，不取消进程级初始化。 */
     override suspend fun awaitReadiness(timeoutMillis: Long): OperationalDataReadiness {
+        start()
         withTimeoutOrNull(timeoutMillis) {
             state.first { current -> current !is DatabaseRuntimeState.Starting }
         }

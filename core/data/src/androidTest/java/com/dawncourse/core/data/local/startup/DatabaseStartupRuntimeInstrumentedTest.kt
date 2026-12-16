@@ -14,6 +14,7 @@ import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.LocalBackupData
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.TimetableProfile
+import com.dawncourse.core.domain.repository.OperationalDataReadiness
 import com.google.gson.GsonBuilder
 import java.io.File
 import java.security.KeyStore
@@ -24,6 +25,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -49,10 +51,15 @@ class DatabaseStartupRuntimeInstrumentedTest {
 
     @Test
     fun newEncryptedDatabaseCanBeReopenedByAnotherColdRuntime() = runBlocking {
-        val first = newRuntime().also(DatabaseStartupRuntime::start)
-        assertEquals(DatabaseRuntimeState.Ready, awaitTerminal(first))
+        val first = newRuntime()
+        assertEquals(OperationalDataReadiness.STARTING, first.readiness())
+        assertFalse(databaseFile.exists())
+        assertEquals(OperationalDataReadiness.READY, first.awaitReadiness(30_000))
         assertFalse(hasPlaintextHeader(databaseFile))
-        first.requireReadyDatabase().close()
+        val handle = first.requireReadyDatabase()
+        assertEquals(OperationalDataReadiness.READY, first.awaitReadiness(30_000))
+        assertSame(handle, first.requireReadyDatabase())
+        handle.close()
 
         val reopened = newRuntime().also(DatabaseStartupRuntime::start)
 

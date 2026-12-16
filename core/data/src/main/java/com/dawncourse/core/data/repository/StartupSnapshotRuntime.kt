@@ -65,7 +65,7 @@ class StartupSnapshotRuntime(
     /** 日历事务结束后，实时 Root 可为仍适用快照的活动学期更新缓存。 */
     val scheduleMutationRevision: StateFlow<Long> = mutableScheduleMutationRevision.asStateFlow()
 
-    /** Application 主进程在数据库 Runtime 启动的同时调用一次。 */
+    /** 首次需要快照的调用方启动一次独立于数据库的读取。 */
     fun start() {
         if (!started.compareAndSet(false, true)) return
         readJob = scope.launch {
