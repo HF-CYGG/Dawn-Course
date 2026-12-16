@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance_font">字体风格</string>
+    <string name="settings_appearance_font_system">跟随系统</string>
+    <string name="settings_appearance_font_serif">衬线</string>
+    <string name="settings_appearance_font_monospace">等宽</string>
+</resources>

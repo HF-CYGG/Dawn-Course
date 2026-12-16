@@ -14,6 +14,7 @@
     <string name="dawn_week_even">双周</string>
     <string name="dawn_week_number">第 %1$s 周</string>
     <string name="dawn_week_highlighted">第 %1$s 周，提示周</string>
+    <string name="dawn_course_adjusted_badge">调</string>
     <string name="dawn_batch_title">快捷节次设置</string>
     <string name="dawn_batch_subtitle">快速生成全天课程时间表</string>
     <string name="dawn_batch_basic">基础设置</string>

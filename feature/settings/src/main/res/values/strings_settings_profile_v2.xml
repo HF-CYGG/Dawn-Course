@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="profile_v2_confirm">确定</string>
     <string name="profile_v2_date_button">%1$s · %2$s</string>
     <string name="profile_v2_date_unselected">请选择</string>
+    <string name="profile_v2_color_title">选择网格线颜色</string>
+    <string name="profile_v2_color_hex">自定义 Hex 色值</string>
+    <string name="profile_v2_color_invalid_hex">请输入六位色值，例如 #A9C7D8。</string>
+    <string name="profile_v2_color_presets">预设颜色</string>
+    <string name="profile_v2_color_preset">预设颜色 %1$s</string>
+    <string name="profile_v2_color_hue">色相</string>
+    <string name="profile_v2_color_saturation">饱和度</string>
+    <string name="profile_v2_color_value">亮度</string>
 </resources>

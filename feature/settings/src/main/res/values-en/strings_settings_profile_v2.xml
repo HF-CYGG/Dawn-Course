@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="profile_v2_confirm">Confirm</string>
     <string name="profile_v2_date_button">%1$s · %2$s</string>
     <string name="profile_v2_date_unselected">Select a date</string>
+    <string name="profile_v2_color_title">Grid line color</string>
+    <string name="profile_v2_color_hex">Custom Hex color</string>
+    <string name="profile_v2_color_invalid_hex">Enter six Hex digits, such as #A9C7D8.</string>
+    <string name="profile_v2_color_presets">Preset colors</string>
+    <string name="profile_v2_color_preset">Preset color %1$s</string>
+    <string name="profile_v2_color_hue">Hue</string>
+    <string name="profile_v2_color_saturation">Saturation</string>
+    <string name="profile_v2_color_value">Value</string>
 </resources>

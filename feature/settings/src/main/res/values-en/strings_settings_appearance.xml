@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_appearance_font">Font style</string>
+    <string name="settings_appearance_font_system">System</string>
+    <string name="settings_appearance_font_serif">Serif</string>
+    <string name="settings_appearance_font_monospace">Monospace</string>
+</resources>
