@@ -101,6 +101,25 @@
     <string name="settings_show_header_date_desc">Show dates below the days of the week</string>
     <string name="settings_hide_other_weeks">Hide courses from other weeks</string>
     <string name="settings_hide_other_weeks_desc">Only show courses scheduled for the displayed week</string>
+    <string name="settings_reminder_desc">Notify %1$d min before class</string>
+    <string name="settings_minutes">%1$d min</string>
+    <string name="settings_class_reminder">Class reminders</string>
+    <string name="settings_reminder_lead">Remind me before class</string>
+    <string name="settings_auto_mute">Auto-silence</string>
+    <string name="settings_auto_mute_off">Silence the device during class</string>
+    <string name="settings_auto_mute_dnd">Uses Dawn Course\'s Do Not Disturb during class</string>
+    <string name="settings_auto_mute_unsupported">Vibrates during class because this Android version lacks app-level Do Not Disturb</string>
+    <string name="settings_auto_mute_no_permission">Vibrates during class until Do Not Disturb access is granted</string>
+    <string name="settings_dnd_permission">Do Not Disturb access</string>
+    <string name="settings_dnd_missing">Grant access to use Do Not Disturb during class</string>
+    <string name="settings_reminder_diagnostics">Reminder diagnostics</string>
+    <string name="settings_reminder_diagnostics_desc">View schedules and delivery history</string>
+    <string name="settings_exact_alarm">Exact alarms</string>
+    <string name="settings_exact_alarm_available">Class reminders and auto-silence can run at the scheduled time</string>
+    <string name="settings_exact_alarm_limited">Inexact scheduling may delay reminders</string>
+    <string name="settings_battery_optimization">Battery optimization</string>
+    <string name="settings_battery_limited">Battery saving may delay background recovery. Check Dawn Course in system settings.</string>
+    <string name="settings_battery_available">Dawn Course is exempt from battery optimization</string>
     <string name="settings_appearance_theme_group">Theme and wallpaper</string>
     <string name="settings_theme_mode">Theme mode</string>
     <string name="settings_dynamic_color">Dynamic color (Material You)</string>
@@ -151,4 +170,7 @@
     <string name="settings_check_update">Check for updates</string>
     <string name="settings_current_version">Version v%1$s</string>
     <string name="settings_appearance_summary">%1$s · %2$s</string>
+    <string name="settings_notification_summary">Enabled: %1$d</string>
+    <string name="settings_notification_preferences">Reminders and auto-silence</string>
+    <string name="settings_notification_reliability">Scheduling reliability</string>
 </resources>
