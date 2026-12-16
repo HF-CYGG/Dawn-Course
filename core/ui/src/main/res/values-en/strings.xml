@@ -9,4 +9,22 @@
     <string name="dawn_time_input">Enter time</string>
     <string name="dawn_time_switch_dial">Switch to clock dial</string>
     <string name="dawn_time_switch_input">Switch to keyboard input</string>
+    <string name="dawn_batch_title">Quick schedule setup</string>
+    <string name="dawn_batch_subtitle">Generate times for the whole day</string>
+    <string name="dawn_batch_basic">Period lengths</string>
+    <string name="dawn_batch_duration">Lesson (min)</string>
+    <string name="dawn_batch_break">Break (min)</string>
+    <string name="dawn_batch_nodes">Start times</string>
+    <string name="dawn_batch_morning">Morning (period 1)</string>
+    <string name="dawn_batch_afternoon">Afternoon</string>
+    <string name="dawn_batch_evening">Evening</string>
+    <string name="dawn_batch_afternoon_section">PM period</string>
+    <string name="dawn_batch_evening_section">Eve. period</string>
+    <string name="dawn_batch_time_node">%1$s %2$s</string>
+    <string name="dawn_batch_generate">Generate times</string>
+    <string name="dawn_batch_summary">Periods to generate: %1$d · %2$s – %3$s</string>
+    <string name="dawn_batch_count_error">At least one period is required per day</string>
+    <string name="dawn_batch_duration_error">Enter a whole number greater than zero for lesson length</string>
+    <string name="dawn_batch_break_error">Enter zero or a positive whole number for break length</string>
+    <string name="dawn_batch_section_range">Enter a start period from 1 to %1$d</string>
 </resources>
