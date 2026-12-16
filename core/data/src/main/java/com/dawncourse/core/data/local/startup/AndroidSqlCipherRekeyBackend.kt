@@ -156,6 +156,8 @@ class AndroidSqlCipherRekeyBackend : SqlCipherRekeyBackend {
         material: DatabaseKeyMaterial,
         block: (ByteArray) -> T
     ): T = material.useSqlCipherBytes { managed ->
+        // 旧库冷启动先执行 rekey，此时 Room 还未加载 SQLCipher。
+        SqlCipherNativeLoader.ensureLoaded()
         val copy = managed.copyOf()
         try {
             block(copy)
