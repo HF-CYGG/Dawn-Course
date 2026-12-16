@@ -57,6 +57,12 @@ object DawnDesignTokens {
     /** 标准分组卡片与列表卡片圆角 */
     val RadiusCard = 18.dp
 
+    /** 设置分组卡片由外层统一裁切，行内不再各自描边。 */
+    val RadiusListGroup = 26.dp
+
+    /** 设置行之间的细分割线。 */
+    val ListHairline = 0.5.dp
+
     /** 重点卡片与弹层内部大容器圆角 */
     val RadiusLarge = 22.dp
 
@@ -92,6 +98,20 @@ data class DawnSurfacePalette(
  */
 @Composable
 fun rememberDawnSurfacePalette(): DawnSurfacePalette {
+    if (LocalDawnSettingsSheetSurface.current) {
+        // 批量生成等既有共享组件嵌入新 Sheet 时，也跟随当前叠层的色阶。
+        val sheet = rememberDawnSettingsSurfacePalette()
+        return remember(sheet) {
+            DawnSurfacePalette(
+                pageBackground = sheet.page,
+                cardBackground = sheet.card,
+                cardMutedBackground = sheet.card,
+                cardBorder = Color.Transparent,
+                divider = sheet.divider,
+                trackBackground = sheet.block,
+            )
+        }
+    }
     val scheme = MaterialTheme.colorScheme
     // 以当前 ColorScheme 自身背景亮度判定深浅模式，确保手动切换主题时也与系统解耦准确生效
     val isDark = scheme.background.luminance() < 0.5f
