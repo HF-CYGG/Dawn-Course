@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="profile_v2_confirm">Confirm</string>
+    <string name="profile_v2_edit">Edit</string>
+    <string name="profile_v2_remove">Remove</string>
     <string name="profile_v2_saving">Saving…</string>
     <string name="profile_v2_semester_title">Semester settings</string>
     <string name="profile_v2_semester_weeks">Total weeks</string>
@@ -10,9 +12,35 @@
     <string name="profile_v2_semester_confirm_title">Shorten the semester?</string>
     <string name="profile_v2_semester_confirm_message">Classes are scheduled in week %1$d. Setting the semester to %2$d weeks will hide some classes.</string>
     <string name="profile_v2_calendar_title">Semester schedule</string>
+    <string name="profile_v2_date_range">%1$s to %2$s</string>
+    <string name="profile_v2_date_start">Start date</string>
+    <string name="profile_v2_date_end">End date</string>
+    <string name="profile_v2_date_order_error">End date must be on or after the start date.</string>
     <string name="profile_v2_date_button">%1$s · %2$s</string>
     <string name="profile_v2_date_unselected">Select a date</string>
     <string name="profile_v2_rules_title">Teaching day rules</string>
+    <string name="profile_v2_rules_empty">No cancellations or teaching day changes</string>
+    <string name="profile_v2_rules_editor">Teaching day rule</string>
+    <string name="profile_v2_rules_single">Single-day cancellation</string>
+    <string name="profile_v2_rules_range">Multi-day cancellation</string>
+    <string name="profile_v2_rules_apply">Apply a teaching day</string>
+    <string name="profile_v2_rules_apply_summary">%1$s follows %2$s</string>
+    <string name="profile_v2_rules_move">Move the original teaching day</string>
+    <string name="profile_v2_rules_move_on">Regular classes are cancelled on the original date</string>
+    <string name="profile_v2_rules_move_off">Classes remain on the original date</string>
+    <string name="profile_v2_rules_undo">Undo last removal</string>
+    <string name="profile_v2_rules_add">Add teaching day rule</string>
+    <string name="profile_v2_rules_save">Save rules</string>
+    <string name="profile_v2_rules_changed">Teaching day rules have changed. Close and reopen this dialog to edit the latest rules.</string>
+    <string name="profile_v2_rules_save_error">Could not save the rules. Check the semester and dates, then try again.</string>
+    <string name="profile_v2_rules_effective_date">Effective date</string>
+    <string name="profile_v2_rules_original_date">Original teaching day</string>
+    <string name="profile_v2_rules_missing_original">Select the original teaching day to apply.</string>
+    <string name="profile_v2_rules_apply_single_only">A teaching day can only be applied to one date.</string>
+    <string name="profile_v2_rules_move_requires_original">Select the original teaching day to move it.</string>
+    <string name="profile_v2_rules_same_date">The original teaching day must differ from the effective date.</string>
+    <string name="profile_v2_rules_overlap">The effective date overlaps an existing rule.</string>
+    <string name="profile_v2_rules_already_moved">This teaching day has already been moved to another date.</string>
     <string name="profile_v2_color_title">Grid line color</string>
     <string name="profile_v2_color_hex">Custom Hex color</string>
     <string name="profile_v2_color_invalid_hex">Enter six Hex digits, such as #A9C7D8.</string>

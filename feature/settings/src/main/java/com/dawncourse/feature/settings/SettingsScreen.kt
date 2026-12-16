@@ -649,7 +649,7 @@ fun SettingsScreen(
                                                         },
                                                     )
                                                 } else {
-                                                    TeachingDayRulesDialog(
+                                                    TeachingDayRulesSettingsPage(
                                                         target = target,
                                                         onDismiss = guard(::goBack),
                                                         onSave = { rules ->

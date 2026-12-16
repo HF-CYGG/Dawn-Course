@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="profile_v2_confirm">确定</string>
+    <string name="profile_v2_edit">编辑</string>
+    <string name="profile_v2_remove">移除</string>
     <string name="profile_v2_saving">正在保存…</string>
     <string name="profile_v2_semester_title">学期设置</string>
     <string name="profile_v2_semester_weeks">总周数</string>
@@ -10,9 +12,35 @@
     <string name="profile_v2_semester_confirm_title">确认缩短学期？</string>
     <string name="profile_v2_semester_confirm_message">第 %1$d 周仍有课程。设置为 %2$d 周后，部分课程将无法显示。</string>
     <string name="profile_v2_calendar_title">当前学期作息</string>
+    <string name="profile_v2_date_range">%1$s 至 %2$s</string>
+    <string name="profile_v2_date_start">开始日期</string>
+    <string name="profile_v2_date_end">结束日期</string>
+    <string name="profile_v2_date_order_error">结束日期须在开始日期当天或之后。</string>
     <string name="profile_v2_date_button">%1$s · %2$s</string>
     <string name="profile_v2_date_unselected">请选择</string>
     <string name="profile_v2_rules_title">整日教学安排</string>
+    <string name="profile_v2_rules_empty">暂无停课或教学日调整</string>
+    <string name="profile_v2_rules_editor">日期安排</string>
+    <string name="profile_v2_rules_single">单日停课</string>
+    <string name="profile_v2_rules_range">区间停课</string>
+    <string name="profile_v2_rules_apply">套用教学日</string>
+    <string name="profile_v2_rules_apply_summary">%1$s 套用 %2$s</string>
+    <string name="profile_v2_rules_move">移动原教学日</string>
+    <string name="profile_v2_rules_move_on">原教学日不再按常规排课</string>
+    <string name="profile_v2_rules_move_off">原教学日保留课程</string>
+    <string name="profile_v2_rules_undo">撤销上次移除</string>
+    <string name="profile_v2_rules_add">添加日期安排</string>
+    <string name="profile_v2_rules_save">保存安排</string>
+    <string name="profile_v2_rules_changed">整日教学安排已变化，请关闭并重新打开后编辑。</string>
+    <string name="profile_v2_rules_save_error">无法保存，请核对当前学期和日期安排后重试。</string>
+    <string name="profile_v2_rules_effective_date">生效日期</string>
+    <string name="profile_v2_rules_original_date">原教学日</string>
+    <string name="profile_v2_rules_missing_original">请选择要套用的原教学日。</string>
+    <string name="profile_v2_rules_apply_single_only">套用教学日只支持单日。</string>
+    <string name="profile_v2_rules_move_requires_original">移动时须指定原教学日。</string>
+    <string name="profile_v2_rules_same_date">原教学日须与生效日期不同。</string>
+    <string name="profile_v2_rules_overlap">生效日期与已有安排重叠。</string>
+    <string name="profile_v2_rules_already_moved">该原教学日已移到其他日期。</string>
     <string name="profile_v2_color_title">选择网格线颜色</string>
     <string name="profile_v2_color_hex">自定义 Hex 色值</string>
     <string name="profile_v2_color_invalid_hex">请输入六位色值，例如 #A9C7D8。</string>

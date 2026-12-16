@@ -30,6 +30,23 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
+/** 长列表自管滚动。退场层停止接受新滚动及打开编辑器的操作。 */
+@Composable
+internal fun ScheduleSettingsList(content: @Composable ColumnScope.() -> Unit) {
+    val interactive = LocalSettingsPageInteraction.current()
+    val scrollState = rememberScrollState()
+    LaunchedEffect(interactive) {
+        if (!interactive) scrollState.stopScroll(MutatePriority.PreventUserInput)
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .verticalScroll(scrollState, enabled = interactive)
+            .padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        content = content,
+    )
+}
+
 /** 表单和子页共用确认与取消操作，禁用状态覆盖写入期间。 */
 @Composable
 internal fun ScheduleFormActions(
