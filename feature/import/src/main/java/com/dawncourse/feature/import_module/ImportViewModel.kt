@@ -116,6 +116,9 @@ enum class ParsePipelineStage {
     CLOUD_FAILED
 }
 
+/** 云端已处理请求，但没有可用课程结果。 */
+internal const val CLOUD_EMPTY_RESULT = "cloud_empty_result"
+
 /**
  * 导入页面的 UI 状态
  *
@@ -279,6 +282,23 @@ private data class LlmFallbackResult(
     val taskId: String = "",
     val failureReason: String = ""
 )
+
+/** 保留普通导入的失败文案，同时给需要本地化的调用方保留可重试终态。 */
+internal fun ImportUiState.finishCloudParseFailure(failureReason: String, taskId: String): ImportUiState {
+    val presentation = buildCloudParseFailurePresentation(failureReason.ifBlank { "请确认页面数据完整或稍后重试" })
+    val failureType = when {
+        presentation.isRetryable -> CLOUD_EMPTY_RESULT
+        parseFailureType == CLOUD_EMPTY_RESULT -> ""
+        else -> parseFailureType
+    }
+    return copy(
+        isLoading = false,
+        parsePipelineStage = ParsePipelineStage.CLOUD_FAILED,
+        parseFailureType = failureType,
+        latestLlmTaskId = taskId,
+        resultText = presentation.userMessage,
+    )
+}
 
 /** 导入外部 I/O 失败时的固定用户提示，禁止拼接异常、URL 或凭据。 */
 internal fun importOperationFailureText(): String = "导入失败，请稍后重试"
@@ -1466,7 +1486,7 @@ class ImportViewModel @Inject constructor(
                     if (parsed.isNotEmpty()) {
                         return LlmFallbackResult(courses = parsed, taskId = taskId)
                     }
-                    return LlmFallbackResult(taskId = taskId, failureReason = "cloud_empty_result")
+                    return LlmFallbackResult(taskId = taskId, failureReason = CLOUD_EMPTY_RESULT)
                 }
                 com.dawncourse.core.domain.model.LlmParseStatus.FAILED -> {
                     return LlmFallbackResult(
@@ -1916,16 +1936,8 @@ class ImportViewModel @Inject constructor(
                     it.copy(isLoading = false, parsePipelineStage = ParsePipelineStage.IDLE, resultText = "课表已切换，请重新提取")
                 }
             } else {
-                val cloudFailurePresentation = buildCloudParseFailurePresentation(
-                    fallbackResult.failureReason.ifBlank { "请确认页面数据完整或稍后重试" }
-                )
                 _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        parsePipelineStage = ParsePipelineStage.CLOUD_FAILED,
-                        latestLlmTaskId = fallbackResult.taskId,
-                        resultText = cloudFailurePresentation.userMessage
-                    )
+                    it.finishCloudParseFailure(fallbackResult.failureReason, fallbackResult.taskId)
                 }
             }
         }

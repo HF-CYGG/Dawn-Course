@@ -81,6 +81,7 @@
     <string name="qidi_log_parse_after_term_failure">Could not read the year and term options. Checking the parsing failure</string>
     <string name="qidi_log_unlinked_provider">No saved sign-in details linked for %1$s</string>
     <string name="qidi_log_provider_initialized">Sync screen initialized for %1$s</string>
+    <string name="qidi_log_cloud_retry">The cloud service received the data. No result is available yet. Try again later.</string>
     <string name="qidi_log_sync_write_failed">Could not save the changes. Retrieve the timetable again and review the changes.</string>
     <string name="qidi_panel_close">Close</string>
     <string name="qidi_captcha_title">Verification required</string>
@@ -97,6 +98,7 @@
     <string name="qidi_acknowledge">OK</string>
     <string name="qidi_later">Later</string>
     <string name="qidi_error_title">Automatic sync failed</string>
+    <string name="qidi_cloud_retry_title">Cloud timetable result is not ready</string>
     <string name="qidi_error_copy">Copy summary</string>
     <string name="qidi_error_copy_help">You can copy a summary to help troubleshoot.</string>
     <string name="qidi_error_reason">Reason: %1$s</string>

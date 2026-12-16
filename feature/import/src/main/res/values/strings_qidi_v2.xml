@@ -81,6 +81,7 @@
     <string name="qidi_log_parse_after_term_failure">未能正确读取学年学期选项，转入解析失败处理流程</string>
     <string name="qidi_log_unlinked_provider">未绑定%1$s凭据</string>
     <string name="qidi_log_provider_initialized">初始化同步页面：%1$s</string>
+    <string name="qidi_log_cloud_retry">云端已接收数据，暂未生成解析结果，请过一段时间重试</string>
     <string name="qidi_log_sync_write_failed">写入失败，请重新获取并检查差异</string>
     <string name="qidi_panel_close">关闭</string>
     <string name="qidi_captcha_title">需要安全验证</string>
@@ -97,6 +98,7 @@
     <string name="qidi_acknowledge">知道了</string>
     <string name="qidi_later">稍后再说</string>
     <string name="qidi_error_title">自动更新出现错误</string>
+    <string name="qidi_cloud_retry_title">云端课表结果尚未就绪</string>
     <string name="qidi_error_copy">复制摘要</string>
     <string name="qidi_error_copy_help">可以复制错误摘要，供排查问题。</string>
     <string name="qidi_error_reason">原因：%1$s</string>

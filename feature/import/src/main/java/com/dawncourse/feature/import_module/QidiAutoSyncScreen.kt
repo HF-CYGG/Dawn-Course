@@ -234,14 +234,15 @@ private enum class StepState {
 }
 
 /** 同步提示保留诊断原文的显示边界，重试提示只使用应用资源。 */
-private enum class QidiNoticeKind { ERROR }
+private enum class QidiNoticeKind { ERROR, CLOUD_RETRY }
 
 private data class QidiSyncNotice(val step: String, val kind: QidiNoticeKind, val reason: String = "")
 
 /** 启迪优先读取云端终态的机器码，兼容其他失败沿用的旧文案。 */
 internal fun ImportUiState.qidiCloudFailurePresentation(): CloudParseFailurePresentation? {
     if (parsePipelineStage != ParsePipelineStage.CLOUD_FAILED) return null
-    return buildCloudParseFailurePresentation(resultText.ifBlank { "云端解析失败" })
+    val reason = if (parseFailureType == CLOUD_EMPTY_RESULT) CLOUD_EMPTY_RESULT else resultText.ifBlank { "云端解析失败" }
+    return buildCloudParseFailurePresentation(reason)
 }
 
 @Composable
@@ -373,9 +374,15 @@ fun QidiAutoSyncScreen(
         loading = false
         currentStep = failure.currentStep
         val type = if (failure.shouldReportError) SyncLogType.ERROR else SyncLogType.WARNING
-        appendLog(type) { failure.userMessage }
-        if (failure.shouldReportError) {
-            reportError(failure.userMessage)
+        // 可重试分支使用固定提示，其余分支可能透传云端诊断。
+        if (failure.isRetryable) {
+            addLog(R.string.qidi_log_cloud_retry, type)
+            syncNotice = QidiSyncNotice(currentStep, QidiNoticeKind.CLOUD_RETRY)
+        } else {
+            appendLog(type) { failure.userMessage }
+            if (failure.shouldReportError) {
+                reportError(failure.userMessage)
+            }
         }
     }
 
@@ -1256,14 +1263,18 @@ fun QidiAutoSyncScreen(
         syncNotice?.let { notice ->
             val dismiss = { syncNotice = null }
             val copyLabel = stringResource(R.string.qidi_error_copy)
-            val reason = qidiErrorReasonLabel(notice.reason, providerName, providerLabel)
+            val retryable = notice.kind == QidiNoticeKind.CLOUD_RETRY
+            val reason = when (notice.kind) {
+                QidiNoticeKind.CLOUD_RETRY -> stringResource(R.string.qidi_log_cloud_retry)
+                QidiNoticeKind.ERROR -> qidiErrorReasonLabel(notice.reason, providerName, providerLabel)
+            }
             val stepLine = stringResource(R.string.qidi_error_stage, qidiProgressLabel(notice.step))
             val summary = stringResource(R.string.qidi_error_reason, reason) + "\n" + stepLine
             val scheme = MaterialTheme.colorScheme
             DawnActionDialog(
                 onDismissRequest = dismiss,
-                title = stringResource(R.string.qidi_error_title),
-                icon = Icons.Rounded.Warning,
+                title = stringResource(if (retryable) R.string.qidi_cloud_retry_title else R.string.qidi_error_title),
+                icon = if (retryable) null else Icons.Rounded.Warning,
                 iconTint = scheme.error,
                 actions = { enabled ->
                     TextButton(onClick = dismiss, enabled = enabled) {

@@ -32,6 +32,30 @@ class CloudParseUiPolicyTest {
     }
 
     @Test
+    fun `启迪从已格式化的导入状态保留空结果的重试分类`() {
+        val parsing = ImportUiState(
+            isLoading = true,
+            parsePipelineStage = ParsePipelineStage.CLOUD_PARSING,
+            parseFailureType = "parser_empty",
+        )
+        val expected = buildCloudParseFailurePresentation("cloud_empty_result")
+        val finished = parsing.finishCloudParseFailure("cloud_empty_result", "synthetic-task")
+
+        assertFalse(finished.isLoading)
+        assertEquals(ParsePipelineStage.CLOUD_FAILED, finished.parsePipelineStage)
+        assertEquals("cloud_empty_result", finished.parseFailureType)
+        assertEquals("synthetic-task", finished.latestLlmTaskId)
+        assertEquals(expected.userMessage, finished.resultText)
+        assertEquals(expected, finished.qidiCloudFailurePresentation())
+
+        val diagnostic = "synthetic_external_failure"
+        val rejected = finished.finishCloudParseFailure(diagnostic, "synthetic-next-task")
+        val expectedFailure = buildCloudParseFailurePresentation(diagnostic)
+        assertEquals(expectedFailure.userMessage, rejected.resultText)
+        assertEquals(expectedFailure, rejected.qidiCloudFailurePresentation())
+    }
+
+    @Test
     fun `含课表提示的页面没有可上传表格时结束加载`() {
         val projection = buildSanitizedDiagnosticExport("<p>请进入个人课程表</p>")
         assertTrue(projection.isBlank())
