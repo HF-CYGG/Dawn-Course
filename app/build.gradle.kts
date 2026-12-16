@@ -194,6 +194,11 @@ android {
 }
 
 androidComponents {
+    onVariants(selector().withBuildType("benchmark")) { variant ->
+        // RC01 自动将 release 的生成规则接到 benchmarkRelease，自定义 benchmark 显式消费同一来源。
+        requireNotNull(variant.sources.baselineProfiles)
+            .addStaticSourceDirectory("src/release/generated/baselineProfiles")
+    }
     // Baseline Profile 插件创建的 synthetic 变体不会自动采用同名目录的 Manifest。
     // 通过 Variant API 精确合入测试 Provider，避免任何测试组件进入生产 release。
     onVariants(selector().withBuildType("benchmarkRelease")) { variant ->
@@ -355,6 +360,39 @@ tasks.register("verifyPackagedReleaseBaselineProfile") {
                     "release APK 缺少非空的 $entryName。"
                 }
             }
+        }
+    }
+}
+
+tasks.register("verifyPackagedBenchmarkBaselineProfile") {
+    group = "verification"
+    description = "核对统一对照使用的 benchmark APK 已消费应用 Baseline/Startup Profile。"
+    dependsOn("assembleBenchmark", "mergeBenchmarkArtProfile", "mergeBenchmarkStartupProfile")
+    doLast {
+        val source = layout.projectDirectory.dir("src/release/generated/baselineProfiles").asFile
+        val mergedProfiles = mapOf("baseline-prof.txt" to "merged_art_profile", "startup-prof.txt" to "merged_startup_profile")
+        mergedProfiles.forEach { (name, directory) ->
+            val rules = source.resolve(name).readLines().filter(String::isNotBlank)
+            check(isValidReleaseProfile(rules)) { "benchmark $name 缺少应用规则或包含测试代码规则" }
+            val merged = layout.buildDirectory.dir("intermediates/$directory/benchmark").get().asFile
+                .walkTopDown().single { it.isFile && it.name == name }
+                .readLines().toHashSet()
+            check(merged.containsAll(rules)) { "benchmark 合并输出未消费应用生成的 $name" }
+        }
+        val apk = layout.buildDirectory.dir("outputs/apk/benchmark").get().asFile
+            .listFiles { file -> file.extension == "apk" }?.singleOrNull()
+            ?: error("性能对照需要唯一的 minified benchmark APK")
+        ZipFile(apk).use { zip ->
+            listOf("assets/dexopt/baseline.prof", "assets/dexopt/baseline.profm").forEach { path ->
+                check(zip.getEntry(path)?.size?.let { it > 0L } == true) { "benchmark APK 缺少非空的 $path" }
+            }
+        }
+        val manifest = layout.buildDirectory.dir("intermediates/packaged_manifests/benchmark").get().asFile
+            .walkTopDown().single { it.isFile && it.name == "AndroidManifest.xml" }.readText()
+        val benchmarkId = "com.dawncourse.app.macrobenchmark"
+        check(manifest.contains("package=\"$benchmarkId\"") && manifest.contains("authorities=\"$benchmarkId.benchmark\"") &&
+            manifest.contains("permission=\"$benchmarkId.permission.BENCHMARK_SEED\"")) {
+            "benchmark 的打包身份、Provider 或 signature 权限不匹配。"
         }
     }
 }

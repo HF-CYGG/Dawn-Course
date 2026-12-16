@@ -32,6 +32,11 @@ android {
     }
 }
 
+tasks.matching { it.name == "connectedBenchmarkAndroidTest" }.configureEach {
+    // 启动矩阵共享同一个 minified APK，先核对应用规则进入打包链路。
+    dependsOn(":app:verifyPackagedBenchmarkBaselineProfile")
+}
+
 androidComponents {
     beforeVariants(selector().all()) { variantBuilder ->
         variantBuilder.enable = variantBuilder.buildType == "benchmark"
