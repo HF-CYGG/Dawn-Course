@@ -8,6 +8,7 @@ import com.dawncourse.core.domain.model.TriggerUriCodec
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import java.time.Instant
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -17,19 +18,12 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 
-/** 消费静音会话后的持久化结果。 */
-data class ConsumedMuteSession(
-    /** 指定会话是否由应用所有并成功消费。 */
-    val consumed: Boolean,
-    /** 消费后仍会阻断最终恢复的 ACTIVE/PENDING 会话数。 */
-    val remainingCount: Int
-)
-
-/** SharedPreferences 中单条静音责任的 v3 协议，并严格兼容 v2。 */
+/** SharedPreferences 中的 v4 会话代际，兼容 v2 和 v3。 */
 object MuteSessionRecordCodec {
     private const val KEY_PREFIX = "session:"
     private const val VALUE_VERSION_V2 = "v2"
     private const val VALUE_VERSION_V3 = "v3"
+    private const val VALUE_VERSION_V4 = "v4"
     private const val SEPARATOR = '|'
 
     /** 生成包含完整 UNMUTE URI 的偏好键。 */
@@ -37,7 +31,7 @@ object MuteSessionRecordCodec {
 
     /** 编码显式状态、恢复边界与系统状态租约。 */
     fun encodeValue(record: MuteSessionRecord): String = listOf(
-        VALUE_VERSION_V3,
+        if (record.generation == null) VALUE_VERSION_V3 else VALUE_VERSION_V4,
         record.status.name,
         record.recoveryAttempt.toString(),
         record.recoveryAt?.toEpochMilli()?.toString().orEmpty(),
@@ -45,7 +39,11 @@ object MuteSessionRecordCodec {
         record.ownership.originalRingerState.name,
         record.ownership.ownedRingerState?.name.orEmpty(),
         record.ownership.appDndActivationOwned.toString(),
-    ).joinToString(SEPARATOR.toString())
+    ).let { fields ->
+        if (record.generation == null) fields else fields + listOf(
+            record.generation.toString(), record.leaseId?.toString().orEmpty(),
+        )
+    }.joinToString(SEPARATOR.toString())
 
     /** 严格解码 v3，并将 v2 映射为只恢复震动的兼容责任。 */
     fun decode(entryName: String, rawValue: Any?): MuteSessionRecord? {
@@ -57,7 +55,8 @@ object MuteSessionRecordCodec {
             ?: return quarantined(key)
         return when (parts.firstOrNull()) {
             VALUE_VERSION_V2 -> decodeV2(key, parts)
-            VALUE_VERSION_V3 -> decodeV3(key, parts)
+            VALUE_VERSION_V3 -> decodeOwned(key, parts, versioned = false)
+            VALUE_VERSION_V4 -> decodeOwned(key, parts, versioned = true)
             else -> quarantined(key)
         }
     }
@@ -67,8 +66,9 @@ object MuteSessionRecordCodec {
         return decodeCommon(key, parts, MuteSystemOwnership.legacyV2())
     }
 
-    private fun decodeV3(key: TriggerKey, parts: List<String>): MuteSessionRecord {
-        if (parts.size != 8) return quarantined(key)
+    private fun decodeOwned(key: TriggerKey, parts: List<String>, versioned: Boolean): MuteSessionRecord {
+        val expectedFields = if (versioned) 10 else 8
+        if (parts.size != expectedFields) return quarantined(key)
         val mode = enumValueOrNull<MuteApplicationMode>(parts[4]) ?: return quarantined(key)
         val original = enumValueOrNull<RingerState>(parts[5]) ?: return quarantined(key)
         val owned = if (parts[6].isBlank()) null else {
@@ -77,13 +77,19 @@ object MuteSessionRecordCodec {
         val dndOwned = parts[7].toBooleanStrictOrNull() ?: return quarantined(key)
         val ownership = MuteSystemOwnership(mode, original, owned, dndOwned)
         if (!isValidOwnership(ownership)) return quarantined(key)
-        return decodeCommon(key, parts, ownership)
+        val generation = if (versioned) decodeMuteGeneration(parts[8]) ?: return quarantined(key) else null
+        val leaseId = if (versioned && parts[9].isNotEmpty()) {
+            decodeMuteGeneration(parts[9]) ?: return quarantined(key)
+        } else null
+        return decodeCommon(key, parts, ownership, generation, leaseId)
     }
 
     private fun decodeCommon(
         key: TriggerKey,
         parts: List<String>,
         ownership: MuteSystemOwnership,
+        generation: UUID? = null,
+        leaseId: UUID? = null,
     ): MuteSessionRecord {
         val status = MuteSessionStatus.entries.firstOrNull { value -> value.name == parts[1] }
             ?: return quarantined(key)
@@ -96,6 +102,7 @@ object MuteSessionRecordCodec {
                 ?: return quarantined(key)
         }
         val valid = when (status) {
+            MuteSessionStatus.PREPARING -> attempt == 0 && generation != null && recoveryAt != null
             MuteSessionStatus.ACTIVE -> attempt == 0
             MuteSessionStatus.RECOVERY_PENDING ->
                 attempt in 0 until MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS
@@ -105,7 +112,7 @@ object MuteSessionRecordCodec {
         val quarantinedOwnershipValid = ownership.mode != MuteApplicationMode.UNKNOWN_QUARANTINED ||
             status == MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED
         return if (valid && quarantinedOwnershipValid) {
-            MuteSessionRecord(key, status, attempt, recoveryAt, ownership)
+            MuteSessionRecord(key, status, attempt, recoveryAt, ownership, generation, leaseId)
         } else {
             quarantined(key)
         }
@@ -204,161 +211,35 @@ class AppMuteSessionStore @Inject constructor(
         }
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
-    /** 在改变铃声模式前持久化 ACTIVE 恢复责任，返回是否新增。 */
     @Synchronized
-    override fun add(key: TriggerKey): Boolean {
-        return add(key, recoveryAt = null, ownership = MuteSystemOwnership.legacyV2())
-    }
-
-    /** 新建责任，并在重复 MUTE 时补齐先前缺失的独立恢复时刻。 */
-    @Synchronized
-    override fun add(key: TriggerKey, recoveryAt: Instant?): Boolean {
-        return add(key, recoveryAt, MuteSystemOwnership.legacyV2())
-    }
-
-    /** 新建 v3 责任；ACTIVE 的实际结束时刻变动时保留原系统租约。 */
-    @Synchronized
-    override fun add(
-        key: TriggerKey,
-        recoveryAt: Instant?,
-        ownership: MuteSystemOwnership,
-    ): Boolean {
-        require(key.kind == TriggerKind.UNMUTE) { "静音会话必须使用 UNMUTE Key" }
+    override fun save(record: MuteSessionRecord) {
+        require(record.key.kind == TriggerKind.UNMUTE) { "静音会话必须使用 UNMUTE Key" }
         ensureLegacyMigrated()
-        val current = record(key)
-        if (current != null) {
-            if (current.status == MuteSessionStatus.ACTIVE && recoveryAt != null && current.recoveryAt != recoveryAt) {
-                put(current.copy(recoveryAt = recoveryAt))
-            }
-            return false
-        }
-        put(MuteSessionRecord(key, MuteSessionStatus.ACTIVE, 0, recoveryAt, ownership))
+        commitRecord(MuteSessionRecordCodec.preferenceKey(record.key), MuteSessionRecordCodec.encodeValue(record))
+    }
+
+    @Synchronized
+    override fun remove(key: TriggerKey): Boolean {
+        ensureLegacyMigrated()
+        val name = MuteSessionRecordCodec.preferenceKey(key)
+        if (!preferences.contains(name)) return false
+        commitRecord(name, value = null)
         return true
     }
 
-    /** DND 激活失败后的 fallback 切换必须一次提交所有活动会话租约。 */
-    @Synchronized
-    override fun replaceOwnershipForActiveSessions(ownership: MuteSystemOwnership) {
-        ensureLegacyMigrated()
-        val updated = records().filter { record ->
-            record.status != MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED
-        }.map { record -> record.copy(ownership = ownership) }
-        if (updated.isEmpty()) return
+    private fun commitRecord(name: String, value: String?) {
+        val previous = preferences.all[name]?.let { value ->
+            value as? String ?: MuteSessionRecordCodec.decode(name, value)?.let(MuteSessionRecordCodec::encodeValue)
+        }
         val editor = preferences.edit()
-        updated.forEach { record ->
-            editor.putString(
-                MuteSessionRecordCodec.preferenceKey(record.key),
-                MuteSessionRecordCodec.encodeValue(record),
-            )
-        }
-        if (!editor.commit()) throw IOException("应用静音会话租约更新失败")
-    }
-
-    /** 回滚未能完成的静音会话。 */
-    @Synchronized
-    override fun remove(key: TriggerKey) {
-        ensureLegacyMigrated()
-        removeInternal(key)
-    }
-
-    /** 消费指定恢复责任并返回剩余活动阻断数。 */
-    @Synchronized
-    override fun consume(key: TriggerKey): ConsumedMuteSession {
-        ensureLegacyMigrated()
-        val consumed = removeInternal(key)
-        return ConsumedMuteSession(consumed, activeKeys().size)
-    }
-
-    /** 返回指定责任已经失败的恢复次数。 */
-    @Synchronized
-    override fun recoveryAttempt(key: TriggerKey): Int = record(key)?.recoveryAttempt ?: 0
-
-    /** 同步持久化下一次失败次数及对应显式状态。 */
-    @Synchronized
-    override fun recordRecoveryFailure(key: TriggerKey): Int {
-        val current = record(key) ?: throw IOException("静音恢复责任不存在")
-        val next = (current.recoveryAttempt + 1)
-            .coerceAtMost(MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS)
-        val status = if (next < MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS) {
-            MuteSessionStatus.RECOVERY_PENDING
-        } else {
-            MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED
-        }
-        put(current.copy(status = status, recoveryAttempt = next))
-        return next
-    }
-
-    /** 仅对仍存在的责任清理计数并恢复 ACTIVE。 */
-    @Synchronized
-    override fun clearRecoveryAttempt(key: TriggerKey) {
-        val current = record(key) ?: return
-        put(current.copy(status = MuteSessionStatus.ACTIVE, recoveryAttempt = 0))
-    }
-
-    /** 用户明确重试时把 EXHAUSTED 重置为 PENDING(0)。 */
-    @Synchronized
-    override fun prepareUserRetry(key: TriggerKey): Boolean {
-        val current = record(key)
-            ?.takeIf { value ->
-                value.status == MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED &&
-                    value.ownership.mode != MuteApplicationMode.UNKNOWN_QUARANTINED
-            }
-            ?: return false
-        put(current.copy(status = MuteSessionStatus.RECOVERY_PENDING, recoveryAttempt = 0))
-        return true
-    }
-
-    /** 用户确认后清理责任。 */
-    @Synchronized
-    override fun releaseByUser(key: TriggerKey): Boolean = removeInternal(key)
-
-    /** 仅允许把用户刚重置的 PENDING 责任回滚为 EXHAUSTED。 */
-    @Synchronized
-    override fun restoreExhaustedAfterFailedRetry(key: TriggerKey): Boolean {
-        val current = record(key)
-            ?.takeIf { value -> value.status == MuteSessionStatus.RECOVERY_PENDING }
-            ?: return false
-        put(
-            current.copy(
-                status = MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED,
-                recoveryAttempt = MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS
-            )
-        )
-        return true
-    }
-
-    /** 任一入队失败都保留 Key/恢复时刻并升级为用户处理态。 */
-    @Synchronized
-    override fun requireUserAction(key: TriggerKey): Boolean {
-        val current = record(key) ?: return false
-        put(
-            current.copy(
-                status = MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED,
-                recoveryAttempt = MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS
-            )
-        )
-        return true
-    }
-
-    /** 写入或覆盖单条 v3 记录。 */
-    private fun put(record: MuteSessionRecord) {
-        if (!preferences.edit().putString(
-                MuteSessionRecordCodec.preferenceKey(record.key),
-                MuteSessionRecordCodec.encodeValue(record)
-            ).commit()
-        ) {
-            throw IOException("应用静音会话持久化失败")
-        }
-    }
-
-    /** 幂等删除单条责任。 */
-    private fun removeInternal(key: TriggerKey): Boolean {
-        val preferenceKey = MuteSessionRecordCodec.preferenceKey(key)
-        if (!preferences.contains(preferenceKey)) return false
-        if (!preferences.edit().remove(preferenceKey).commit()) {
-            throw IOException("应用静音会话持久化失败")
-        }
-        return true
+        if (value == null) editor.remove(name) else editor.putString(name, value)
+        if (editor.commit()) return
+        // commit 失败时 SharedPreferences 仍可能暴露新内存值。还原它，
+        // 避免承接或自动恢复把未确认的状态当成持久责任。
+        val rollback = preferences.edit()
+        if (previous == null) rollback.remove(name) else rollback.putString(name, previous)
+        rollback.commit()
+        throw IOException("应用静音会话持久化失败")
     }
 
     /** 原子迁移旧集合与 v2 value；已有版本化记录优先，避免覆盖已处理状态。 */

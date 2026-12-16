@@ -49,4 +49,8 @@
     <string name="timetable_time_short_pending">Pending</string>
     <string name="timetable_in_class">In class</string>
     <string name="timetable_today_empty">No classes today</string>
+    <string name="mute_recovery_channel_name">Automatic sound restoration</string>
+    <string name="mute_recovery_channel_description">Alerts you when automatic restoration of the ringer fails</string>
+    <string name="mute_recovery_notification_title">Ringer restoration needs attention</string>
+    <string name="mute_recovery_notification_content">Open Dawn Course to retry or confirm that you restored the ringer manually</string>
 </resources>

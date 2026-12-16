@@ -7,7 +7,7 @@ import org.junit.Test
 class ScheduleContinuationContractTest {
     @Test
     fun `课程触发后统一进入唯一续排任务`() {
-        listOf("ReminderReceiver.kt", "SilenceReceiver.kt").forEach { fileName ->
+        listOf("ReminderReceiver.kt").forEach { fileName ->
             val source = File(
                 "src/main/java/com/dawncourse/feature/timetable/notification/$fileName",
             ).readText()

@@ -5,6 +5,7 @@ import com.dawncourse.core.domain.model.TriggerKind
 import com.dawncourse.core.domain.model.TriggerUriCodec
 import java.time.Instant
 import java.time.LocalDate
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,6 +32,7 @@ class MuteSessionRecordCodecTest {
         val recoveryAt = Instant.parse("2026-08-25T03:04:05Z")
         MuteSessionStatus.entries.forEach { status ->
             val attempt = when (status) {
+                MuteSessionStatus.PREPARING,
                 MuteSessionStatus.ACTIVE -> 0
                 MuteSessionStatus.RECOVERY_PENDING -> 2
                 MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED -> 3
@@ -40,6 +42,8 @@ class MuteSessionRecordCodecTest {
                 status = status,
                 recoveryAttempt = attempt,
                 recoveryAt = recoveryAt,
+                generation = UUID.randomUUID(),
+                leaseId = UUID.randomUUID(),
                 ownership = MuteSystemOwnership(
                     mode = MuteApplicationMode.APP_OWNED_DND,
                     originalRingerState = RingerState.SILENT,
@@ -53,6 +57,17 @@ class MuteSessionRecordCodecTest {
                 MuteSessionRecordCodec.encodeValue(record)
             ))
         }
+    }
+
+    @Test
+    fun `缺少或损坏代际的准备记录只进入隔离态`() {
+        val record = "ACTIVE|0|1787627045000|RINGER_VIBRATE_FALLBACK|NORMAL|VIBRATE|false"
+        val keyName = MuteSessionRecordCodec.preferenceKey(key)
+        assertEquals(MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED,
+            MuteSessionRecordCodec.decode(keyName, "v4|$record|invalid|")?.status)
+        val preparing = record.replace("ACTIVE", "PREPARING")
+        assertEquals(MuteApplicationMode.UNKNOWN_QUARANTINED,
+            MuteSessionRecordCodec.decode(keyName, "v3|$preparing")?.ownership?.mode)
     }
 
     @Test

@@ -19,6 +19,7 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.Executor
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,16 +31,24 @@ import kotlin.coroutines.resume
 object MuteRecoveryWorkerInputPolicy {
     /** Work Data 中完整 TriggerKey URI 的键名。 */
     const val INPUT_TRIGGER_URI = "trigger_uri"
+    internal const val INPUT_GENERATION = "generation"
 
     /** 只允许 UNMUTE Key 进入恢复 Worker。 */
-    fun createInputData(key: TriggerKey): Data {
+    fun createInputData(key: TriggerKey, generation: UUID? = null): Data {
         require(key.kind == TriggerKind.UNMUTE) { "静音恢复 Worker 只接受 UNMUTE Key" }
-        return workDataOf(INPUT_TRIGGER_URI to TriggerUriCodec.encode(key))
+        return if (generation == null) {
+            workDataOf(INPUT_TRIGGER_URI to TriggerUriCodec.encode(key))
+        } else {
+            workDataOf(INPUT_TRIGGER_URI to TriggerUriCodec.encode(key), INPUT_GENERATION to generation.toString())
+        }
     }
 
     /** 解码时同时验证类型和规范编码，拒绝宽松等价 URI。 */
     fun decode(data: Data): TriggerKey? {
         val raw = data.getString(INPUT_TRIGGER_URI) ?: return null
+        if (INPUT_GENERATION in data.keyValueMap &&
+            data.getString(INPUT_GENERATION)?.let(::decodeMuteGeneration) == null
+        ) return null
         val key = TriggerUriCodec.decode(raw)
             ?.takeIf { value -> value.kind == TriggerKind.UNMUTE }
             ?: return null
@@ -49,55 +58,48 @@ object MuteRecoveryWorkerInputPolicy {
 
 /** UI、Receiver 与 Worker 共用的持久恢复任务调度边界。 */
 interface MuteRecoveryWorkScheduler {
-    /** 按已失败次数安排下一次有限恢复。 */
-    suspend fun enqueueRetry(key: TriggerKey, attempt: Int): Boolean
-
-    /** 用户明确重试时立即执行。 */
-    suspend fun enqueueNow(key: TriggerKey): Boolean
-
-    /** ACTIVE 责任按独立持久结束时刻执行。 */
+    /** C 的课表对账继续使用稳定 Key，由调度器选择当前持久会话。 */
     suspend fun enqueueAt(key: TriggerKey, runAt: Instant): Boolean
 
-    /** 责任已清理时取消尚未执行的任务。 */
-    fun cancel(key: TriggerKey)
+    /** 按会话代际和持久截止时间提交，改期可以建立新的唯一 Work。 */
+    suspend fun enqueueFor(plan: MuteRecoveryWorkPlan): Boolean
 }
 
-/** 使用唯一 WorkManager 任务持久保存完整 Key 的恢复调度器。 */
+/** 使用唯一任务和 KEEP 补齐恢复入口，避免重置在途 Worker 的退避。 */
 @Singleton
 class WorkManagerMuteRecoveryScheduler @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val persistence: MuteSessionPersistence,
 ) : MuteRecoveryWorkScheduler {
-    override suspend fun enqueueRetry(key: TriggerKey, attempt: Int): Boolean {
-        require(attempt in 1 until MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS)
-        return enqueueAt(key, Instant.now().plusSeconds(recoveryDelayMinutes(attempt) * 60L))
+    override suspend fun enqueueAt(key: TriggerKey, runAt: Instant): Boolean {
+        val current = persistence.record(key)?.takeIf { it.ownsRecovery } ?: return true
+        return enqueueFor(current.recoveryWorkPlan(current.recoveryAt ?: runAt))
     }
 
-    override suspend fun enqueueNow(key: TriggerKey): Boolean = enqueueAt(key, Instant.now())
-
-    override suspend fun enqueueAt(key: TriggerKey, runAt: Instant): Boolean {
-        val delayMillis = calculateDelayMillis(Instant.now(), runAt)
+    override suspend fun enqueueFor(plan: MuteRecoveryWorkPlan): Boolean {
+        val delayMillis = calculateDelayMillis(Instant.now(), plan.runAt)
         val builder = OneTimeWorkRequestBuilder<MuteRecoveryWorker>()
-            .setInputData(MuteRecoveryWorkerInputPolicy.createInputData(key))
+            .setInputData(MuteRecoveryWorkerInputPolicy.createInputData(plan.key, plan.generation))
         if (delayMillis > 0) builder.setInitialDelay(delayMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
         val operation = WorkManager.getInstance(context).enqueueUniqueWork(
-            workName(key),
-            ExistingWorkPolicy.REPLACE,
-            builder.build()
+            plan.uniqueWorkName,
+            ExistingWorkPolicy.KEEP,
+            builder.build(),
         )
         return awaitWorkManagerOperation(operation)
     }
 
-    override fun cancel(key: TriggerKey) {
-        WorkManager.getInstance(context).cancelUniqueWork(workName(key))
-    }
-
     companion object {
-        /** 有限恢复使用短线性延迟，避免 Receiver 内即时自旋。 */
-        internal fun recoveryDelayMinutes(attempt: Int): Long = attempt.toLong()
+        internal fun recoveryDelayMinutes(attempt: Int): Long =
+            MuteSessionCoordinator.recoveryDelaySeconds(attempt) / 60
 
-        /** 唯一任务名包含完整稳定 Key，但不得写入日志。 */
-        internal fun workName(key: TriggerKey): String =
-            "MuteRecovery:${TriggerUriCodec.encode(key)}"
+        /** 保留无期限旧记录的任务名，同一会话的新截止时间使用独立任务名。不得写入日志。 */
+        internal fun workName(key: TriggerKey, generation: UUID? = null, deadline: Instant? = null): String =
+            buildString {
+                append("MuteRecovery:").append(TriggerUriCodec.encode(key))
+                if (generation != null) append(':').append(generation)
+                if (deadline != null) append(":due:").append(deadline.toEpochMilli())
+            }
 
         /** 过去时刻立即执行，未来时刻使用非负延迟。 */
         internal fun calculateDelayMillis(now: Instant, runAt: Instant): Long =
@@ -143,8 +145,10 @@ class MuteRecoveryWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, workerParams) {
     override suspend fun doWork(): Result {
         val key = MuteRecoveryWorkerInputPolicy.decode(inputData) ?: return Result.failure()
+        val generation = inputData.getString(MuteRecoveryWorkerInputPolicy.INPUT_GENERATION)
+            ?.let(::decodeMuteGeneration)
         return try {
-            when (silenceHelper.unmuteOwnedSession(applicationContext, key)) {
+            when (silenceHelper.unmuteOwnedSession(applicationContext, key, generation)) {
                 is MuteRecoveryOutcome.NotDue -> Result.retry()
                 is MuteRecoveryOutcome.RetryRequired -> {
                     // 同一持久 Work 由 WorkManager 退避重试；显式状态保证第三次后必然收敛为 success。
@@ -155,21 +159,19 @@ class MuteRecoveryWorker @AssistedInject constructor(
                     Result.success()
                 }
                 MuteRecoveryOutcome.Recovered,
-                MuteRecoveryOutcome.ResponsibilityReleased,
-                MuteRecoveryOutcome.NoAction -> {
+                MuteRecoveryOutcome.ResponsibilityReleased -> {
                     notificationHelper.refreshForCurrentState()
                     Result.success()
                 }
+                MuteRecoveryOutcome.NoAction -> Result.success()
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
             Log.e(TAG, "静音恢复 Worker 处理失败: ${failure.javaClass.simpleName}")
-            // REPLACE 会重置 WorkManager.runAttemptCount，因此异常也必须推进持久在责任
-            // 记录上的 recoveryAttempt。只有确认已进入 EXHAUSTED 或责任已不存在，才允许
-            // 收敛成功；持久写入或警示刷新失败都继续重试。
+            // 基础设施异常只推进同一代且已到期的责任。
             try {
-                when (coordinator.recordWorkerFailure(key)) {
+                when (coordinator.recordWorkerFailure(key, generation, Instant.now())) {
                     is MuteRecoveryOutcome.RetryRequired, is MuteRecoveryOutcome.NotDue -> Result.retry()
                     MuteRecoveryOutcome.Exhausted,
                     MuteRecoveryOutcome.NoAction -> {

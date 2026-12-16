@@ -30,40 +30,41 @@ class MuteRecoveryUserActionController @Inject constructor(
      */
     suspend fun reconcilePersistedState() = withContext(Dispatchers.IO) {
         val plan = MuteRecoveryBootstrapPolicy.plan(store.records(), Instant.now())
+        var allConfirmed = true
         plan.works.forEach { work ->
             val enqueued = try {
-                scheduler.enqueueAt(work.key, work.runAt)
+                scheduler.enqueueFor(work)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
                 false
             }
-            if (!enqueued) coordinator.requireUserAction(work.key)
+            if (!enqueued) allConfirmed = false
         }
         notificationHelper.refreshForCurrentState()
+        check(allConfirmed) { "静音恢复任务对账未完全确认" }
     }
 
     /** 用户确认 DND 权限可用后立即安排一次受控重试。 */
     suspend fun retry(key: TriggerKey): Boolean = withContext(Dispatchers.IO) {
-        if (!coordinator.prepareUserRetry(key)) return@withContext false
+        val pending = coordinator.prepareUserRetry(key) ?: return@withContext false
         val enqueued = try {
-            scheduler.enqueueNow(key)
+            scheduler.enqueueFor(pending.recoveryWorkPlan(Instant.now()))
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
             false
         }
         if (!enqueued) {
-            coordinator.restoreExhaustedAfterFailedRetry(key)
+            coordinator.restoreExhaustedAfterFailedRetry(pending)
         }
         notificationHelper.refreshForCurrentState()
         enqueued
     }
 
-    /** 用户确认已手动恢复或选择放弃责任后清理所有系统入口。 */
+    /** 用户确认后清理责任，已经下发的恢复入口因代际检查而失效。 */
     suspend fun release(key: TriggerKey): Boolean = withContext(Dispatchers.IO) {
         if (!coordinator.releaseByUser(key)) return@withContext false
-        scheduler.cancel(key)
         notificationHelper.refreshForCurrentState()
         true
     }

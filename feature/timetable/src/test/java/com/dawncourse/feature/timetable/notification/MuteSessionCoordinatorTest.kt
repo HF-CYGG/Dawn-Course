@@ -2,331 +2,419 @@ package com.dawncourse.feature.timetable.notification
 
 import com.dawncourse.core.domain.model.TriggerKey
 import com.dawncourse.core.domain.model.TriggerKind
+import java.io.IOException
+import java.time.Instant
 import java.time.LocalDate
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 静音会话读改写必须由单例协调器串行化。 */
 class MuteSessionCoordinatorTest {
-
     @Test
-    fun `并发双 mute 均建立责任且只首次切到震动`() {
-        val store = FakeMuteSessionStore()
-        val ringer = FakeRingerController(RingerState.NORMAL)
+    fun `准备状态先持久化且双入口确认前铃声保持响铃`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
         val coordinator = MuteSessionCoordinator(store)
-        runConcurrently(
-            { coordinator.mute(key(1), ringer) },
-            { coordinator.mute(key(2), ringer) }
-        )
-
-        assertEquals(setOf(key(1), key(2)), store.keys)
-        assertEquals(1, ringer.vibrateWrites)
-    }
-
-    @Test
-    fun `交错 mute unmute 保持剩余课程责任且不提前恢复`() {
-        val store = FakeMuteSessionStore(mutableSetOf(key(1)))
-        val ringer = FakeRingerController(RingerState.VIBRATE)
-        val coordinator = MuteSessionCoordinator(store)
-        coordinator.mute(key(2), ringer)
-        coordinator.unmute(key(1), ringer)
-
-        assertEquals(setOf(key(2)), store.keys)
-        assertEquals(RingerState.VIBRATE, ringer.state)
-        assertEquals(0, ringer.normalWrites)
-    }
-
-    @Test
-    fun `同刻双 unmute 仅最后会话恢复一次`() {
-        val store = FakeMuteSessionStore(mutableSetOf(key(1), key(2)))
-        val ringer = FakeRingerController(RingerState.VIBRATE)
-        val coordinator = MuteSessionCoordinator(store)
-        runConcurrently(
-            { coordinator.unmute(key(1), ringer) },
-            { coordinator.unmute(key(2), ringer) }
-        )
-
-        assertTrue(store.keys.isEmpty())
-        assertEquals(RingerState.NORMAL, ringer.state)
-        assertEquals(1, ringer.normalWrites)
-    }
-
-    @Test
-    fun `最后会话恢复 setter 失败保留责任并请求有限重放`() {
-        val store = FakeMuteSessionStore(mutableSetOf(key(1)))
-        val ringer = FakeRingerController(RingerState.VIBRATE, failNormalWrites = true)
-        val coordinator = MuteSessionCoordinator(store)
-
-        assertEquals(MuteRecoveryOutcome.RetryRequired(1), coordinator.unmute(key(1), ringer))
-        assertTrue(key(1) in store.keys)
-        assertEquals(1, store.recoveryAttempt(key(1)))
-
-        assertEquals(MuteRecoveryOutcome.RetryRequired(2), coordinator.unmute(key(1), ringer))
-        assertEquals(MuteRecoveryOutcome.Exhausted, coordinator.unmute(key(1), ringer))
-        assertEquals(MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS, store.recoveryAttempt(key(1)))
-        assertEquals(
-            MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED,
-            store.record(key(1))?.status
-        )
-        assertFalse(key(1) in store.activeKeys())
-        assertTrue(key(1) in store.keys)
-    }
-
-    @Test
-    fun `下一次重放恢复成功后才消费责任并清除计数`() {
-        val store = FakeMuteSessionStore(mutableSetOf(key(1)))
-        val ringer = FakeRingerController(RingerState.VIBRATE, failNormalWrites = true)
-        val coordinator = MuteSessionCoordinator(store)
-        assertEquals(MuteRecoveryOutcome.RetryRequired(1), coordinator.unmute(key(1), ringer))
-
-        ringer.failNormalWrites = false
-        assertEquals(MuteRecoveryOutcome.Recovered, coordinator.unmute(key(1), ringer))
-
-        assertFalse(key(1) in store.keys)
-        assertEquals(0, store.recoveryAttempt(key(1)))
-    }
-
-    @Test
-    fun `耗尽责任不阻断后续课程的最终恢复且责任仍保留`() {
-        val exhausted = key(1)
-        val current = key(2)
-        val store = FakeMuteSessionStore(
-            initialKeys = mutableSetOf(exhausted, current),
-            attempts = mutableMapOf(
-                exhausted to MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS
+        val key = muteTestKey(1)
+        val enqueuing = CompletableDeferred<Unit>()
+        val confirmed = CompletableDeferred<Boolean>()
+        val activation = async {
+            coordinator.startTestMute(key, phone,
+                alarm = {
+                    assertEquals(it, store.record(key))
+                    assertEquals(MuteSessionStatus.PREPARING, it.status)
+                    assertEquals(setOf(key), store.protectedKeys())
+                    true
+                },
+                work = {
+                    enqueuing.complete(Unit)
+                    confirmed.await()
+                },
             )
-        )
-        val ringer = FakeRingerController(RingerState.VIBRATE)
-
-        val outcome = MuteSessionCoordinator(store).unmute(current, ringer)
-
-        assertEquals(MuteRecoveryOutcome.Recovered, outcome)
-        assertEquals(setOf(exhausted), store.keys)
-        assertEquals(RingerState.NORMAL, ringer.state)
-        assertEquals(1, ringer.normalWrites)
+        }
+        enqueuing.await()
+        assertEquals(RingerState.NORMAL, phone.state)
+        assertEquals(0, phone.vibrateWrites)
+        confirmed.complete(true)
+        assertTrue(activation.await())
+        assertEquals(MuteSessionStatus.ACTIVE, store.record(key)?.status)
+        assertEquals(RingerState.VIBRATE, phone.state)
     }
 
     @Test
-    fun `旧耗尽责任仍处于震动时新课程建立责任并在结束时恢复`() {
-        val exhausted = key(1)
-        val current = key(2)
-        val store = FakeMuteSessionStore(
-            initialKeys = mutableSetOf(exhausted),
-            attempts = mutableMapOf(exhausted to MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS)
-        )
-        val ringer = FakeRingerController(RingerState.VIBRATE)
+    fun `独立闹钟或 Work 未确认时撤销准备并跳过静音`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
         val coordinator = MuteSessionCoordinator(store)
+        val key = muteTestKey(1)
 
-        coordinator.mute(current, ringer)
-        assertEquals(setOf(exhausted, current), store.keys)
-
-        assertEquals(MuteRecoveryOutcome.Recovered, coordinator.unmute(current, ringer))
-        assertEquals(setOf(exhausted), store.keys)
-        assertEquals(RingerState.NORMAL, ringer.state)
+        assertFalse(coordinator.startTestMute(key, phone, alarm = { false }, work = { error("Alarm 未确认") }))
+        assertFalse(coordinator.startTestMute(key, phone, work = { false }))
+        assertTrue(store.records().isEmpty())
+        assertEquals(RingerState.NORMAL, phone.state)
+        assertEquals(0, phone.vibrateWrites)
     }
 
     @Test
-    fun `重叠会话释放当前责任不要求 DND 权限也不制造假重试`() {
-        val first = key(1)
-        val second = key(2)
-        val store = FakeMuteSessionStore(mutableSetOf(first, second))
-        val ringer = FakeRingerController(
-            state = RingerState.VIBRATE,
-            hasPolicyAccess = false
-        )
-
-        val outcome = MuteSessionCoordinator(store).unmute(first, ringer)
-
-        assertEquals(MuteRecoveryOutcome.ResponsibilityReleased, outcome)
-        assertEquals(setOf(second), store.keys)
-        assertEquals(0, store.recoveryAttempt(first))
-        assertEquals(0, ringer.normalWrites)
-    }
-
-    @Test
-    fun `权限恢复后的受控重试成功并清理责任`() {
-        val target = key(1)
-        val store = FakeMuteSessionStore(
-            initialKeys = mutableSetOf(target),
-            attempts = mutableMapOf(target to MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS)
-        )
+    fun `ACTIVE 持久化失败时已确认的入口也不会允许静音`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
         val coordinator = MuteSessionCoordinator(store)
+        val key = muteTestKey(1)
+        store.beforeSave = { if (it.status == MuteSessionStatus.ACTIVE) throw IOException("写入失败") }
 
-        assertTrue(coordinator.prepareUserRetry(target))
-        assertEquals(MuteSessionStatus.RECOVERY_PENDING, store.record(target)?.status)
-        assertEquals(0, store.recoveryAttempt(target))
-
-        val outcome = coordinator.unmute(target, FakeRingerController(RingerState.VIBRATE))
-
-        assertEquals(MuteRecoveryOutcome.Recovered, outcome)
-        assertFalse(target in store.keys)
+        assertTrue(runCatching { coordinator.startTestMute(key, phone) }.exceptionOrNull() is IOException)
+        assertTrue(store.records().isEmpty())
+        assertEquals(0, phone.vibrateWrites)
     }
 
     @Test
-    fun `用户确认手动恢复后清理耗尽责任`() {
-        val target = key(1)
-        val store = FakeMuteSessionStore(
-            initialKeys = mutableSetOf(target),
-            attempts = mutableMapOf(target to MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS)
-        )
-
-        assertTrue(MuteSessionCoordinator(store).releaseByUser(target))
-        assertTrue(store.keys.isEmpty())
-    }
-
-    @Test
-    fun `受控重试提交失败时可恢复为用户处理状态`() {
-        val target = key(1)
-        val store = FakeMuteSessionStore(
-            initialKeys = mutableSetOf(target),
-            attempts = mutableMapOf(target to MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS)
-        )
+    fun `入队等待取消后已提交的旧入口不能接管同 Key 的新会话`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
         val coordinator = MuteSessionCoordinator(store)
+        val key = muteTestKey(1)
+        val work = CompletableDeferred<MuteSessionRecord>()
+        val waiter = async {
+            coordinator.startTestMute(key, phone, work = {
+                work.complete(it)
+                CompletableDeferred<Boolean>().await()
+            })
+        }
+        val old = work.await()
+        waiter.cancelAndJoin()
+        assertNull(store.record(key))
+        assertTrue(coordinator.startTestMute(key, phone))
+        val current = requireNotNull(store.record(key))
 
-        assertTrue(coordinator.prepareUserRetry(target))
-        assertTrue(coordinator.restoreExhaustedAfterFailedRetry(target))
-
-        assertEquals(
-            MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED,
-            store.record(target)?.status
-        )
-        assertFalse(target in store.activeKeys())
+        assertNotEquals(old.generation, current.generation)
+        assertEquals(MuteRecoveryOutcome.NoAction, coordinator.unmuteWhenDue(key, muteTestEnd, phone, old.generation))
+        assertEquals(MuteRecoveryOutcome.NoAction, coordinator.unmuteWhenDue(key, muteTestEnd, phone, null))
+        assertEquals(MuteRecoveryOutcome.NoAction, coordinator.recordWorkerFailure(key, old.generation, muteTestEnd))
+        assertEquals(current, store.record(key))
+        assertEquals(0, phone.normalWrites)
     }
 
     @Test
-    fun `用户已离开震动模式时只清理应用责任不改铃声`() {
-        val store = FakeMuteSessionStore(mutableSetOf(key(1)), mutableMapOf(key(1) to 2))
-        val ringer = FakeRingerController(RingerState.SILENT)
-
-        val outcome = MuteSessionCoordinator(store).unmute(key(1), ringer)
-
-        assertEquals(MuteRecoveryOutcome.ResponsibilityReleased, outcome)
-        assertTrue(store.keys.isEmpty())
-        assertEquals(0, store.recoveryAttempt(key(1)))
-        assertEquals(0, ringer.normalWrites)
+    fun `准备入队期间手动修改系统状态时跳过本次激活`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
+        val coordinator = MuteSessionCoordinator(store)
+        assertFalse(coordinator.startTestMute(muteTestKey(1), phone, work = {
+            phone.state = RingerState.SILENT
+            true
+        }))
+        assertEquals(RingerState.SILENT, phone.state)
+        assertTrue(store.records().isEmpty())
     }
 
-    private fun runConcurrently(first: () -> Unit, second: () -> Unit) {
-        val start = CountDownLatch(1)
-        val executor = Executors.newFixedThreadPool(2)
-        val futures = listOf(first, second).map { action ->
-            executor.submit {
-                start.await()
-                action()
+    @Test
+    fun `进程重建仅发现过期准备状态时不恢复用户的震动模式`() {
+        val key = muteTestKey(1)
+        val generation = UUID.randomUUID()
+        val store = TestMuteStore(MuteSessionRecord(key, MuteSessionStatus.PREPARING, 0, muteTestEnd,
+            MuteSystemOwnership.vibration(), generation, generation))
+        val phone = TestRinger(RingerState.VIBRATE)
+
+        val outcome = MuteSessionCoordinator(store).unmuteWhenDue(key, muteTestEnd, phone, generation)
+
+        assertEquals(MuteRecoveryOutcome.NoAction, outcome)
+        assertTrue(store.records().isEmpty())
+        assertEquals(0, phone.normalWrites)
+    }
+
+    @Test
+    fun `双课并发入队后共享租约且只在最后课次触发恢复`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
+        val coordinator = MuteSessionCoordinator(store)
+        val first = muteTestKey(1)
+        val second = muteTestKey(2)
+        val enqueuing = CompletableDeferred<Unit>()
+        val confirmed = CompletableDeferred<Boolean>()
+        val firstActivation = async {
+            coordinator.startTestMute(first, phone, work = { enqueuing.complete(Unit); confirmed.await() })
+        }
+        enqueuing.await()
+        val secondActivation = async { coordinator.startTestMute(second, phone, end = muteTestEnd.plusSeconds(60)) }
+        confirmed.complete(true)
+
+        assertTrue(firstActivation.await())
+        assertTrue(secondActivation.await())
+        val records = store.records().associateBy { it.key }
+        assertEquals(records[first]?.leaseId, records[second]?.leaseId)
+        assertEquals(1, phone.vibrateWrites)
+        assertEquals(MuteRecoveryOutcome.ResponsibilityReleased,
+            coordinator.unmuteWhenDue(first, muteTestEnd, phone, records[first]?.generation))
+        assertEquals(RingerState.VIBRATE, phone.state)
+        assertEquals(MuteRecoveryOutcome.Recovered,
+            coordinator.unmuteWhenDue(second, muteTestEnd.plusSeconds(60), phone, records[second]?.generation))
+        assertEquals(1, phone.normalWrites)
+    }
+
+    @Test
+    fun `共享精确闹钟独立闹钟和 Worker 同时到期也只释放一次`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
+        val key = muteTestKey(1)
+        val coordinator = MuteSessionCoordinator(store)
+        assertTrue(coordinator.startTestMute(key, phone))
+        val generation = store.record(key)?.generation
+        val release = CompletableDeferred<Unit>()
+        val exact = async(Dispatchers.Default) {
+            release.await()
+            coordinator.unmuteWhenDue(key, muteTestEnd, phone, null, sharedAlarm = true)
+        }
+        val independent = List(2) {
+            async(Dispatchers.Default) {
+                release.await()
+                coordinator.unmuteWhenDue(key, muteTestEnd, phone, generation)
             }
         }
-        start.countDown()
-        futures.forEach { it.get() }
-        executor.shutdownNow()
+        release.complete(Unit)
+        val outcomes = (independent + exact).awaitAll()
+
+        assertEquals(1, outcomes.count { it == MuteRecoveryOutcome.Recovered })
+        assertEquals(2, outcomes.count { it == MuteRecoveryOutcome.NoAction })
+        assertEquals(1, phone.normalWrites)
+        assertTrue(store.records().isEmpty())
     }
 
-    private class FakeMuteSessionStore(
-        initialKeys: MutableSet<TriggerKey> = mutableSetOf(),
-        attempts: MutableMap<TriggerKey, Int> = mutableMapOf()
-    ) : MuteSessionPersistence {
-        private val storedRecords = initialKeys.associateWithTo(mutableMapOf()) { key ->
-            val attempt = attempts[key] ?: 0
-            MuteSessionRecord(
-                key = key,
-                status = when {
-                    attempt >= MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS ->
-                        MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED
-                    attempt > 0 -> MuteSessionStatus.RECOVERY_PENDING
-                    else -> MuteSessionStatus.ACTIVE
-                },
-                recoveryAttempt = attempt
-            )
-        }
-        val keys: Set<TriggerKey>
-            get() = storedRecords.keys.toSet()
+    @Test
+    fun `延长课程后早到的共享旧闹钟和 Worker 异常均不推进恢复`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
+        val key = muteTestKey(1)
+        val coordinator = MuteSessionCoordinator(store)
+        val lateEnd = muteTestEnd.plusSeconds(60)
 
-        override fun records(): Set<MuteSessionRecord> = storedRecords.values.toSet()
-        override fun add(key: TriggerKey): Boolean {
-            if (key in storedRecords) return false
-            storedRecords[key] = MuteSessionRecord(key, MuteSessionStatus.ACTIVE, 0)
-            return true
-        }
-        override fun remove(key: TriggerKey) { storedRecords.remove(key) }
-        override fun consume(key: TriggerKey): ConsumedMuteSession =
-            ConsumedMuteSession(storedRecords.remove(key) != null, activeKeys().size)
-        override fun recoveryAttempt(key: TriggerKey): Int = storedRecords[key]?.recoveryAttempt ?: 0
-        override fun recordRecoveryFailure(key: TriggerKey): Int {
-            val next = (recoveryAttempt(key) + 1).coerceAtMost(MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS)
-            val current = storedRecords.getValue(key)
-            storedRecords[key] = current.copy(
-                status = if (next < MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS) {
-                    MuteSessionStatus.RECOVERY_PENDING
-                } else {
-                    MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED
-                },
-                recoveryAttempt = next
-            )
-            return next
-        }
-        override fun clearRecoveryAttempt(key: TriggerKey) {
-            storedRecords[key]?.let { record ->
-                storedRecords[key] = record.copy(status = MuteSessionStatus.ACTIVE, recoveryAttempt = 0)
+        assertTrue(coordinator.startTestMute(key, phone))
+        val generation = store.record(key)?.generation
+        coordinator.reconcileRunningCourses(mapOf(key to lateEnd), phone, muteTestStart)
+        assertEquals(MuteRecoveryOutcome.NotDue(lateEnd),
+            coordinator.unmuteWhenDue(key, muteTestEnd, phone, null, sharedAlarm = true))
+        assertEquals(MuteRecoveryOutcome.NotDue(lateEnd),
+            coordinator.unmuteWhenDue(key, muteTestEnd, phone, generation))
+        assertEquals(MuteRecoveryOutcome.NotDue(lateEnd),
+            coordinator.recordWorkerFailure(key, generation, muteTestEnd))
+        assertEquals(0, store.record(key)?.recoveryAttempt)
+        assertEquals(MuteRecoveryOutcome.Recovered, coordinator.unmuteWhenDue(key, lateEnd, phone, generation))
+    }
+
+    @Test
+    fun `下一课恢复入口未确认期间旧课仍可释放且准备记录不会重开`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
+        val coordinator = MuteSessionCoordinator(store)
+        val old = muteTestKey(1)
+        val next = muteTestKey(2)
+        assertTrue(coordinator.startTestMute(old, phone))
+        val oldGeneration = store.record(old)?.generation
+        val nextActivated = coordinator.startTestMute(next, phone, end = muteTestEnd.plusSeconds(60), work = {
+            assertEquals(MuteRecoveryOutcome.Recovered, coordinator.unmuteWhenDue(old, muteTestEnd, phone, oldGeneration))
+            assertEquals(RingerState.NORMAL, phone.state)
+            true
+        })
+
+        assertFalse(nextActivated)
+        assertEquals(1, phone.vibrateWrites)
+        assertTrue(store.records().isEmpty())
+    }
+
+    @Test
+    fun `单调预算或课次结束截止前未确认时跳过激活`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
+        val coordinator = MuteSessionCoordinator(store)
+        val key = muteTestKey(1)
+        var withinBudget = true
+        assertFalse(coordinator.startTestMute(key, phone, budget = { withinBudget }, work = {
+            withinBudget = false
+            true
+        }))
+        var now = muteTestStart
+        assertFalse(coordinator.startTestMute(key, phone, now = { now }, work = {
+            now = muteTestEnd
+            true
+        }))
+        assertTrue(store.records().isEmpty())
+        assertEquals(0, phone.vibrateWrites)
+    }
+    @Test
+    fun `两个重叠 legacy 课次同刻恢复只切一次响铃且无需 DND 权限`() = runBlocking {
+        val first = muteTestKey(1)
+        val second = muteTestKey(2)
+        val store = TestMuteStore(
+            MuteSessionRecord(first, MuteSessionStatus.ACTIVE, 0, muteTestEnd),
+            MuteSessionRecord(second, MuteSessionStatus.ACTIVE, 0, muteTestEnd),
+        )
+        val phone = TestRinger(RingerState.VIBRATE).apply { hasPolicyAccess = false }
+        val coordinator = MuteSessionCoordinator(store)
+        val simultaneous = CompletableDeferred<Unit>()
+        val outcomes = listOf(first, second).map { key ->
+            async(Dispatchers.Default) {
+                simultaneous.await()
+                coordinator.unmuteWhenDue(key, muteTestEnd, phone, null)
             }
         }
-        override fun prepareUserRetry(key: TriggerKey): Boolean {
-            val current = storedRecords[key]
-                ?.takeIf { record -> record.status == MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED }
-                ?: return false
-            storedRecords[key] = current.copy(
-                status = MuteSessionStatus.RECOVERY_PENDING,
-                recoveryAttempt = 0
-            )
-            return true
-        }
-        override fun releaseByUser(key: TriggerKey): Boolean {
-            return storedRecords.remove(key) != null
-        }
-        override fun restoreExhaustedAfterFailedRetry(key: TriggerKey): Boolean {
-            val current = storedRecords[key]
-                ?.takeIf { record -> record.status == MuteSessionStatus.RECOVERY_PENDING }
-                ?: return false
-            storedRecords[key] = current.copy(
-                status = MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED,
-                recoveryAttempt = MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS
-            )
-            return true
-        }
-        override fun requireUserAction(key: TriggerKey): Boolean {
-            val current = storedRecords[key] ?: return false
-            storedRecords[key] = current.copy(
-                status = MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED,
-                recoveryAttempt = MuteSessionCoordinator.MAX_RECOVERY_ATTEMPTS
-            )
-            return true
-        }
+        simultaneous.complete(Unit)
+
+        assertEquals(setOf(MuteRecoveryOutcome.ResponsibilityReleased, MuteRecoveryOutcome.Recovered),
+            outcomes.awaitAll().toSet())
+        assertEquals(1, phone.normalWrites)
+        assertEquals(0, phone.dndWrites)
+        assertTrue(store.records().isEmpty())
     }
 
-    private class FakeRingerController(
-        override var state: RingerState,
-        var failNormalWrites: Boolean = false,
-        override val hasPolicyAccess: Boolean = true
-    ) : RingerController {
-        var normalWrites = 0
-        var vibrateWrites = 0
-        override fun setVibrate() {
-            vibrateWrites += 1
-            state = RingerState.VIBRATE
-        }
-        override fun setNormal() {
-            normalWrites += 1
-            if (failNormalWrites) throw IllegalStateException("ROM rejected")
-            state = RingerState.NORMAL
-        }
+    @Test
+    fun `保留旧耗尽记录也可让新租约正常开启和恢复`() = runBlocking {
+        val exhausted = MuteSessionRecord(muteTestKey(1), MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED, 3)
+        val fresh = muteTestKey(2)
+        val store = TestMuteStore(exhausted)
+        val phone = TestRinger()
+        val coordinator = MuteSessionCoordinator(store)
+
+        assertTrue(coordinator.startTestMute(fresh, phone))
+        assertEquals(MuteRecoveryOutcome.Recovered,
+            coordinator.unmuteWhenDue(fresh, muteTestEnd, phone, store.record(fresh)?.generation))
+        assertEquals(setOf(exhausted), store.records())
+        assertEquals(RingerState.NORMAL, phone.state)
     }
 
-    private fun key(courseId: Long) = TriggerKey(
-        profileId = 0,
-        courseId = courseId,
-        occurrenceDate = LocalDate.of(2026, 8, 24),
-        kind = TriggerKind.UNMUTE
-    )
+    @Test
+    fun `用户手动解决后只清理耗尽责任且旧入口成为空操作`() {
+        val generation = UUID.randomUUID()
+        val old = muteTestKey(1)
+        val active = muteTestKey(2)
+        val store = TestMuteStore(
+            MuteSessionRecord(old, MuteSessionStatus.EXHAUSTED_USER_ACTION_REQUIRED, 3, muteTestEnd,
+                MuteSystemOwnership.vibration(), generation, generation),
+            MuteSessionRecord(active, MuteSessionStatus.ACTIVE, 0),
+        )
+        val coordinator = MuteSessionCoordinator(store)
+        val phone = TestRinger()
+
+        assertFalse(coordinator.releaseByUser(active))
+        assertTrue(coordinator.releaseByUser(old))
+        assertFalse(coordinator.releaseByUser(old))
+        assertEquals(MuteRecoveryOutcome.NoAction, coordinator.unmuteWhenDue(old, muteTestEnd, phone, generation))
+        assertEquals(setOf(active), store.protectedKeys())
+        assertEquals(0, phone.normalWrites)
+    }
+
+    @Test
+    fun `待确认的新课关闭开关时不丢已有震动退出责任`() = runBlocking {
+        val store = TestMuteStore()
+        val phone = TestRinger()
+        val coordinator = MuteSessionCoordinator(store)
+        val current = muteTestKey(1)
+        val next = muteTestKey(2)
+        assertTrue(coordinator.startTestMute(current, phone))
+        val original = requireNotNull(store.record(current))
+        var enabled = true
+
+        assertFalse(coordinator.startTestMute(next, phone, work = {
+            enabled = false
+            true
+        }, canApplyMute = { enabled }))
+
+        assertNull(store.record(next))
+        assertEquals(original, store.record(current))
+        assertEquals(RingerState.VIBRATE, phone.state)
+        assertEquals(MuteRecoveryOutcome.Recovered,
+            coordinator.unmuteWhenDue(current, muteTestEnd, phone, original.generation))
+        assertEquals(1, phone.normalWrites)
+    }
+
+    @Test
+    fun `键控 v2 恢复对手动 DND 保持只读并保留恢复责任`() {
+        val key = muteTestKey(1)
+        val store = TestMuteStore(MuteSessionRecord(key, MuteSessionStatus.ACTIVE, 0, muteTestEnd))
+        val phone = TestRinger(RingerState.VIBRATE).apply { manualDnd = true; hasPolicyAccess = false }
+
+        assertEquals(MuteRecoveryOutcome.RetryRequired(1),
+            MuteSessionCoordinator(store).unmuteWhenDue(key, muteTestEnd, phone, null))
+        assertEquals(MuteSessionStatus.RECOVERY_PENDING, store.record(key)?.status)
+        assertEquals(RingerState.VIBRATE, phone.state)
+        assertTrue(phone.manualDnd)
+        assertEquals(0, phone.dndWrites)
+        assertEquals(0, phone.normalWrites)
+    }
+
+}
+
+internal val muteTestStart: Instant = Instant.parse("2026-09-02T09:00:00Z")
+internal val muteTestEnd: Instant = muteTestStart.plusSeconds(1800)
+internal fun muteTestKey(id: Long) = TriggerKey(1, id, LocalDate.of(2026, 9, 2), TriggerKind.UNMUTE)
+
+internal suspend fun MuteSessionCoordinator.startTestMute(
+    key: TriggerKey,
+    phone: RingerController,
+    end: Instant = muteTestEnd,
+    now: () -> Instant = { muteTestStart },
+    budget: () -> Boolean = { true },
+    handoffOnly: Boolean = false,
+    alarm: (MuteSessionRecord) -> Boolean = { true },
+    work: suspend (MuteSessionRecord) -> Boolean = { true },
+    canApplyMute: suspend () -> Boolean = { true },
+): Boolean = mute(key, phone, end, now, budget, handoffOnly, alarm, work, canApplyMute)
+
+internal class TestMuteStore(vararg initial: MuteSessionRecord) : MuteSessionPersistence {
+    private val values = initial.associateByTo(linkedMapOf()) { it.key }
+    var beforeSave: (MuteSessionRecord) -> Unit = {}
+    override fun records(): Set<MuteSessionRecord> = values.values.toSet()
+    override fun save(record: MuteSessionRecord) {
+        beforeSave(record)
+        values[record.key] = record
+    }
+    override fun remove(key: TriggerKey): Boolean = values.remove(key) != null
+}
+
+internal class TestRinger(
+    state: RingerState = RingerState.NORMAL,
+    override var supportsAppOwnedDnd: Boolean = false,
+) : RingerController {
+    private var actualState = state
+    var failStateReads = false
+    override var state: RingerState
+        get() {
+            check(!failStateReads)
+            return actualState
+        }
+        set(value) { actualState = value }
+    override var hasPolicyAccess = true
+    var manualDnd = false
+    var legacyDnd = false
+    var vibrateWrites = 0
+    var normalWrites = 0
+    var dndWrites = 0
+    var dndReplyLost = false
+    var vibrate: () -> Unit = { this.state = RingerState.VIBRATE }
+    var normal: () -> Unit = { this.state = RingerState.NORMAL }
+
+    override val hasActiveDnd: Boolean get() = manualDnd || legacyDnd
+    override fun deactivateAppOwnedDnd(): Boolean {
+        dndWrites += 1
+        legacyDnd = false
+        if (dndReplyLost) error("DND Binder 回包丢失")
+        return true
+    }
+    override fun setVibrate() {
+        vibrateWrites += 1
+        vibrate()
+    }
+    override fun setNormal() {
+        normalWrites += 1
+        normal()
+    }
 }
