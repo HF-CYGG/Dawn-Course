@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sheets_v2_webdav_setup">配置 WebDAV 账号</string>
+    <string name="sheets_v2_server_url">服务器地址</string>
+    <string name="sheets_v2_server_example">https://dav.example.com/dav/</string>
+    <string name="sheets_v2_username">账号</string>
+    <string name="sheets_v2_app_password">应用专用密码</string>
+    <string name="sheets_v2_connect">连接并保存</string>
+    <string name="sheets_v2_clear_account">清除账号</string>
+    <string name="sheets_v2_edit">编辑</string>
+</resources>

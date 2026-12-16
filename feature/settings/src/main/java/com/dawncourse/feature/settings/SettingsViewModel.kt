@@ -914,6 +914,11 @@ class SettingsViewModel @Inject constructor(
      * 会先校验服务器地址与账号密码，再写入加密存储。
      */
     fun saveWebDavCredentials(serverUrl: String, username: String, password: String) {
+        saveWebDavCredentials(serverUrl, username, password) {}
+    }
+
+    /** 编辑表单额外接收本次保存的成功回执。 */
+    fun saveWebDavCredentials(serverUrl: String, username: String, password: String, onSaved: () -> Unit) {
         runWebDavOperation {
             val normalizedUrl = normalizeWebDavUrl(serverUrl)
             if (normalizedUrl.isBlank()) {
@@ -928,17 +933,21 @@ class SettingsViewModel @Inject constructor(
                 )
                 return@runWebDavOperation
             }
-            val saved = runSuspendCatching { webDavCredentialsRepository.saveCredentials(
-                WebDavCredentials(
-                    serverUrl = normalizedUrl,
-                    username = username.trim(),
-                    password = password
+            val saved = runSuspendCatching {
+                webDavCredentialsRepository.saveCredentials(
+                    WebDavCredentials(normalizedUrl, username.trim(), password),
                 )
-            ) }.isSuccess
+            }
             _webDavActionResult.emit(
-                if (saved) WebDavSyncResult(true, "已保存 WebDAV 账号") else webDavOperationFailureResult(),
+                when (saved.exceptionOrNull()) {
+                    null -> WebDavSyncResult(true, "已保存 WebDAV 账号")
+                    is IllegalArgumentException -> WebDavSyncResult(false, "服务器地址无效", SyncErrorCode.UNKNOWN)
+                    else -> WebDavSyncResult(false, "未能保存 WebDAV 账号，请稍后重试", SyncErrorCode.UNKNOWN)
+                },
             )
-            if (saved) {
+            if (saved.isSuccess) {
+                // 只有本次写入加密存储成功才关闭对应表单，同值保存也会回执。
+                onSaved()
                 _webDavLastArchivedId.value = null
                 loadWebDavPreview(WebDavBackupSource.Latest)
             }

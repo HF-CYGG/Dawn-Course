@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sheets_v2_webdav_setup">Set up a WebDAV account</string>
+    <string name="sheets_v2_server_url">Server address</string>
+    <string name="sheets_v2_server_example">https://dav.example.com/dav/</string>
+    <string name="sheets_v2_username">Username</string>
+    <string name="sheets_v2_app_password">App password</string>
+    <string name="sheets_v2_connect">Connect and save</string>
+    <string name="sheets_v2_clear_account">Clear saved account</string>
+    <string name="sheets_v2_edit">Edit</string>
+</resources>
