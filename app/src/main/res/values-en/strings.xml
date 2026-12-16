@@ -48,4 +48,7 @@
     <string name="profile_import_back">Back</string>
     <string name="profile_import_unavailable_title">Targeted import is being completed</string>
     <string name="profile_import_unavailable_message">Timetable #%1$d is preserved. The legacy whole-database replacement import will not run from this entry.</string>
+    <string name="database_recovery_local_title">Local app backup</string>
+    <string name="database_recovery_busy">Recovery in progress…</string>
+    <string name="database_recovery_danger_title">Permanent data removal</string>
 </resources>

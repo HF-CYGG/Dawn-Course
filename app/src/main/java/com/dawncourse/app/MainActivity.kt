@@ -10,13 +10,12 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
@@ -101,6 +100,10 @@ import com.dawncourse.core.data.repository.StartupSnapshotRuntimeState
 import com.dawncourse.feature.timetable.StartupTimetableContent
 import com.dawncourse.feature.timetable.toAppSettings
 import com.dawncourse.core.domain.util.runSuspendCatching
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.runtime.Composable
+import com.dawncourse.core.ui.components.DawnSectionCard
 
 /**
  * 应用程序主 Activity
@@ -995,28 +998,20 @@ private fun isExternalContent(uri: Uri, appPackage: String): Boolean {
 }
 
 /** 根数据流失败时的最小安全界面；此处不创建任何导航或功能 ViewModel。 */
-@androidx.compose.runtime.Composable
+@Composable
 private fun MainRootErrorScreen(onRestart: () -> Unit) {
-    MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.Center,
+    StaticStartupTheme {
+        StartupSafeContent(centered = true) {
+            DawnSectionCard(
+                title = stringResource(R.string.main_root_error_title),
+                icon = Icons.Rounded.Warning,
             ) {
                 Text(
-                    text = stringResource(R.string.main_root_error_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    text = stringResource(R.string.main_root_error_message),
-                    modifier = Modifier.padding(top = 12.dp),
+                    stringResource(R.string.main_root_error_message),
+                    style = MaterialTheme.typography.bodyMedium,
                 )
                 Button(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 24.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     onClick = onRestart,
                 ) {
                     Text(stringResource(R.string.main_root_error_restart))

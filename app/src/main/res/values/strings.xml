@@ -47,4 +47,7 @@
     <string name="profile_import_back">返回</string>
     <string name="profile_import_unavailable_title">定向导入正在完善</string>
     <string name="profile_import_unavailable_message">目标课表 #%1$d 已保留；当前不会启动旧的全库替换导入，请稍后从此入口继续。</string>
+    <string name="database_recovery_local_title">本地应用备份</string>
+    <string name="database_recovery_busy">正在处理恢复操作…</string>
+    <string name="database_recovery_danger_title">高风险操作</string>
 </resources>
