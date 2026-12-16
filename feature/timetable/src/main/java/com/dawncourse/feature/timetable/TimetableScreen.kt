@@ -18,7 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +40,8 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.BackHandler
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
@@ -53,6 +54,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 
 import androidx.compose.runtime.saveable.rememberSaveable
 import java.io.Serializable
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -77,7 +79,9 @@ private class TimetableWeekRequest(private var week: Int?) : Serializable {
  */
 @Composable
 fun TimetableRoute(
-    viewModel: TimetableViewModel = hiltViewModel(),
+    viewModel: TimetableViewModel,
+    uiState: TimetableUiState,
+    clock: StateFlow<Instant>,
     onSettingsClick: () -> Unit,
     onAddClick: () -> Unit,
     onImportClick: () -> Unit,
@@ -86,12 +90,13 @@ fun TimetableRoute(
     onNavigateToZfSync: () -> Unit,
     onQuickAdd: ((TimetableQuickAdd) -> Unit)? = null,
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val userMessage by viewModel.userMessage.collectAsState()
-    val boundProvider by viewModel.boundProvider.collectAsState()
+    val now = clock.collectAsStateWithLifecycle()
+    val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
+    val boundProvider by viewModel.boundProvider.collectAsStateWithLifecycle()
     
     TimetableScreen(
         uiState = uiState,
+        now = now,
         userMessage = userMessage,
         onUserMessageShown = { viewModel.userMessageShown() },
         onAddClick = onAddClick,
@@ -148,6 +153,7 @@ fun TimetableRoute(
 @Composable
 internal fun TimetableScreen(
     uiState: TimetableUiState,
+    now: State<Instant>,
     userMessage: String? = null,
     onUserMessageShown: () -> Unit = {},
     onAddClick: () -> Unit,
@@ -224,19 +230,28 @@ internal fun TimetableScreen(
     // Pager 保留日历周标签；学期周数由 Room 对应的 UiState 提供。
     val semesterStartDate = readyState?.semesterStartDate
     val zone = readyState?.zone
-    val now = rememberUpdatedState(readyState?.now)
-    val todayDate = readyState?.let { it.now.atZone(it.zone).toLocalDate() } ?: LocalDate.now()
+    val todayDate by remember(now, zone) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            now.value.atZone(zone ?: java.time.ZoneId.systemDefault()).toLocalDate()
+        }
+    }
     val courses = readyState?.courses.orEmpty()
     val maxCourseWeek = remember(courses) { courses.maxOfOrNull { it.endWeek } ?: 0 }
-    val weekPages = timetableWeekPages(
-        semesterStart = semesterStartDate,
-        today = todayDate,
-        sundayFirst = false,
-        configuredWeeks = readyState?.totalWeeks ?: 20,
-        maxCourseWeek = maxCourseWeek,
-        lastActualDate = readyState?.occurrences?.lastOrNull()?.actualDate,
-        fallbackWeek = readyState?.currentWeek ?: 1,
-    )
+    val totalWeeks = readyState?.totalWeeks ?: 20
+    val occurrences = readyState?.occurrences.orEmpty()
+    val fallbackWeek = readyState?.currentWeek ?: 1
+    val weekPages = remember(semesterStartDate, todayDate, totalWeeks, maxCourseWeek, occurrences, zone, fallbackWeek) {
+        timetableWeekPages(
+            semesterStart = semesterStartDate,
+            today = todayDate,
+            sundayFirst = false,
+            configuredWeeks = totalWeeks,
+            maxCourseWeek = maxCourseWeek,
+            occurrences = occurrences,
+            zone = zone ?: java.time.ZoneId.systemDefault(),
+            fallbackWeek = fallbackWeek,
+        )
+    }
     val firstDisplayedDate = weekPages.firstDisplayedDate
     val realCurrentWeek = weekPages.currentWeek
 
@@ -315,6 +330,7 @@ internal fun TimetableScreen(
                     isHolidayMode = weekPages.isHoliday(displayedWeek),
                     holidayWeek = weekPages.holidayMenuTarget(displayedWeek),
                     totalWeeks = weekPages.lastGridWeek,
+                    firstGridWeek = weekPages.firstGridWeek,
                     onWeekSelected = selectWeek,
                     onSettingsClick = onSettingsClick,
                     onAddClick = onAddClick,
@@ -369,6 +385,7 @@ internal fun TimetableScreen(
                             TimetableMotionPage(today = true, active = todayListVisible, motion = pageMotion) {
                                 TodayTimetable(
                                     state = readyState,
+                                    clock = now,
                                     touchSequence = touchSequence,
                                     onReturnToWeek = { switchPage(false) },
                                     allowReturnSwipe = canSwipeBetweenViews && todayListVisible,
@@ -416,18 +433,16 @@ internal fun TimetableScreen(
                                     )
                                 } else {
                                     val weekDates = remember(firstDisplayedDate, week, settings.showWeekend) {
-                                        firstDisplayedDate?.let { first ->
-                                            val weekStart = first.plusWeeks((week - 1).toLong())
-                                            List(if (settings.showWeekend) 7 else 5) { weekStart.plusDays(it.toLong()) }
-                                        }
+                                        weekPages.gridDates(week, settings.showWeekend)
                                     }
+                                    val showPreviews = !settings.hideNonThisWeek && weekPages.showsCoursePreviews(week)
                                     val weekLayout = if (readyState != null && weekDates != null) {
                                         remember(
                                             weekDates, readyState.occurrences, readyState.courses, readyState.calendar,
-                                            readyState.fallbackSectionTimes, readyState.zone, settings.hideNonThisWeek,
+                                            readyState.fallbackSectionTimes, readyState.zone, showPreviews,
                                             settings.maxDailySections, settings.courseItemHeightDp,
                                         ) {
-                                            val previews = if (settings.hideNonThisWeek) emptyList() else {
+                                            val previews = if (!showPreviews) emptyList() else {
                                                 TimetableLayoutEngine.previewCourses(
                                                     readyState.courses, week,
                                                     weekDates.map { it.dayOfWeek.value },
@@ -444,7 +459,7 @@ internal fun TimetableScreen(
                                     val timeMarker = if (weekLayout != null && zone != null) {
                                         remember(weekLayout, zone) {
                                             derivedStateOf(structuralEqualityPolicy()) {
-                                                val time = now.value ?: return@derivedStateOf null
+                                                val time = now.value
                                                 val position = weekLayout.currentTimePosition(time, zone)
                                                     ?: return@derivedStateOf null
                                                 WeekTimeMarker(position, CurrentTimeFormat.format(time.atZone(zone)))
@@ -559,6 +574,7 @@ internal fun TimetableScreen(
                     }
                     if (wide && readyState != null) TodayTimetable(
                         state = readyState,
+                        clock = now,
                         touchSequence = touchSequence,
                         onOccurrenceClick = selectOccurrence, modifier = Modifier.weight(0.48f),
                     )
@@ -576,18 +592,24 @@ internal fun TimetableScreen(
 
     // 课程详情弹窗
     val currentSelectedCourse = selectedCourse
-    val runningOccurrence = selectedOccurrence?.takeIf { occurrence ->
-        val now = readyState?.now ?: return@takeIf false
-        occurrence.startAt?.let { it <= now } == true && occurrence.endAt?.isAfter(now) == true
+    val occurrence = selectedOccurrence
+    val runningOccurrence by remember(now, occurrence) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val instant = now.value
+            occurrence?.takeIf {
+                it.startAt?.let { start -> start <= instant } == true && it.endAt?.isAfter(instant) == true
+            }
+        }
     }
     if (currentSelectedCourse != null) {
+        val followTarget = runningOccurrence
         CourseDetailSheet(
             course = currentSelectedCourse,
             occurrence = selectedOccurrence,
             zone = readyState?.zone ?: java.time.ZoneId.systemDefault(),
             onSaveShortName = onSaveShortName?.let { save -> { name -> save(currentSelectedCourse, name) } },
-            onFollowCourse = if (runningOccurrence != null && onFollowCourse != null) {
-                { onFollowCourse(runningOccurrence); selectedCourse = null }
+            onFollowCourse = if (followTarget != null && onFollowCourse != null) {
+                { onFollowCourse(followTarget); selectedCourse = null }
             } else null,
             onOpenOccurrenceAdjustments = if (adjustmentScope != null && onApplyOccurrenceAdjustment != null) {
                 {

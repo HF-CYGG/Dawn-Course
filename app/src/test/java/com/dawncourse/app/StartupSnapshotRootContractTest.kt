@@ -34,6 +34,7 @@ class StartupSnapshotRootContractTest {
         assertTrue(creation.contains("databaseStartupRuntime.runWhileReady"))
         assertTrue(creation.contains("ViewModelProvider(this@MainActivity)[MainViewModel::class.java]"))
         assertTrue(finalDecision.contains("databaseState = databaseStartupRuntime.state.value"))
+        assertTrue(finalDecision.contains("(liveUiState as? MainUiState.Success)?.timetable != null"))
     }
 
     @Test
@@ -82,7 +83,7 @@ class StartupSnapshotRootContractTest {
         val refresh = source.substring(refreshStart)
 
         assertTrue(source.contains("StartupSnapshotRuntime"))
-        assertTrue(refresh.contains("startupSnapshotRuntime.replaceLatest"))
+        assertTrue(refresh.contains("startupSnapshotRuntime.refreshLatest"))
         assertFalse(refresh.contains("WidgetUpdateRepository"))
         assertFalse(refresh.contains("triggerUpdate"))
         assertFalse(refresh.contains("viewModelScope.launch"))

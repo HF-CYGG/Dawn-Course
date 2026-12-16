@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -91,6 +92,7 @@ internal fun todayTimetableState(
 @Composable
 internal fun TodayTimetable(
     state: TimetableUiState.Success,
+    clock: State<Instant>,
     touchSequence: TimetableTouchSequence,
     onOccurrenceClick: (CourseOccurrence) -> Unit,
     modifier: Modifier = Modifier,
@@ -99,9 +101,10 @@ internal fun TodayTimetable(
     pageMotion: TimetablePageMotion? = null,
     pageActive: Boolean = true,
 ) {
-    val today = state.now.atZone(state.zone).toLocalDate()
-    val content = remember(state.occurrences, today, state.now) {
-        todayTimetableState(state.occurrences, today, state.now)
+    val now = clock.value
+    val today = now.atZone(state.zone).toLocalDate()
+    val content = remember(state.occurrences, today, now) {
+        todayTimetableState(state.occurrences, today, now)
     }
     val surfaces = rememberDawnSurfacePalette()
     val reducedMotion = LocalReducedMotion.current
@@ -180,7 +183,7 @@ internal fun TodayTimetable(
                 }
             }
             items(content.today, key = { "today-${it.id.stableKey}" }) { occurrence ->
-                TodayCourseCard(occurrence, state.zone, onOccurrenceClick, occurrence in content.active, occurrence.endAt?.isBefore(state.now) == true, if (reducedMotion) pageFocus else pageFocus.animateItem())
+                TodayCourseCard(occurrence, state.zone, onOccurrenceClick, occurrence in content.active, occurrence.endAt?.isBefore(now) == true, if (reducedMotion) pageFocus else pageFocus.animateItem())
             }
             val nextDate = content.nextTeachingDay.firstOrNull()?.actualDate
             if (nextDate != null) {
@@ -188,7 +191,7 @@ internal fun TodayTimetable(
                     Text(stringResource(R.string.timetable_next_day_heading, nextDate.monthValue, nextDate.dayOfMonth), style = MaterialTheme.typography.labelLarge.tabularNumbers())
                 }
                 items(content.nextTeachingDay, key = { "next-${it.id.stableKey}" }) { occurrence ->
-                    TodayCourseCard(occurrence, state.zone, onOccurrenceClick, occurrence in content.active, occurrence.endAt?.isBefore(state.now) == true, if (reducedMotion) pageFocus else pageFocus.animateItem())
+                    TodayCourseCard(occurrence, state.zone, onOccurrenceClick, occurrence in content.active, occurrence.endAt?.isBefore(now) == true, if (reducedMotion) pageFocus else pageFocus.animateItem())
                 }
             }
         }

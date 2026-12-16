@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.ActiveTimetableContext
@@ -12,18 +13,23 @@ import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
+import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
+import com.dawncourse.core.data.repository.StartupSnapshotRefresh
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
 import com.dawncourse.core.domain.model.createStartupSnapshot
 import com.dawncourse.core.domain.model.supportsRecurringStartupSnapshot
 import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.feature.timetable.notification.MuteRecoveryUserActionController
 import com.dawncourse.feature.timetable.notification.MuteSessionRecord
+import com.dawncourse.feature.timetable.TimetableUiState
+import com.dawncourse.feature.timetable.projectTimetable
 import com.dawncourse.core.domain.model.TriggerKey
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -31,15 +37,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * 主界面 UI 状态
@@ -54,6 +67,9 @@ sealed interface MainUiState {
         /** Ready 后构建整包启动快照所需的稳定实时聚合。 */
         val activeTimetableContext: ActiveTimetableContext? = null,
         val activeCourses: List<Course> = emptyList(),
+        /** 日历无法读取时不提供可用规则，导航和设置仍由根状态提供。 */
+        val calendarPolicy: CourseCalendarPolicy? = null,
+        val timetable: TimetableUiState? = null,
     ) : MainUiState
 }
 
@@ -199,6 +215,7 @@ data class ActiveSemesterSchedule(
     val semester: Semester?,
     val courses: List<Course>,
     val activeTimetableContext: ActiveTimetableContext? = null,
+    val calendarPolicy: CourseCalendarPolicy? = CourseCalendarPolicy(),
 )
 
 /**
@@ -207,6 +224,8 @@ data class ActiveSemesterSchedule(
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun pairActiveSemesterSchedule(
     activeContext: Flow<ActiveTimetableContext?>,
+    calendarBySemester: (Long) -> Flow<CourseCalendarPolicy>,
+    calendarMutationRevision: StateFlow<Long>,
     coursesBySemester: (Long) -> Flow<List<Course>>
 ): Flow<ActiveSemesterSchedule> = activeContext.flatMapLatest { context ->
     val semester = context?.semester
@@ -220,12 +239,27 @@ internal fun pairActiveSemesterSchedule(
             )
         )
     } else {
-        coursesBySemester(semester.id).map { courses ->
+        val calendar = flow {
+            var observedRevision = calendarMutationRevision.value
+            val policy = flow { emitAll(calendarBySemester(semester.id)) }
+                .map<CourseCalendarPolicy, CourseCalendarPolicy?> { it }
+                .retryWhen { failure, _ ->
+                    if (failure is CancellationException || failure !is Exception) throw failure
+                    // 只撤下当前课表的实际课次。原地恢复或修改日历后重读，换表由外层取消此等待。
+                    emit(null)
+                    observedRevision = calendarMutationRevision.first { it != observedRevision }
+                    true
+                }
+            emitAll(policy)
+        }
+        val coursesQuery = coursesBySemester(semester.id)
+        combine(coursesQuery, calendar) { courses, policy ->
             ActiveSemesterSchedule(
                 profileId = context.profile.id,
                 semester = semester,
                 courses = courses,
                 activeTimetableContext = context,
+                calendarPolicy = policy,
             )
         }
     }
@@ -237,7 +271,6 @@ internal fun scheduleRevisionFlow(
     activeSemesterSchedule: Flow<ActiveSemesterSchedule>,
     computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ): Flow<MainUiState> = combine(settings, activeSemesterSchedule) { currentSettings, activeSchedule ->
-    // 显式上转 sealed 类型，允许后续 catch 发射同一状态流的 Error 分支。
     val state: MainUiState = MainUiState.Success(
         settings = currentSettings,
         scheduleRevision = ScheduleRevision.create(
@@ -249,6 +282,8 @@ internal fun scheduleRevisionFlow(
         ),
         activeTimetableContext = activeSchedule.activeTimetableContext,
         activeCourses = activeSchedule.courses,
+        calendarPolicy = activeSchedule.calendarPolicy,
+        timetable = if (activeSchedule.calendarPolicy == null) TimetableUiState.Error else null,
     )
     state
 }.flowOn(computationDispatcher)
@@ -268,13 +303,14 @@ internal fun scheduleRevisionFlow(
  */
 @HiltViewModel
 class MainViewModel @Inject constructor(
-    settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepository,
     private val profileRepository: TimetableProfileRepository,
     private val courseRepository: CourseRepository,
     private val calendarRepository: CourseCalendarRepository,
     private val activeTimetableActionGate: ActiveTimetableActionGate,
     private val muteRecoveryController: MuteRecoveryUserActionController,
     private val startupSnapshotRuntime: StartupSnapshotRuntime,
+    private val resolveOccurrences: ResolveCourseOccurrencesUseCase,
 ) : ViewModel() {
     /* Channel keeps a startup failure until the Activity starts collecting it. */
     private val eventChannel = Channel<MainUiEvent>(Channel.BUFFERED)
@@ -302,18 +338,59 @@ class MainViewModel @Inject constructor(
      */
     private val activeSemesterSchedule = pairActiveSemesterSchedule(
         activeContext = profileRepository.observeActiveContext(),
+        calendarBySemester = calendarRepository::observePolicy,
+        calendarMutationRevision = startupSnapshotRuntime.scheduleMutationRevision,
         coursesBySemester = courseRepository::getCoursesBySemester
     )
 
-    val uiState: StateFlow<MainUiState> = scheduleRevisionFlow(
+    /** 同一个前台时钟驱动今日状态、当前时间线与时区变化，普通分钟不会触发课表投影。 */
+    val timetableClock = flow {
+        while (true) {
+            val now = Instant.now()
+            emit(now)
+            delay(60_000L - Math.floorMod(now.toEpochMilli(), 60_000L))
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), Instant.now())
+
+    private val scheduleState = scheduleRevisionFlow(
         settings = settingsRepository.settings,
         activeSemesterSchedule = activeSemesterSchedule,
     )
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = MainUiState.Loading
-        )
+
+    private val projectionZones = timetableClock.map { ZoneId.systemDefault() }.distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val uiState: StateFlow<MainUiState> = startupSnapshotRuntime.scheduleMutationRevision
+        .flatMapLatest { mutationRevision ->
+            // 恢复完成后重订阅真实输入。不能给旧聚合换上新代际后再写入缓存。
+            combine(scheduleState, projectionZones) { state, zone -> state to zone }.mapLatest { (state, zone) ->
+                val calendar = (state as? MainUiState.Success)?.calendarPolicy
+                if (state !is MainUiState.Success || calendar == null) {
+                    return@mapLatest state
+                }
+                val input = TimetableProjectionInput(
+                    state.activeTimetableContext?.semester,
+                    state.scheduleRevision.profileId,
+                    state.activeTimetableContext?.profile?.uuid,
+                    state.activeCourses,
+                    calendar,
+                    state.settings.sectionTimes,
+                    zone,
+                    mutationRevision,
+                )
+                val projection = projectTimetable(
+                    resolveOccurrences, input.semester, input.profileUuid, input.courses,
+                    input.calendar, input.sectionTimes, input.zone,
+                )
+                state.copy(timetable = projection)
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .catch { failure ->
+            if (failure is CancellationException) throw failure
+            if (failure is Exception) emit(MainUiState.Error) else throw failure
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), MainUiState.Loading)
 
     /** 即使通知权限被拒绝，应用前台仍持续观察需要用户处理的静音责任。 */
     val exhaustedMuteRecoveries: StateFlow<List<MuteSessionRecord>> =
@@ -353,32 +430,54 @@ class MainViewModel @Inject constructor(
         val expected = successState.activeTimetableContext ?: return
         runSuspendCatching {
             // 先领取缓存代际，再读取当前选择和规则。恢复或日期写入之后不能用旧 Flow replay 回填。
-            startupSnapshotRuntime.replaceLatest snapshot@{
+            startupSnapshotRuntime.refreshLatest snapshot@{
                 val current = profileRepository.getActiveContext()?.takeIf {
                     it.profile.id == expected.profile.id && it.profile.uuid == expected.profile.uuid &&
                         it.semester?.id == expected.semester?.id
-                } ?: return@snapshot null
+                } ?: return@snapshot StartupSnapshotRefresh.Skip
                 val semester = current.semester
                 val input = if (semester == null) {
                     current to emptyList()
                 } else {
                     activeTimetableActionGate.executeIfActive(current.profile.id, semester.id) currentScope@{ active ->
-                        if (active.profile.uuid != current.profile.uuid ||
-                            !calendarRepository.observePolicy(semester.id).first().supportsRecurringStartupSnapshot()
-                        ) return@currentScope null
-                        active to courseRepository.getCoursesBySemester(semester.id).first()
-                    } ?: return@snapshot null
+                        if (active.profile.uuid != current.profile.uuid) return@currentScope null
+                        val supportsSnapshot = runSuspendCatching {
+                            calendarRepository.observePolicy(semester.id).first().supportsRecurringStartupSnapshot()
+                        }.getOrDefault(false)
+                        val courses = if (supportsSnapshot && successState.timetable is TimetableUiState.Success) {
+                            courseRepository.getCoursesBySemester(semester.id).first()
+                        } else {
+                            null
+                        }
+                        active to courses
+                    } ?: return@snapshot StartupSnapshotRefresh.Skip
                 }
+                val courses = input.second ?: return@snapshot StartupSnapshotRefresh.Discard
+                val currentSettings = settingsRepository.settings.first()
                 withContext(Dispatchers.Default) {
-                    createStartupSnapshot(
-                        activeContext = input.first,
-                        courses = input.second,
-                        settings = successState.settings,
-                        createdAtEpochMillis = System.currentTimeMillis(),
-                        zoneId = java.time.ZoneId.systemDefault().id,
+                    StartupSnapshotRefresh.Replace(
+                        createStartupSnapshot(
+                            activeContext = input.first,
+                            courses = courses,
+                            settings = currentSettings,
+                            createdAtEpochMillis = System.currentTimeMillis(),
+                            zoneId = ZoneId.systemDefault().id,
+                        )
                     )
                 }
             }
         }
     }
 }
+
+/** 投影只依赖这些完整输入。恢复或原地重建即使复用了 ID 也跨代失效。 */
+internal data class TimetableProjectionInput(
+    val semester: Semester?,
+    val profileId: Long?,
+    val profileUuid: String?,
+    val courses: List<Course>,
+    val calendar: CourseCalendarPolicy,
+    val sectionTimes: List<SectionTime>,
+    val zone: ZoneId,
+    val mutationRevision: Long,
+)

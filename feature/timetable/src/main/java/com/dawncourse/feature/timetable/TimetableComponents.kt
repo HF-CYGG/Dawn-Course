@@ -148,6 +148,7 @@ private fun recurringSectionRows(maxNodes: Int, nodeHeight: Float, breaks: Set<I
  * @param realCurrentWeek 当前日期所属的真实周次（用于“当前”标记与本周提示）
  * @param isHolidayMode 是否处于假期模式（开学前或学期结束）
  * @param totalWeeks 有网格的最后一个日历周
+ * @param firstGridWeek 有真实补课时可从第 0 周开始的菜单范围
  * @param onWeekSelected 周次选择回调
  * @param onSettingsClick 设置按钮点击回调
  * @param onAddClick 添加按钮点击回调
@@ -170,6 +171,7 @@ fun TimetableTopBar(
     onReturnToCurrentWeek: (() -> Unit)? = null,
     onShowAdjustmentRecords: (() -> Unit)? = null,
     holidayWeek: Int? = null,
+    firstGridWeek: Int = 1,
 ) {
     var showWeekMenu by remember { mutableStateOf(false) }
     val hasMenuActions = onReturnToCurrentWeek != null || onShowAdjustmentRecords != null
@@ -305,7 +307,7 @@ fun TimetableTopBar(
                             enabled = holidayWeek != null,
                             onClick = {
                                 holidayWeek?.let(onWeekSelected)
-                                showWeekMenu = false
+                                weekMenuOpening = null
                             },
                             modifier = Modifier
                                 .semantics { selected = isHolidaySelected }

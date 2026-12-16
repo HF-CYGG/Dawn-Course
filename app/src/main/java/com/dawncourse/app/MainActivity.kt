@@ -82,7 +82,7 @@ import androidx.compose.material3.TextButton
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
 import com.dawncourse.feature.widget.WidgetCourseLink
 import com.dawncourse.core.domain.model.CourseOccurrence
-import com.dawncourse.core.domain.repository.CourseCalendarRepository
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.app.crash.CrashReportDialog
 import com.dawncourse.app.crash.CrashReporter
 import kotlinx.coroutines.Dispatchers
@@ -106,6 +106,7 @@ import com.dawncourse.core.data.repository.StartupSnapshotRuntime
 import com.dawncourse.core.data.repository.StartupSnapshotRuntimeState
 import com.dawncourse.feature.timetable.StartupTimetableContent
 import com.dawncourse.feature.timetable.StartupTimetablePresentation
+import com.dawncourse.feature.timetable.TimetableViewModel
 import com.dawncourse.feature.timetable.toStartupTimetablePresentation
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -140,10 +141,9 @@ class MainActivity : ComponentActivity() {
     /** 延迟解析实时 Room 依赖，保持启动快照分支独立。 */
     @Inject
     lateinit var scopedCourseDetails: Lazy<ScopedCourseDetailLoader>
-    @Inject
-    lateinit var courseCalendar: Lazy<CourseCalendarRepository>
     private var pendingWidgetCourse by mutableStateOf<WidgetCourseLink.Request?>(null)
     private val sharedTimetableRequests by lazy { ViewModelProvider(this)[SharedTimetableRequests::class.java] }
+    private var timetableActions: TimetableViewModel? = null
 
     private data class ProjectedSnapshot(
         val source: StartupSnapshotRuntimeState.Available,
@@ -272,7 +272,7 @@ class MainActivity : ComponentActivity() {
             val decision = DatabaseStartupUiPolicy.decide(
                 databaseState = databaseStartupRuntime.state.value,
                 snapshotState = snapshotState,
-                liveRootReady = liveUiState is MainUiState.Success,
+                liveRootReady = (liveUiState as? MainUiState.Success)?.timetable != null,
                 liveRootFailed = liveUiState is MainUiState.Error,
             )
             SideEffect { keepStartupSplash = decision.keepSplash }
@@ -461,6 +461,9 @@ class MainActivity : ComponentActivity() {
                 is MainUiState.Success -> {
                 val settings = successState.settings
                 val scheduleRevision = successState.scheduleRevision
+                val currentTimetable by rememberUpdatedState(requireNotNull(successState.timetable))
+                val currentTimetableContext by rememberUpdatedState(successState.activeTimetableContext)
+                SideEffect { timetableActions?.updateActiveTimetable(successState.activeTimetableContext) }
 
                 // 只在实时 Root 已取得完整稳定聚合后替换整包快照；不和快照 UI 合并状态。
                 LaunchedEffect(viewModel, liveRootDrawn) {
@@ -489,15 +492,20 @@ class MainActivity : ComponentActivity() {
                 // - revision 同时包含当前学期及 Widget 显示/筛选字段（含教师、颜色），编辑、导入、还原后都会触发即时收敛
                 if (!isBenchmarkMode) {
                     val calendarSemesterId = scheduleRevision.semester?.id
+                    val latestCalendarPolicy = rememberUpdatedState(successState.calendarPolicy)
                     LaunchedEffect(calendarSemesterId) {
                         if (calendarSemesterId == null) return@LaunchedEffect
                         // 学期选择的首次对账由现有 revision effect 负责。日期规则随后变化也要取消旧触发。
-                        runSuspendCatching {
-                            courseCalendar.get().observePolicy(calendarSemesterId).drop(1).collectLatest {
-                                WidgetSyncManager.updateWidgetNow(applicationContext)
-                                ReminderScheduler.triggerImmediateWorkAndAwait(applicationContext)
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            runSuspendCatching {
+                                snapshotFlow { latestCalendarPolicy.value }.drop(1).collectLatest {
+                                    WidgetSyncManager.updateWidgetNow(applicationContext)
+                                    ReminderScheduler.triggerImmediateWorkAndAwait(applicationContext)
+                                }
+                            }.onFailure {
+                                android.util.Log.w("MainActivity", "calendar schedule refresh failed")
                             }
-                        }.onFailure { android.util.Log.w("MainActivity", "calendar schedule refresh failed") }
+                        }
                     }
                     LaunchedEffect(scheduleRevision, widgetForegroundGeneration) {
                         // `updateWidgetNow` 只启动 Widget 自己受 Supervisor/IO 保护的协程；必须在
@@ -596,7 +604,18 @@ class MainActivity : ComponentActivity() {
                         ) {
                             // 课程表主页面
                             composable("timetable") {
+                                val timetableViewModel = remember {
+                                    databaseStartupRuntime.runWhileReady {
+                                        ViewModelProvider(this@MainActivity)[TimetableViewModel::class.java].also {
+                                            timetableActions = it
+                                        }
+                                    }
+                                } ?: return@composable
+                                SideEffect { timetableViewModel.updateActiveTimetable(currentTimetableContext) }
                                 TimetableRoute(
+                                    viewModel = timetableViewModel,
+                                    uiState = currentTimetable,
+                                    clock = viewModel.timetableClock,
                                     onSettingsClick = {
                                         navController.navigate("settings")
                                     },

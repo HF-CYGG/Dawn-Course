@@ -3,6 +3,7 @@ package com.dawncourse.app
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.TimetableProfile
@@ -150,7 +151,9 @@ class ScheduleRevisionTest {
         val restored = original.copy(profile = original.profile.copy(uuid = "profile-restored"))
         val activeContext = MutableStateFlow<ActiveTimetableContext?>(original)
         val settingsFlow = MutableStateFlow(settings)
-        val activeSchedule = pairActiveSemesterSchedule(activeContext) { semesterId ->
+        val activeSchedule = pairActiveSemesterSchedule(
+            activeContext, { flowOf(CourseCalendarPolicy()) }, MutableStateFlow(0L),
+        ) { semesterId ->
             assertEquals(semester.id, semesterId)
             flowOf(listOf(course))
         }

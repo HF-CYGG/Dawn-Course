@@ -13,42 +13,29 @@ import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.WidgetUpdateRepository
-import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
 import com.dawncourse.feature.timetable.notification.FollowedCourseNotification
 import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.util.runSuspendCatching
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.repository.CredentialsRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
-import com.dawncourse.core.domain.usecase.CalculateWeekUseCase
 import com.dawncourse.core.domain.usecase.RunTimetableSyncUseCase
 import com.dawncourse.core.domain.model.TimetableSyncResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-import java.time.Instant
 import java.time.ZoneId
 import java.time.LocalDate
 import androidx.compose.runtime.Immutable
@@ -71,7 +58,7 @@ sealed interface TimetableUiState {
      * 加载成功状态
      *
      * @property courses 当前学期的所有课程列表
-     * @property currentWeek 当前周次 (1-20)
+     * @property currentWeek 无学期日期时使用的回退周次
      * @property totalWeeks 学期总周数
      * @property semesterStartDate 学期开始日期
      */
@@ -82,7 +69,6 @@ sealed interface TimetableUiState {
         val totalWeeks: Int = 20,
         val semesterStartDate: LocalDate? = null,
         val occurrences: List<CourseOccurrence> = emptyList(),
-        val now: Instant = Instant.EPOCH,
         val zone: ZoneId = ZoneId.systemDefault(),
         val calendar: CourseCalendarPolicy = CourseCalendarPolicy(),
         val fallbackSectionTimes: List<SectionTime> = emptyList(),
@@ -94,7 +80,7 @@ sealed interface TimetableUiState {
 /** 根数据源异常时保持可渲染的显式错误态。 */
 internal fun timetableFlowFailureState(): TimetableUiState = TimetableUiState.Error
 
-internal fun recoverTimetableUiFlow(upstream: kotlinx.coroutines.flow.Flow<TimetableUiState>): kotlinx.coroutines.flow.Flow<TimetableUiState> =
+internal fun recoverTimetableUiFlow(upstream: Flow<TimetableUiState>): Flow<TimetableUiState> =
     upstream.catch { failure ->
         if (failure is CancellationException) throw failure
         if (failure is Exception) emit(timetableFlowFailureState()) else throw failure
@@ -103,18 +89,16 @@ internal fun recoverTimetableUiFlow(upstream: kotlinx.coroutines.flow.Flow<Timet
 /**
  * 课表功能 ViewModel
  *
- * 负责管理课表界面的 UI 状态、处理用户交互（如切换周次、删除课程、撤销操作）以及数据流的聚合。
+ * 负责课表的账号能力与课程操作，包括课程删除、撤销和调整。
  *
  * @property repository 课程数据仓库
  * @property timetableProfileRepository 活动课表与学期上下文仓库
- * @property calculateWeekUseCase 计算当前周次的用例
  */
 @HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimetableViewModel @Inject constructor(
     private val repository: CourseRepository,
     private val timetableProfileRepository: TimetableProfileRepository,
-    private val calculateWeekUseCase: CalculateWeekUseCase,
     private val runTimetableSyncUseCase: RunTimetableSyncUseCase,
     private val credentialsRepository: CredentialsRepository,
     private val calendarRepository: CourseCalendarRepository,
@@ -122,7 +106,6 @@ class TimetableViewModel @Inject constructor(
     private val widgetUpdateRepository: WidgetUpdateRepository,
     private val activeTimetableActionGate: ActiveTimetableActionGate,
     private val followedCourseNotification: FollowedCourseNotification,
-    private val resolveOccurrences: ResolveCourseOccurrencesUseCase,
     private val singleOccurrenceAdjustments: SingleOccurrenceAdjustments,
 ) : ViewModel() {
 
@@ -136,141 +119,21 @@ class TimetableViewModel @Inject constructor(
         _userMessage.value = "操作未完成，请稍后重试"
     }
 
-    /**
-     * 标记是否已自动滚动到当前周
-     *
-     * 默认为 false。当 UI 首次加载并滚动到当前周后置为 true。
-     * 由于 ViewModel 在配置变更（如屏幕旋转）时会保留，因此该标志位能防止旋转后重复滚动。
-     */
-    var hasScrolledToCurrentWeek = false
+    private val activeProfileId = MutableStateFlow<Long?>(null)
 
-    /**
-     * 当前周次状态
-     *
-     * 用于在界面层展示当前周次，并支持手动更新周次。
-     */
-    private val _currentWeek = MutableStateFlow(1)
-
-    /** 课次与其所解释的时间设置一起交给界面，免得标题和网格使用不同作息。 */
-    private data class TimetableProjection(
-        val courses: List<Course>,
-        val occurrences: List<CourseOccurrence>,
-        val zone: ZoneId,
-        val calendar: CourseCalendarPolicy,
-        val fallbackSectionTimes: List<SectionTime>,
-    )
-
-    /**
-     * 时间跳动流
-     *
-     * 每分钟发射一次信号，用于驱动周次重新计算。
-     * 解决应用长期后台驻留或跨天时，周次不更新的问题。
-     */
-    private val timeTicker = flow {
-        emit(Unit) // 立即发射一次，确保初次加载
-        while (true) {
-            delay(60_000) // 每分钟检查一次
-            emit(Unit)
+    /** 根界面已经读取活动课表；沿用相同身份查询账号并清理上一个课表的撤销状态。 */
+    fun updateActiveTimetable(context: ActiveTimetableContext?) {
+        val scope = context?.semester?.let { CourseAdjustmentScope(it.profileId, it.id, context.profile.uuid) }
+        if (scope != lastActiveScope) {
+            lastActiveScope = scope
+            invalidatePendingUndo()
         }
+        activeProfileId.value = context?.profile?.id
     }
 
-    /**
-     * 当前学期状态流
-     *
-     * 统一承载对当前学期的订阅，避免重复触发数据库查询。
-     * 同时在数据变化时计算当前周次并更新 [_currentWeek]。
-     * 结合 timeTicker，确保自然时间流逝也能触发周次更新。
-     * 使用 stateIn 转换为热流，SharingStarted.WhileSubscribed(5000) 确保在配置变更时保持活跃。
-     */
-    private val currentContextFlow: Flow<ActiveTimetableContext?> =
-        combine(
-            timetableProfileRepository.observeActiveContext(),
-            timeTicker
-        ) { context, _: Unit ->
-            context
-        }
-            .onEach { context ->
-                val scope = context?.semester?.let { CourseAdjustmentScope(it.profileId, it.id, context.profile.uuid) }
-                if (scope != lastActiveScope) {
-                    lastActiveScope = scope
-                    hasScrolledToCurrentWeek = false
-                    // 作用域（Profile/学期）切换后，上一课表的删除撤销栈与待显示提示不再适用，
-                    // 必须同时失效；否则用户切到另一课表再返回时点“撤销”，会把旧课表的课程
-                    // 写回旧学期，而当前看到的是另一张课表。
-                    invalidatePendingUndo()
-                }
-                val semester = context?.semester
-                if (semester != null) {
-                    // 根据学期开始日期计算当前周次
-                    val week = calculateWeekUseCase(semester.startDate)
-                    // 允许开学前显示 0 周，避免把“未开学”误判为第 1 周
-                    val validWeek = week.coerceAtLeast(0)
-                    _currentWeek.value = validWeek
-                } else {
-                    _currentWeek.value = 0
-                }
-            }
-            .distinctUntilChanged()
-
-    /**
-     * UI 状态流
-     *
-     * 组合活动课表、学期课程和 [_currentWeek] 等数据源。
-     * 当任一数据源发生变化时，自动计算并生成最新的 UI 状态。
-     * 这种响应式设计确保 UI 始终展示最新数据，无需手动刷新。
-     */
-    val uiState: StateFlow<TimetableUiState> = recoverTimetableUiFlow(currentContextFlow
-        .flatMapLatest { context ->
-            val semester = context?.semester
-            // 如果学期存在，转换开始日期并获取该学期的课程流
-            val totalWeeks = semester?.weekCount ?: 20
-            val coursesFlow = semester?.id?.let { repository.getCoursesBySemester(it) } ?: flowOf(emptyList())
-            val policyFlow = semester?.id?.let(calendarRepository::observePolicy) ?: flowOf(CourseCalendarPolicy())
-            val zoneFlow = timeTicker.map { ZoneId.systemDefault() }.distinctUntilChanged()
-            // 课程与日期例外变更时才重算学期课次，时钟更新只推进今日状态。
-            val sectionTimesFlow = settingsRepository.settings.map { it.sectionTimes }.distinctUntilChanged()
-            val projected = combine(coursesFlow, policyFlow, sectionTimesFlow, zoneFlow) {
-                courses, policy, sectionTimes, zone ->
-                val occurrences = if (semester == null) {
-                    emptyList()
-                } else withContext(Dispatchers.Default) {
-                    resolveSemesterOccurrences(resolveOccurrences, semester, courses, zone, sectionTimes, policy)
-                }
-                TimetableProjection(
-                    courses,
-                    occurrences,
-                    zone, policy, sectionTimes,
-                )
-            }
-            // 组合实际课次、原始课程（供编辑与非本周预览）及当前时间。
-            combine(projected, _currentWeek, timeTicker) { (courses, occurrences, zone, policy, sectionTimes), currentWeek, _ ->
-                val state: TimetableUiState = TimetableUiState.Success(
-                    courses = courses,
-                    currentWeek = currentWeek,
-                    totalWeeks = totalWeeks,
-                    semesterStartDate = semester?.startDate?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() },
-                    occurrences = occurrences,
-                    now = Instant.now(),
-                    zone = zone,
-                    calendar = policy,
-                    fallbackSectionTimes = sectionTimes,
-                    semester = semester,
-                    activeProfileUuid = context?.profile?.uuid,
-                )
-                state
-            }
-        }
-        )
-        .onEach { if (it is TimetableUiState.Error) reportOperationFailure() }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = TimetableUiState.Loading
-        )
-
-    val boundProvider: StateFlow<SyncProviderType?> = timetableProfileRepository.observeActiveContext()
-        .flatMapLatest { context ->
-            context?.profile?.id?.let(credentialsRepository::observeBoundProvider) ?: flowOf(null)
+    val boundProvider: StateFlow<SyncProviderType?> = activeProfileId
+        .flatMapLatest { profileId ->
+            profileId?.let(credentialsRepository::observeBoundProvider) ?: flowOf(null)
         }
         .catch { failure ->
             if (failure is CancellationException) throw failure
@@ -281,18 +144,9 @@ class TimetableViewModel @Inject constructor(
         }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.WhileSubscribed(),
             initialValue = null
         )
-
-    /**
-     * 更新当前展示的周次
-     *
-     * @param week 目标周次
-     */
-    fun updateCurrentWeek(week: Int) {
-        _currentWeek.update { week }
-    }
 
     /**
      * 添加/更新课程
@@ -328,7 +182,7 @@ class TimetableViewModel @Inject constructor(
      * 作用域切换时失效待处理的删除撤销：清空撤销栈并撤下仍在显示的删除提示。
      *
      * 仅在确实存在待撤销记录时才清理提示，避免误清其他无关的用户消息。
-     * 与 currentContextFlow 的收集同在 viewModelScope 主调度器上执行，无需额外同步。
+     * 根投影的作用域更新与课程操作同在主调度器执行，无需额外同步。
      */
     private fun invalidatePendingUndo() {
         if (deletedCoursesStack.isEmpty()) return

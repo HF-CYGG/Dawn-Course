@@ -30,6 +30,18 @@ sealed interface StartupSnapshotRuntimeState {
     data object Missing : StartupSnapshotRuntimeState
 }
 
+/** 实时复核对本次缓存的决定。 */
+sealed interface StartupSnapshotRefresh {
+    /** 活动课表已经变更，本次采集放弃。 */
+    data object Skip : StartupSnapshotRefresh
+
+    /** 当前课表的日历不能由基表快照表示，撤下内存和磁盘旧缓存。 */
+    data object Discard : StartupSnapshotRefresh
+
+    /** 缓存当前课表经过复核的完整投影。 */
+    data class Replace(val snapshot: StartupSnapshot) : StartupSnapshotRefresh
+}
+
 /**
  * 应用级启动快照 Runtime。
  *
@@ -106,15 +118,31 @@ class StartupSnapshotRuntime(
     suspend fun replaceLatest(snapshot: StartupSnapshot): Boolean = replaceLatest { snapshot }
 
     /** 在采集数据库前领取代际。采集时不持有快照锁，避免与活动课表锁交叉等待。 */
-    suspend fun replaceLatest(buildSnapshot: suspend () -> StartupSnapshot?): Boolean {
+    suspend fun replaceLatest(buildSnapshot: suspend () -> StartupSnapshot?): Boolean = refreshLatest {
+        val snapshot = buildSnapshot()
+        if (snapshot == null) StartupSnapshotRefresh.Skip else StartupSnapshotRefresh.Replace(snapshot)
+    }
+
+    suspend fun refreshLatest(buildRefresh: suspend () -> StartupSnapshotRefresh): Boolean {
         if (invalidated.get()) return false
         val requestGeneration = mutationGeneration.incrementAndGet()
         val canBuild = mutationMutex.withLock { canReplace(requestGeneration) }
         if (!canBuild) return false
-        val snapshot = buildSnapshot() ?: return false
+        val refresh = buildRefresh()
         return mutationMutex.withLock {
             if (!canReplace(requestGeneration)) {
                 return@withLock false
+            }
+            val snapshot = when (refresh) {
+                StartupSnapshotRefresh.Skip -> return@withLock false
+                StartupSnapshotRefresh.Discard -> {
+                    scheduleEpoch++
+                    lastCommitted = null
+                    mutableState.value = StartupSnapshotRuntimeState.Missing
+                    withContext(NonCancellable) { repository.invalidate() }
+                    return@withLock true
+                }
+                is StartupSnapshotRefresh.Replace -> refresh.snapshot
             }
             // 内容未变时不重复付出 Keystore + AES-GCM + 原子写的代价；但仍必须在既有快照
             // 临近过期前续写一次，否则长期不改课表的用户会在 TTL 到期后失去冷启动加速。

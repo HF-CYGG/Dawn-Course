@@ -12,6 +12,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 
 /** 同一组纵坐标同时供课程、空格、分割线和左轴使用。 */
 internal data class WeekOccurrenceLayout(
@@ -36,6 +38,33 @@ internal data class WeekGridClock(
     val visibleStart: Instant,
     val visibleEnd: Instant,
 )
+
+/** 由应用根的同一份活动课表数据建立实时投影。调用方在计算调度器执行。 */
+suspend fun projectTimetable(
+    resolve: ResolveCourseOccurrencesUseCase,
+    semester: Semester?,
+    profileUuid: String?,
+    courses: List<Course>,
+    policy: CourseCalendarPolicy,
+    sectionTimes: List<SectionTime>,
+    zone: ZoneId,
+): TimetableUiState = recoverTimetableUiFlow(flow {
+    val occurrences = if (semester == null) emptyList() else {
+        resolveSemesterOccurrences(resolve, semester, courses, zone, sectionTimes, policy)
+    }
+    emit(TimetableUiState.Success(
+        courses = courses,
+        currentWeek = 0,
+        totalWeeks = semester?.weekCount ?: 20,
+        semesterStartDate = semester?.let { Instant.ofEpochMilli(it.startDate).atZone(zone).toLocalDate() },
+        occurrences = occurrences,
+        zone = zone,
+        calendar = policy,
+        fallbackSectionTimes = sectionTimes,
+        semester = semester,
+        activeProfileUuid = profileUuid,
+    ))
+}).first()
 
 internal fun resolveSemesterOccurrences(
     resolve: ResolveCourseOccurrencesUseCase,

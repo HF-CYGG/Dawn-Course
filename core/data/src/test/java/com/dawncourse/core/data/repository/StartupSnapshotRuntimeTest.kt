@@ -454,6 +454,53 @@ class StartupSnapshotRuntimeTest {
 
     private fun snapshot(profileUuid: String): StartupSnapshot = signedSnapshot(profileUuid)
 
+    @Test
+    fun invalidCalendarDiscardsPublishedSnapshotAndRejectsAnOlderBuild() = runBlocking {
+        val old = signedSnapshot()
+        val persisted = MutableStateFlow<StartupSnapshot?>(old)
+        val disk = object : StartupSnapshotRepository {
+            override suspend fun read(
+                expectedProfileId: Long?,
+                nowEpochMillis: Long,
+                expectedZoneId: String,
+            ): StartupSnapshotReadResult = persisted.value?.let { StartupSnapshotReadResult.Available(it) }
+                ?: StartupSnapshotReadResult.Missing
+
+            override suspend fun replace(snapshot: StartupSnapshot): Boolean {
+                persisted.value = snapshot
+                return true
+            }
+
+            override suspend fun invalidate() {
+                persisted.value = null
+            }
+        }
+        val live = runtime(disk)
+        live.start()
+        withTimeout(5_000) { live.state.first { it is StartupSnapshotRuntimeState.Available } }
+        val release = CompletableDeferred<Unit>()
+        val older = async(start = CoroutineStart.UNDISPATCHED) {
+            live.replaceLatest {
+                release.await()
+                old
+            }
+        }
+        val discarded = try {
+            live.refreshLatest { StartupSnapshotRefresh.Discard }
+        } finally {
+            release.complete(Unit)
+        }
+
+        assertTrue(discarded)
+        assertFalse(older.await())
+        assertEquals(null, persisted.value)
+        assertEquals(StartupSnapshotRuntimeState.Missing, live.state.value)
+
+        val switched = signedSnapshot(profileUuid = "other-profile")
+        assertTrue(live.replaceLatest(switched))
+        assertEquals(switched, persisted.value)
+    }
+
     /** 只统计写入次数，read 结果可控，用于验证判重与临期续写。 */
     private class CountingRepository(
         private val result: StartupSnapshotReadResult = StartupSnapshotReadResult.Missing,
