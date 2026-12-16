@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilledIconButton
@@ -55,6 +56,7 @@ import java.util.Locale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -108,22 +110,28 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.Instant
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Language
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.DawnEasedBottomBar
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
@@ -132,12 +140,7 @@ import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.draw.shadow
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
+import com.dawncourse.core.ui.theme.tabularNumbers
 
 /**
  * 导入功能主屏幕
@@ -2024,6 +2027,7 @@ private fun ReviewStep(
     RefinedReviewScreen(
         uiState = uiState,
         active = active,
+        modifier = modifier,
         onDeleteCourse = { index -> if (canEditReview()) viewModel.deleteParsedCourse(index) },
         onEditCourse = { index, course -> if (canEditReview()) viewModel.updateParsedCourse(index, course) },
         onDone = { if (canUseReview() && uiState.commitFinished) onDone() },
@@ -2062,6 +2066,7 @@ private data class ImportDraftEdit(val courses: List<ParsedCourse>, val destinat
 private fun RefinedReviewScreen(
     uiState: ImportUiState,
     active: Boolean,
+    modifier: Modifier,
     onDeleteCourse: (Int) -> Unit,
     onEditCourse: (Int, ParsedCourse) -> Unit,
     onDone: () -> Unit,
@@ -2122,54 +2127,67 @@ private fun RefinedReviewScreen(
         })
     }
 
+    val surfaces = rememberDawnSurfacePalette()
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+        modifier = modifier.background(surfaces.pageBackground).imePadding(),
+        contentAlignment = Alignment.TopCenter,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(top = 16.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+            modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()
+                .verticalScroll(rememberScrollState()).navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             ImportHeader(courseCount = uiState.parsedCourses.size)
-            if (uiState.resultText.isNotBlank()) {
-                Text(uiState.resultText, style = MaterialTheme.typography.bodyMedium)
+            ImportResultVisibility(uiState.resultText) { message ->
+                Text(message, style = MaterialTheme.typography.bodyMedium)
             }
             if (uiState.sourceAcademicTerm != null && uiState.destination !is ImportDestination.OverwriteSemester &&
                 !uiState.sourceStartDateConfirmed && editable) {
-                TextButton(onClick = onOpenDatePicker) { Text("选择学期开始日期") }
+                ImportStartDateNotice(onOpenDatePicker)
             }
             if (uiState.commitFinished) {
-                if (uiState.lastBatchId != null) OutlinedButton(onClick = onUndo, enabled = !uiState.isLoading) {
-                    Text("撤销本次导入")
+                if (uiState.lastBatchId != null) OutlinedButton(onClick = onUndo, enabled = active && !uiState.isLoading) {
+                    Text(stringResource(R.string.import_v2_undo_current))
                 }
             } else {
-                val projection = displayedSnapshot?.projection
-                val reviewStatuses = projection?.statuses.orEmpty()
-                val duplicate = reviewStatuses.count { it.duplicate }
-                val conflict = reviewStatuses.count { it.conflict }
-                val incomplete = reviewStatuses.count { it.missing.isNotEmpty() }
-                val added = reviewStatuses.size - reviewStatuses.count {
-                    it.duplicate || it.conflict || it.missing.isNotEmpty()
-                }
-                if (displayedSnapshot != null && projection != null) {
-                    Text("新增 $added · 重复 $duplicate · 冲突 $conflict · 待补全 $incomplete")
-                    ImportWeekGrid(projection, displayedSnapshot.input.calendar.semester.weekCount.coerceIn(1, MAX_WEEKS), displayedSnapshot.input.sections, displayedSnapshot.input.calendar.zoneId, onEdit = { if (currentProjection != null) openEditor(it) })
-                    CourseSection(
-                        courses = uiState.parsedCourses,
-                        statuses = reviewStatuses,
-                        isExpanded = isListExpanded,
-                        onToggle = { isListExpanded = !isListExpanded },
-                        onEdit = ::openEditor,
-                        onDelete = { if (editable) onDeleteCourse(it) },
+                if (displayedSnapshot != null) {
+                    val displayedStatuses = displayedSnapshot.projection.statuses
+                    val duplicate = displayedStatuses.count { it.duplicate }
+                    val conflict = displayedStatuses.count { it.conflict }
+                    val incomplete = displayedStatuses.count { it.missing.isNotEmpty() }
+                    val added = displayedStatuses.size - displayedStatuses.count {
+                        it.duplicate || it.conflict || it.missing.isNotEmpty()
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ImportCountPill(R.string.import_v2_added, added, ImportPillTone.Positive)
+                        ImportCountPill(R.string.import_v2_duplicate, duplicate, ImportPillTone.Neutral)
+                        ImportCountPill(R.string.import_v2_conflict, conflict, if (conflict > 0) ImportPillTone.Error else ImportPillTone.Neutral)
+                        ImportCountPill(R.string.import_v2_incomplete, incomplete, if (incomplete > 0) ImportPillTone.Warning else ImportPillTone.Neutral)
+                    }
+                    ImportWeekGrid(
+                        projection = displayedSnapshot.projection,
+                        weeks = displayedSnapshot.input.calendar.semester.weekCount.coerceIn(1, MAX_WEEKS),
+                        sectionCount = displayedSnapshot.input.sections,
+                        zoneId = displayedSnapshot.input.calendar.zoneId,
+                        editable = editable && currentProjection != null,
+                        onEdit = { if (currentProjection != null) openEditor(it) },
                     )
                 } else if (uiState.targetReady) {
-                    Text("正在计算实际课次")
+                    Text(stringResource(R.string.import_v2_calculating))
                 }
+                CourseSection(
+                    courses = uiState.parsedCourses,
+                    statuses = currentProjection?.statuses.orEmpty(),
+                    isExpanded = isListExpanded,
+                    editable = editable,
+                    onToggle = { isListExpanded = !isListExpanded },
+                    onEdit = ::openEditor,
+                    onDelete = { if (editable) onDeleteCourse(it) },
+                )
                 if (uiState.destination !is ImportDestination.OverwriteSemester) ConfigSection(
                     uiState = uiState,
                     isExpanded = isConfigExpanded,
@@ -2180,6 +2198,7 @@ private fun RefinedReviewScreen(
                 )
                 ImportDestinationSection(
                     uiState = uiState,
+                    editable = editable,
                     onSelectNewSemester = { if (editable) onSelectNewSemester(it) },
                     onSelectNewProfile = { if (editable) onSelectNewProfile() },
                     onNewProfileNameChange = { if (editable) onNewProfileNameChange(it) },
@@ -2189,330 +2208,410 @@ private fun RefinedReviewScreen(
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                            MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.surface
-                        )
-                    )
-                )
-                .padding(horizontal = 20.dp, vertical = 24.dp)
-        ) {
+        DawnEasedBottomBar(modifier = Modifier.align(Alignment.BottomCenter)) {
             val canCommit = active && !uiState.isLoading && (uiState.commitFinished ||
                 (uiState.targetReady && uiState.destination != null && uiState.parsedCourses.isNotEmpty() &&
                     currentProjection != null && currentProjection.statuses.none { it.missing.isNotEmpty() }))
+            val interaction = remember { MutableInteractionSource() }
             Button(
-                onClick = { if (canCommit) { if (uiState.commitFinished) onDone() else onConfirm() } },
+                onClick = {
+                    if (canCommit) {
+                        if (uiState.commitFinished) onDone() else onConfirm()
+                    }
+                },
                 enabled = canCommit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .shadow(
-                        elevation = 8.dp,
-                        shape = RoundedCornerShape(16.dp),
-                        spotColor = MaterialTheme.colorScheme.primary
-                    ),
-                shape = RoundedCornerShape(16.dp)
+                interactionSource = interaction,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).pressScale(interaction, canCommit, 0.98f),
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
             ) {
                 Icon(Icons.Default.Check, null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    when {
-                        uiState.isLoading -> "处理中…"
-                        uiState.commitFinished -> "完成"
-                        uiState.destination is ImportDestination.OverwriteSemester -> "预览写入差异"
-                        else -> "确认导入"
-                    },
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
+                    stringResource(
+                        when {
+                            uiState.isLoading -> R.string.import_v2_working
+                            uiState.commitFinished -> R.string.import_v2_done
+                            uiState.destination is ImportDestination.OverwriteSemester -> R.string.import_v2_preview_changes
+                            else -> R.string.import_v2_review_title
+                        },
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
                 )
             }
         }
     }
 }
 
-/** 导入预览的落点选择，仅保存 ID；真正的归属校验与事务写入位于 data 层。 */
+private enum class ImportPillTone { Positive, Neutral, Error, Warning }
+
+/** 徽章同时以颜色和文本表示预览状态。 */
+@Composable
+private fun ImportTonePill(text: String, tone: ImportPillTone) {
+    val scheme = MaterialTheme.colorScheme
+    val (container, foreground) = when (tone) {
+        ImportPillTone.Positive -> scheme.primaryContainer to scheme.onPrimaryContainer
+        ImportPillTone.Neutral -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+        ImportPillTone.Error -> scheme.errorContainer to scheme.onErrorContainer
+        ImportPillTone.Warning -> importWarningColors()
+    }
+    DawnStatusPill(text, container, foreground)
+}
+
+@Composable
+private fun importWarningColors(): Pair<Color, Color> =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFF4C3608) to Color(0xFFFFDEA0)
+    } else {
+        Color(0xFFFFE5AA) to Color(0xFF523800)
+    }
+
+@Composable
+private fun ImportCountPill(label: Int, count: Int, tone: ImportPillTone) {
+    ImportTonePill(stringResource(label, count), tone)
+}
+
+@Composable
+private fun ImportStartDateNotice(onOpenDatePicker: () -> Unit) {
+    val (container, foreground) = importWarningColors()
+    Surface(
+        color = container,
+        contentColor = foreground,
+        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.DateRange, null)
+            Text(
+                stringResource(R.string.import_v2_date_needed),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onOpenDatePicker, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) {
+                Text(stringResource(R.string.import_v2_choose_date))
+            }
+        }
+    }
+}
+
+/** 落点只传递课表、学期 ID 和选择的语义，归属与写入由原事务路径校验。 */
 @Composable
 private fun ImportDestinationSection(
     uiState: ImportUiState,
+    editable: Boolean,
     onSelectNewSemester: (Long) -> Unit,
     onSelectNewProfile: () -> Unit,
     onNewProfileNameChange: (String) -> Unit,
     onSelectExisting: (Long, Long, ImportApplyMode) -> Unit,
 ) {
     val selected = uiState.destination
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+    val surfaces = rememberDawnSurfacePalette()
+    val profileNameCounts = remember(uiState.profileTargets) {
+        uiState.profileTargets.groupingBy { it.profileName }.eachCount()
+    }
+    DawnSectionCard(title = stringResource(R.string.import_destination_title)) {
+        Text(
+            stringResource(R.string.import_destination_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        uiState.profileTargets.forEachIndexed { profileIndex, profile ->
+            val profileLabel = if (profileNameCounts.getValue(profile.profileName) > 1) {
+                stringResource(R.string.import_destination_numbered_target, profile.profileName, profileIndex + 1)
+            } else profile.profileName
+            HorizontalDivider(color = surfaces.divider)
             Text(
-                text = stringResource(R.string.import_destination_title),
-                style = MaterialTheme.typography.titleMedium,
+                profile.profileName,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
             )
-            Text(
-                text = stringResource(R.string.import_destination_hint),
-                style = MaterialTheme.typography.bodySmall,
+            ImportDestinationRadio(
+                text = stringResource(R.string.import_v2_new_semester),
+                accessibilityLabel = stringResource(R.string.import_destination_new_semester, profileLabel),
+                selected = (selected as? ImportDestination.NewSemester)?.profileId == profile.profileId,
+                enabled = editable,
+                onClick = { onSelectNewSemester(profile.profileId) },
             )
-            uiState.profileTargets.forEach { profile ->
-                val selectedNewSemester = (selected as? ImportDestination.NewSemester)?.profileId == profile.profileId
-                FilterChip(
-                    selected = selectedNewSemester,
-                    onClick = { onSelectNewSemester(profile.profileId) },
-                    label = {
-                        Text(
-                            stringResource(
-                                R.string.import_destination_new_semester,
-                                profile.profileName,
-                            ),
-                        )
-                    },
-                )
-                profile.semesters.forEach { semester ->
-                    val selectedOverwrite = (selected as? ImportDestination.OverwriteSemester)
-                        ?.let { it.profileId == profile.profileId && it.semesterId == semester.semesterId }
-                        ?: false
-                    Text(semester.semesterName, style = MaterialTheme.typography.bodySmall)
+            val semesterNameCounts = remember(profile.semesters) {
+                profile.semesters.groupingBy { it.semesterName }.eachCount()
+            }
+            profile.semesters.forEachIndexed { semesterIndex, semester ->
+                val semesterLabel = if (semesterNameCounts.getValue(semester.semesterName) > 1) {
+                    stringResource(R.string.import_destination_numbered_target, semester.semesterName, semesterIndex + 1)
+                } else semester.semesterName
+                val merge = stringResource(R.string.import_v2_merge)
+                val replace = stringResource(R.string.import_v2_replace)
+                val mergeLabel = stringResource(R.string.import_destination_choice_description, merge, profileLabel, semesterLabel)
+                val replaceLabel = stringResource(R.string.import_destination_choice_description, replace, profileLabel, semesterLabel)
+                val selectedSemester = (selected as? ImportDestination.OverwriteSemester)?.let {
+                    it.profileId == profile.profileId && it.semesterId == semester.semesterId
+                } ?: false
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = semester.semesterName,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = selectedOverwrite && uiState.applyMode == ImportApplyMode.MERGE,
+                            selected = selectedSemester && uiState.applyMode == ImportApplyMode.MERGE,
                             onClick = { onSelectExisting(profile.profileId, semester.semesterId, ImportApplyMode.MERGE) },
-                            label = { Text("合并") },
+                            label = { Text(merge, modifier = Modifier.clearAndSetSemantics {}) },
+                            modifier = Modifier.semantics { contentDescription = mergeLabel },
+                            enabled = editable,
                         )
                         FilterChip(
-                            selected = selectedOverwrite && uiState.applyMode == ImportApplyMode.REPLACE,
+                            selected = selectedSemester && uiState.applyMode == ImportApplyMode.REPLACE,
                             onClick = { onSelectExisting(profile.profileId, semester.semesterId, ImportApplyMode.REPLACE) },
-                            label = { Text("替换") },
+                            label = { Text(replace, modifier = Modifier.clearAndSetSemantics {}) },
+                            modifier = Modifier.semantics { contentDescription = replaceLabel },
+                            enabled = editable,
                         )
                     }
                 }
             }
-            FilterChip(
-                selected = selected is ImportDestination.NewProfile,
-                onClick = onSelectNewProfile,
-                label = { Text(stringResource(R.string.import_destination_new_profile)) },
+        }
+        HorizontalDivider(color = surfaces.divider)
+        ImportDestinationRadio(
+            text = stringResource(R.string.import_destination_new_profile),
+            selected = selected is ImportDestination.NewProfile,
+            enabled = editable,
+            onClick = onSelectNewProfile,
+        )
+        ImportVisibility(visible = selected is ImportDestination.NewProfile) {
+            OutlinedTextField(
+                value = uiState.newProfileName,
+                onValueChange = onNewProfileNameChange,
+                label = { Text(stringResource(R.string.import_destination_new_profile_name)) },
+                enabled = editable && selected is ImportDestination.NewProfile,
+                singleLine = true,
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                modifier = Modifier.fillMaxWidth(),
             )
-            if (selected is ImportDestination.NewProfile) {
-                OutlinedTextField(
-                    value = uiState.newProfileName,
-                    onValueChange = onNewProfileNameChange,
-                    label = { Text(stringResource(R.string.import_destination_new_profile_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
         }
     }
 }
 
 @Composable
+private fun ImportDestinationRadio(
+    text: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    accessibilityLabel: String = text,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = accessibilityLabel },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Text(text, modifier = Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** 解析结果总览。 */
+@Composable
 fun ImportHeader(courseCount: Int) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
-        ),
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.fillMaxWidth()
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        color = rememberDawnSurfacePalette().cardBackground,
+        border = dawnCardBorder(),
+        shape = RoundedCornerShape(DawnDesignTokens.RadiusLarge),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
-                contentAlignment = Alignment.Center
+                modifier = Modifier.size(44.dp).background(scheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                Icon(Icons.Default.Check, null, tint = scheme.onPrimaryContainer)
             }
-            Spacer(Modifier.width(16.dp))
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "解析成功",
+                    stringResource(R.string.import_v2_parse_success),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    "共在当前页面找到 $courseCount 门课程",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    stringResource(R.string.import_v2_count_courses, courseCount),
+                    style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                    color = scheme.onSurfaceVariant,
                 )
             }
         }
     }
 }
 
+/** 分页仅改变可见范围，编辑与删除继续使用原草稿索引。 */
 @Composable
 private fun CourseSection(
     courses: List<ParsedCourse>,
     statuses: List<ImportReviewStatus>,
     isExpanded: Boolean,
+    editable: Boolean,
     onToggle: () -> Unit,
     onEdit: (Int) -> Unit,
-    onDelete: (Int) -> Unit
+    onDelete: (Int) -> Unit,
 ) {
     val pageSize = 25
     var page by remember { mutableIntStateOf(0) }
     val lastPage = ((courses.size - 1) / pageSize).coerceAtLeast(0)
     val visiblePage = page.coerceIn(0, lastPage)
     val start = if (isExpanded) visiblePage * pageSize else 0
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "课程列表",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold
-            )
-            if (courses.size > 3) {
-                Text(
-                    text = if (isExpanded) "收起" else "查看全部",
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.clickable { onToggle() }.padding(4.dp)
-                )
+    val controls: (@Composable () -> Unit)? = if (courses.size > 3) {
+        {
+            TextButton(onClick = onToggle) {
+                Text(stringResource(if (isExpanded) R.string.import_v2_collapse else R.string.import_v2_show_all))
             }
         }
+    } else null
 
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
-            elevation = CardDefaults.cardElevation(0.dp)
-        ) {
-            Column(modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))) {
-                val displayList = courses.drop(start).take(if (isExpanded) pageSize else 3)
-                displayList.forEachIndexed { index, course ->
-                    val draftIndex = start + index
-                    ReviewCourseItem(
-                        course = course, status = statuses[draftIndex],
-                        onEdit = { onEdit(draftIndex) }, onDelete = { onDelete(draftIndex) },
-                    )
-                    if (index < displayList.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.15f)
-                        )
+    DawnSectionCard(title = stringResource(R.string.import_v2_course_list), trailing = controls) {
+        val displayList = courses.drop(start).take(if (isExpanded) pageSize else 3)
+        displayList.forEachIndexed { index, course ->
+            val draftIndex = start + index
+            ReviewCourseItem(
+                course = course,
+                status = statuses.getOrNull(draftIndex),
+                editable = editable,
+                onEdit = { onEdit(draftIndex) },
+                onDelete = { onDelete(draftIndex) },
+            )
+            if (index < displayList.lastIndex) HorizontalDivider(color = rememberDawnSurfacePalette().divider)
+        }
+        ImportVisibility(visible = isExpanded && lastPage > 0) {
+            val scheme = MaterialTheme.colorScheme
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                color = scheme.surfaceContainerLow,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { page = visiblePage - 1 }, enabled = visiblePage > 0) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.import_v2_previous_page))
                     }
-                }
-                
-                if (!isExpanded && courses.size > 3) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.15f))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggle() }
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "剩余 ${courses.size - 3} 门课程已折叠",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
+                    Text(
+                        stringResource(R.string.import_v2_page_count, visiblePage + 1, lastPage + 1),
+                        style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                    )
+                    IconButton(onClick = { page = visiblePage + 1 }, enabled = visiblePage < lastPage) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.import_v2_next_page))
                     }
                 }
             }
-        }
-        if (isExpanded && lastPage > 0) Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TextButton(onClick = { page = visiblePage - 1 }, enabled = visiblePage > 0) { Text("上一页") }
-            Text("${visiblePage + 1} / ${lastPage + 1}")
-            TextButton(onClick = { page = visiblePage + 1 }, enabled = visiblePage < lastPage) { Text("下一页") }
         }
     }
 }
 
+/** 检查页用结构化状态拼接可见副标与读屏说明。 */
+@Composable
+private fun importReviewStatusCaption(status: ImportReviewStatus): String = buildList {
+    if (status.missing.isNotEmpty()) {
+        val fields = status.missing.map { importProblemLabel(it) }.joinToString(" · ")
+        add(stringResource(R.string.import_v2_course_missing_fields, fields))
+    }
+    if (status.duplicate) add(stringResource(R.string.import_v2_course_duplicate))
+    if (status.conflict) add(stringResource(R.string.import_v2_course_conflict))
+    if (isEmpty()) add(stringResource(R.string.import_v2_course_added))
+    if (status.timeUnconfigured) add(stringResource(R.string.review_v2_time_pending))
+}.joinToString(" · ")
+
 @Composable
 private fun ReviewCourseItem(
     course: ParsedCourse,
-    status: ImportReviewStatus,
+    status: ImportReviewStatus?,
+    editable: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val caption = if (status != null) importReviewStatusCaption(status) else null
+    val tone = when {
+        status == null -> ImportPillTone.Neutral
+        status.missing.isNotEmpty() -> ImportPillTone.Warning
+        status.conflict -> ImportPillTone.Error
+        status.duplicate -> ImportPillTone.Neutral
+        else -> ImportPillTone.Positive
+    }
+    val accent = when (tone) {
+        ImportPillTone.Warning -> importWarningColors().second
+        ImportPillTone.Error -> scheme.error
+        ImportPillTone.Neutral -> scheme.outline
+        ImportPillTone.Positive -> scheme.primary
+    }
+    val badge = when (tone) {
+        ImportPillTone.Warning -> R.string.import_v2_course_incomplete
+        ImportPillTone.Error -> R.string.import_v2_course_conflict
+        ImportPillTone.Neutral -> R.string.import_v2_course_duplicate
+        ImportPillTone.Positive -> R.string.import_v2_course_added
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .width(4.dp)
-                .height(42.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
-        )
-        Spacer(Modifier.width(16.dp))
+        Box(Modifier.width(4.dp).height(38.dp).clip(CircleShape).background(accent))
         Column(
-            modifier = Modifier.weight(1f).clickable(onClick = onEdit),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                .clickable(enabled = editable, onClick = onEdit)
+                .then(if (caption != null) Modifier.semantics { stateDescription = caption } else Modifier)
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                course.name.ifBlank { "待补课程名" },
+                text = course.name.ifBlank { stringResource(R.string.import_v2_missing_course_name) },
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Text(status.caption, style = MaterialTheme.typography.labelSmall)
             val locationTeacher = listOf(course.location, course.teacher).filter { it.isNotBlank() }.joinToString(" · ")
             if (locationTeacher.isNotBlank()) {
-                Text(
-                    locationTeacher,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(locationTeacher, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                InfoPill("${course.startWeek}-${course.endWeek}周")
-                InfoPill("第 ${course.startSection} 节起")
+            if (status != null && caption != null &&
+                (status.conflict || status.missing.isNotEmpty() || status.duplicate || status.timeUnconfigured)
+            ) {
+                Text(caption, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (status != null) ImportTonePill(stringResource(badge), tone)
+                InfoPill(stringResource(R.string.import_v2_week_span, course.startWeek, course.endWeek))
+                InfoPill(stringResource(R.string.import_v2_start_period, course.startSection))
             }
         }
-        IconButton(onClick = onDelete) {
-            Icon(
-                Icons.Outlined.Delete,
-                null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                modifier = Modifier.size(22.dp)
-            )
+        IconButton(onClick = onDelete, enabled = editable) {
+            Icon(Icons.Outlined.Delete, stringResource(R.string.import_v2_delete_course))
         }
     }
 }
 
 @Composable
 fun InfoPill(text: String) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            fontSize = 10.sp
-        )
-    }
+    ImportTonePill(text, ImportPillTone.Neutral)
 }
 
+/** 配置和作息预览共用一张卡片，保留日期与节次的确认入口。 */
 @Composable
 fun ConfigSection(
     uiState: ImportUiState,
@@ -2520,188 +2619,126 @@ fun ConfigSection(
     onToggle: () -> Unit,
     onOpenDatePicker: () -> Unit,
     onOpenTimeSettings: () -> Unit,
-    onUpdateSemester: (Long, Int) -> Unit
+    onUpdateSemester: (Long, Int) -> Unit,
 ) {
-    Column {
-        Text(
-            "导入配置确认",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-        )
-        Spacer(Modifier.height(8.dp))
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
-            elevation = CardDefaults.cardElevation(0.dp)
+    val scheme = MaterialTheme.colorScheme
+    val surfaces = rememberDawnSurfacePalette()
+    val reducedMotion = LocalReducedMotion.current
+    val rotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = if (reducedMotion) snap() else DawnMotionTokens.snappySpring(),
+        label = "importConfigExpand",
+    )
+    val date = Instant.ofEpochMilli(uiState.semesterStartDate).atZone(ZoneId.systemDefault()).toLocalDate()
+    val locale = LocalConfiguration.current.locales[0]
+    val dateStr = date.format(DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale))
+    val count = if (uiState.sectionTimes.isNotEmpty()) uiState.sectionTimes.size else uiState.detectedMaxSection
+    val expandedLabel = stringResource(R.string.import_v2_expanded)
+    val collapsedLabel = stringResource(R.string.import_v2_collapsed)
+    DawnSectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(onClick = onToggle)
+                .semantics {
+                    stateDescription = if (isExpanded) expandedLabel else collapsedLabel
+                },
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.animateContentSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onToggle() }
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Tune,
-                            null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        val date = java.time.Instant.ofEpochMilli(uiState.semesterStartDate)
-                            .atZone(ZoneId.systemDefault())
-                            .toLocalDate()
-                        val dateStr = date.format(DateTimeFormatter.ofPattern("yyyy年MM月dd日"))
-                        val maxSection = if (uiState.sectionTimes.isNotEmpty()) uiState.sectionTimes.size else uiState.detectedMaxSection
-                        Text(
-                            if (uiState.sourceAcademicTerm != null && !uiState.sourceStartDateConfirmed) {
-                                "学期开始日期待确认"
-                            } else {
-                                "当前配置：$dateStr 开学"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "共 ${uiState.weekCount} 周 · 每天 $maxSection 节课",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            when {
-                                uiState.sectionTimes.isEmpty() -> "学期作息待配置，可先设置时间"
-                                uiState.generatedSectionTimes -> "预览默认作息 · 建议值，可修改"
-                                else -> "预览默认作息 · 可修改"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Icon(
-                        if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Icon(Icons.Default.Tune, null, tint = scheme.primary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    stringResource(R.string.import_v2_configuration),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = if (uiState.sourceAcademicTerm != null && !uiState.sourceStartDateConfirmed) {
+                        stringResource(R.string.import_v2_date_needed)
+                    } else {
+                        stringResource(R.string.import_v2_current_date, dateStr)
+                    },
+                    style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                )
+                Text(
+                    stringResource(R.string.import_v2_config_summary, uiState.weekCount, count),
+                    style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                    color = scheme.onSurfaceVariant,
+                )
+                Text(
+                    stringResource(
+                        when {
+                            uiState.sectionTimes.isEmpty() -> R.string.import_v2_times_unset
+                            uiState.generatedSectionTimes -> R.string.import_v2_times_suggested
+                            else -> R.string.import_v2_times_editable
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.Default.ExpandMore, null, modifier = Modifier.rotate(rotation))
+        }
+        ImportVisibility(visible = isExpanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HorizontalDivider(color = surfaces.divider)
+                OutlinedButton(onClick = onOpenDatePicker, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.DateRange, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.import_v2_edit_date))
                 }
-
-                if (isExpanded) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.15f))
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        OutlinedButton(
-                            onClick = onOpenDatePicker,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.DateRange, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("修改开学日期")
-                        }
-
-                        Spacer(Modifier.height(16.dp))
-                        Text("学期周数", style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.height(8.dp))
-                        
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            FilledIconButton(
-                                onClick = { 
-                                    if (uiState.weekCount > 1) 
-                                        onUpdateSemester(uiState.semesterStartDate, uiState.weekCount - 1) 
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) { Icon(Icons.Default.Remove, null) }
-                            
-                            Text(
-                                text = "${uiState.weekCount}周",
-                                modifier = Modifier.widthIn(min = 64.dp),
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            
-                            FilledIconButton(
-                                onClick = { 
-                                    if (uiState.weekCount < MAX_WEEKS) {
-                                        onUpdateSemester(uiState.semesterStartDate, uiState.weekCount + 1)
-                                    }
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) { Icon(Icons.Default.Add, null) }
-                        }
-                        
-                        Spacer(Modifier.height(16.dp))
-                        Text("新学期默认作息", style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.height(8.dp))
-                        
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
-                            modifier = Modifier.fillMaxWidth().clickable { onOpenTimeSettings() }
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("作息时间表", style = MaterialTheme.typography.titleSmall)
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.ArrowForward,
-                                        null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                Spacer(Modifier.height(12.dp))
-                                
-                                val previewCount = 4
-                                val displayTimes = uiState.sectionTimes.take(previewCount)
-                                if (displayTimes.isNotEmpty()) {
-                                    displayTimes.forEachIndexed { index, time ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(
-                                                "第 ${index + 1} 节",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                "${time.startTime} - ${time.endTime}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                    if (uiState.sectionTimes.size > previewCount) {
-                                        Text(
-                                            "... 等共 ${uiState.sectionTimes.size} 节",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(top = 8.dp)
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        "暂无时间数据，点击设置",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.import_v2_week_count), modifier = Modifier.weight(1f))
+                    FilledIconButton(
+                        onClick = { onUpdateSemester(uiState.semesterStartDate, uiState.weekCount - 1) },
+                        enabled = uiState.weekCount > 1,
+                    ) { Icon(Icons.Default.Remove, stringResource(R.string.import_v2_less_weeks)) }
+                    Text(
+                        stringResource(R.string.import_v2_week_number, uiState.weekCount),
+                        modifier = Modifier.widthIn(min = 50.dp),
+                        style = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+                        textAlign = TextAlign.Center,
+                    )
+                    FilledIconButton(
+                        onClick = { onUpdateSemester(uiState.semesterStartDate, uiState.weekCount + 1) },
+                        enabled = uiState.weekCount < MAX_WEEKS,
+                    ) { Icon(Icons.Default.Add, stringResource(R.string.import_v2_more_weeks)) }
+                }
+                HorizontalDivider(color = surfaces.divider)
+                Column(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenTimeSettings).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.import_v2_time_table),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(18.dp))
+                    }
+                    val previewCount = 4
+                    if (uiState.sectionTimes.isEmpty()) {
+                        Text(stringResource(R.string.import_v2_edit_times_hint), style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        uiState.sectionTimes.take(previewCount).forEachIndexed { index, time ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    stringResource(R.string.import_v2_period_number, index + 1),
+                                    style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                                )
+                                Text(
+                                    stringResource(R.string.import_v2_time_range, time.startTime, time.endTime),
+                                    style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                                )
                             }
+                        }
+                        if (uiState.sectionTimes.size > previewCount) {
+                            Text(
+                                stringResource(R.string.import_v2_time_total, uiState.sectionTimes.size),
+                                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                color = scheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

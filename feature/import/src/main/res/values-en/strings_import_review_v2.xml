@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="review_v2_grid">Timetable preview</string>
+    <string name="review_v2_previous_week">Previous week</string>
+    <string name="review_v2_next_week">Next week</string>
+    <string name="review_v2_week">Week %1$d of %2$d</string>
+    <string name="review_v2_outside_week">Outside term · %1$s</string>
+    <string name="review_v2_period">Period</string>
+    <string name="review_v2_day_header">%1$s\n%2$d/%3$d</string>
+    <string name="review_v2_period_number">Period %1$d</string>
+    <string name="review_v2_time_range">%1$s–%2$s</string>
+    <string name="review_v2_time_pending">Time not set</string>
+    <string name="review_v2_existing">Existing</string>
+    <string name="review_v2_draft">Draft</string>
+    <string name="review_v2_edit">Edit course</string>
+    <string name="review_v2_conflict">Draft has a conflict</string>
+    <string name="review_v2_every_week">Every week</string>
+    <string name="review_v2_odd_weeks">Odd weeks</string>
+    <string name="review_v2_even_weeks">Even weeks</string>
+    <string name="review_v2_save_draft">Save draft</string>
+    <string name="review_v2_basic">Course details</string>
+    <string name="review_v2_name">Course name</string>
+    <string name="review_v2_location">Location (optional)</string>
+    <string name="review_v2_teacher">Teacher (optional)</string>
+    <string name="review_v2_periods">Class periods</string>
+    <string name="review_v2_weekday">Day (1–7)</string>
+    <string name="review_v2_first_period">Start period</string>
+    <string name="review_v2_duration">Length</string>
+    <string name="review_v2_weeks">Weeks</string>
+    <string name="review_v2_first_week">First week</string>
+    <string name="review_v2_last_week">Last week</string>
+    <string name="review_v2_draft_problems">Complete or correct these draft fields: %1$s.</string>
+    <string name="review_v2_problem_day">day</string>
+    <string name="review_v2_problem_periods">period range</string>
+    <string name="review_v2_problem_weeks">week range</string>
+    <string name="review_v2_problem_week_type">odd or even weeks</string>
+    <string-array name="review_v2_weekdays">
+        <item>Mon</item>
+        <item>Tue</item>
+        <item>Wed</item>
+        <item>Thu</item>
+        <item>Fri</item>
+        <item>Sat</item>
+        <item>Sun</item>
+    </string-array>
+</resources>

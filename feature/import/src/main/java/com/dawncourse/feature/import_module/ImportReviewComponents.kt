@@ -1,9 +1,52 @@
 package com.dawncourse.feature.import_module
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.ImportApplyMode
+import com.dawncourse.core.domain.model.ImportChangePreview
+import com.dawncourse.core.domain.model.ImportCourseChange
+import com.dawncourse.core.domain.model.MAX_SECTIONS
+import com.dawncourse.core.domain.model.MAX_WEEKS
+import com.dawncourse.core.ui.R as CoreUiR
+import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.DawnSectionCard
+import com.dawncourse.core.ui.theme.*
+import com.dawncourse.core.ui.util.CourseColorUtils
+import com.dawncourse.feature.import_module.model.ParsedCourse
+import com.dawncourse.feature.import_module.model.toDomainCourse
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,10 +54,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -29,19 +68,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
-import com.dawncourse.core.domain.model.ImportApplyMode
-import com.dawncourse.core.domain.model.ImportChangePreview
-import com.dawncourse.core.domain.model.ImportCourseChange
-import com.dawncourse.feature.import_module.model.ParsedCourse
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
-
-private val weekdays = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 /** 按实际发生日显示课次，课程块时间来自各日本身的作息和调课。 */
 @Composable
@@ -50,6 +76,7 @@ internal fun ImportWeekGrid(
     weeks: Int,
     sectionCount: Int,
     zoneId: ZoneId,
+    editable: Boolean,
     onEdit: (Int) -> Unit,
 ) {
     val firstDate = projection.firstDate
@@ -62,67 +89,126 @@ internal fun ImportWeekGrid(
         (regular + extra).distinct().sorted()
     }
     var selectedWeek by remember(firstDate) { mutableStateOf(firstDate) }
-    val weekStart = selectedWeek.takeIf { it in weekStarts } ?: firstDate
+    val weekStart = selectedWeek.takeIf { it in weekStarts } ?: weekStarts.firstOrNull() ?: firstDate
+    val currentWeek by rememberUpdatedState(weekStart)
     val weekIndex = weekStarts.indexOf(weekStart)
     val week = ChronoUnit.DAYS.between(firstDate, weekStart) / 7 + 1
-    val dates = (0L..6L).map { weekStart.plusDays(it) }
+    val reduced = LocalReducedMotion.current
     val timeFormat = remember(zoneId) { DateTimeFormatter.ofPattern("HH:mm").withZone(zoneId) }
+    val horizontalScroll = rememberScrollState()
+    // 连续点按从最新游标推进，包含跨学期的实际周次。
+    fun moveWeek(offset: Int) {
+        val from = selectedWeek.takeIf { it in weekStarts } ?: weekStart
+        weekStarts.getOrNull(weekStarts.indexOf(from) + offset)?.let { selectedWeek = it }
+    }
+
+    DawnSectionCard(title = stringResource(R.string.review_v2_grid)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = { moveWeek(-1) },
+                enabled = weekIndex > 0,
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.review_v2_previous_week))
+            }
+            Surface(
+                color = rememberDawnSurfacePalette().cardMutedBackground,
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+            ) {
+                Text(
+                    if (week in 1..weeks.toLong()) stringResource(R.string.review_v2_week, week, weeks)
+                    else stringResource(R.string.review_v2_outside_week, weekStart.toString()),
+                    style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+            IconButton(
+                onClick = { moveWeek(1) },
+                enabled = weekIndex in 0 until weekStarts.lastIndex,
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(R.string.review_v2_next_week))
+            }
+        }
+        // 各行的日期列共用同一滚动位置，周过渡保留横向位置。
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))) {
+            AnimatedContent(
+                targetState = weekStart,
+                transitionSpec = {
+                    DawnMotionTokens.horizontalStepTransform(targetState > initialState, reduced).using(null)
+                },
+                label = "importWeek",
+            ) { shown ->
+                ImportWeekTable(
+                    projection, shown, sectionCount, timeFormat, horizontalScroll,
+                    active = shown == currentWeek,
+                    editable = editable,
+                    onEdit = { if (editable && shown == currentWeek) onEdit(it) },
+                )
+            }
+        }
+    }
+}
+
+/** 连堂共享课程配色与首尾圆角，重叠课次逐项保留并使用投影中的真实 ID。 */
+@Composable
+private fun ImportWeekTable(
+    projection: ImportReviewProjection,
+    weekStart: LocalDate,
+    sectionCount: Int,
+    timeFormat: DateTimeFormatter,
+    horizontalScroll: ScrollState,
+    active: Boolean,
+    editable: Boolean,
+    onEdit: (Int) -> Unit,
+) {
+    val dates = remember(weekStart) { (0L..6L).map(weekStart::plusDays) }
     val cells = remember(projection, weekStart, sectionCount) {
-        projection.lessons.filter { it.occurrence.actualDate in weekStart..dates.last() }.flatMap { lesson ->
+        projection.lessons.filter { it.occurrence.actualDate in weekStart..dates.last() }
+            .flatMap { lesson ->
                 val course = lesson.occurrence.course
-                val end = (course.startSection.toLong() + course.duration - 1).coerceAtMost(sectionCount.toLong()).toInt()
+                val end = (course.startSection.toLong() + course.duration - 1)
+                    .coerceAtMost(sectionCount.toLong()).toInt()
                 if (course.startSection < 1) emptyList()
-                else (course.startSection..end).map { section -> (section to lesson.occurrence.actualDate) to lesson }
+                else (course.startSection..end).map { section ->
+                    (section to lesson.occurrence.actualDate) to lesson
+                }
             }.groupBy({ it.first }, { it.second })
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { selectedWeek = weekStarts[weekIndex - 1] }, enabled = weekIndex > 0) { Text("上周") }
-            Text(
-                if (week in 1..weeks.toLong()) "第 $week / $weeks 周" else "学期外安排",
-                style = MaterialTheme.typography.titleSmall,
-            )
-            TextButton(
-                onClick = { selectedWeek = weekStarts[weekIndex + 1] },
-                enabled = weekIndex < weekStarts.lastIndex,
-            ) { Text("下周") }
-        }
-        Column(Modifier.horizontalScroll(rememberScrollState())) {
-            Row {
-                ImportGridCell("节次", 72)
-                dates.forEach { date ->
-                    ImportGridCell("${weekdays[date.dayOfWeek.value - 1]}\n${date.monthValue}/${date.dayOfMonth}", 108)
-                }
+    val outline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+    Column(if (active) Modifier else Modifier.semantics { hideFromAccessibility() }) {
+        ImportGridRow(stringResource(R.string.review_v2_period), horizontalScroll, active) {
+            dates.forEach { date ->
+                ImportGridCell(
+                    stringResource(R.string.review_v2_day_header, weekdayLabel(date.dayOfWeek.value), date.monthValue, date.dayOfMonth),
+                    124,
+                )
             }
-            (1..sectionCount).forEach { section ->
-                Row {
-                    ImportGridCell("第 $section 节", 72)
-                    for (date in dates) {
-                        Column(
-                            Modifier.width(108.dp).heightIn(min = 48.dp)
-                                .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant).padding(3.dp),
-                        ) {
-                            val lessons = cells[section to date].orEmpty()
-                            lessons.take(4).forEach { (index, occurrence) ->
-                                val label = if (index == null) "原课" else "草稿"
-                                val start = occurrence.startAt
-                                val end = occurrence.endAt
-                                val time = if (start == null || end == null) "时间待配置"
-                                    else "${timeFormat.format(start)}–${timeFormat.format(end)}"
-                                Text(
-                                    "$label · ${occurrence.course.name}\n$time" +
-                                        occurrence.location.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty(),
-                                    modifier = Modifier.fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                                        .then(if (index != null) Modifier.clickable { onEdit(index) } else Modifier)
-                                        .padding(3.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 4,
-                                )
-                            }
-                            if (lessons.size > 4) Text(
-                                "另有 ${lessons.size - 4} 项",
-                                style = MaterialTheme.typography.labelSmall,
+        }
+        (1..sectionCount).forEach { section ->
+            ImportGridRow(stringResource(R.string.review_v2_period_number, section), horizontalScroll, active) {
+                dates.forEach { date ->
+                    val lessons = cells[section to date].orEmpty()
+                    Column(
+                        Modifier.width(124.dp).heightIn(min = 48.dp).fillMaxHeight()
+                            .border(0.5.dp, outline).padding(horizontal = 3.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        lessons.forEach { lesson ->
+                            val candidate = lesson.candidateIndex
+                            val course = lesson.occurrence.course
+                            val last = (course.startSection.toLong() + course.duration - 1).coerceAtMost(sectionCount.toLong())
+                            ImportLessonBlock(
+                                lesson = lesson,
+                                first = section == course.startSection,
+                                last = section.toLong() == last,
+                                conflict = candidate?.let { projection.statuses.getOrNull(it)?.conflict } == true,
+                                active = active && editable,
+                                timeFormat = timeFormat,
+                                onEdit = onEdit,
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
@@ -132,17 +218,93 @@ internal fun ImportWeekGrid(
     }
 }
 
+/** 固定节次列，日期列和节次列按同一行的实际内容高度对齐。 */
 @Composable
-private fun ImportGridCell(label: String, width: Int) {
-    Text(
-        label,
-        modifier = Modifier.width(width.dp).heightIn(min = 30.dp)
-            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant).padding(4.dp),
-        style = MaterialTheme.typography.labelSmall,
-    )
+private fun ImportGridRow(label: String, horizontalScroll: ScrollState, active: Boolean, content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        ImportGridCell(label, 68)
+        Row(
+            Modifier.weight(1f).fillMaxHeight().horizontalScroll(horizontalScroll, enabled = active),
+            content = content,
+        )
+    }
 }
 
-/** 编辑草稿课程的基本信息、节次与周次。 */
+/** 表头与节次列保持轻底色和等宽数值。 */
+@Composable
+private fun ImportGridCell(label: String, width: Int) {
+    Box(
+        Modifier.width(width.dp).heightIn(min = 30.dp).fillMaxHeight()
+            .background(rememberDawnSurfacePalette().cardMutedBackground)
+            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+            .padding(6.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium.tabularNumbers())
+    }
+}
+
+/** 首节展示课次详情和冲突，后续节保留连堂色块、无障碍说明和同一个编辑目标。 */
+@Composable
+private fun ImportLessonBlock(
+    lesson: ImportReviewLesson,
+    first: Boolean,
+    last: Boolean,
+    conflict: Boolean,
+    active: Boolean,
+    timeFormat: DateTimeFormatter,
+    onEdit: (Int) -> Unit,
+    modifier: Modifier,
+) {
+    val occurrence = lesson.occurrence
+    val course = occurrence.course
+    val index = lesson.candidateIndex
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background.luminance() < 0.5f
+    val color = CourseColorUtils.getCourseColor(course)
+    val palette = remember(color, dark) {
+        CourseColorUtils.resolveCardPalette(CourseColorUtils.parseColor(color), dark)
+    }
+    val start = occurrence.startAt
+    val end = occurrence.endAt
+    val time = if (start != null && end != null) {
+        stringResource(R.string.review_v2_time_range, timeFormat.format(start), timeFormat.format(end))
+    } else {
+        stringResource(R.string.review_v2_time_pending)
+    }
+    val source = stringResource(if (index == null) R.string.review_v2_existing else R.string.review_v2_draft)
+    val shape = RoundedCornerShape(
+        topStart = if (first) 8.dp else 2.dp, topEnd = if (first) 8.dp else 2.dp,
+        bottomStart = if (last) 8.dp else 2.dp, bottomEnd = if (last) 8.dp else 2.dp,
+    )
+    val tint = if (index == null) scheme.onSurfaceVariant else palette.content
+    val container = if (index == null) scheme.surfaceContainerHigh else palette.container
+    val conflictLabel = if (conflict) stringResource(R.string.review_v2_conflict) else ""
+    val description = listOf(source, course.name, time, occurrence.location, conflictLabel)
+        .filter(String::isNotBlank).joinToString(" · ")
+    val edit = stringResource(R.string.review_v2_edit)
+    Column(
+        modifier.fillMaxWidth().heightIn(min = 12.dp).clip(shape).background(container)
+            .border(0.75.dp, if (conflict) scheme.error else if (index != null) palette.border else scheme.outlineVariant, shape)
+            .then(if (index != null) Modifier.clickable(enabled = active, role = Role.Button, onClickLabel = edit) { onEdit(index) } else Modifier)
+            .then(if (first) Modifier else Modifier.semantics { contentDescription = description })
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (first) {
+            Text(source, style = MaterialTheme.typography.labelSmall, color = tint)
+            Text(course.name, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(time, style = MaterialTheme.typography.bodySmall.tabularNumbers(), color = tint)
+            if (occurrence.location.isNotBlank()) {
+                Text(occurrence.location, style = MaterialTheme.typography.bodySmall, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (conflict) DawnStatusPill(conflictLabel, scheme.errorContainer, scheme.onErrorContainer)
+        }
+    }
+}
+
+/** 编辑草稿课程的基本信息、节次与周次，仍允许分次补全未填字段。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ImportCourseEditor(course: ParsedCourse, onDismiss: () -> Unit, onSave: (ParsedCourse) -> Unit) {
     var name by remember(course) { mutableStateOf(course.name) }
@@ -154,56 +316,128 @@ internal fun ImportCourseEditor(course: ParsedCourse, onDismiss: () -> Unit, onS
     var startWeek by remember(course) { mutableStateOf(course.startWeek.takeIf { it > 0 }?.toString().orEmpty()) }
     var endWeek by remember(course) { mutableStateOf(course.endWeek.takeIf { it > 0 }?.toString().orEmpty()) }
     var weekType by remember(course) { mutableIntStateOf(course.weekType) }
-    AlertDialog(
+    val draft = course.copy(
+        name = name.trim(), teacher = teacher.trim(), location = location.trim(),
+        dayOfWeek = day.toIntOrNull() ?: 0, startSection = start.toIntOrNull() ?: 0,
+        duration = duration.toIntOrNull() ?: 0, startWeek = startWeek.toIntOrNull() ?: 0,
+        endWeek = endWeek.toIntOrNull() ?: 0, weekType = weekType,
+    )
+    // 此入口没有目标学期信息，使用通用上限提示；最终仍由检查页按实际周数及节数验证。
+    val problems = draft.toDomainCourse().importProblems(MAX_WEEKS, MAX_SECTIONS)
+    val weekTypes = listOf(Course.WEEK_TYPE_ALL, Course.WEEK_TYPE_ODD, Course.WEEK_TYPE_EVEN)
+    val weekLabels = listOf(
+        stringResource(R.string.review_v2_every_week), stringResource(R.string.review_v2_odd_weeks),
+        stringResource(R.string.review_v2_even_weeks),
+    )
+    DawnActionDialog(
+        title = stringResource(R.string.review_v2_edit),
         onDismissRequest = onDismiss,
-        title = { Text("编辑课程") },
-        text = {
-            Column(
-                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ImportEditField("课程名", name) { name = it }
-                ImportEditField("教师（选填）", teacher) { teacher = it }
-                ImportEditField("地点（选填）", location) { location = it }
-                ImportEditField("星期（1–7）", day, numeric = true) { day = it }
-                ImportEditField("开始节次", start, numeric = true) { start = it }
-                ImportEditField("持续节数", duration, numeric = true) { duration = it }
-                ImportEditField("开始周", startWeek, numeric = true) { startWeek = it }
-                ImportEditField("结束周", endWeek, numeric = true) { endWeek = it }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("每周", "单周", "双周").forEachIndexed { index, label ->
-                        FilterChip(weekType == index, onClick = { weekType = index }, label = { Text(label) })
+        onClose = onDismiss,
+        actions = { enabled ->
+            TextButton(onClick = onDismiss, enabled = enabled) { Text(stringResource(CoreUiR.string.dawn_cancel)) }
+            Button(onClick = { onSave(draft) }, enabled = enabled) { Text(stringResource(R.string.review_v2_save_draft)) }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ImportFormHeading(R.string.review_v2_basic)
+            ImportEditField(R.string.review_v2_name, name, Modifier.fillMaxWidth()) { name = it }
+            ImportEditGroup(
+                { field -> ImportEditField(R.string.review_v2_location, location, field) { location = it } },
+                { field -> ImportEditField(R.string.review_v2_teacher, teacher, field) { teacher = it } },
+            )
+            ImportFormHeading(R.string.review_v2_periods)
+            ImportEditField(R.string.review_v2_weekday, day, Modifier.fillMaxWidth(), numeric = true) { day = it }
+            ImportEditGroup(
+                { field -> ImportEditField(R.string.review_v2_first_period, start, field, numeric = true) { start = it } },
+                { field -> ImportEditField(R.string.review_v2_duration, duration, field, numeric = true) { duration = it } },
+            )
+            ImportFormHeading(R.string.review_v2_weeks)
+            ImportEditGroup(
+                { field -> ImportEditField(R.string.review_v2_first_week, startWeek, field, numeric = true) { startWeek = it } },
+                { field -> ImportEditField(R.string.review_v2_last_week, endWeek, field, numeric = true) { endWeek = it } },
+            )
+            if (weekType in weekTypes) {
+                DawnSegmentedControl(weekTypes, weekTypes.indexOf(weekType), { weekLabels[weekTypes.indexOf(it)] }, { _, type -> weekType = type })
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    weekTypes.forEachIndexed { index, type ->
+                        FilterChip(selected = false, onClick = { weekType = type }, label = { Text(weekLabels[index]) })
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onSave(course.copy(
-                    name = name.trim(), teacher = teacher.trim(), location = location.trim(),
-                    dayOfWeek = day.toIntOrNull() ?: 0, startSection = start.toIntOrNull() ?: 0,
-                    duration = duration.toIntOrNull() ?: 0, startWeek = startWeek.toIntOrNull() ?: 0,
-                    endWeek = endWeek.toIntOrNull() ?: 0, weekType = weekType,
-                ))
-            }) { Text("保存草稿") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+            if (problems.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.review_v2_draft_problems, problems.map { importProblemLabel(it) }.joinToString(" · ")),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
 }
 
+/** 紧凑布局在极窄屏幕或较大字体下回退到单列。 */
 @Composable
-private fun ImportEditField(label: String, value: String, numeric: Boolean = false, onValue: (String) -> Unit) {
+private fun ImportEditGroup(vararg fields: @Composable (Modifier) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        if (maxWidth < 240.dp * fontScale.coerceAtLeast(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                fields.forEach { it(Modifier.fillMaxWidth()) }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                fields.forEach { it(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** 编辑字段继续使用原始长度与数字输入规则。 */
+@Composable
+private fun ImportEditField(
+    label: Int,
+    value: String,
+    modifier: Modifier = Modifier,
+    numeric: Boolean = false,
+    onValue: (String) -> Unit,
+) {
     OutlinedTextField(
         value = value,
         onValueChange = { input -> onValue(if (numeric) input.filter(Char::isDigit).take(3) else input.take(300)) },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(label) },
+        modifier = modifier,
+        label = { Text(stringResource(label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
         singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers(),
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
     )
 }
 
+/** 复用现有业务校验结果，在课程表单和列表中使用同一组字段译名。 */
+@Composable
+internal fun importProblemLabel(problem: String): String {
+    val label = when (problem) {
+        "课程名" -> R.string.review_v2_name
+        "星期" -> R.string.review_v2_problem_day
+        "节次" -> R.string.review_v2_problem_periods
+        "周次" -> R.string.review_v2_problem_weeks
+        "单双周" -> R.string.review_v2_problem_week_type
+        else -> return problem
+    }
+    return stringResource(label)
+}
+
+/** 分组标题不占用额外卡片内边距。 */
+@Composable
+private fun ImportFormHeading(label: Int) {
+    Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+}
+
 /** 核对事务返回的真实差异。合并允许逐条勾选，替换必须再次明确确认。 */
+@OptIn(ExperimentalLayoutApi::class)
+private val weekdays = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
 @Composable
 internal fun ImportChangesDialog(
     preview: ImportChangePreview,
@@ -274,3 +508,7 @@ private fun ImportChangeRow(
         )
     }
 }
+
+@Composable
+private fun weekdayLabel(day: Int): String =
+    androidx.compose.ui.res.stringArrayResource(R.array.review_v2_weekdays).getOrNull(day - 1).orEmpty()
