@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.dawncourse.core.domain.model.StartupSnapshotRevision
 import com.dawncourse.feature.widget.policy.WidgetContentSource
+import java.io.File
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,6 +53,31 @@ class WidgetInstanceBindingTest {
         assertEquals(cachedLesson, batch.resolve(22, fixed, revision))
         assertNull(batch.resolve(11, active))
         assertNull(batch.resolve(22, fixed))
+    }
+
+    @Test
+    fun `刷新元数据变化不重投相同内容但绑定和实例变化会重投`() {
+        val binding = WidgetBinding(2, WidgetPurpose.NEXT)
+        val original = timeline(2, 300)
+        val batch = WidgetContentBatch(mapOf(11 to (binding to original)))
+        val newTiming = original.copy(timeline = original.timeline.copy(
+            nextUpdateMillis = 500L, resolvedAtMillis = 301L,
+        ))
+        assertTrue(batch.hasSameVisibleContent(WidgetContentBatch(mapOf(11 to (binding to newTiming)))))
+        assertFalse(batch.hasSameVisibleContent(WidgetContentBatch(mapOf(11 to (WidgetBinding() to newTiming)))))
+        assertFalse(batch.hasSameVisibleContent(WidgetContentBatch(mapOf(22 to (binding to newTiming)))))
+    }
+
+    @Test
+    fun `手动刷新透过持久请求绕过相同内容去重`() {
+        val widgetDir = File("src/main/java/com/dawncourse/feature/widget")
+        val action = widgetDir.resolve("DawnWidget.kt").readText().substringAfter("class RefreshWidgetAction")
+        val worker = widgetDir.resolve("worker/WidgetUpdateWorker.kt").readText()
+        assertTrue(action.contains("forceLauncherUpdate = true"))
+        assertTrue(worker.contains("forceLauncherUpdate: Boolean = false"))
+        assertTrue(worker.contains("INPUT_FORCE_LAUNCHER_UPDATE to forceLauncherUpdate"))
+        assertTrue(worker.contains("skipUnchanged = !inputData.getBoolean(INPUT_FORCE_LAUNCHER_UPDATE, false)"))
+        assertTrue(worker.contains("if (!skipUnchanged || previous == null || !candidate.hasSameVisibleContent(previous))"))
     }
 
     private fun timeline(profileId: Long, boundary: Long) = WidgetTimelineResolution(

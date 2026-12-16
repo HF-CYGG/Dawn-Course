@@ -63,6 +63,7 @@ class WidgetUpdateWorker @AssistedInject constructor(
         return try {
             val complete = WidgetSyncManager.refreshDueBoundary(
                 applicationContext,
+                skipUnchanged = !inputData.getBoolean(INPUT_FORCE_LAUNCHER_UPDATE, false),
                 preferLive = false,
             )
             if (complete || (isStartupRetry &&
@@ -83,6 +84,7 @@ class WidgetUpdateWorker @AssistedInject constructor(
     companion object {
         private const val TAG = "WidgetUpdateWorker"
         internal const val INPUT_STARTUP_RETRY = "startup_retry"
+        internal const val INPUT_FORCE_LAUNCHER_UPDATE = "force_launcher_update"
     }
 }
 
@@ -131,6 +133,7 @@ object WidgetSyncManager {
     internal val widgetTimelineState get() = refreshCoordinator.state
 
     private val contentLock = Mutex()
+    @Volatile private var lastLauncherUpdate: WidgetContentBatch? = null
     /** 每个进程只迁移一次旧循环任务，随后由共享期限刷新负责。 */
     private var legacyRetired = false
 
@@ -149,6 +152,7 @@ object WidgetSyncManager {
         try {
             refreshCoordinator.applyLatest(request) {
                 if (widgetPresence(appContext) == false) {
+                    lastLauncherUpdate = null
                     try {
                         boundaryScheduler(appContext).setBoundary(CourseSurface.WIDGET, null)
                     } finally {
@@ -222,9 +226,11 @@ object WidgetSyncManager {
         }.onFailure { Log.w(TAG, "enqueueImmediateRestoreUpdate failed", it) }
     }
 
-    /** APPWIDGET_UPDATE 的 goAsync 路径等待 WorkManager 确认请求已持久化。 */
-    internal suspend fun enqueueImmediateWidgetUpdateAndAwait(context: Context) {
-        val request = OneTimeWorkRequestBuilder<WidgetUpdateWorker>().build()
+    /** 等待立即更新入队；手动刷新即使课程内容相同，也要将新时间提交给 Launcher。 */
+    internal suspend fun enqueueImmediateWidgetUpdateAndAwait(context: Context, forceLauncherUpdate: Boolean = false) {
+        val request = OneTimeWorkRequestBuilder<WidgetUpdateWorker>()
+            .setInputData(androidx.work.workDataOf(WidgetUpdateWorker.INPUT_FORCE_LAUNCHER_UPDATE to forceLauncherUpdate))
+            .build()
         awaitWorkManagerOperation(
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 IMMEDIATE_RESTORE_WORK_NAME,
@@ -274,6 +280,7 @@ object WidgetSyncManager {
     /** 边界读取始终在有实例时才进行，完成后由 Widget 提交下一次真实边界。 */
     suspend fun refreshDueBoundary(
         context: Context,
+        skipUnchanged: Boolean = true,
         preferLive: Boolean = true,
     ): Boolean =
         contentLock.withLock {
@@ -287,10 +294,14 @@ object WidgetSyncManager {
             }
             val appContext = context.applicationContext
             val widget = DawnWidget()
-            val result = widget.refreshTimeline(appContext, preferLive = preferLive) {
-                // 应用确认 StateFlow 已发布并已发起 Glance 更新，Launcher 呈现由宿主完成。
-                widget.updateAll(appContext)
-                Log.d(TAG, "Widget 内容已发布并请求 Glance 更新")
+            val result = widget.refreshTimeline(appContext, preferLive = preferLive) { candidate ->
+                val previous = lastLauncherUpdate
+                if (!skipUnchanged || previous == null || !candidate.hasSameVisibleContent(previous)) {
+                    // 应用确认 StateFlow 已发布并已发起 Glance 更新，Launcher 呈现由宿主完成。
+                    widget.updateAll(appContext)
+                    Log.d(TAG, "Widget 内容已发布并请求 Glance 更新")
+                    lastLauncherUpdate = candidate
+                }
             }
             !result.awaitingTrustedData
         }
@@ -405,7 +416,7 @@ object WidgetSyncManager {
     fun updateWidgetNow(context: Context) {
         CoroutineScope(SupervisorJob() + Dispatchers.IO + widgetExceptionHandler).launch {
             try {
-                if (!refreshDueBoundary(context, preferLive = false)) {
+                if (!refreshDueBoundary(context, skipUnchanged = false, preferLive = false)) {
                     scheduleStartupRetry(context)
                 }
             } catch (cancellation: CancellationException) {

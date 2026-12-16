@@ -168,6 +168,17 @@ internal data class WidgetContentBatch(
     val awaitingTrustedData: Boolean
         get() = usedStartupSnapshot || fallback?.source == WidgetContentSource.STARTING_RETRY ||
             instances.values.any { it.second.source == WidgetContentSource.STARTING_RETRY }
+
+    /** 时间戳与下一唤醒是刷新元数据，不构成 Launcher 内容版本。 */
+    fun hasSameVisibleContent(other: WidgetContentBatch): Boolean {
+        fun WidgetTimelineResolution.withoutRefreshMetadata() = copy(
+            timeline = timeline.copy(nextUpdateMillis = null, resolvedAtMillis = null),
+        )
+        return startupRevision == other.startupRevision &&
+            fallback?.withoutRefreshMetadata() == other.fallback?.withoutRefreshMetadata() &&
+            instances.mapValues { (_, value) -> value.first to value.second.withoutRefreshMetadata() } ==
+            other.instances.mapValues { (_, value) -> value.first to value.second.withoutRefreshMetadata() }
+    }
 }
 
 class DawnWidget : GlanceAppWidget() {
@@ -1280,6 +1291,6 @@ object WidgetCourseLink {
 /** 手动刷新沿用原有可靠调度，对全局课程提醒没有写入。 */
 class RefreshWidgetAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        WidgetSyncManager.enqueueImmediateWidgetUpdateAndAwait(context.applicationContext)
+        WidgetSyncManager.enqueueImmediateWidgetUpdateAndAwait(context.applicationContext, forceLauncherUpdate = true)
     }
 }
