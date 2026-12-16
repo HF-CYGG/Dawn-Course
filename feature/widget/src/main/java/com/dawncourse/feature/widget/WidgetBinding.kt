@@ -1,5 +1,6 @@
 package com.dawncourse.feature.widget
 
+import androidx.annotation.StringRes
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -9,13 +10,13 @@ import java.time.Instant
 import java.time.LocalDate
 
 /** 每个桌面实例独立选择展示范围。默认继续使用旧组件的今日剩余课程。 */
-internal enum class WidgetPurpose(val label: String) {
-    REMAINING("今日剩余"),
-    CURRENT("当前"),
-    NEXT("下一节"),
-    TODAY("今日"),
-    TWO_DAYS("今明"),
-    WEEK("整周"),
+internal enum class WidgetPurpose(@StringRes val labelRes: Int) {
+    REMAINING(R.string.widget_purpose_remaining),
+    CURRENT(R.string.widget_purpose_current),
+    NEXT(R.string.widget_purpose_next),
+    TODAY(R.string.widget_purpose_today),
+    TWO_DAYS(R.string.widget_purpose_two_days),
+    WEEK(R.string.widget_purpose_week),
 }
 
 /** 空课表 ID 表示跟随活动课表，固定 ID 表示该课表自己的活动学期。 */

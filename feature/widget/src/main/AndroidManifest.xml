@@ -5,8 +5,10 @@
     <application>
         <activity
             android:name=".WidgetConfigurationActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            android:taskAffinity=""
+            android:theme="@style/Theme.DawnCourse.WidgetConfiguration">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>

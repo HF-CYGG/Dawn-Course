@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Show today’s classes</string>
+    <string name="widget_config_title">Timetable widget</string>
+    <string name="widget_config_follow_active">Follow active timetable</string>
+    <string name="widget_config_keep_binding">Keep current timetable</string>
+    <string name="widget_config_binding_unavailable">Previously selected timetable is unavailable</string>
+    <string name="widget_config_profile">Timetable</string>
+    <string name="widget_config_purpose">Show</string>
+    <string name="widget_config_save">Save</string>
+    <string name="widget_config_failed">Could not update the timetable widget. Try again later.</string>
+    <string name="widget_purpose_remaining">Rest of today</string>
+    <string name="widget_purpose_current">Current class</string>
+    <string name="widget_purpose_next">Next class</string>
+    <string name="widget_purpose_today">Today</string>
+    <string name="widget_purpose_two_days">Today and tomorrow</string>
+    <string name="widget_purpose_week">This week</string>
+</resources>

@@ -450,7 +450,7 @@ class DawnWidget : GlanceAppWidget() {
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val title = listOfNotNull(timeline?.profileName?.takeIf { binding.profileId != null }, binding.purpose.label)
+                val title = listOfNotNull(timeline?.profileName?.takeIf { binding.profileId != null }, context.getString(binding.purpose.labelRes))
                     .joinToString(" · ")
                 Text(title, modifier = GlanceModifier.defaultWeight(), maxLines = 1,
                     style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WidgetColors.TextPrimary))
