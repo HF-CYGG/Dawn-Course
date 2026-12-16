@@ -51,6 +51,7 @@ class WebDavAutoSyncWorker @AssistedInject constructor(
         return when (outcome) {
             WebDavAutoSyncOutcome.SUCCESS -> Result.success()
             WebDavAutoSyncOutcome.RETRY -> Result.retry()
+            WebDavAutoSyncOutcome.FAILURE -> Result.failure()
         }
     }
 

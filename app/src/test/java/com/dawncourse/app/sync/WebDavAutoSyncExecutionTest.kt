@@ -85,19 +85,19 @@ class WebDavAutoSyncExecutionTest {
                 upload = { failedUpload(code) },
             )
 
-            assertEquals(WebDavAutoSyncOutcome.SUCCESS, outcome)
+            assertEquals(WebDavAutoSyncOutcome.FAILURE, outcome)
         }
     }
 
     @Test
-    fun `启动中重试而恢复态和关闭开关安全结束`() = runBlocking {
+    fun `恢复态终止未执行的上传而关闭开关主动跳过`() = runBlocking {
         assertEquals(
-            WebDavAutoSyncOutcome.RETRY,
-            executeWith(OperationalDataReadiness.STARTING, enabled = true),
-        )
-        assertEquals(
-            WebDavAutoSyncOutcome.SUCCESS,
-            executeWith(OperationalDataReadiness.RECOVERY_REQUIRED, enabled = true),
+            WebDavAutoSyncOutcome.FAILURE,
+            WebDavAutoSyncExecution.execute(
+                readiness = { OperationalDataReadiness.RECOVERY_REQUIRED },
+                isEnabled = { error("settings must not be read") },
+                upload = { error("upload must not run") },
+            ),
         )
         assertEquals(
             WebDavAutoSyncOutcome.SUCCESS,
