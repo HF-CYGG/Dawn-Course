@@ -1,4 +1,5 @@
 <resources>
+    <string name="widget_pin_failed">暂时无法请求添加桌面小组件，请稍后重试。</string>
     <string name="database_recovery_title">需要恢复课表数据</string>
     <string name="database_recovery_explanation">系统没有创建或覆盖新数据库。请选择应用备份或 WebDAV 恢复；只有在确认不再需要旧数据时才能放弃。</string>
     <string name="database_recovery_restart_required">当前进程已停止数据库访问。必须安全重启后，才能隔离不一致的数据并继续恢复。</string>

@@ -140,6 +140,9 @@ fun SettingsScreen(
     onBackClick: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenProfileManager: () -> Unit,
+    hasWidgetInstances: Boolean?,
+    showWidgetManualAddHint: Boolean,
+    onAddWidget: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
     onOpenReminderDiagnostics: (() -> Unit)? = null,
 ) {

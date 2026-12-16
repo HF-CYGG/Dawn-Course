@@ -80,6 +80,7 @@ import androidx.compose.material3.Text
 
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
 import com.dawncourse.feature.widget.WidgetCourseLink
+import com.dawncourse.feature.widget.WidgetLauncher
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.app.crash.CrashReportDialog
@@ -671,7 +672,18 @@ class MainActivity : ComponentActivity() {
                             }
 
                             // 设置页面
-                            composable("settings") {
+                            composable("settings") { entry ->
+                                var hasWidgetInstances by remember { mutableStateOf<Boolean?>(null) }
+                                var showWidgetManualAddHint by rememberSaveable { mutableStateOf(false) }
+                                LaunchedEffect(entry) {
+                                    // 每次设置页恢复到前台都重新查询，包括未返回结果的启动器确认页。
+                                    entry.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                                        WidgetLauncher.observePresence(applicationContext).collect { hasInstances ->
+                                            hasWidgetInstances = hasInstances
+                                            if (hasInstances) showWidgetManualAddHint = false
+                                        }
+                                    }
+                                }
                                 SettingsScreen(
                                     onBackClick = {
                                         navController.popBackStack()
@@ -681,6 +693,15 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onOpenProfileManager = {
                                         navController.navigate("profile_manager")
+                                    },
+                                    hasWidgetInstances = hasWidgetInstances,
+                                    showWidgetManualAddHint = showWidgetManualAddHint,
+                                    onAddWidget = {
+                                        val result = WidgetLauncher.requestPin(this@MainActivity)
+                                        showWidgetManualAddHint = result == WidgetLauncher.PinRequestResult.UNSUPPORTED
+                                        if (result == WidgetLauncher.PinRequestResult.FAILED) {
+                                            Toast.makeText(this@MainActivity, R.string.widget_pin_failed, Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     onOpenReminderDiagnostics = {
                                         navController.navigate("reminder_diagnostics")

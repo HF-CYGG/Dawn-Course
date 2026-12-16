@@ -58,12 +58,14 @@ class DawnWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
+        WidgetLauncher.notifyInstancesChanged()
         runCatching { WidgetSyncManager.restoreAfterSystemEvent(context) }
             .onFailure { Log.w(TAG, "widget enable restore failed", it) }
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
+        WidgetLauncher.notifyInstancesChanged()
         runCatching { WidgetSyncManager.cancelUpdate(context) }
             .onFailure { Log.w(TAG, "widget work cancellation failed", it) }
     }

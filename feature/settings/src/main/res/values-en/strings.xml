@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_widget_title">Home screen widget</string>
+    <string name="settings_widget_description">On supported launchers, touch and hold the widget to choose a timetable.</string>
+    <string name="settings_widget_add">Add</string>
+    <string name="settings_widget_add_description">Add home screen widget</string>
+    <string name="settings_widget_manual_add">Adding from the app is unavailable. Touch and hold an empty spot on the home screen, open Widgets, then add Timetable.</string>
     <string name="course_status_notification_title">Course status notification</string>
     <string name="course_status_notification_description">Continuously show the current and next course</string>
     <string name="notification_permission_denied">Could not enable notifications: grant notification permission first</string>
@@ -71,6 +76,31 @@
     <string name="profile_management_load_failed">Timetable data is temporarily unavailable. Please try again later.</string>
     <string name="sync_credentials_inconsistent">The account and auto-update binding did not fully converge. Keep the app open and verify the timetable account state.</string>
     <!-- 设置首页、分类与外观预览 -->
+    <string name="settings_semester_week_summary">%1$s · %2$d weeks</string>
+    <string name="settings_number_sections">%1$d periods</string>
+    <string name="settings_independent_times">Custom times · %1$d date ranges</string>
+    <string name="settings_global_times_count">Global times · %1$d date ranges</string>
+    <string name="settings_day_rule_count">%1$d rules · cancellations or substituted days</string>
+    <string name="settings_current_semester">Current semester</string>
+    <string name="settings_no_semester_hint">Import or create a semester first</string>
+    <string name="settings_daily_sections">Periods per day</string>
+    <string name="settings_default_duration">Default course duration</string>
+    <string name="settings_apply_all_courses">Apply to all courses</string>
+    <string name="settings_global_times">Global period times</string>
+    <string name="settings_global_times_explanation">Used by semesters without custom period times</string>
+    <string name="settings_semester_times">Current semester times</string>
+    <string name="settings_choose_semester_for_times">Select a semester to set custom period times</string>
+    <string name="settings_teaching_days">Teaching day rules</string>
+    <string name="settings_choose_semester_for_rules">Select a semester to set cancellations or substitutions</string>
+    <string name="settings_timetable_layout">Display and layout</string>
+    <string name="settings_show_weekend">Show weekends</string>
+    <string name="settings_show_weekend_desc">Hide weekends to give weekday courses more space</string>
+    <string name="settings_show_sidebar_time">Show times in the sidebar</string>
+    <string name="settings_show_sidebar_index">Show period numbers in the sidebar</string>
+    <string name="settings_show_header_date">Show dates</string>
+    <string name="settings_show_header_date_desc">Show dates below the days of the week</string>
+    <string name="settings_hide_other_weeks">Hide courses from other weeks</string>
+    <string name="settings_hide_other_weeks_desc">Only show courses scheduled for the displayed week</string>
     <string name="settings_appearance_theme_group">Theme and wallpaper</string>
     <string name="settings_theme_mode">Theme mode</string>
     <string name="settings_dynamic_color">Dynamic color (Material You)</string>

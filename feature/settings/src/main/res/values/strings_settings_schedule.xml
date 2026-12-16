@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_schedule_semester_group">学期与作息</string>
+    <string name="settings_schedule_course_defaults">课程默认值</string>
+    <string name="settings_schedule_apply_all_hint">将已保存的默认时长应用到所有课程。此操作需要确认。</string>
     <string name="settings_schedule_semester_save_error">无法保存学期设置。若当前学期已变更，请重新打开后编辑。</string>
 </resources>
