@@ -10,6 +10,7 @@ import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.TimetableProfileSummary
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -148,6 +150,53 @@ class ProfileManagementViewModelTest {
     }
 
     @Test
+    fun canceledDeletionPreviewCannotReplaceCurrentDialogOrPublishStaleFailure() = runBlocking {
+        val second = profile.copy(id = 2L, name = "备用", activeSemesterId = null)
+        val impact = ProfileDeletionImpact(
+            profileId = profile.id,
+            profileName = profile.name,
+            semesterCount = 2,
+            courseCount = 12,
+            sourceBindingCount = 3,
+            credentialCount = 1,
+            isActive = true,
+            remainingProfileCount = 2,
+        )
+        val previews = List(4) { CompletableDeferred<ProfileDeletionImpact?>() }
+        val repository = FakeProfileRepository(
+            initialSummaries = summary() + TimetableProfileSummary(second, null, 0, 0, false),
+            initialContext = activeContext,
+            semesters = mapOf(profile.id to listOf(semester), second.id to emptyList()),
+            pendingPreviews = previews.iterator(),
+        )
+        val viewModel = createViewModel(repository)
+
+        viewModel.requestDeletion(profile.id)
+        viewModel.dismissDialog()
+        previews[0].complete(impact)
+        assertEquals(ProfileManagementDialog.None, viewModel.uiState.value.dialog)
+
+        viewModel.requestDeletion(profile.id)
+        viewModel.dismissDialog()
+        viewModel.openRenameDialog(profile.id, profile.name)
+        previews[1].completeExceptionally(IllegalStateException("preview failed"))
+        assertTrue(viewModel.uiState.value.dialog is ProfileManagementDialog.Rename)
+
+        viewModel.requestDeletion(profile.id)
+        viewModel.dismissDialog()
+        viewModel.requestDeletion(profile.id)
+        previews[2].complete(impact)
+        assertTrue(viewModel.uiState.value.dialog is ProfileManagementDialog.DeletePreviewLoading)
+
+        previews[3].complete(impact.copy(courseCount = 13))
+        val confirmation = viewModel.uiState.value.dialog as ProfileManagementDialog.DeleteConfirmation
+        assertEquals(13, confirmation.impact.courseCount)
+        viewModel.confirmDeletion()
+        assertEquals(listOf(profile.id), repository.deleted)
+        assertTrue(withTimeout(1_000L) { viewModel.events.first() } is ProfileManagementEvent.MutationSucceeded)
+    }
+
+    @Test
     fun lastProfileCannotRequestDeletion() = runBlocking {
         val repository = FakeProfileRepository(summary(), activeContext, mapOf(profile.id to listOf(semester)))
         val viewModel = createViewModel(repository)
@@ -179,6 +228,7 @@ class ProfileManagementViewModelTest {
         initialContext: ActiveTimetableContext,
         semesters: Map<Long, List<Semester>>,
         private val deletionImpact: ProfileDeletionImpact? = null,
+        private val pendingPreviews: Iterator<CompletableDeferred<ProfileDeletionImpact?>>? = null,
     ) : TimetableProfileRepository {
         private val profilesFlow = MutableStateFlow(initialSummaries.map(TimetableProfileSummary::profile))
         private val summariesFlow = MutableStateFlow(initialSummaries)
@@ -223,6 +273,7 @@ class ProfileManagementViewModelTest {
         }
         override suspend fun previewDeletion(profileId: Long): ProfileDeletionImpact? {
             previewed += profileId
+            if (pendingPreviews != null) return pendingPreviews.next().await()
             return deletionImpact
         }
         override suspend fun delete(profileId: Long): ProfileMutationResult {

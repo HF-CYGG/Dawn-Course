@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -250,9 +251,10 @@ class ProfileManagementViewModel private constructor(
             emit(ProfileManagementEvent.MutationRejected(ProfileMutationOperation.DELETE_PROFILE))
             return
         }
-        interactionState.update {
-            it.copy(dialog = ProfileManagementDialog.DeletePreviewLoading(profileId))
-        }
+        val loading = ProfileManagementDialog.DeletePreviewLoading(profileId)
+        val previous = interactionState.getAndUpdate { it.copy(dialog = loading) }
+        // 同一个加载弹窗只发一个请求。取消再进入时，新的弹窗实例拥有独立的回调。
+        if (previous.dialog == loading) return
         scope.launch {
             val impact = try {
                 profileRepository.previewDeletion(profileId)
@@ -262,14 +264,18 @@ class ProfileManagementViewModel private constructor(
                 null
             }
             if (impact == null || !impact.canDelete) {
-                interactionState.update { it.copy(dialog = ProfileManagementDialog.None) }
-                eventChannel.send(
-                    ProfileManagementEvent.MutationRejected(ProfileMutationOperation.PREVIEW_DELETION),
-                )
+                val beforeResult = interactionState.getAndUpdate {
+                    if (it.dialog === loading) it.copy(dialog = ProfileManagementDialog.None) else it
+                }
+                if (beforeResult.dialog === loading) {
+                    eventChannel.send(
+                        ProfileManagementEvent.MutationRejected(ProfileMutationOperation.PREVIEW_DELETION),
+                    )
+                }
                 return@launch
             }
             interactionState.update {
-                it.copy(
+                if (it.dialog !== loading) it else it.copy(
                     dialog = ProfileManagementDialog.DeleteConfirmation(
                         ProfileDeletionImpactUiModel(
                             profileId = impact.profileId,
