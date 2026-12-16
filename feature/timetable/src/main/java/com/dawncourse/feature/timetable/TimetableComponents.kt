@@ -88,6 +88,7 @@ import com.dawncourse.core.domain.model.DividerType
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.ui.components.AnimatedDropdownMenu
 import com.dawncourse.core.ui.theme.LocalWallpaperContrastColor
+import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.components.TimetableCourseCard
 import java.time.DayOfWeek
@@ -116,6 +117,27 @@ private fun sectionBreaks(sectionTimes: List<SectionTime>, maxNodes: Int): Set<I
 }
 
 private val TIMETABLE_BREAK_HEIGHT = 18.dp
+
+/** 快照和无实际日期的课程网格沿用同一组节次坐标。 */
+internal fun recurringWeekLayout(
+    settings: AppSettings,
+    items: List<TimetableLayoutItem>,
+): WeekOccurrenceLayout {
+    val maxNodes = settings.maxDailySections
+    val breaks = sectionBreaks(settings.sectionTimes, maxNodes)
+    val rows = recurringSectionRows(maxNodes, settings.courseItemHeightDp.toFloat(), breaks)
+    return WeekOccurrenceLayout(
+        rows, rows.last().bottom + rows.last().gapAfter, settings.sectionTimes, items, emptyMap(),
+    )
+}
+
+private fun recurringSectionRows(maxNodes: Int, nodeHeight: Float, breaks: Set<Int>): List<WeekSectionRow> {
+    var top = 0f
+    return (1..maxNodes).map { section ->
+        val gap = if (section in breaks) TIMETABLE_BREAK_HEIGHT.value else 0f
+        WeekSectionRow(top, top + nodeHeight, gap).also { top = it.bottom + gap }
+    }
+}
 
 /**
  * 课表顶部操作栏
@@ -370,7 +392,7 @@ fun TimetableTopBar(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.timetable_adjustment_records)) },
                                 onClick = {
-                                    showWeekMenu = false
+                                    weekMenuOpening = null
                                     onShowAdjustmentRecords()
                                 },
                             )
@@ -555,7 +577,7 @@ internal fun TimeColumnIndicator(
     val maxNodes = settings.maxDailySections
     val nodeHeight = settings.courseItemHeightDp.dp
     val times = weekLayout?.commonTimes ?: settings.sectionTimes
-    val breaks = remember(times, maxNodes) { sectionBreaks(times, maxNodes) }
+    val breaks = if (weekLayout == null) remember(times, maxNodes) { sectionBreaks(times, maxNodes) } else emptySet()
 
     Column(
         modifier = modifier
@@ -647,13 +669,8 @@ internal fun TimetableGrid(
     val settings = LocalAppSettings.current
     val maxNodes = settings.maxDailySections
     val nodeHeight = settings.courseItemHeightDp.dp
-    val breaks = remember(settings.sectionTimes, maxNodes) { sectionBreaks(settings.sectionTimes, maxNodes) }
-    val rows = remember(weekLayout, breaks, nodeHeight, maxNodes) {
-        weekLayout?.rows ?: (1..maxNodes).map { section ->
-            val top = nodeHeight.value * (section - 1) + TIMETABLE_BREAK_HEIGHT.value * breaks.count { it < section }
-            val gap = if (section in breaks) TIMETABLE_BREAK_HEIGHT.value else 0f
-            WeekSectionRow(top, top + nodeHeight.value, gap)
-        }
+    val rows = weekLayout?.rows ?: remember(settings.sectionTimes, nodeHeight, maxNodes) {
+        recurringSectionRows(maxNodes, nodeHeight.value, sectionBreaks(settings.sectionTimes, maxNodes))
     }
     val totalHeight = (weekLayout?.height ?: (rows.last().bottom + rows.last().gapAfter)).dp
     val timeLineColor = MaterialTheme.colorScheme.primary

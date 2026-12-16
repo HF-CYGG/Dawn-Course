@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dawncourse.feature.timetable.CourseEditorScreen
 import com.dawncourse.feature.timetable.CourseEditorViewModel
 import com.dawncourse.feature.timetable.CourseDetailSheet
@@ -90,15 +93,26 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import javax.inject.Inject
 import dagger.Lazy
 import java.time.LocalDate
+import java.time.ZoneId
 import com.dawncourse.core.data.local.startup.DatabaseRuntimeState
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
 import com.dawncourse.core.data.repository.StartupSnapshotRuntimeState
 import com.dawncourse.feature.timetable.StartupTimetableContent
-import com.dawncourse.feature.timetable.toAppSettings
+import com.dawncourse.feature.timetable.StartupTimetablePresentation
+import com.dawncourse.feature.timetable.toStartupTimetablePresentation
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.platform.LocalView
+import android.os.Trace
+import java.util.concurrent.atomic.AtomicBoolean
 import com.dawncourse.core.domain.util.runSuspendCatching
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Warning
@@ -131,6 +145,23 @@ class MainActivity : ComponentActivity() {
     private var pendingWidgetCourse by mutableStateOf<WidgetCourseLink.Request?>(null)
     private val sharedTimetableRequests by lazy { ViewModelProvider(this)[SharedTimetableRequests::class.java] }
 
+    private data class ProjectedSnapshot(
+        val source: StartupSnapshotRuntimeState.Available,
+        val presentation: StartupTimetablePresentation,
+    )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val projectedSnapshot by lazy {
+        startupSnapshotRuntime.state.mapLatest { state ->
+            if (state !is StartupSnapshotRuntimeState.Available) return@mapLatest null
+            withContext(Dispatchers.Default) {
+                ProjectedSnapshot(
+                    state, state.snapshot.toStartupTimetablePresentation(LocalDate.now(ZoneId.of(state.snapshot.zoneId))),
+                )
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -146,8 +177,8 @@ class MainActivity : ComponentActivity() {
                 .getOrNull()?.let(sharedTimetableRequests::enqueue)
         }
     }
-    /** 仅在数据库 Ready 期间首次创建；恢复状态下不再使用已创建实例。 */
-    private var mainViewModel: MainViewModel? = null
+    /** Splash 只在首次可渲染决策提交到 Composition 后退出。 */
+    private var keepStartupSplash = true
 
     /** 仅由 Activity 主线程读写；onStop 只记录事实，下一次 onStart 才改变 Compose key。 */
     private var hasWidgetForegroundStarted = false
@@ -194,15 +225,7 @@ class MainActivity : ComponentActivity() {
         // isAppearanceLightStatusBars）单独控制，与这里不冲突。
         enableEdgeToEdge()
 
-        // Splash、快照和实时 Root 由同一个纯 policy 决定，避免各处分叉条件漂移。
-        splashScreen.setKeepOnScreenCondition {
-            DatabaseStartupUiPolicy.decide(
-                databaseStartupRuntime.state.value,
-                startupSnapshotRuntime.state.value,
-                liveRootReady = mainViewModel?.uiState?.value is MainUiState.Success,
-                liveRootFailed = mainViewModel?.uiState?.value is MainUiState.Error,
-            ).keepSplash
-        }
+        splashScreen.setKeepOnScreenCondition { keepStartupSplash }
 
         // 获取当前应用版本号
         //
@@ -219,8 +242,11 @@ class MainActivity : ComponentActivity() {
 
         // 设置 Compose 内容视图
         setContent {
-            val databaseState by databaseStartupRuntime.state.collectAsState()
-            val snapshotState by startupSnapshotRuntime.state.collectAsState()
+            val databaseState by databaseStartupRuntime.state.collectAsStateWithLifecycle()
+            val projection by projectedSnapshot.collectAsStateWithLifecycle(initialValue = null)
+            @SuppressLint("StateFlowValueCalledInComposition")
+            val snapshotState = projection?.source?.takeIf { it === startupSnapshotRuntime.state.value }
+                ?: StartupSnapshotRuntimeState.Missing
             // DB Ready 后先创建 MainViewModel 以收集真实 live readiness；但在它 Success 前仍由
             // 同一 policy 保持快照或 Splash，不能提前构造 NavHost/ReportDrawn 的实时 Root。
             val preparationDecision = DatabaseStartupUiPolicy.decide(
@@ -230,9 +256,7 @@ class MainActivity : ComponentActivity() {
             val databaseViewModel = if (preparationDecision.createDatabaseViewModels) {
                 remember {
                     databaseStartupRuntime.runWhileReady {
-                        ViewModelProvider(this@MainActivity)[MainViewModel::class.java].also {
-                            mainViewModel = it
-                        }
+                        ViewModelProvider(this@MainActivity)[MainViewModel::class.java]
                     }
                 }
             } else {
@@ -241,9 +265,9 @@ class MainActivity : ComponentActivity() {
             val liveUiState = if (databaseViewModel == null) {
                 MainUiState.Loading
             } else {
-                databaseViewModel.uiState.collectAsState().value
+                databaseViewModel.uiState.collectAsStateWithLifecycle().value
             }
-            // collectAsState 驱动重组；构造 ViewModel 后再次读取即时状态，避免旧 Ready 快照覆盖恢复态。
+            // 在构造 ViewModel 后再读即时状态，避免生命周期暂停时缓存的 Ready 覆盖恢复态。
             @SuppressLint("StateFlowValueCalledInComposition")
             val decision = DatabaseStartupUiPolicy.decide(
                 databaseState = databaseStartupRuntime.state.value,
@@ -251,6 +275,7 @@ class MainActivity : ComponentActivity() {
                 liveRootReady = liveUiState is MainUiState.Success,
                 liveRootFailed = liveUiState is MainUiState.Error,
             )
+            SideEffect { keepStartupSplash = decision.keepSplash }
             var automaticRecoveryRestartAttempted by rememberSaveable { mutableStateOf(false) }
             when (decision) {
                 is DatabaseStartupUiDecision.Recovery -> {
@@ -277,24 +302,28 @@ class MainActivity : ComponentActivity() {
                     onRestart = { ControlledProcessRestarter.restart(this@MainActivity) },
                 )
                 is DatabaseStartupUiDecision.Snapshot -> {
-                    val snapshot = decision.snapshot
-                    val snapshotSettings = remember(snapshot.revision) { snapshot.visualSettings.toAppSettings() }
+                    val presentation = requireNotNull(projection).presentation
+                    val snapshotSettings = presentation.settings
                     val snapshotDarkTheme = when (snapshotSettings.themeMode) {
                         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
                         AppThemeMode.LIGHT -> false
                         AppThemeMode.DARK -> true
                     }
                     DawnTheme(appSettings = snapshotSettings, darkTheme = snapshotDarkTheme) {
-                        StartupTimetableContent(snapshot = snapshot)
+                        StartupTimetableContent(
+                            presentation = presentation,
+                            modifier = Modifier.onFirstStartupDraw("Dawn#FirstSnapshotTimetableDraw"),
+                        )
                     }
                 }
                 DatabaseStartupUiDecision.LiveRoot -> {
             val viewModel = requireNotNull(databaseViewModel)
             val uiState = liveUiState
             val exhaustedMuteRecoveries by viewModel.exhaustedMuteRecoveries.collectAsState()
+            var liveRootDrawn by remember { mutableStateOf(false) }
             // 全局 UpdateViewModel
             val updateViewModel: UpdateViewModel = hiltViewModel()
-            val updateUiState by updateViewModel.uiState.collectAsState()
+            val updateUiState by updateViewModel.uiState.collectAsStateWithLifecycle()
 
             // 未知来源授权页返回后继续使用同一份已验证 APK，不重复下载。
             var pendingUpdateFilePath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -386,7 +415,8 @@ class MainActivity : ComponentActivity() {
             // 读取即清除文件（见 CrashReporter.readAndClear），保证同一份崩溃报告只弹一次。
             // 文件 IO 放到 Dispatchers.IO 执行，避免阻塞首帧渲染。
             var crashReport by remember { mutableStateOf<String?>(null) }
-            LaunchedEffect(Unit) {
+            LaunchedEffect(liveRootDrawn) {
+                if (!liveRootDrawn) return@LaunchedEffect
                 crashReport = withContext(Dispatchers.IO) {
                     runSuspendCatching { CrashReporter.readAndClear(applicationContext) }.getOrNull()
                 }
@@ -433,11 +463,14 @@ class MainActivity : ComponentActivity() {
                 val scheduleRevision = successState.scheduleRevision
 
                 // 只在实时 Root 已取得完整稳定聚合后替换整包快照；不和快照 UI 合并状态。
-                LaunchedEffect(successState) {
-                    startupSnapshotRuntime.scheduleMutationRevision.collectLatest {
-                        viewModel.refreshStartupSnapshot(successState)
-                        // 释放 Runtime 中的首帧大对象，不删除刚刚提交的加密快照文件。
-                        startupSnapshotRuntime.releaseVisibleSnapshot()
+                LaunchedEffect(viewModel, liveRootDrawn) {
+                    if (!liveRootDrawn) return@LaunchedEffect
+                    startupSnapshotRuntime.releaseVisibleSnapshot()
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        combine(viewModel.uiState, startupSnapshotRuntime.scheduleMutationRevision) { state, _ -> state }
+                            .collectLatest { state ->
+                                if (state is MainUiState.Success) viewModel.refreshStartupSnapshot(state)
+                            }
                     }
                 }
 
@@ -532,7 +565,11 @@ class MainActivity : ComponentActivity() {
                     appSettings = settings,
                     darkTheme = darkTheme
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().onFirstStartupDraw("Dawn#FirstLiveRootDraw") {
+                            liveRootDrawn = true
+                        },
+                    ) {
                         // Navigation Host 导航主机
                         // 管理应用内的页面跳转
                         val navController = rememberNavController()
@@ -997,6 +1034,27 @@ private fun isExternalContent(uri: Uri, appPackage: String): Boolean {
     val authority = uri.authority?.substringAfterLast('@') ?: return false
     return uri.scheme == ContentResolver.SCHEME_CONTENT && authority.isNotBlank() &&
         authority != appPackage && !authority.startsWith("$appPackage.")
+}
+
+/** 记录真实绘制，后续启动工作从绘制回调返回主线程消息队列后再提交。 */
+@Composable
+private fun Modifier.onFirstStartupDraw(section: String, onDrawn: (() -> Unit)? = null): Modifier {
+    val view = LocalView.current
+    val callback by rememberUpdatedState(onDrawn)
+    val firstDraw = remember(section) { AtomicBoolean(true) }
+    return drawWithContent {
+        if (!firstDraw.compareAndSet(true, false)) {
+            drawContent()
+        } else {
+            Trace.beginSection(section)
+            try {
+                drawContent()
+            } finally {
+                Trace.endSection()
+            }
+            if (callback != null) view.post { callback?.invoke() }
+        }
+    }
 }
 
 /** 根数据流失败时的最小安全界面；此处不创建任何导航或功能 ViewModel。 */

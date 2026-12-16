@@ -37,6 +37,10 @@ class StartupTimetableProjectionTest {
         assertEquals(16, presentation.settings.cardCornerRadius)
         assertEquals(64, presentation.settings.courseItemHeightDp)
         assertEquals(Course.WEEK_TYPE_ODD, presentation.courses.single().weekType)
+        assertEquals(42L, presentation.items.single().course.id)
+        assertEquals(false, presentation.items.single().isCurrentWeek)
+        assertEquals(2, presentation.items.single().safeDayOfWeek)
+        assertEquals(3, presentation.items.single().safeStartSection)
     }
 
     @Test
@@ -51,6 +55,7 @@ class StartupTimetableProjectionTest {
         val presentation = snapshot.toStartupTimetablePresentation(LocalDate.of(2026, 9, 6))
 
         assertEquals(0, presentation.currentWeek)
+        assertEquals(emptyList<TimetableLayoutItem>(), presentation.items)
     }
 
     @Test

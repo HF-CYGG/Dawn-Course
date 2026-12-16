@@ -33,7 +33,6 @@ class StartupSnapshotRootContractTest {
 
         assertTrue(creation.contains("databaseStartupRuntime.runWhileReady"))
         assertTrue(creation.contains("ViewModelProvider(this@MainActivity)[MainViewModel::class.java]"))
-        assertTrue(creation.contains("mainViewModel = it"))
         assertTrue(finalDecision.contains("databaseState = databaseStartupRuntime.state.value"))
     }
 
@@ -41,8 +40,23 @@ class StartupSnapshotRootContractTest {
     fun `live success refreshes the complete snapshot after root replacement`() {
         val source = File("src/main/java/com/dawncourse/app/MainActivity.kt").readText()
 
-        assertTrue(source.contains("LaunchedEffect(successState)"))
-        assertTrue(source.contains("viewModel.refreshStartupSnapshot(successState)"))
+        val effect = source.substringAfter("LaunchedEffect(viewModel, liveRootDrawn)")
+            .substringBefore("// 监听设置变化")
+        assertTrue(effect.contains("if (!liveRootDrawn) return@LaunchedEffect"))
+        assertTrue(effect.contains("lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED)"))
+        assertTrue(effect.contains("combine(viewModel.uiState, startupSnapshotRuntime.scheduleMutationRevision)"))
+        assertTrue(effect.contains("viewModel.refreshStartupSnapshot(state)"))
+    }
+
+    @Test
+    fun `快照投影完成后才提交渲染决策并放行系统 Splash`() {
+        val source = File("src/main/java/com/dawncourse/app/MainActivity.kt").readText()
+        val projectedSnapshot = source.substringAfter("private val projectedSnapshot")
+            .substringBefore("override fun onNewIntent")
+        assertTrue(projectedSnapshot.contains("withContext(Dispatchers.Default)"))
+        assertTrue(projectedSnapshot.contains("toStartupTimetablePresentation("))
+        assertTrue(source.contains("it === startupSnapshotRuntime.state.value"))
+        assertTrue(source.contains("SideEffect { keepStartupSplash = decision.keepSplash }"))
     }
 
     @Test

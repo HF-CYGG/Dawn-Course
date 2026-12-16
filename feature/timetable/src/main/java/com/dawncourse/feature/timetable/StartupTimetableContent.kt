@@ -42,18 +42,14 @@ import com.dawncourse.core.domain.usecase.effectiveTeachingWeekCount
 /**
  * 数据库尚未 Ready 时的纯首帧课表内容。
  *
- * 调用者只需提供经过完整性和身份校验的 [StartupSnapshot]；此组件没有导航、ViewModel
+ * 调用者只需提供由已验证快照预先计算的布局；此组件没有导航、ViewModel
  * 或数据库入口。它以静态、不可操作的课表画面占位，数据库 Ready 后由应用根整体替换。
  */
 @Composable
 fun StartupTimetableContent(
-    snapshot: StartupSnapshot,
+    presentation: StartupTimetablePresentation,
     modifier: Modifier = Modifier,
-    today: LocalDate = LocalDate.now(),
 ) {
-    val presentation = remember(snapshot.revision, today) {
-        snapshot.toStartupTimetablePresentation(today)
-    }
     // 与实时课表使用同一背景亮度回调，避免首帧与实时 Root 出现相反的文字对比度。
     var isWallpaperLight by remember(presentation.settings.wallpaperUri) { mutableStateOf(false) }
     val textColor = if (presentation.settings.wallpaperUri.isNullOrBlank()) {
@@ -92,6 +88,7 @@ fun StartupTimetableContent(
             }
 
             StartupTimetablePresentationMode.InSemester -> {
+                val layout = requireNotNull(presentation.layout)
                 Column(modifier = Modifier.fillMaxSize().padding(top = 20.dp)) {
                     Text(
                         text = stringResource(R.string.timetable_week_number, presentation.currentWeek),
@@ -104,6 +101,7 @@ fun StartupTimetableContent(
                         displayedWeek = presentation.currentWeek,
                         semesterStartDate = presentation.semesterStartDate,
                         textColor = textColor,
+                        todayDate = presentation.today,
                     )
                     Row(
                         modifier = Modifier
@@ -111,13 +109,14 @@ fun StartupTimetableContent(
                             // 保持版面完整但不接受滚动手势；快照不承担实时交互职责。
                             .verticalScroll(scrollState, enabled = false),
                     ) {
-                        TimeColumnIndicator(textColor = textColor)
+                        TimeColumnIndicator(textColor = textColor, weekLayout = layout)
                         TimetableGrid(
-                            courses = presentation.courses,
+                            courses = emptyList(),
                             currentWeek = presentation.currentWeek,
                             modifier = Modifier.weight(1f),
                             interactive = false,
                             onCourseClick = {},
+                            weekLayout = layout,
                         )
                     }
                 }
@@ -153,7 +152,7 @@ private fun StartupNoSemesterView(
 }
 
 /** 快照渲染所需的纯数据，计算在 remember 之外也可被 JVM 测试覆盖。 */
-data class StartupTimetablePresentation(
+class StartupTimetablePresentation internal constructor(
     val settings: AppSettings,
     val courses: List<Course>,
     val currentWeek: Int,
@@ -161,7 +160,11 @@ data class StartupTimetablePresentation(
     val semesterStartDate: LocalDate?,
     val daysUntilSemesterStart: Long?,
     val mode: StartupTimetablePresentationMode,
-)
+    val today: LocalDate,
+    internal val layout: WeekOccurrenceLayout?,
+) {
+    val items: List<TimetableLayoutItem> get() = layout?.items.orEmpty()
+}
 
 /** 快照是静态投影；学期缺失不能借用开学前或学期结束的假期语义。 */
 enum class StartupTimetablePresentationMode {
@@ -189,15 +192,24 @@ fun StartupSnapshot.toStartupTimetablePresentation(today: LocalDate): StartupTim
         rawWeek > totalWeeks -> StartupTimetablePresentationMode.AfterSemester
         else -> StartupTimetablePresentationMode.InSemester
     }
+    val settings = visualSettings.toAppSettings()
+    val layout = if (mode == StartupTimetablePresentationMode.InSemester) {
+        val items = TimetableLayoutEngine.calculateLayoutItems(
+            sourceCourses, rawWeek, settings.maxDailySections, settings.hideNonThisWeek, settings.showWeekend,
+        )
+        recurringWeekLayout(settings, items)
+    } else null
 
     return StartupTimetablePresentation(
-        settings = visualSettings.toAppSettings(),
+        settings = settings,
         courses = sourceCourses,
         currentWeek = if (mode == StartupTimetablePresentationMode.NoSemester) -1 else rawWeek,
         totalWeeks = totalWeeks,
         semesterStartDate = semesterStart,
         daysUntilSemesterStart = daysUntilStart,
         mode = mode,
+        today = today,
+        layout = layout,
     )
 }
 
