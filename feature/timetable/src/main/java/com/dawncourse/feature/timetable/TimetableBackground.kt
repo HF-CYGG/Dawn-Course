@@ -1,15 +1,17 @@
 package com.dawncourse.feature.timetable
 
 import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -26,7 +28,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.dawncourse.core.domain.model.WallpaperMode
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -57,8 +58,11 @@ fun TimetableBackground(
         val context = LocalContext.current
         val configuration = LocalConfiguration.current
         val density = LocalDensity.current
-        val coroutineScope = rememberCoroutineScope()
-        var analyzedUri by remember { mutableStateOf<String?>(null) }
+        var loadedWallpaper by remember(wallpaperUri) { mutableStateOf<Bitmap?>(null) }
+        val reportWallpaperLight by rememberUpdatedState(onWallpaperLightChanged)
+        LaunchedEffect(loadedWallpaper) {
+            loadedWallpaper?.let { reportWallpaperLight(isWallpaperLight(it)) }
+        }
         // 将图片下采样到屏幕尺寸，降低模糊与渲染成本
         val screenWidthPx = with(density) { configuration.screenWidthDp.dp.roundToPx() }
         val screenHeightPx = with(density) { configuration.screenHeightDp.dp.roundToPx() }
@@ -91,14 +95,10 @@ fun TimetableBackground(
                     if (backgroundBlur > 0f) it.blur(backgroundBlur.dp) else it
                 },
             onSuccess = { state ->
-                if (analyzedUri == wallpaperUri) return@AsyncImage
-                analyzedUri = wallpaperUri
                 val drawable = state.result.drawable
-                coroutineScope.launch {
-                    // 计算壁纸整体亮度，用于决定周数与时间文字颜色
-                    val isLight = isWallpaperLight(drawable.toBitmap())
-                    onWallpaperLightChanged(isLight)
-                }
+                // 非 BitmapDrawable 可能同时正在绘制，只在主线程提取 32px 缩略图。
+                loadedWallpaper = (drawable as? BitmapDrawable)?.bitmap
+                    ?: drawable.toBitmap(width = 32, height = 32)
             }
         )
 
