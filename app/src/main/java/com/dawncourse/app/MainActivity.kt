@@ -227,18 +227,8 @@ class MainActivity : ComponentActivity() {
 
         splashScreen.setKeepOnScreenCondition { keepStartupSplash }
 
-        // 获取当前应用版本号
-        //
-        // 必须在 onCreate 中取一次并复用：getPackageInfo 是一次同步 Binder IPC，
-        // 若写在 setContent 的 composable 作用域内，会随每次重组在主线程重复发起 IPC，
-        // 在冷启动阶段 system_server 繁忙时可能显著拖慢首帧。
-        val currentVersionCode = try {
-            val packageInfo = applicationContext.packageManager
-                .getPackageInfo(applicationContext.packageName, 0)
-            androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(packageInfo)
-        } catch (_: Exception) {
-            0L
-        }
+        // 与当前 APK 同一构建变体生成，免除启动主线程的 PackageManager IPC。
+        val currentVersionCode = BuildConfig.VERSION_CODE.toLong()
 
         // 设置 Compose 内容视图
         setContent {
@@ -448,11 +438,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Auto check for update on launch (silent)
-            if (!isBenchmarkMode) {
+            // 首次实时绘制后再从前台检查更新；等待期间退到后台时暂停。
+            if (!isBenchmarkMode && liveRootDrawn) {
                 LaunchedEffect(Unit) {
-                    delay(1200)
-                    updateViewModel.checkUpdate(isManual = false, currentVersionCode = currentVersionCode)
+                    var checked = false
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        if (!checked) {
+                            delay(1200)
+                            checked = true
+                            updateViewModel.checkUpdate(isManual = false, currentVersionCode = currentVersionCode)
+                        }
+                    }
                 }
             }
 
