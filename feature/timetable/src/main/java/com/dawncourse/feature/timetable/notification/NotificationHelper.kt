@@ -178,21 +178,21 @@ object NotificationHelper {
     /**
      * 显示上课提醒通知
      *
-     * @param notificationIdSeed 稳定通知 ID 的种子，用于去重/覆盖同一课程同一天的提醒
+     * @param occurrenceTag 带 Profile 和真实课次身份的稳定系统通知 tag。
      */
     fun showCourseReminder(
         context: Context,
         courseName: String,
         location: String,
-        notificationIdSeed: Long
-    ) {
-        // 当通知权限缺失或系统通知被关闭时，直接静默返回：
-        // - 避免 SecurityException
-        // - 避免“提醒广播”导致应用崩溃
-        if (!canPostNotifications(context)) return
-
-        // 确保渠道已创建
+        occurrenceTag: String
+    ): TestReminderResult {
+        if (!canPostNotifications(context)) return TestReminderResult.PERMISSION_DENIED
         createNotificationChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = context.getSystemService(NotificationManager::class.java)
+                ?.getNotificationChannel(CHANNEL_ID) ?: return TestReminderResult.FAILED
+            if (channel.importance == NotificationManager.IMPORTANCE_NONE) return TestReminderResult.CHANNEL_DISABLED
+        }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info) // TODO: 使用应用图标
@@ -200,20 +200,16 @@ object NotificationHelper {
             .setContentText(context.getString(R.string.course_reminder_content, location))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
 
-        try {
-            val notificationManager = NotificationManagerCompat.from(context)
-            // 通知 ID 需要满足：
-            // - 非负：避免某些 ROM/系统实现对负数 ID 的兼容性问题
-            // - 不溢出：避免 System.currentTimeMillis().toInt() 在 2038 之后/极端情况下溢出为负数
-            // - 尽量不覆盖：不同提醒尽可能使用不同 ID
-            //
-            // 这里基于稳定种子做取模，保证在 int 范围内稳定且非负。
-            val notificationId = generateStableNotificationId(notificationIdSeed)
-            notificationManager.notify(notificationId, builder.build())
+        return try {
+            val notificationId = generateStableNotificationId(occurrenceTag.hashCode().toLong())
+            NotificationManagerCompat.from(context).notify(occurrenceTag, notificationId, builder.build())
+            TestReminderResult.SUBMITTED
         } catch (_: SecurityException) {
-            // 兜底：即使上层检查通过，系统/ROM 仍可能在极端情况下抛出异常
-        } catch (_: Throwable) {
+            if (canPostNotifications(context)) TestReminderResult.FAILED else TestReminderResult.PERMISSION_DENIED
+        } catch (_: RuntimeException) {
+            TestReminderResult.FAILED
         }
     }
 

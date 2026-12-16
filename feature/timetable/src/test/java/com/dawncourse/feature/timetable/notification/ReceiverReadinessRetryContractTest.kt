@@ -36,7 +36,7 @@ class ReceiverReadinessRetryContractTest {
     }
 
     @Test
-    fun `重试 Worker 未就绪时不设尝试上限并在就绪后显式补投`() {
+    fun `重试 Worker 直接确认提醒结果并保留静音显式广播`() {
         val worker = source("TriggerReadinessRetryWorker.kt")
         assertFalse("不得再有尝试次数上限", worker.contains("MAX_ATTEMPTS"))
         assertTrue(
@@ -44,10 +44,12 @@ class ReceiverReadinessRetryContractTest {
             worker.contains("OperationalDataReadiness.STARTING,") &&
                 worker.contains("OperationalDataReadiness.RECOVERY_REQUIRED -> Result.retry()")
         )
-        assertTrue("就绪后应重新广播补投", worker.contains("sendBroadcast(intent)"))
+        assertTrue(worker.contains("CourseReminderDelivery.deliverIfStillValid("))
+        assertTrue(worker.contains("Result.success() else Result.retry()"))
+        assertTrue("静音就绪后应重新广播补投", worker.contains("sendBroadcast(intent)"))
         assertTrue(
             "补投 Intent 必须显式指向 Receiver",
-            worker.contains("Intent(applicationContext, receiver)")
+            worker.contains("Intent(applicationContext, SilenceReceiver::class.java)")
         )
         // 精度必须随任务持久保存并随补投广播下传：就绪后启动对账可能已清掉注册表记录，
         // 届时只能靠它判定非精确迟到宽限。
@@ -56,12 +58,8 @@ class ReceiverReadinessRetryContractTest {
             worker.contains("INPUT_PRECISION") && worker.contains("decodePrecision")
         )
         assertTrue(
-            "补投广播应携带原始精度 extra",
-            worker.contains("ReminderReceiver.EXTRA_TRIGGER_PRECISION")
-        )
-        assertTrue(
             "UNMUTE 不进入本 Worker",
-            worker.contains("TriggerKind.UNMUTE -> return")
+            worker.contains("if (key.kind != TriggerKind.MUTE) return")
         )
         assertTrue("Worker 与调度器应完成 Hilt 绑定", worker.contains("@HiltWorker"))
     }

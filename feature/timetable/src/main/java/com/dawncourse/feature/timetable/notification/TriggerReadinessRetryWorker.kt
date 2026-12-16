@@ -261,9 +261,8 @@ class WorkManagerTriggerReadinessRetryScheduler @Inject constructor(
 }
 
 /**
- * 只补投一个错过就绪窗口的一次性触发广播：等待数据库就绪后，用与原闹钟完全一致的
- * 显式 Intent 重新投递给对应 Receiver，由 Receiver 走完整的领域二次校验（开关、当前
- * 学期、课程、时间窗口、去重）。本 Worker 不读取触发器注册表，也不触发每日全量 reconcile。
+ * 只补投一个未完成的一次性触发。提醒在 Worker 生命周期内确认真实投递结果；
+ * 静音继续经显式广播交给持有独立恢复职责的 Receiver。
  */
 @HiltWorker
 class TriggerReadinessRetryWorker @AssistedInject constructor(
@@ -275,14 +274,20 @@ class TriggerReadinessRetryWorker @AssistedInject constructor(
         val key = TriggerReadinessRetryInputPolicy.decode(inputData) ?: return Result.failure()
         val precision = TriggerReadinessRetryInputPolicy.decodePrecision(inputData)
         return try {
+            if (key.kind == TriggerKind.REMINDER) {
+                return if (CourseReminderDelivery.deliverIfStillValid(
+                        applicationContext, key, precision, READINESS_AWAIT_TIMEOUT_MS,
+                    )
+                ) Result.success() else Result.retry()
+            }
             when (operationalDataGate.awaitReadiness(READINESS_AWAIT_TIMEOUT_MS)) {
                 OperationalDataReadiness.READY -> {
-                    redeliver(key, precision)
+                    redeliverMute(key)
                     Result.success()
                 }
                 // 数据库仍在启动、或需要前台恢复：一次性 Alarm 已被系统消费，启动后的
                 // 常规对账只会重排 triggerAt > now 的触发器，无法恢复“已错过但课程仍在
-                // 进行”的 REMINDER/MUTE。因此保留可重试的持久责任，交给 WorkManager 退避
+                // 进行”的 MUTE。因此保留可重试的持久责任，交给 WorkManager 退避
                 // 重试直到 READY——不设尝试上限。一旦 READY，redeliver 会让 Receiver 做
                 // 完整领域二次校验：occurrence 已彻底过期就自然不投递并收敛为 success，
                 // 不会无限重试有效工作；只有设备长期无法就绪时才持续退避（间隔可达数小时，
@@ -298,23 +303,12 @@ class TriggerReadinessRetryWorker @AssistedInject constructor(
         }
     }
 
-    /**
-     * 用与 AlarmManager 原 PendingIntent 相同的显式 component/action/data 重新广播，
-     * 并把持久保存的原始精度作为 extra 一并带上——就绪后启动对账可能已清掉注册表记录，
-     * Receiver 优先用该 extra 判定非精确迟到宽限。
-     */
-    private fun redeliver(key: TriggerKey, precision: TriggerPrecision?) {
-        val receiver = when (key.kind) {
-            TriggerKind.REMINDER -> ReminderReceiver::class.java
-            TriggerKind.MUTE -> SilenceReceiver::class.java
-            TriggerKind.UNMUTE -> return
-        }
-        val intent = Intent(applicationContext, receiver).apply {
+    /** 静音仍使用与 AlarmManager 相同的显式广播身份。 */
+    private fun redeliverMute(key: TriggerKey) {
+        if (key.kind != TriggerKind.MUTE) return
+        val intent = Intent(applicationContext, SilenceReceiver::class.java).apply {
             action = TriggerIntentPolicy.expectedAction(key.kind)
             data = Uri.parse(TriggerUriCodec.encode(key))
-            if (precision != null) {
-                putExtra(ReminderReceiver.EXTRA_TRIGGER_PRECISION, precision.name)
-            }
         }
         applicationContext.sendBroadcast(intent)
     }

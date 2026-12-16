@@ -1,33 +1,25 @@
 package com.dawncourse.feature.timetable.notification
 
 import java.io.File
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScheduleContinuationContractTest {
     @Test
-    fun `课程触发后统一进入唯一续排任务`() {
-        listOf("ReminderReceiver.kt").forEach { fileName ->
-            val source = File(
-                "src/main/java/com/dawncourse/feature/timetable/notification/$fileName",
-            ).readText()
-            assertTrue(source.contains("ReminderScheduler.triggerContinuationWorkAndAwait(context)"))
-            assertTrue(source.contains("withContext(NonCancellable)"))
-            assertTrue(
-                source.indexOf("pendingResult.finish()") >
-                    source.indexOf("ReminderScheduler.triggerContinuationWorkAndAwait(context)"),
-            )
-        }
-    }
-
-    @Test
-    fun `Receiver 在结束 goAsync 前等待续排任务持久化`() {
-        val scheduler = File(
-            "src/main/java/com/dawncourse/feature/timetable/notification/ReminderScheduler.kt",
+    fun `ReminderReceiver 在同一计时窗口内只交接当前提醒`() {
+        val source = File(
+            "src/main/java/com/dawncourse/feature/timetable/notification/ReminderReceiver.kt",
         ).readText()
 
-        assertTrue(scheduler.contains("suspend fun triggerContinuationWorkAndAwait"))
-        assertTrue(scheduler.contains("awaitWorkManagerOperation(enqueueContinuationWork(context))"))
+        assertFalse(source.contains("ReminderScheduler."))
+        assertFalse(source.contains("NonCancellable"))
+        assertTrue(source.contains("SystemClock.elapsedRealtime()"))
+        assertTrue(source.contains("remainingBudget(startedAt, DIRECT_DELIVERY_CUTOFF_MS)"))
+        val remainingHandoff = source.indexOf("remainingBudget(startedAt, RECEIVER_CUTOFF_MS)")
+        assertTrue(remainingHandoff >= 0)
+        assertTrue(source.indexOf("enqueue(key, precision)") > remainingHandoff)
+        assertTrue(source.indexOf("finish = pendingResult::finish") > remainingHandoff)
     }
 
     @Test
