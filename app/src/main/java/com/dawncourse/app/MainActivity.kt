@@ -45,6 +45,7 @@ import com.dawncourse.feature.timetable.TimetableRoute
 import android.widget.Toast
 import com.dawncourse.feature.update.UpdateDialog
 import com.dawncourse.feature.update.UpdateErrorDialog
+import com.dawncourse.feature.update.UpdateInfo
 import com.dawncourse.feature.update.UpdateUiState
 import com.dawncourse.feature.update.UpdateViewModel
 import com.dawncourse.feature.update.DownloadedUpdatePackage
@@ -334,6 +335,22 @@ class MainActivity : ComponentActivity() {
             // 全局 UpdateViewModel
             val updateViewModel: UpdateViewModel = hiltViewModel()
             val updateUiState by updateViewModel.uiState.collectAsStateWithLifecycle()
+            // 关闭对话框会清空 UI 状态，设置页仍可展示本会话已确认的新版本。
+            var verifiedAvailableUpdate by remember(updateViewModel) { mutableStateOf<UpdateInfo?>(null) }
+            LaunchedEffect(updateViewModel) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    updateViewModel.uiState.collect { state ->
+                        when (state) {
+                            is UpdateUiState.Available -> verifiedAvailableUpdate = state.updateInfo
+                            is UpdateUiState.Downloading -> verifiedAvailableUpdate = state.updateInfo
+                            is UpdateUiState.ReadyToInstall -> verifiedAvailableUpdate = state.updateInfo
+                            is UpdateUiState.InstallHandoff -> verifiedAvailableUpdate = state.updateInfo
+                            is UpdateUiState.VersionInfo, is UpdateUiState.NoUpdate -> verifiedAvailableUpdate = null
+                            else -> Unit
+                        }
+                    }
+                }
+            }
 
             // 未知来源授权页返回后继续使用同一份已验证 APK，不重复下载。
             var pendingUpdateFilePath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -732,7 +749,11 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onOpenReminderDiagnostics = {
                                         navController.navigate("reminder_diagnostics")
-                                    }
+                                    },
+                                    hasAvailableUpdate = verifiedAvailableUpdate?.let { info ->
+                                        info.versionCode.toLong() > currentVersionCode &&
+                                            (info.isForce || info.versionCode != settings.ignoredUpdateVersion)
+                                    } == true,
                                 )
                             }
                             composable("reminder_diagnostics") {

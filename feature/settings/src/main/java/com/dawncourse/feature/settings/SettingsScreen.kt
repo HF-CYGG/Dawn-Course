@@ -79,6 +79,42 @@ private val settingsStackSaver = listSaver<List<SettingsPage>, String>(
 
 private enum class NotificationPermissionAction { ClassReminder, CourseStatus }
 
+/**
+ * 设置主页面
+ *
+ * 包含应用的所有配置项入口，如：
+ * - 课表核心管理 (学期、时间表)
+ * - 视觉定制 (主题、壁纸、卡片样式)
+ * - 功能选项 (自动静音、导入导出等)
+ *
+ * @param onBackClick 返回回调
+ * @param hasWidgetInstances 启动器当前是否已有实例，null 表示尚未查到系统状态
+ * @param showWidgetManualAddHint 启动器不支持应用内添加时，显示手动添加步骤
+ * @param onAddWidget 向系统请求添加桌面小组件
+ * @param viewModel [SettingsViewModel] 实例
+ */
+@Composable
+fun SettingsScreen(
+    onBackClick: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onOpenProfileManager: () -> Unit,
+    hasWidgetInstances: Boolean?,
+    showWidgetManualAddHint: Boolean,
+    onAddWidget: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel(),
+    onOpenReminderDiagnostics: (() -> Unit)? = null,
+) = SettingsScreen(
+    onBackClick = onBackClick,
+    onCheckUpdate = onCheckUpdate,
+    onOpenProfileManager = onOpenProfileManager,
+    hasWidgetInstances = hasWidgetInstances,
+    showWidgetManualAddHint = showWidgetManualAddHint,
+    onAddWidget = onAddWidget,
+    viewModel = viewModel,
+    onOpenReminderDiagnostics = onOpenReminderDiagnostics,
+    hasAvailableUpdate = false,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -90,6 +126,7 @@ fun SettingsScreen(
     onAddWidget: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
     onOpenReminderDiagnostics: (() -> Unit)? = null,
+    hasAvailableUpdate: Boolean,
 ) {
     val settingsState = viewModel.settings.collectAsStateWithLifecycle()
     val settings by settingsState
@@ -584,6 +621,7 @@ fun SettingsScreen(
                                                 autoMuteDndCapability = autoMuteDndCapability,
                                                 scheduleReliabilityAvailability = scheduleReliabilityAvailability,
                                                 versionName = versionName,
+                                                hasAvailableUpdate = hasAvailableUpdate,
                                                 onOpenProfileManager = guard(onOpenProfileManager),
                                                 onOpenPage = { if (ownsPage()) navigateToPage(it) },
                                             )
@@ -724,6 +762,7 @@ fun SettingsScreen(
                                         )
                                         SettingsPage.About -> SettingsAboutPage(
                                             versionName = versionName,
+                                            hasAvailableUpdate = hasAvailableUpdate,
                                             onCheckUpdate = guard(onCheckUpdate),
                                             onRepoClick = guard(::openRepository),
                                             onLicenseClick = guard(::openLicense),
@@ -864,6 +903,7 @@ private fun SettingsHome(
     autoMuteDndCapability: AutoMuteDndCapability,
     scheduleReliabilityAvailability: ScheduleReliabilityAvailability,
     versionName: String,
+    hasAvailableUpdate: Boolean,
     onOpenProfileManager: () -> Unit,
     onOpenPage: (SettingsPage) -> Unit,
 ) {
@@ -919,6 +959,7 @@ private fun SettingsHome(
             icon = { Icon(Icons.Default.Info, null) },
             tone = SettingsIconTone.About,
             onClick = { onOpenPage(SettingsPage.About) },
+            status = if (hasAvailableUpdate) { { SettingsAvailableUpdatePill() } } else null,
         )
     }
 }

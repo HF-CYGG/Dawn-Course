@@ -30,6 +30,7 @@ import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 @Composable
 internal fun SettingsAboutPage(
     versionName: String,
+    hasAvailableUpdate: Boolean,
     onCheckUpdate: () -> Unit,
     onRepoClick: () -> Unit,
     onLicenseClick: () -> Unit,
@@ -79,6 +80,7 @@ internal fun SettingsAboutPage(
                 contentColor = scheme.onPrimaryContainer,
             )
         }
+        if (hasAvailableUpdate) SettingsAvailableUpdatePill()
         Text(
             text = stringResource(R.string.sheets_v2_brand_note),
             style = MaterialTheme.typography.bodyMedium,
