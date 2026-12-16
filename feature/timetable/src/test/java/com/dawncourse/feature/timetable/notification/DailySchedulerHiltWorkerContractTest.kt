@@ -22,6 +22,11 @@ class DailySchedulerHiltWorkerContractTest {
         assertTrue(source.contains("private val settingsRepository: Lazy<SettingsRepository>"))
         assertTrue(source.contains("private val timetableProfileRepository: Lazy<TimetableProfileRepository>"))
         assertTrue(source.contains("private val calculateWeekUseCase: CalculateWeekUseCase"))
+        val restoreDnd = source.indexOf("muteRecoveryController.reconcilePersistedState()")
+        val awaitDatabase = source.indexOf("operationalDataGate.awaitReadiness(")
+        val readProfile = source.indexOf("timetableProfileRepository.get().getActiveContext()")
+        assertTrue(restoreDnd in 0 until awaitDatabase)
+        assertTrue(awaitDatabase in 0 until readProfile)
         assertFalse(source.contains("EntryPointAccessors"))
         assertFalse(source.contains("WorkerEntryPoint"))
     }

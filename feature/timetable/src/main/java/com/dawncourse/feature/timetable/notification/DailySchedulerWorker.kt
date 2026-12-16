@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.ZoneId
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -86,18 +87,17 @@ class DailySchedulerWorker @AssistedInject constructor(
      * 在进程级串行锁内读取课程并重建今日闹钟。
      */
     private suspend fun doWorkLocked(): Result {
-        when (operationalDataGate.readiness()) {
-            OperationalDataReadiness.STARTING -> return Result.retry()
-            OperationalDataReadiness.RECOVERY_REQUIRED -> {
-                followedCourseNotification.invalidateReal()
-                return Result.success()
-            }
-            OperationalDataReadiness.READY -> Unit
-        }
         var shouldRetry = false
         try {
             // 开机/升级/每日保底只补齐专用按 Key Worker，不再借 force replay 间接恢复。
-            muteRecoveryController.reconcilePersistedState()
+            val reconciled = withTimeoutOrNull(MUTE_RECOVERY_WAIT_MILLIS) {
+                muteRecoveryController.reconcilePersistedState()
+                true
+            } == true
+            if (!reconciled) {
+                Log.w(TAG, "静音恢复状态对账等待超时")
+                shouldRetry = true
+            }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
@@ -116,6 +116,22 @@ class DailySchedulerWorker @AssistedInject constructor(
         } catch (failure: Exception) {
             Log.w(TAG, "触发就绪补投 journal 对账失败: ${failure.javaClass.simpleName}")
             shouldRetry = true
+        }
+        val readiness = try {
+            operationalDataGate.awaitReadiness(DATABASE_READY_WAIT_MILLIS)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            Log.w(TAG, "课程调度数据库等待失败: ${failure.javaClass.simpleName}")
+            return Result.retry()
+        }
+        when (readiness) {
+            OperationalDataReadiness.STARTING -> return Result.retry()
+            OperationalDataReadiness.RECOVERY_REQUIRED -> {
+                followedCourseNotification.invalidateReal()
+                return if (shouldRetry) Result.retry() else Result.success()
+            }
+            OperationalDataReadiness.READY -> Unit
         }
         val snapshotContext = try {
             timetableProfileRepository.get().getActiveContext()
@@ -445,6 +461,8 @@ class DailySchedulerWorker @AssistedInject constructor(
         /** 课程状态通知使用的固定 24 小时时间格式。 */
         val STATUS_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
         const val TAG = "DailySchedulerWorker"
+        const val MUTE_RECOVERY_WAIT_MILLIS = 8_000L
+        const val DATABASE_READY_WAIT_MILLIS = 15_000L
     }
 
     private data class SchedulingSnapshot(
