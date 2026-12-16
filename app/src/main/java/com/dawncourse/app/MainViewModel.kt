@@ -29,7 +29,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -357,6 +359,8 @@ class MainViewModel @Inject constructor(
         activeSemesterSchedule = activeSemesterSchedule,
     )
 
+    /** 只有 uiState 的单一共享上游访问此缓存。停止订阅后保留结果，等新上游输入重新验证。 */
+    private val projectionCache = TimetableProjectionCache()
     private val projectionZones = timetableClock.map { ZoneId.systemDefault() }.distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -366,6 +370,7 @@ class MainViewModel @Inject constructor(
             combine(scheduleState, projectionZones) { state, zone -> state to zone }.mapLatest { (state, zone) ->
                 val calendar = (state as? MainUiState.Success)?.calendarPolicy
                 if (state !is MainUiState.Success || calendar == null) {
+                    projectionCache.clear()
                     return@mapLatest state
                 }
                 val input = TimetableProjectionInput(
@@ -378,16 +383,19 @@ class MainViewModel @Inject constructor(
                     zone,
                     mutationRevision,
                 )
-                val projection = projectTimetable(
-                    resolveOccurrences, input.semester, input.profileUuid, input.courses,
-                    input.calendar, input.sectionTimes, input.zone,
-                )
+                val projection = projectionCache.project(input) {
+                    projectTimetable(
+                        resolveOccurrences, input.semester, input.profileUuid, input.courses,
+                        input.calendar, input.sectionTimes, input.zone,
+                    )
+                }
                 state.copy(timetable = projection)
             }
         }
         .flowOn(Dispatchers.Default)
         .catch { failure ->
             if (failure is CancellationException) throw failure
+            projectionCache.clear()
             if (failure is Exception) emit(MainUiState.Error) else throw failure
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), MainUiState.Loading)
@@ -500,3 +508,21 @@ internal data class TimetableProjectionInput(
     val zone: ZoneId,
     val mutationRevision: Long,
 )
+
+/** 单个 mapLatest 收集者顺序读写。取消、失败或部分聚合都不能写入复用项。 */
+internal class TimetableProjectionCache {
+    private var last: Pair<TimetableProjectionInput, TimetableUiState.Success>? = null
+
+    fun clear() {
+        last = null
+    }
+
+    suspend fun project(input: TimetableProjectionInput, build: suspend () -> TimetableUiState): TimetableUiState {
+        currentCoroutineContext().ensureActive()
+        last?.let { (cachedInput, cachedProjection) -> if (input == cachedInput) return cachedProjection }
+        val projection = build()
+        currentCoroutineContext().ensureActive()
+        last = (projection as? TimetableUiState.Success)?.let { input to it }
+        return projection
+    }
+}
