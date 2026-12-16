@@ -100,6 +100,7 @@ class DawnAppHiltWorkerContractTest {
         assertTrue(source.contains("private val operationalDataGate: OperationalDataGate"))
         assertTrue(source.contains("private val settingsRepository: Lazy<SettingsRepository>"))
         assertTrue(source.contains("private val webDavSyncRepository: Lazy<WebDavSyncRepository>"))
+        assertTrue(source.contains("operationalDataGate.awaitReadiness("))
         assertFalse(source.contains("EntryPointAccessors"))
         assertFalse(source.contains("WorkerEntryPoint"))
     }

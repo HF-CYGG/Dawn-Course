@@ -29,6 +29,7 @@ internal object WebDavAutoSyncExecution {
         upload: suspend () -> WebDavSyncResult,
     ): WebDavAutoSyncOutcome = try {
         when (readiness()) {
+            // 每次有限等待后的 STARTING 仍可恢复；固定日期任务也必须保留上传责任。
             OperationalDataReadiness.STARTING -> WebDavAutoSyncOutcome.RETRY
             OperationalDataReadiness.RECOVERY_REQUIRED -> WebDavAutoSyncOutcome.SUCCESS
             OperationalDataReadiness.READY -> {

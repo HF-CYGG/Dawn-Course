@@ -106,6 +106,33 @@ class WebDavAutoSyncExecutionTest {
     }
 
     @Test
+    fun `固定日期工作经过多次启动超时仍能在就绪后完成一次上传`() = runBlocking {
+        var readiness = OperationalDataReadiness.STARTING
+        var settingsReads = 0
+        var uploads = 0
+        suspend fun executeAttempt() = WebDavAutoSyncExecution.execute(
+            readiness = { readiness },
+            isEnabled = {
+                settingsReads++
+                true
+            },
+            upload = {
+                uploads++
+                successfulUpload()
+            },
+        )
+
+        repeat(5) { assertEquals(WebDavAutoSyncOutcome.RETRY, executeAttempt()) }
+        assertEquals(0, settingsReads)
+        assertEquals(0, uploads)
+
+        readiness = OperationalDataReadiness.READY
+        assertEquals(WebDavAutoSyncOutcome.SUCCESS, executeAttempt())
+        assertEquals(1, settingsReads)
+        assertEquals(1, uploads)
+    }
+
+    @Test
     fun `成功上传为 success 而非认证失败结果为 retry`() = runBlocking {
         assertEquals(
             WebDavAutoSyncOutcome.SUCCESS,

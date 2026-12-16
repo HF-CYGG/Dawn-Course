@@ -40,7 +40,7 @@ class WebDavAutoSyncWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         val outcome = WebDavAutoSyncExecution.execute(
-            readiness = operationalDataGate::readiness,
+            readiness = { operationalDataGate.awaitReadiness(DATABASE_READY_AWAIT_TIMEOUT_MS) },
             isEnabled = {
                 settingsRepository.get().settings.first().enableWebDavAutoSync
             },
@@ -52,6 +52,10 @@ class WebDavAutoSyncWorker @AssistedInject constructor(
             WebDavAutoSyncOutcome.SUCCESS -> Result.success()
             WebDavAutoSyncOutcome.RETRY -> Result.retry()
         }
+    }
+
+    private companion object {
+        const val DATABASE_READY_AWAIT_TIMEOUT_MS = 8_000L
     }
 }
 
