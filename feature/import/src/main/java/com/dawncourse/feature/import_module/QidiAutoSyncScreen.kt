@@ -6,43 +6,72 @@
 package com.dawncourse.feature.import_module
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.res.Resources
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.URLUtil
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -59,77 +88,86 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalAnimationApi
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.with
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.dawncourse.core.domain.model.Course
-import com.dawncourse.core.domain.model.ImportCommitRequest
 import com.dawncourse.core.domain.model.ImportApplyMode
 import com.dawncourse.core.domain.model.ImportChangePreview
 import com.dawncourse.core.domain.model.ImportChangeResult
+import com.dawncourse.core.domain.model.ImportCommitRequest
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.SyncCredentialType
 import com.dawncourse.core.domain.model.SyncProviderType
-import com.dawncourse.core.domain.repository.CredentialsRepository
-import com.dawncourse.core.domain.repository.SemesterRepository
 import com.dawncourse.core.domain.repository.CourseRepository
+import com.dawncourse.core.domain.repository.CredentialsRepository
 import com.dawncourse.core.domain.repository.ImportCommitRepository
 import com.dawncourse.core.domain.repository.ScriptSyncRepository
-import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
+import com.dawncourse.core.domain.repository.SemesterRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.core.ui.components.AnimatedDropdownMenu
+import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.DawnStatusPill
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.dawnCardBorder
+import com.dawncourse.core.ui.theme.pressScale
+import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
+import com.dawncourse.core.ui.theme.tabularNumbers
+import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
 import com.dawncourse.feature.import_module.model.ParsedCourse
 import com.dawncourse.feature.import_module.model.toDomainCourse
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import java.time.LocalTime
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
-import javax.inject.Inject
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
 
 /** 外部脚本/仓库操作统一保证失败后释放 busy；取消和 Error 绝不能被吞掉。 */
 internal suspend fun <T> runQidiUiAction(
@@ -164,34 +202,22 @@ internal suspend fun <T> runQidiUiAction(
 /**
  * 同步日志类型
  */
-private enum class SyncLogType {
-    INFO,
-    SUCCESS,
-    WARNING,
-    ERROR,
-    ACTION
+private enum class SyncLogType(val labelRes: Int) {
+    INFO(R.string.qidi_log_info),
+    SUCCESS(R.string.qidi_log_success),
+    WARNING(R.string.qidi_log_warning),
+    ERROR(R.string.qidi_log_error),
+    ACTION(R.string.qidi_log_action),
 }
 
-/**
- * 同步日志数据
- */
+/** 日志在显示和复制时共用格式。liveOnly 保留外部诊断原有的可见性。 */
 private data class SyncLog(
+    val id: Int,
     val time: String,
-    val message: String,
-    val type: SyncLogType
-)
-
-/**
- * 同步日志颜色映射
- */
-private fun logColor(type: SyncLogType): Color {
-    return when (type) {
-        SyncLogType.INFO -> Color(0xFFB0B0B0)
-        SyncLogType.SUCCESS -> Color(0xFF4CAF50)
-        SyncLogType.WARNING -> Color(0xFFFFC107)
-        SyncLogType.ERROR -> Color(0xFFF44336)
-        SyncLogType.ACTION -> Color(0xFF00BCD4)
-    }
+    private val message: (Resources) -> String,
+    val type: SyncLogType,
+) {
+    fun displayText(resources: Resources) = "[$time] ${message(resources)}"
 }
 
 private enum class SyncStep {
@@ -207,6 +233,17 @@ private enum class StepState {
     COMPLETED
 }
 
+/** 同步提示保留诊断原文的显示边界，重试提示只使用应用资源。 */
+private enum class QidiNoticeKind { ERROR }
+
+private data class QidiSyncNotice(val step: String, val kind: QidiNoticeKind, val reason: String = "")
+
+/** 启迪优先读取云端终态的机器码，兼容其他失败沿用的旧文案。 */
+internal fun ImportUiState.qidiCloudFailurePresentation(): CloudParseFailurePresentation? {
+    if (parsePipelineStage != ParsePipelineStage.CLOUD_FAILED) return null
+    return buildCloudParseFailurePresentation(resultText.ifBlank { "云端解析失败" })
+}
+
 @Composable
 fun QidiAutoSyncScreen(
     onBackClick: () -> Unit,
@@ -215,12 +252,17 @@ fun QidiAutoSyncScreen(
     viewModel: QidiSyncViewModel = hiltViewModel(),
     importViewModel: ImportViewModel = hiltViewModel()
 ){
+    // WebView 的加载回调在后台仍用这份状态判断云端解析是否进行中。
     val importUiState by importViewModel.uiState.collectAsState()
+    val surfaces = rememberDawnSurfacePalette()
+    val reducedMotion = LocalReducedMotion.current
     val providerName = when (provider) {
         SyncProviderType.ZF -> "正方"
         else -> "教务"
     }
-    var title by remember { mutableStateOf("$providerName 自动更新（实验）") }
+    val providerLabelRes = if (provider == SyncProviderType.ZF) R.string.qidi_provider_zf else R.string.qidi_provider_generic
+    val providerLabel = stringResource(providerLabelRes)
+    var pageTitle by remember { mutableStateOf("") }
     var subTitle by remember { mutableStateOf("仅支持新正方系统，功能为实验性质，有待进一步测试") }
     var loading by remember { mutableStateOf(false) }
     var webView: WebView? by remember { mutableStateOf(null) }
@@ -249,7 +291,7 @@ fun QidiAutoSyncScreen(
     var showProgressDialog by remember { mutableStateOf(false) }
     var currentStep by remember { mutableStateOf("等待开始") }
     val logItems = remember { mutableStateListOf<SyncLog>() }
-    val logListState = rememberLazyListState()
+    // 回看独立于同步面板，复用页面内的日志列表。
     val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm:ss") }
     var captchaUrl by remember { mutableStateOf("") }
     var captchaCode by remember { mutableStateOf("") }
@@ -295,15 +337,15 @@ fun QidiAutoSyncScreen(
     var syncPreview by remember { mutableStateOf<ImportChangePreview?>(null) }
     var appliedSync by remember { mutableStateOf<ImportChangeResult.Committed?>(null) }
     var pendingParsedCourses by remember { mutableStateOf<List<ParsedCourse>>(emptyList()) }
-    var showErrorDialog by remember { mutableStateOf(false) }
-    var errorDialogText by remember { mutableStateOf("") }
+    var syncNotice by remember { mutableStateOf<QidiSyncNotice?>(null) }
+    var undoFeedbackRes by remember { mutableStateOf<Int?>(null) }
     val clipboardManager = LocalClipboardManager.current
     val autoUpdateSupported = provider == SyncProviderType.ZF
     var pageStatePollingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var selectableOptionsFetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     lateinit var triggerParseFailureFlow: (String) -> Unit
 
-    var loginErrorMessage by remember { mutableStateOf("") }
+    var loginErrorMessage by remember { mutableStateOf<String?>(null) }
 
     LlmConsentDialog(
         uiState = importUiState,
@@ -313,20 +355,32 @@ fun QidiAutoSyncScreen(
         onSchoolNameChange = { importViewModel.updateLlmConsentSchoolName(it) }
     )
 
-    fun addLog(message: String, type: SyncLogType = SyncLogType.INFO) {
-        logItems.add(SyncLog(LocalTime.now().format(timeFormatter), message, type))
+    fun appendLog(type: SyncLogType, message: (Resources) -> String) {
+        logItems.add(SyncLog(logItems.size, LocalTime.now().format(timeFormatter), message, type))
     }
 
-    fun buildErrorPayload(reason: String): String {
-        return listOf(
-            "原因：$reason",
-            "当前步骤：$currentStep",
-        ).filter { it.isNotBlank() }.joinToString("\n")
+    // 记录资源和参数，等到界面显示或复制时再按当前语言格式化。
+    fun addLog(
+        @StringRes messageRes: Int,
+        type: SyncLogType = SyncLogType.INFO,
+        vararg formatArgs: Any,
+    ) {
+        appendLog(type) { resources -> resources.getString(messageRes, *formatArgs) }
+    }
+
+    fun presentCloudFailure(failure: CloudParseFailurePresentation) {
+        subTitle = failure.userMessage
+        loading = false
+        currentStep = failure.currentStep
+        val type = if (failure.shouldReportError) SyncLogType.ERROR else SyncLogType.WARNING
+        appendLog(type) { failure.userMessage }
+        if (failure.shouldReportError) {
+            reportError(failure.userMessage)
+        }
     }
 
     fun reportError(reason: String) {
-        errorDialogText = buildErrorPayload(reason)
-        showErrorDialog = true
+        syncNotice = QidiSyncNotice(currentStep, QidiNoticeKind.ERROR, reason)
     }
 
     fun applyOptionSnapshot(raw: String) {
@@ -366,11 +420,11 @@ fun QidiAutoSyncScreen(
     fun applySelectedTermToPage(onApplied: () -> Unit = {}) {
         val wv = webView
         if (wv == null) {
-            addLog("WebView 未就绪", SyncLogType.WARNING)
+            addLog(R.string.qidi_log_webview_not_ready, SyncLogType.WARNING)
             return
         }
         if (selectedYear.isBlank() || selectedTerm.isBlank()) {
-            addLog("请先选择学年与学期", SyncLogType.WARNING)
+            addLog(R.string.qidi_log_select_term_first, SyncLogType.WARNING)
             return
         }
         // 学期显示值映射：修复部分教务系统学期值为 3/12 的显示问题
@@ -415,15 +469,15 @@ fun QidiAutoSyncScreen(
                     val termLabel = availableTerms.firstOrNull { it.first == selectedTerm }?.second ?: selectedTerm
                     appliedYearLabel = yearLabel
                     appliedTermLabel = mapTermDisplay(selectedTerm, termLabel)
-                    addLog("已应用学年学期选择", SyncLogType.SUCCESS)
+                    addLog(R.string.qidi_log_term_applied, SyncLogType.SUCCESS)
                     onApplied()
                 } else {
-                    addLog("应用学年学期失败", SyncLogType.WARNING)
+                    addLog(R.string.qidi_log_term_apply_failed, SyncLogType.WARNING)
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
-                addLog("应用学年学期失败", SyncLogType.WARNING)
+                addLog(R.string.qidi_log_term_apply_failed, SyncLogType.WARNING)
             }
         }
     }
@@ -435,13 +489,13 @@ fun QidiAutoSyncScreen(
             viewModel.beginScriptPullTask()
             showProgressDialog = true
             currentStep = "读取绑定凭据"
-            addLog("开始读取绑定凭据", SyncLogType.INFO)
+            addLog(R.string.qidi_log_credentials_start, SyncLogType.INFO)
             val creds = runQidiUiAction(
                 setBusy = { busy -> loading = busy; if (!busy) showProgressDialog = false },
             ) { viewModel.loadQidiCredentials() }.getOrElse {
                 currentStep = "自动更新未完成"
                 subTitle = "自动更新未完成，请稍后重试"
-                addLog("读取凭据失败", SyncLogType.ERROR)
+                addLog(R.string.qidi_log_credentials_failed, SyncLogType.ERROR)
                 reportError("自动更新未完成")
                 return@launch
             }
@@ -453,13 +507,15 @@ fun QidiAutoSyncScreen(
                 showProgressDialog = false
                 subTitle = "未绑定${providerName}凭据，请在设置中绑定"
                 currentStep = "未绑定账号"
-                addLog("未绑定${providerName}凭据", SyncLogType.WARNING)
+                appendLog(SyncLogType.WARNING) { resources ->
+                    resources.getString(R.string.qidi_log_unlinked_provider, resources.getString(providerLabelRes))
+                }
                 reportError("未绑定${providerName}凭据")
                 return@launch
             }
             val endpoint = creds.endpointUrl
             credsForAutoFill = creds
-            addLog("已读取绑定凭据", SyncLogType.INFO)
+            addLog(R.string.qidi_log_credentials_loaded, SyncLogType.INFO)
             val wv = webView ?: run {
                 loading = false
                 showProgressDialog = false
@@ -472,21 +528,21 @@ fun QidiAutoSyncScreen(
                 currentStep = "等待输入入口"
                 subTitle = "请设置${providerName}教务入口地址"
                 showEndpointDialog = true
-                addLog("入口地址为空，等待用户输入", SyncLogType.WARNING)
+                addLog(R.string.qidi_log_endpoint_waiting_input, SyncLogType.WARNING)
                 reportError("入口地址为空，无法自动更新")
                 return@launch
             }
             loading = true
             subTitle = "正在打开${providerName}教务系统..."
             currentStep = "打开教务系统"
-            addLog("准备加载入口地址", SyncLogType.INFO)
+            addLog(R.string.qidi_log_endpoint_preparing, SyncLogType.INFO)
             val normalized = normalizeEndpointForLoad(endpoint)
             if (normalized.isNullOrBlank()) {
                 loading = false
                 showProgressDialog = false
                 subTitle = "入口地址无效，请在设置中重新绑定"
                 currentStep = "入口地址无效"
-                addLog("入口地址无效", SyncLogType.WARNING)
+                addLog(R.string.qidi_progress_invalid_endpoint, SyncLogType.WARNING)
                 reportError("入口地址无效")
                 return@launch
             }
@@ -497,7 +553,7 @@ fun QidiAutoSyncScreen(
             pageStatePollingJob?.cancel()
             addressBar = normalized
             wv.loadUrl(normalized)
-            addLog("开始加载教务入口", SyncLogType.INFO)
+            addLog(R.string.qidi_log_endpoint_loading, SyncLogType.INFO)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -505,7 +561,7 @@ fun QidiAutoSyncScreen(
                 showProgressDialog = false
                 currentStep = "自动更新未完成"
                 subTitle = "自动更新未完成，请稍后重试"
-                addLog("自动更新未完成", SyncLogType.ERROR)
+                addLog(R.string.qidi_progress_not_finished, SyncLogType.ERROR)
                 reportError("自动更新未完成")
             }
         }
@@ -517,14 +573,14 @@ fun QidiAutoSyncScreen(
             viewModel.ensureScriptPullTask()
             showProgressDialog = true
             currentStep = "注入脚本并提取课程"
-            addLog("开始提取课程", SyncLogType.ACTION)
+            addLog(R.string.qidi_log_extract_start, SyncLogType.ACTION)
             loading = true
             subTitle = "正在提取课程..."
             val wv = webView ?: run {
                 loading = false
                 subTitle = "WebView 未初始化"
                 currentStep = "WebView 未初始化"
-                addLog("WebView 未初始化", SyncLogType.ERROR)
+                addLog(R.string.qidi_progress_web_unavailable, SyncLogType.ERROR)
                 reportError("WebView 未初始化")
                 return@launch
             }
@@ -537,7 +593,7 @@ fun QidiAutoSyncScreen(
                         viewModel.getScriptContent("qidi_provider.js", "js")
                     }.getOrNull()
                 } else null
-                addLog("已加载解析脚本", SyncLogType.INFO)
+                addLog(R.string.qidi_log_parser_loaded, SyncLogType.INFO)
                 val js = buildString {
                     append("(function(){try{\n")
                     append("window.__dawnResult=null;window.__dawnReady=false;\n")
@@ -565,7 +621,7 @@ fun QidiAutoSyncScreen(
                     append("\n}catch(e){window.__dawnResult=null;window.__dawnReady=true;}})();")
                 }
                 suspendEvaluateJs(wv, js)
-                addLog("已注入提取脚本", SyncLogType.ACTION)
+                addLog(R.string.qidi_log_extract_script_started, SyncLogType.ACTION)
                 var attempts = 0
                 var raw = ""
                 var cloudPreview: CloudTimetablePreview? = null
@@ -580,7 +636,7 @@ fun QidiAutoSyncScreen(
                         break
                     }
                     if (attempts % 10 == 0) {
-                        addLog("等待页面返回数据：${attempts}/40", SyncLogType.INFO)
+                        addLog(R.string.qidi_log_page_data_wait, SyncLogType.INFO, attempts, 40)
                     }
                     attempts++
                     kotlinx.coroutines.delay(300)
@@ -589,21 +645,21 @@ fun QidiAutoSyncScreen(
                     subTitle = "未能提取到有效内容，请确认已登录并处于课表页"
                     loading = false
                     currentStep = "未提取到有效内容"
-                    addLog("未提取到有效内容", SyncLogType.ERROR)
+                    addLog(R.string.qidi_progress_no_content, SyncLogType.ERROR)
                     reportError("未提取到有效内容")
                     return@launch
                 }
-                addLog("页面数据已获取", SyncLogType.SUCCESS)
+                addLog(R.string.qidi_log_page_data_received, SyncLogType.SUCCESS)
                 importViewModel.parseResultFromWebView(
                     raw = raw,
                     allowDiagnosticsUpload = true,
                     visibleTimetableHtml = cloudPreview?.html.orEmpty(),
                     isWebVpn = cloudPreview?.isWebVpn,
                 )
-                addLog("开始解析课程数据", SyncLogType.INFO)
+                addLog(R.string.qidi_log_parse_started, SyncLogType.INFO)
                 var wait = 0
                 var parsed: List<ParsedCourse> = emptyList()
-                var cloudFailureReason = ""
+                var cloudFailure: CloudParseFailurePresentation? = null
                 while (wait < 900) {
                     val ui = importViewModel.uiState.value
                     parsed = ui.parsedCourses
@@ -613,17 +669,17 @@ fun QidiAutoSyncScreen(
                             currentStep = "等待用户确认云端解析"
                             subTitle = "解析脚本未识别课表，等待确认是否上传脱敏内容进行云端解析"
                             if (wait % 25 == 0) {
-                                addLog("等待用户确认云端解析上传", SyncLogType.WARNING)
+                                addLog(R.string.qidi_log_cloud_consent_pending, SyncLogType.WARNING)
                             }
                         }
                         ParsePipelineStage.CLOUD_PARSING -> {
                             currentStep = "云端解析中"
                             if (wait % 25 == 0) {
-                                addLog("云端解析处理中", SyncLogType.INFO)
+                                addLog(R.string.qidi_log_cloud_processing, SyncLogType.INFO)
                             }
                         }
                         ParsePipelineStage.CLOUD_FAILED -> {
-                            cloudFailureReason = ui.resultText.ifBlank { "云端解析失败" }
+                            cloudFailure = ui.qidiCloudFailurePresentation()
                             break
                         }
                         ParsePipelineStage.LOCAL_PARSING -> {
@@ -643,27 +699,16 @@ fun QidiAutoSyncScreen(
                         currentStep = "等待用户确认云端解析"
                     }
                     if (wait % 10 == 0) {
-                        addLog("等待解析结果：${wait}/900", SyncLogType.INFO)
+                        addLog(R.string.qidi_log_parse_wait, SyncLogType.INFO, wait, 900)
                     }
                     wait++
                     kotlinx.coroutines.delay(200)
                 }
                 if (parsed.isEmpty()) {
                     val ui = importViewModel.uiState.value
-                    if (cloudFailureReason.isNotBlank() || ui.parsePipelineStage == ParsePipelineStage.CLOUD_FAILED) {
-                        val cloudFailurePresentation = buildCloudParseFailurePresentation(
-                            cloudFailureReason.ifBlank { ui.resultText.ifBlank { "云端解析失败" } }
-                        )
-                        subTitle = cloudFailurePresentation.userMessage
-                        loading = false
-                        currentStep = cloudFailurePresentation.currentStep
-                        addLog(
-                            subTitle,
-                            if (cloudFailurePresentation.shouldReportError) SyncLogType.ERROR else SyncLogType.WARNING
-                        )
-                        if (cloudFailurePresentation.shouldReportError) {
-                            reportError(subTitle)
-                        }
+                    val failure = cloudFailure ?: ui.qidiCloudFailurePresentation()
+                    if (failure != null) {
+                        presentCloudFailure(failure)
                         return@launch
                     }
                     if (ui.parsePipelineStage == ParsePipelineStage.CLOUD_PARSING ||
@@ -674,27 +719,27 @@ fun QidiAutoSyncScreen(
                         subTitle = "云端解析超时，请稍后重试"
                         loading = false
                         currentStep = "云端解析超时"
-                        addLog("云端解析等待超时", SyncLogType.ERROR)
+                        addLog(R.string.qidi_log_cloud_timeout, SyncLogType.ERROR)
                         reportError("云端解析等待超时")
                         return@launch
                     }
                     subTitle = "解析失败或未发现课程"
                     loading = false
                     currentStep = "解析失败"
-                    addLog("解析失败或未发现课程", SyncLogType.ERROR)
+                    addLog(R.string.qidi_error_parse_or_empty, SyncLogType.ERROR)
                     reportError("解析失败或未发现课程")
                     return@launch
                 }
                 currentStep = "对比课表"
-                addLog("解析完成，课程数：${parsed.size}", SyncLogType.SUCCESS)
-                addLog("开始对比当前课表", SyncLogType.INFO)
+                addLog(R.string.qidi_log_parse_complete, SyncLogType.SUCCESS, parsed.size)
+                addLog(R.string.qidi_log_compare_start, SyncLogType.INFO)
                 pendingParsedCourses = parsed
                 val semesterId = viewModel.getCurrentSemesterId()
                 if (semesterId == null) {
                     loading = false
                     currentStep = "操作中止：未设置本地学期"
                     subTitle = "请先在设置中配置当前学期"
-                    addLog("检测到本地未设置当前学期，无法保存课表", SyncLogType.ERROR)
+                    addLog(R.string.qidi_log_missing_current_term, SyncLogType.ERROR)
                     // 丝滑收起底部面板，避免用户误判为闪退
                     runSuspendCatching { sheetState.hide() }
                     showProgressDialog = false
@@ -706,7 +751,7 @@ fun QidiAutoSyncScreen(
                     loading = false
                     currentStep = "需要先导入课表"
                     subTitle = "请先通过教务系统导入一次课表"
-                    addLog("当前学期尚无课表数据，需先完成首次导入", SyncLogType.WARNING)
+                    addLog(R.string.qidi_log_initial_import_required, SyncLogType.WARNING)
                     runSuspendCatching { sheetState.hide() }
                     showProgressDialog = false
                     showNeedInitialImportDialog = true
@@ -716,7 +761,7 @@ fun QidiAutoSyncScreen(
                     loading = false
                     currentStep = "同步未完成"
                     subTitle = "无法准备同步差异，请检查课表后重试"
-                    addLog("无法准备同步差异", SyncLogType.ERROR)
+                    addLog(R.string.qidi_log_preview_failed, SyncLogType.ERROR)
                     return@launch
                 }
                 loading = false
@@ -732,7 +777,7 @@ fun QidiAutoSyncScreen(
                 loading = false
                 subTitle = "提取失败：请重试或更换入口"
                 currentStep = "提取失败"
-                addLog("提取失败", SyncLogType.ERROR)
+                addLog(R.string.qidi_progress_extract_failed, SyncLogType.ERROR)
                 reportError("提取失败")
             } finally {
                 // 一次提取流程结束后清理任务 ID，避免后续无关动作串统计
@@ -746,7 +791,7 @@ fun QidiAutoSyncScreen(
     fun fetchSelectableOptions() {
         val wv = webView
         if (wv == null) {
-            addLog("WebView 未就绪", SyncLogType.WARNING)
+            addLog(R.string.qidi_log_webview_not_ready, SyncLogType.WARNING)
             return
         }
         selectableOptionsFetchJob?.cancel()
@@ -788,7 +833,7 @@ fun QidiAutoSyncScreen(
                         applyOptionSnapshot(txt)
                         if (availableYears.isNotEmpty() && availableTerms.isNotEmpty()) {
                             termReadFallbackTriggered = false
-                            addLog("已读取学年与学期选项", SyncLogType.SUCCESS)
+                            addLog(R.string.qidi_log_term_options_loaded, SyncLogType.SUCCESS)
                             if (showProgressDialog) {
                                 runSuspendCatching { sheetState.hide() }
                                 showProgressDialog = false
@@ -800,19 +845,19 @@ fun QidiAutoSyncScreen(
                         currentStep = "等待学年学期加载"
                         subTitle = "系统选项仍在加载，正在重试..."
                         if (attempt == 0 || attempt == maxAttempts / 2) {
-                            addLog("学年学期选项暂未就绪，继续等待加载", SyncLogType.INFO)
+                            addLog(R.string.qidi_log_term_options_pending, SyncLogType.INFO)
                         }
                         kotlinx.coroutines.delay(600)
                     }
                 }
-                addLog("学年学期选项持续为空，转入解析失败流程", SyncLogType.WARNING)
+                addLog(R.string.qidi_log_term_options_empty, SyncLogType.WARNING)
                 triggerParseFailureFlow("未能正确读取学年学期选项")
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
                 currentStep = "读取学年学期失败"
                 subTitle = "读取选项失败，请稍后重试"
-                addLog("读取学年学期失败", SyncLogType.ERROR)
+                addLog(R.string.qidi_progress_options_failed, SyncLogType.ERROR)
             }
         }
     }
@@ -918,7 +963,7 @@ fun QidiAutoSyncScreen(
                     subTitle = "登录异常，请手动处理${if(errorMsg.isNotBlank()) " ($errorMsg)" else ""}"
                     if (showProgressDialog) {
                         currentStep = "需要验证码或手动登录"
-                        addLog("检测到动态错误或验证码", SyncLogType.WARNING)
+                        addLog(R.string.qidi_log_poll_sign_in_issue, SyncLogType.WARNING)
                     }
                     return@launch
                 }
@@ -942,7 +987,7 @@ fun QidiAutoSyncScreen(
             } catch (_: Exception) {
                 currentStep = "页面状态读取失败"
                 subTitle = "页面状态读取失败，请稍后重试"
-                addLog("页面状态读取失败", SyncLogType.ERROR)
+                addLog(R.string.qidi_progress_page_state_failed, SyncLogType.ERROR)
             }
         }
     }
@@ -967,7 +1012,7 @@ fun QidiAutoSyncScreen(
     suspend fun awaitParseResult(): List<ParsedCourse> {
         var wait = 0
         var parsed: List<ParsedCourse> = emptyList()
-        var cloudFailureReason = ""
+        var cloudFailure: CloudParseFailurePresentation? = null
         while (wait < 900) {
             val ui = importViewModel.uiState.value
             parsed = ui.parsedCourses
@@ -977,17 +1022,17 @@ fun QidiAutoSyncScreen(
                     currentStep = "等待用户确认云端解析"
                     subTitle = "解析脚本未识别课表，等待确认是否上传脱敏内容进行云端解析"
                     if (wait % 25 == 0) {
-                        addLog("等待用户确认云端解析上传", SyncLogType.WARNING)
+                        addLog(R.string.qidi_log_cloud_consent_pending, SyncLogType.WARNING)
                     }
                 }
                 ParsePipelineStage.CLOUD_PARSING -> {
                     currentStep = "云端解析中"
                     if (wait % 25 == 0) {
-                        addLog("云端解析处理中", SyncLogType.INFO)
+                        addLog(R.string.qidi_log_cloud_processing, SyncLogType.INFO)
                     }
                 }
                 ParsePipelineStage.CLOUD_FAILED -> {
-                    cloudFailureReason = ui.resultText.ifBlank { "云端解析失败" }
+                    cloudFailure = ui.qidiCloudFailurePresentation()
                     break
                 }
                 ParsePipelineStage.LOCAL_PARSING -> {
@@ -1007,7 +1052,7 @@ fun QidiAutoSyncScreen(
                 currentStep = "等待用户确认云端解析"
             }
             if (wait % 10 == 0) {
-                addLog("等待解析结果：$wait/900", SyncLogType.INFO)
+                addLog(R.string.qidi_log_parse_wait, SyncLogType.INFO, wait, 900)
             }
             wait++
             kotlinx.coroutines.delay(200)
@@ -1016,20 +1061,9 @@ fun QidiAutoSyncScreen(
             return parsed
         }
         val ui = importViewModel.uiState.value
-        if (cloudFailureReason.isNotBlank() || ui.parsePipelineStage == ParsePipelineStage.CLOUD_FAILED) {
-            val cloudFailurePresentation = buildCloudParseFailurePresentation(
-                cloudFailureReason.ifBlank { ui.resultText.ifBlank { "云端解析失败" } }
-            )
-            subTitle = cloudFailurePresentation.userMessage
-            loading = false
-            currentStep = cloudFailurePresentation.currentStep
-            addLog(
-                subTitle,
-                if (cloudFailurePresentation.shouldReportError) SyncLogType.ERROR else SyncLogType.WARNING
-            )
-            if (cloudFailurePresentation.shouldReportError) {
-                reportError(subTitle)
-            }
+        val failure = cloudFailure ?: ui.qidiCloudFailurePresentation()
+        if (failure != null) {
+            presentCloudFailure(failure)
             return emptyList()
         }
         if (
@@ -1041,29 +1075,29 @@ fun QidiAutoSyncScreen(
             subTitle = "云端解析超时，请稍后重试"
             loading = false
             currentStep = "云端解析超时"
-            addLog("云端解析等待超时", SyncLogType.ERROR)
+            addLog(R.string.qidi_log_cloud_timeout, SyncLogType.ERROR)
             reportError("云端解析等待超时")
             return emptyList()
         }
         subTitle = "解析失败或未发现课程"
         loading = false
         currentStep = "解析失败"
-        addLog("解析失败或未发现课程", SyncLogType.ERROR)
+        addLog(R.string.qidi_error_parse_or_empty, SyncLogType.ERROR)
         reportError("解析失败或未发现课程")
         return emptyList()
     }
 
     suspend fun handleParsedCourses(parsed: List<ParsedCourse>) {
         currentStep = "对比课表"
-        addLog("解析完成，课程数：${parsed.size}", SyncLogType.SUCCESS)
-        addLog("开始对比当前课表", SyncLogType.INFO)
+        addLog(R.string.qidi_log_parse_complete, SyncLogType.SUCCESS, parsed.size)
+        addLog(R.string.qidi_log_compare_start, SyncLogType.INFO)
         pendingParsedCourses = parsed
         val semesterId = viewModel.getCurrentSemesterId()
         if (semesterId == null) {
             loading = false
             currentStep = "操作中止：未设置本地学期"
             subTitle = "请先在设置中配置当前学期"
-            addLog("检测到本地未设置当前学期，无法保存课表", SyncLogType.ERROR)
+            addLog(R.string.qidi_log_missing_current_term, SyncLogType.ERROR)
             runSuspendCatching { sheetState.hide() }
             showProgressDialog = false
             showNoSemesterDialog = true
@@ -1075,7 +1109,7 @@ fun QidiAutoSyncScreen(
             loading = false
             currentStep = "需要先导入课表"
             subTitle = "请先通过教务系统导入一次课表"
-            addLog("当前学期尚无课表数据，需先完成首次导入", SyncLogType.WARNING)
+            addLog(R.string.qidi_log_initial_import_required, SyncLogType.WARNING)
             runSuspendCatching { sheetState.hide() }
             showProgressDialog = false
             showNeedInitialImportDialog = true
@@ -1085,7 +1119,7 @@ fun QidiAutoSyncScreen(
             loading = false
             currentStep = "同步未完成"
             subTitle = "无法准备同步差异，请检查课表后重试"
-            addLog("无法准备同步差异", SyncLogType.ERROR)
+            addLog(R.string.qidi_log_preview_failed, SyncLogType.ERROR)
             showProgressDialog = false
             runSuspendCatching { sheetState.hide() }
             return
@@ -1102,10 +1136,10 @@ fun QidiAutoSyncScreen(
     triggerParseFailureFlow = { reason ->
         val wv = webView
         if (wv == null) {
-            addLog("WebView 未就绪，无法进入解析失败流程", SyncLogType.ERROR)
+            addLog(R.string.qidi_log_parse_recovery_webview_unavailable, SyncLogType.ERROR)
             reportError(reason)
         } else if (termReadFallbackTriggered) {
-            addLog("解析失败兜底流程已触发，忽略重复请求", SyncLogType.INFO)
+            addLog(R.string.qidi_log_parse_recovery_running, SyncLogType.INFO)
         } else {
             termReadFallbackTriggered = true
             selectableOptionsFetchJob?.cancel()
@@ -1116,7 +1150,7 @@ fun QidiAutoSyncScreen(
                     showProgressDialog = true
                     currentStep = "采集页面内容"
                     subTitle = reason
-                    addLog("$reason，转入解析失败处理流程", SyncLogType.WARNING)
+                    addLog(R.string.qidi_log_parse_after_term_failure, SyncLogType.WARNING)
                     importViewModel.updateWebUrl(addressBar)
                     val epoch = pageEpoch
                     val captureUrl = wv.url
@@ -1125,7 +1159,7 @@ fun QidiAutoSyncScreen(
                         loading = false
                         currentStep = "无法读取页面内容"
                         subTitle = "页面内容读取失败，请稍后重试"
-                        addLog("页面内容读取失败，无法触发解析失败流程", SyncLogType.ERROR)
+                        addLog(R.string.qidi_error_page_content, SyncLogType.ERROR)
                         reportError("页面内容读取失败，无法触发解析失败流程")
                         return@launch
                     }
@@ -1138,7 +1172,7 @@ fun QidiAutoSyncScreen(
                         visibleTimetableHtml = cloudPreview?.html.orEmpty(),
                         isWebVpn = cloudPreview?.isWebVpn,
                     )
-                    addLog("已提交当前页面到解析引擎", SyncLogType.INFO)
+                    addLog(R.string.qidi_log_page_sent_to_parser, SyncLogType.INFO)
                     val parsed = awaitParseResult()
                     if (parsed.isNotEmpty()) {
                         handleParsedCourses(parsed)
@@ -1150,7 +1184,7 @@ fun QidiAutoSyncScreen(
                     showProgressDialog = false
                     currentStep = "解析失败流程异常"
                     subTitle = "无法完成解析失败处理"
-                    addLog("解析失败流程异常", SyncLogType.ERROR)
+                    addLog(R.string.qidi_progress_parse_flow_failed, SyncLogType.ERROR)
                     reportError("解析失败流程异常")
                 } finally {
                     loading = false
@@ -1160,14 +1194,10 @@ fun QidiAutoSyncScreen(
         }
     }
 
-    LaunchedEffect(logItems.size) {
-        if (logItems.isNotEmpty()) {
-            logListState.animateScrollToItem(logItems.size - 1)
-        }
-    }
-
     LaunchedEffect(provider) {
-        addLog("初始化同步页面：$providerName", SyncLogType.INFO)
+        appendLog(SyncLogType.INFO) { resources ->
+            resources.getString(R.string.qidi_log_provider_initialized, resources.getString(providerLabelRes))
+        }
         if (!autoUpdateSupported) {
             subTitle = "仅支持新正方系统自动更新"
             return@LaunchedEffect
@@ -1176,14 +1206,14 @@ fun QidiAutoSyncScreen(
             setBusy = { busy -> loading = busy },
         ) { viewModel.loadQidiCredentials() }.getOrElse {
             subTitle = "自动更新未完成，请稍后重试"
-            addLog("读取凭据失败", SyncLogType.ERROR)
+            addLog(R.string.qidi_log_credentials_failed, SyncLogType.ERROR)
             reportError("自动更新未完成")
             return@LaunchedEffect
         }
         val needProvider = provider
         if (creds == null || creds.provider != needProvider || creds.type != SyncCredentialType.PASSWORD) {
             subTitle = "未绑定${providerName}凭据，请在设置中绑定"
-            addLog("未找到可用凭据或提供者不一致", SyncLogType.WARNING)
+            addLog(R.string.qidi_log_no_matching_credentials, SyncLogType.WARNING)
             reportError("未绑定${providerName}凭据")
             return@LaunchedEffect
         }
@@ -1193,100 +1223,110 @@ fun QidiAutoSyncScreen(
             val normalized = normalizeEndpointForLoad(endpoint)
             if (normalized.isNullOrBlank()) {
                 subTitle = "入口地址无效，请在设置中重新绑定"
-                addLog("入口地址无效", SyncLogType.WARNING)
+                addLog(R.string.qidi_progress_invalid_endpoint, SyncLogType.WARNING)
                 reportError("入口地址无效")
                 return@LaunchedEffect
             }
             addressBar = normalized
             pendingLoadUrl = normalized
             subTitle = "点击“开始连接”后进入${providerName}教务系统"
-            addLog("已准备入口地址，等待用户点击开始连接", SyncLogType.INFO)
+            addLog(R.string.qidi_log_endpoint_ready, SyncLogType.INFO)
         } else {
             subTitle = "请在上方地址栏手动输入或通过门户进入${providerName}教务系统，系统将自动记录入口"
-            addLog("入口地址为空，等待手动输入", SyncLogType.WARNING)
+            addLog(R.string.qidi_log_endpoint_waiting_manual_input, SyncLogType.WARNING)
         }
     }
 
     Scaffold(
+        containerColor = surfaces.pageBackground,
         topBar = {
             TopAppBar(
-                title = { Text(title) },
+                title = { Text(pageTitle.ifBlank { stringResource(R.string.qidi_screen_title, providerLabel) }) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.qidi_back))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = surfaces.pageBackground,
                 )
             )
         }
     ) { paddingValues ->
-        if (showErrorDialog) {
-            AlertDialog(
-                onDismissRequest = { showErrorDialog = false },
-                title = { Text("自动更新出现错误") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "已自动汇总错误信息，可点击复制发送给开发者。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = errorDialogText,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace
-                        )
+        syncNotice?.let { notice ->
+            val dismiss = { syncNotice = null }
+            val copyLabel = stringResource(R.string.qidi_error_copy)
+            val reason = qidiErrorReasonLabel(notice.reason, providerName, providerLabel)
+            val stepLine = stringResource(R.string.qidi_error_stage, qidiProgressLabel(notice.step))
+            val summary = stringResource(R.string.qidi_error_reason, reason) + "\n" + stepLine
+            val scheme = MaterialTheme.colorScheme
+            DawnActionDialog(
+                onDismissRequest = dismiss,
+                title = stringResource(R.string.qidi_error_title),
+                icon = Icons.Rounded.Warning,
+                iconTint = scheme.error,
+                actions = { enabled ->
+                    TextButton(onClick = dismiss, enabled = enabled) {
+                        Text(stringResource(R.string.qidi_panel_close))
                     }
-                },
-                confirmButton = {
-                    TextButton(
+                    Button(
+                        enabled = enabled,
                         onClick = {
-                            clipboardManager.setText(AnnotatedString(errorDialogText))
-                            showErrorDialog = false
-                        }
-                    ) { Text("复制") }
+                            clipboardManager.setText(AnnotatedString(summary))
+                            dismiss()
+                        },
+                    ) { Text(copyLabel) }
                 },
-                dismissButton = {
-                    TextButton(onClick = { showErrorDialog = false }) { Text("关闭") }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        stringResource(R.string.qidi_error_copy_help),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                        color = surfaces.cardMutedBackground,
+                    ) {
+                        Column(
+                            Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.qidi_error_reason, reason),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(stepLine, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
-            )
+            }
         }
         if (showEndpointDialog) {
-            AlertDialog(
+            var invalidEndpoint by remember { mutableStateOf(false) }
+            DawnActionDialog(
                 onDismissRequest = { showEndpointDialog = false },
-                title = { Text("设置入口地址") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "用于打开${providerName}教务系统首页，后续会自动记录。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = endpointInput,
-                            onValueChange = { endpointInput = it },
-                            label = { Text("教务入口地址") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                title = stringResource(R.string.qidi_endpoint_title),
+                actions = { enabled ->
+                    TextButton(onClick = { showEndpointDialog = false }, enabled = enabled) {
+                        Text(stringResource(R.string.qidi_cancel))
                     }
-                },
-                confirmButton = {
-                    TextButton(
+                    Button(
+                        enabled = enabled,
                         onClick = {
                             val wv = webView
                             if (wv == null) {
-                                addLog("WebView 未初始化", SyncLogType.ERROR)
+                                addLog(R.string.qidi_progress_web_unavailable, SyncLogType.ERROR)
                                 showEndpointDialog = false
-                                return@TextButton
+                                return@Button
                             }
                             val url = normalizeEndpointForLoad(endpointInput)
                             if (url.isNullOrBlank()) {
                                 subTitle = "请输入有效网址"
-                                addLog("输入的地址无效", SyncLogType.WARNING)
-                                return@TextButton
+                                invalidEndpoint = true
+                                addLog(R.string.qidi_log_endpoint_input_invalid, SyncLogType.WARNING)
+                                return@Button
                             }
                             triedJwglxtFallback = false
                             endpointCheckFailed = false
@@ -1295,15 +1335,35 @@ fun QidiAutoSyncScreen(
                             pageStatePollingJob?.cancel()
                             addressBar = url
                             wv.loadUrl(url)
-                            addLog("手动前往教务入口", SyncLogType.ACTION)
+                            addLog(R.string.qidi_log_endpoint_opened_manually, SyncLogType.ACTION)
                             showEndpointDialog = false
-                        }
-                    ) { Text("保存并打开") }
+                        },
+                    ) { Text(stringResource(R.string.qidi_endpoint_open)) }
                 },
-                dismissButton = {
-                    TextButton(onClick = { showEndpointDialog = false }) { Text("取消") }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        stringResource(R.string.qidi_endpoint_help, providerLabel),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = endpointInput,
+                        onValueChange = {
+                            endpointInput = it
+                            invalidEndpoint = false
+                        },
+                        label = { Text(stringResource(R.string.qidi_endpoint_address)) },
+                        supportingText = if (invalidEndpoint) {
+                            { Text(stringResource(R.string.qidi_endpoint_invalid_input)) }
+                        } else null,
+                        isError = invalidEndpoint,
+                        singleLine = true,
+                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-            )
+            }
         }
         syncPreview?.let { preview ->
             ImportChangesDialog(
@@ -1321,13 +1381,14 @@ fun QidiAutoSyncScreen(
                             is ImportChangeResult.Committed -> {
                                 currentStep = "同步完成"
                                 subTitle = "已应用 ${result.changedCourseCount} 项变更"
+                                undoFeedbackRes = null
                                 appliedSync = result
                             }
                             ImportChangeResult.NoChanges -> showNoDiffDialog = true
                             else -> {
                                 currentStep = "同步未完成"
                                 subTitle = "写入失败，请重新获取并检查差异"
-                                addLog(subTitle, SyncLogType.ERROR)
+                                addLog(R.string.qidi_log_sync_write_failed, SyncLogType.ERROR)
                             }
                         }
                     }
@@ -1335,13 +1396,12 @@ fun QidiAutoSyncScreen(
             )
         }
         appliedSync?.let { result ->
-            AlertDialog(
+            DawnActionDialog(
                 onDismissRequest = { if (!loading) onFinish() },
-                title = { Text("同步完成") },
-                text = { Text(subTitle) },
-                confirmButton = { TextButton(onClick = onFinish, enabled = !loading) { Text("完成") } },
-                dismissButton = {
-                    TextButton(enabled = !loading, onClick = {
+                title = stringResource(R.string.qidi_progress_sync_complete),
+                isSaving = loading,
+                actions = { enabled ->
+                    TextButton(enabled = enabled, onClick = {
                         scope.launch {
                             val action = runQidiUiAction(setBusy = { loading = it }) {
                                 viewModel.undoSyncChanges(result.batchId)
@@ -1352,168 +1412,193 @@ fun QidiAutoSyncScreen(
                                     currentStep = "已撤销同步"
                                     subTitle = currentStep
                                 }
-                                ImportChangeResult.NoChanges -> subTitle = "此同步批次已不可用"
-                                else -> subTitle = "无法撤销，课表可能已有后续修改"
+                                ImportChangeResult.NoChanges -> undoFeedbackRes = R.string.qidi_undo_unavailable
+                                else -> undoFeedbackRes = R.string.qidi_undo_failed
                             }
                         }
-                    }) { Text("撤销") }
+                    }) { Text(stringResource(R.string.qidi_undo)) }
+                    Button(onClick = onFinish, enabled = enabled) { Text(stringResource(R.string.qidi_done)) }
                 },
-            )
+            ) {
+                val feedback = undoFeedbackRes
+                val message = if (feedback != null) stringResource(feedback)
+                else stringResource(R.string.qidi_changes_applied, result.changedCourseCount)
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                if (loading) QidiProgressIndicator(reducedMotion)
+            }
         }
         if (showNoDiffDialog) {
-            AlertDialog(
+            DawnActionDialog(
                 onDismissRequest = { showNoDiffDialog = false },
-                title = { Text("课表无变动") },
-                text = {
-                    Text(
-                        text = "当前学期课表与获取结果一致，无需更新。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                title = stringResource(R.string.qidi_progress_no_changes),
+                actions = { enabled ->
+                    Button(onClick = { showNoDiffDialog = false }, enabled = enabled) {
+                        Text(stringResource(R.string.qidi_acknowledge))
+                    }
                 },
-                confirmButton = {
-                    TextButton(onClick = { showNoDiffDialog = false }) { Text("知道了") }
-                }
-            )
+            ) {
+                Text(
+                    stringResource(R.string.qidi_no_changes_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         if (showNoSemesterDialog) {
-            AlertDialog(
+            DawnActionDialog(
                 onDismissRequest = { showNoSemesterDialog = false },
-                title = { Text("缺少本地学期配置") },
-                text = {
-                    Text(
-                        text = "已经成功抓取到 ${pendingParsedCourses.size} 门课程！\n\n但您的本地数据库中尚未设置“当前学期”，系统不知道该把这些课存到哪里。\n请先返回设置页面配置当前学期。",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                },
-                confirmButton = {
-                    TextButton(
+                title = stringResource(R.string.qidi_no_semester_title),
+                actions = { enabled ->
+                    TextButton(onClick = { showNoSemesterDialog = false }, enabled = enabled) {
+                        Text(stringResource(R.string.qidi_later))
+                    }
+                    Button(
+                        enabled = enabled,
                         onClick = {
                             showNoSemesterDialog = false
                             onBackClick()
-                        }
-                    ) { Text("去设置", fontWeight = FontWeight.Bold) }
+                        },
+                    ) { Text(stringResource(R.string.qidi_open_settings)) }
                 },
-                dismissButton = {
-                    TextButton(onClick = { showNoSemesterDialog = false }) { Text("稍后再说") }
-                }
-            )
+            ) {
+                Text(
+                    stringResource(R.string.qidi_no_semester_body, pendingParsedCourses.size),
+                    style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                )
+            }
         }
         if (showNeedInitialImportDialog) {
-            AlertDialog(
+            DawnActionDialog(
                 onDismissRequest = { showNeedInitialImportDialog = false },
-                title = { Text("需要先导入课表") },
-                text = {
-                    Text(
-                        text = "检测到当前学期还没有任何课程记录。\n请先使用教务系统导入一次课表，然后再使用更新脚本。",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                },
-                confirmButton = {
-                    TextButton(
+                title = stringResource(R.string.qidi_progress_initial_import),
+                actions = { enabled ->
+                    TextButton(onClick = { showNeedInitialImportDialog = false }, enabled = enabled) {
+                        Text(stringResource(R.string.qidi_later))
+                    }
+                    Button(
+                        enabled = enabled,
                         onClick = {
                             showNeedInitialImportDialog = false
                             onBackClick()
-                        }
-                    ) { Text("去导入", fontWeight = FontWeight.Bold) }
+                        },
+                    ) { Text(stringResource(R.string.qidi_open_import)) }
                 },
-                dismissButton = {
-                    TextButton(onClick = { showNeedInitialImportDialog = false }) { Text("稍后再说") }
-                }
-            )
+            ) {
+                Text(stringResource(R.string.qidi_initial_import_body), style = MaterialTheme.typography.bodyMedium)
+            }
         }
         if (showProgressDialog) {
             ModalBottomSheet(
                 onDismissRequest = { if (!loading && !needManualLogin) showProgressDialog = false },
                 sheetState = sheetState,
                 dragHandle = { BottomSheetDefaults.DragHandle() },
-                containerColor = MaterialTheme.colorScheme.surface
+                shape = RoundedCornerShape(
+                    topStart = DawnDesignTokens.RadiusSheet,
+                    topEnd = DawnDesignTokens.RadiusSheet,
+                ),
+                containerColor = surfaces.cardBackground,
             ) {
                 Column(
                     modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .widthIn(max = 600.dp)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
                         .imePadding()
                         .verticalScroll(sheetScrollState)
+                        .padding(horizontal = DawnDesignTokens.ScreenHorizontalPadding)
                         .padding(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (loading) {
-                            LinearProgressIndicator(modifier = Modifier.weight(1f))
-                        } else {
-                            Text(
-                                text = "同步状态",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                    Text(text = currentStep, style = MaterialTheme.typography.titleMedium)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 200.dp, max = 360.dp)
-                            .background(Color(0xFF1E1E1E))
-                            .padding(12.dp)
+                    Text(
+                        text = stringResource(R.string.qidi_sync_status),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = qidiProgressLabel(currentStep),
+                        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    )
+                    if (loading) QidiProgressIndicator(reducedMotion)
+                    AnimatedVisibility(
+                        visible = needManualLogin,
+                        enter = qidiPanelEnter(reducedMotion),
+                        exit = qidiPanelExit(reducedMotion),
                     ) {
-                        LazyColumn(
-                            state = logListState,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(logItems) { item ->
-                                Text(
-                                    text = "[${item.time}] ${item.message}",
-                                    color = logColor(item.type),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                        }
-                    }
-                    AnimatedVisibility(visible = needManualLogin) {
                         Column(
-                            modifier = Modifier.bringIntoViewRequester(captchaBringRequester),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    surfaces.cardMutedBackground,
+                                    RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                                )
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            HorizontalDivider()
-                            if (loginErrorMessage.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.qidi_captcha_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            loginErrorMessage?.let { rawMessage ->
                                 Text(
-                                    text = loginErrorMessage,
+                                    text = rawMessage.ifBlank { stringResource(R.string.qidi_login_fallback_error) },
                                     color = MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "请确认您绑定的账号密码是否正确。如果绑定错误，请返回设置重新绑定。",
-                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = stringResource(R.string.qidi_login_check_binding),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
-                            } else {
-                                Text("需要安全验证", style = MaterialTheme.typography.titleSmall)
                             }
                             if (captchaUrl.isNotBlank()) {
-                                CaptchaImage(
-                                    url = captchaUrl,
-                                    referer = addressBar,
-                                    userAgent = webUserAgent
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(DawnDesignTokens.RadiusSmall),
+                                    color = surfaces.cardBackground,
+                                    border = dawnCardBorder(),
+                                ) {
+                                    CaptchaImage(
+                                        url = captchaUrl,
+                                        referer = addressBar,
+                                        userAgent = webUserAgent,
+                                    )
+                                }
                             }
                             OutlinedTextField(
                                 value = captchaCode,
                                 onValueChange = { captchaCode = it },
-                                label = { Text("请输入验证码") },
+                                label = { Text(stringResource(R.string.qidi_captcha_input)) },
                                 singleLine = true,
+                                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                                textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+                                keyboardOptions = KeyboardOptions(
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Done,
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .bringIntoViewRequester(captchaBringRequester)
                                     .onFocusEvent { event ->
                                         if (event.isFocused) {
                                             scope.launch { captchaBringRequester.bringIntoView() }
                                         }
                                     }
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
                                     onClick = {
                                         val wv = webView ?: return@OutlinedButton
                                         scope.launch {
@@ -1525,21 +1610,23 @@ fun QidiAutoSyncScreen(
                                                 val src = parseJsReturn(res).replace("\\/", "/")
                                                 if (src.isNotBlank()) {
                                                     captchaUrl = src
-                                                    addLog("已刷新验证码", SyncLogType.ACTION)
+                                                    addLog(R.string.qidi_log_captcha_refreshed, SyncLogType.ACTION)
                                                 }
                                             } catch (cancellation: CancellationException) {
                                                 throw cancellation
                                             } catch (_: Exception) {
-                                                addLog("刷新验证码失败", SyncLogType.ERROR)
+                                                addLog(R.string.qidi_log_captcha_refresh_failed, SyncLogType.ERROR)
                                             }
                                         }
                                     }
-                                ) { Text("刷新验证码") }
+                                ) { Text(stringResource(R.string.qidi_captcha_refresh)) }
                                 Button(
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
                                     onClick = {
                                         val code = captchaCode.trim()
                                         if (code.isBlank()) {
-                                            addLog("验证码为空", SyncLogType.WARNING)
+                                            addLog(R.string.qidi_log_captcha_empty, SyncLogType.WARNING)
                                             return@Button
                                         }
                                         val wv = webView ?: return@Button
@@ -1549,22 +1636,23 @@ fun QidiAutoSyncScreen(
                                                 val baseJs = viewModel.getScriptContent("zf_submit_captcha.js", "js")
                                                 val js = baseJs.replace("{{CAPTCHA_CODE}}", safe)
                                                 suspendEvaluateJs(wv, js)
-                                                addLog("已提交验证码并触发登录", SyncLogType.ACTION)
+                                                addLog(R.string.qidi_log_captcha_submitted, SyncLogType.ACTION)
                                             } catch (cancellation: CancellationException) {
                                                 throw cancellation
                                             } catch (_: Exception) {
-                                                addLog("提交验证码失败", SyncLogType.ERROR)
+                                                addLog(R.string.qidi_log_captcha_submit_failed, SyncLogType.ERROR)
                                             }
                                         }
                                     }
-                                ) { Text("继续登录") }
+                                ) { Text(stringResource(R.string.qidi_captcha_continue)) }
                             }
                         }
                     }
                     OutlinedButton(
                         onClick = { showProgressDialog = false },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("关闭") }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                    ) { Text(stringResource(R.string.qidi_panel_close)) }
                 }
             }
         }
@@ -1572,212 +1660,143 @@ fun QidiAutoSyncScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .consumeWindowInsets(paddingValues),
         ) {
             Column(
                 modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 600.dp)
                     .fillMaxSize()
                     .verticalScroll(mainScrollState)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .padding(horizontal = DawnDesignTokens.ScreenHorizontalPadding)
+                    .padding(top = 12.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                val addressDesc = if (addressBar.isBlank()) "未记录入口地址" else addressBar
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.School, contentDescription = null, tint = Color.White)
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${providerName} 教务同步",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Text(
-                                    text = addressDesc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            TextButton(onClick = { endpointInput = addressBar; showEndpointDialog = true }) {
-                                Text("修改入口")
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = "同步向导",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp, top = 8.dp)
-                )
-                Text(
-                    text = "仅支持新正方系统，功能为实验性质，有待进一步测试",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                QidiSyncOverview(
+                    isZhengfang = provider == SyncProviderType.ZF,
+                    address = addressBar,
+                    onEditAddress = { endpointInput = addressBar; showEndpointDialog = true },
                 )
 
-                AnimatedStepCard(
-                    stepNumber = 1,
-                    title = "连接教务系统",
-                    state = when {
-                        syncStep == SyncStep.Login -> StepState.ACTIVE
-                        syncStep > SyncStep.Login -> StepState.COMPLETED
-                        else -> StepState.IDLE
-                    },
-                    summaryText = "已成功加载并登录"
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "请点击按钮开始连接教务系统。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = { startSyncFlow() },
-                            enabled = !loading,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) { Text("开始连接") }
-                        if (loading) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                }
+                Column {
+                    Text(
+                        text = stringResource(R.string.qidi_wizard_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = stringResource(R.string.qidi_wizard_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                    )
 
-                AnimatedStepCard(
-                    stepNumber = 2,
-                    title = "选择学年与学期",
-                    state = when {
-                        syncStep < SyncStep.SelectTerm -> StepState.IDLE
-                        syncStep == SyncStep.SelectTerm -> StepState.ACTIVE
-                        else -> StepState.COMPLETED
-                    },
-                    summaryText = run {
-                        val yearSource = appliedYearLabel.ifBlank { targetYear }
-                        val termSource = appliedTermLabel.ifBlank { targetTerm }
-                        val yearText = if (yearSource.contains("学年")) yearSource else "${yearSource} 学年"
-                        val termText = if (termSource.contains("学期") || termSource.contains("第")) termSource else "第 ${termSource} 学期"
-                        "已应用: $yearText $termText"
-                    }
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (availableYears.isEmpty() || availableTerms.isEmpty()) {
-                            Text("尚未读取到系统选项，请刷新。", style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            val yearLabel = availableYears.firstOrNull { it.first == selectedYear }?.second ?: selectedYear
-                            val termLabel = availableTerms.firstOrNull { it.first == selectedTerm }?.second ?: selectedTerm
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    OutlinedButton(
-                                        onClick = { yearMenuExpanded = true },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(yearLabel.ifBlank { "选学年" }, maxLines = 1)
-                                        Spacer(modifier = Modifier.weight(1f))
-                                        Icon(Icons.Default.ArrowDropDown, null)
-                                    }
-                                    AnimatedDropdownMenu(
-                                        expanded = yearMenuExpanded,
-                                        onDismissRequest = { yearMenuExpanded = false },
-                                        modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)
-                                    ) {
-                                        availableYears.forEach { (value, label) ->
-                                            DropdownMenuItem(text = { Text(label) }, onClick = { selectedYear = value; yearMenuExpanded = false })
-                                        }
-                                    }
-                                }
-                                Box(modifier = Modifier.weight(1f)) {
-                                    OutlinedButton(
-                                        onClick = { termMenuExpanded = true },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(termLabel.ifBlank { "选学期" }, maxLines = 1)
-                                        Spacer(modifier = Modifier.weight(1f))
-                                        Icon(Icons.Default.ArrowDropDown, null)
-                                    }
-                                    AnimatedDropdownMenu(
-                                        expanded = termMenuExpanded,
-                                        onDismissRequest = { termMenuExpanded = false },
-                                        modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)
-                                    ) {
-                                        availableTerms.forEach { (value, label) ->
-                                            DropdownMenuItem(text = { Text(label) }, onClick = { selectedTerm = value; termMenuExpanded = false })
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
-                            OutlinedButton(
-                                onClick = { fetchSelectableOptions() },
-                                modifier = Modifier.weight(1f).height(48.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            ) { Text("刷新选项") }
+                    AnimatedStepCard(
+                        stepNumber = 1,
+                        title = stringResource(R.string.qidi_connect_title),
+                        state = when {
+                            syncStep == SyncStep.Login -> StepState.ACTIVE
+                            syncStep > SyncStep.Login -> StepState.COMPLETED
+                            else -> StepState.IDLE
+                        },
+                        summaryText = stringResource(R.string.qidi_connect_complete),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = stringResource(R.string.qidi_connect_help),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Button(
-                                onClick = {
-                                    applySelectedTermToPage {
-                                        syncStep = SyncStep.Compare
-                                        subTitle = "已选择学年学期，请进行课表获取与对比"
-                                    }
-                                },
-                                enabled = availableYears.isNotEmpty() && availableTerms.isNotEmpty(),
-                                modifier = Modifier.weight(1f).height(48.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            ) { Text("确认并继续") }
+                                onClick = { startSyncFlow() },
+                                enabled = !loading,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium)
+                            ) { Text(stringResource(R.string.qidi_connect_start)) }
+                            if (loading) QidiProgressIndicator(reducedMotion)
+                        }
+                    }
+
+                    AnimatedStepCard(
+                        stepNumber = 2,
+                        title = stringResource(R.string.qidi_term_title),
+                        state = when {
+                            syncStep < SyncStep.SelectTerm -> StepState.IDLE
+                            syncStep == SyncStep.SelectTerm -> StepState.ACTIVE
+                            else -> StepState.COMPLETED
+                        },
+                        summaryText = run {
+                            val yearText = appliedYearLabel.ifBlank { stringResource(R.string.qidi_term_year_format, targetYear) }
+                            val termText = appliedTermLabel.ifBlank { stringResource(R.string.qidi_term_number_format, targetTerm) }
+                            stringResource(R.string.qidi_term_applied, yearText, termText)
+                        }
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (availableYears.isEmpty() || availableTerms.isEmpty()) {
+                                Text(stringResource(R.string.qidi_term_options_missing), style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                QidiTermSelectors(
+                                    years = availableYears,
+                                    terms = availableTerms,
+                                    selectedYear = selectedYear,
+                                    selectedTerm = selectedTerm,
+                                    yearExpanded = yearMenuExpanded,
+                                    termExpanded = termMenuExpanded,
+                                    onYearExpandedChange = { yearMenuExpanded = it },
+                                    onTermExpandedChange = { termMenuExpanded = it },
+                                    onSelectYear = { selectedYear = it },
+                                    onSelectTerm = { selectedTerm = it },
+                                )
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                OutlinedButton(
+                                    onClick = { fetchSelectableOptions() },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium)
+                                ) { Text(stringResource(R.string.qidi_term_refresh)) }
+                                Button(
+                                    onClick = {
+                                        applySelectedTermToPage {
+                                            syncStep = SyncStep.Compare
+                                            subTitle = "已选择学年学期，请进行课表获取与对比"
+                                        }
+                                    },
+                                    enabled = availableYears.isNotEmpty() && availableTerms.isNotEmpty(),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium)
+                                ) { Text(stringResource(R.string.qidi_term_confirm)) }
+                            }
+                        }
+                    }
+
+                    AnimatedStepCard(
+                        stepNumber = 3,
+                        title = stringResource(R.string.qidi_extract_title),
+                        state = when {
+                            syncStep < SyncStep.Compare -> StepState.IDLE
+                            syncStep == SyncStep.Compare -> StepState.ACTIVE
+                            else -> StepState.COMPLETED
+                        },
+                        summaryText = stringResource(R.string.qidi_extract_complete),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = stringResource(R.string.qidi_extract_help),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { startExtractFlow() },
+                                enabled = !loading,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium)
+                            ) { Text(stringResource(R.string.qidi_extract_start)) }
+                            if (loading) QidiProgressIndicator(reducedMotion)
                         }
                     }
                 }
-
-                AnimatedStepCard(
-                    stepNumber = 3,
-                    title = "提取并对比课表",
-                    state = when {
-                        syncStep < SyncStep.Compare -> StepState.IDLE
-                        syncStep == SyncStep.Compare -> StepState.ACTIVE
-                        else -> StepState.COMPLETED
-                    },
-                    summaryText = "提取与对比已完成！"
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "点击按钮开始提取数据并与本地当前学期课表对比。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = { startExtractFlow() },
-                            enabled = !loading,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) { Text("开始提取") }
-                        if (loading) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(32.dp))
             }
             WebViewBox(
                 provider = provider,
@@ -1787,7 +1806,7 @@ fun QidiAutoSyncScreen(
                 onWebViewReady = { wv ->
                     webView = wv
                     webUserAgent = wv.settings.userAgentString
-                    addLog("WebView 初始化完成", SyncLogType.INFO)
+                    addLog(R.string.qidi_log_webview_ready, SyncLogType.INFO)
                 },
                 onPageStarted = { url ->
                     pageEpoch++
@@ -1801,14 +1820,14 @@ fun QidiAutoSyncScreen(
                     }
                     if (showProgressDialog && !fallbackFlowActive) {
                         currentStep = "页面加载中"
-                        addLog("开始加载教务页面", SyncLogType.INFO)
+                        addLog(R.string.qidi_log_page_loading, SyncLogType.INFO)
                     }
                     if (url.isNotBlank()) {
                         addressBar = url
                         importViewModel.updateWebUrl(url)
                     }
                 },
-                onPageTitle = { t -> if (t.isNotBlank()) title = t },
+                onPageTitle = { t -> if (t.isNotBlank()) pageTitle = t },
                 onPageFinished = { wv, callbackUrl ->
                     // WebView 回调 URL 是浏览器实际完成加载的地址；绝不能信任页面脚本
                     // 返回的 location.href 来决定是否注入密码或更新绑定入口。
@@ -1827,7 +1846,7 @@ fun QidiAutoSyncScreen(
                     }
                     if (showProgressDialog && !fallbackFlowActive) {
                         currentStep = "页面加载完成"
-                        addLog("页面加载完成")
+                        addLog(R.string.qidi_progress_page_loaded)
                     }
                     // 检测正方登录页的错误与验证码可见性，提示用户手动输入；并在首次进入登录页/课表页时自动记录入口
                     if (provider == SyncProviderType.ZF) {
@@ -1855,7 +1874,7 @@ fun QidiAutoSyncScreen(
                                 
                                 needManualLogin = wrong || yzm
                                 if (wrong) {
-                                    loginErrorMessage = errorMsg.ifBlank { "账号或密码错误" }
+                                    loginErrorMessage = errorMsg
                                 }
                                 val yzmSrcMatch = Regex("\"yzmSrc\":\"(.*?)\"").find(txt)
                                 val yzmSrc = yzmSrcMatch?.groups?.get(1)?.value?.replace("\\/", "/").orEmpty()
@@ -1870,7 +1889,7 @@ fun QidiAutoSyncScreen(
                                         wv.loadUrl(fallbackUrl)
                                         if (showProgressDialog) {
                                             currentStep = "尝试 /jwglxt 入口"
-                                            addLog("未识别到登录入口，尝试补全 /jwglxt", SyncLogType.ACTION)
+                                            addLog(R.string.qidi_log_login_portal_try_path, SyncLogType.ACTION)
                                         }
                                         return@launch
                                     }
@@ -1880,7 +1899,7 @@ fun QidiAutoSyncScreen(
                                     subTitle = "未识别到登录入口，请检查网址是否正确"
                                     if (showProgressDialog) {
                                         currentStep = "入口地址可能不正确"
-                                        addLog("未识别到登录入口，请检查网址是否正确", SyncLogType.WARNING)
+                                        addLog(R.string.qidi_log_login_portal_not_recognized, SyncLogType.WARNING)
                                     }
                                 }
                                 val creds = credsForAutoFill
@@ -1907,33 +1926,33 @@ fun QidiAutoSyncScreen(
                                             )
                                         if (guardedScript == null) {
                                             if (showProgressDialog) {
-                                                addLog("绑定入口无效，跳过自动填充", SyncLogType.WARNING)
+                                                addLog(R.string.qidi_log_autofill_invalid_portal, SyncLogType.WARNING)
                                             }
                                         } else {
                                             val result = parseJsReturn(suspendEvaluateJs(wv, guardedScript))
                                             if (result == "autofill_origin_mismatch") {
                                                 if (showProgressDialog) {
-                                                    addLog("页面已跳转到非绑定入口，跳过自动填充", SyncLogType.INFO)
+                                                    addLog(R.string.qidi_log_autofill_redirected, SyncLogType.INFO)
                                                 }
                                             } else {
                                                 lastAutoFillUrl = injectionUrl
                                                 if (showProgressDialog) {
-                                                    addLog("已执行自动填充脚本", SyncLogType.ACTION)
+                                                    addLog(R.string.qidi_log_autofill_executed, SyncLogType.ACTION)
                                                 }
                                             }
                                         }
                                     } else if (showProgressDialog) {
-                                        addLog("当前页面不是绑定入口，跳过自动填充，请手动登录", SyncLogType.INFO)
+                                        addLog(R.string.qidi_log_autofill_unmatched_portal, SyncLogType.INFO)
                                     }
                                 }
                                 if (needManualLogin) {
-                                    subTitle = "登录异常：请手动处理${if(loginErrorMessage.isNotBlank()) " ($loginErrorMessage)" else ""}"
+                                    subTitle = "登录异常：请手动处理${loginErrorMessage?.ifBlank { "账号或密码错误" }?.let { " ($it)" }.orEmpty()}"
                                     if (showProgressDialog) {
                                         currentStep = "需要验证码或手动登录"
-                                        addLog("检测到登录失败或验证码", SyncLogType.WARNING)
-                                        if (yzm) addLog("验证码已可见", SyncLogType.ACTION)
-                                        if (wrong) addLog("检测到登录错误提示", SyncLogType.WARNING)
-                                        if (captchaUrl.isNotBlank()) addLog("验证码地址已获取", SyncLogType.ACTION)
+                                        addLog(R.string.qidi_log_sign_in_issue, SyncLogType.WARNING)
+                                        if (yzm) addLog(R.string.qidi_log_captcha_visible, SyncLogType.ACTION)
+                                        if (wrong) addLog(R.string.qidi_log_login_error_found, SyncLogType.WARNING)
+                                        if (captchaUrl.isNotBlank()) addLog(R.string.qidi_log_captcha_address_read, SyncLogType.ACTION)
                                     }
                                 }
                                 if (!needManualLogin && !isKebiao && !hasSelect && (hasMenu || loggedIn)) {
@@ -1941,7 +1960,7 @@ fun QidiAutoSyncScreen(
                                         val openMenuJs = viewModel.getScriptContent("zf_open_menu.js", "js")
                                         suspendEvaluateJs(wv, openMenuJs)
                                         lastZfMenuJumpUrl = currentWebViewUrl
-                                        addLog("尝试打开课表页面", SyncLogType.ACTION)
+                                        addLog(R.string.qidi_log_timetable_page_opening, SyncLogType.ACTION)
                                     }
                                 }
                                 if (currentWebViewUrl.isNotBlank()) {
@@ -1949,11 +1968,11 @@ fun QidiAutoSyncScreen(
                                     if (updated) {
                                         subTitle = "已自动记录登录入口，后续可直接“开始同步（$providerName）”。"
                                         if (showProgressDialog) {
-                                            addLog("已更新入口地址", SyncLogType.INFO)
+                                            addLog(R.string.qidi_log_endpoint_updated, SyncLogType.INFO)
                                         }
                                     }
                                     if (showProgressDialog) {
-                                        addLog("当前教务页面已更新", SyncLogType.INFO)
+                                        addLog(R.string.qidi_log_portal_page_updated, SyncLogType.INFO)
                                     }
                                 }
                                 if (isKebiao) {
@@ -2003,23 +2022,23 @@ fun QidiAutoSyncScreen(
                                             )
                                         if (guardedScript == null) {
                                             if (showProgressDialog) {
-                                                addLog("绑定入口无效，跳过自动填充", SyncLogType.WARNING)
+                                                addLog(R.string.qidi_log_autofill_invalid_portal, SyncLogType.WARNING)
                                             }
                                         } else {
                                             val result = parseJsReturn(suspendEvaluateJs(wv, guardedScript))
                                             if (result == "autofill_origin_mismatch") {
                                                 if (showProgressDialog) {
-                                                    addLog("页面已跳转到非绑定入口，跳过自动填充", SyncLogType.INFO)
+                                                    addLog(R.string.qidi_log_autofill_redirected, SyncLogType.INFO)
                                                 }
                                             } else {
                                                 lastAutoFillUrl = injectionUrl
                                                 if (showProgressDialog) {
-                                                    addLog("已执行自动填充脚本", SyncLogType.ACTION)
+                                                    addLog(R.string.qidi_log_autofill_executed, SyncLogType.ACTION)
                                                 }
                                             }
                                         }
                                     } else if (showProgressDialog) {
-                                        addLog("当前页面不是绑定入口，跳过自动填充，请手动登录", SyncLogType.INFO)
+                                        addLog(R.string.qidi_log_autofill_unmatched_portal, SyncLogType.INFO)
                                     }
                                 }
                                 val stateJs = viewModel.getScriptContent("zf_check_table_state.js", "js")
@@ -2048,7 +2067,7 @@ fun QidiAutoSyncScreen(
                         subTitle = "页面加载失败：$desc"
                         if (showProgressDialog) {
                             currentStep = "页面加载失败"
-                            addLog("页面加载失败：$desc", SyncLogType.ERROR)
+                            addLog(R.string.qidi_log_page_load_failed, SyncLogType.ERROR, desc)
                         }
                         reportError("页面加载失败")
                     }
@@ -2097,6 +2116,271 @@ private fun CaptchaImage(
     )
 }
 
+/** 顶部摘要保有入口编辑，并为页面内日志提供独立入口。 */
+@Composable
+private fun QidiSyncOverview(
+    isZhengfang: Boolean,
+    address: String,
+    onEditAddress: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val surfaces = rememberDawnSurfacePalette()
+    val darkSurface = surfaces.pageBackground.luminance() < 0.5f
+    val emphasis = if (darkSurface) 0.38f else 0.55f
+    val logsInteraction = remember { MutableInteractionSource() }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(DawnDesignTokens.RadiusLarge),
+        colors = CardDefaults.cardColors(
+            containerColor = lerp(surfaces.cardBackground, scheme.primaryContainer, emphasis),
+            contentColor = scheme.onSurface,
+        ),
+        border = dawnCardBorder(scheme.primary.copy(alpha = 0.22f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    modifier = Modifier.size(40.dp),
+                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                    color = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Text(
+                    text = stringResource(
+                        if (isZhengfang) R.string.qidi_overview_zhengfang else R.string.qidi_overview_title,
+                    ),
+                    style = MaterialTheme.typography.titleLarge.copy(letterSpacing = (-0.015).em),
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = address.ifBlank { stringResource(R.string.qidi_no_endpoint) },
+                    style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onEditAddress) {
+                    Text(stringResource(R.string.qidi_edit_endpoint))
+                }
+            }
+        }
+    }
+}
+
+/** 在窄屏与大字号下给学年和学期各留一行。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QidiTermSelectors(
+    years: List<Pair<String, String>>,
+    terms: List<Pair<String, String>>,
+    selectedYear: String,
+    selectedTerm: String,
+    yearExpanded: Boolean,
+    termExpanded: Boolean,
+    onYearExpandedChange: (Boolean) -> Unit,
+    onTermExpandedChange: (Boolean) -> Unit,
+    onSelectYear: (String) -> Unit,
+    onSelectTerm: (String) -> Unit,
+) {
+    BoxWithConstraints {
+        val stacked = maxWidth < 260.dp || LocalDensity.current.fontScale > 1.25f
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            maxItemsInEachRow = if (stacked) 1 else 2,
+        ) {
+            QidiTermSelector(
+                options = years,
+                selectedValue = selectedYear,
+                placeholder = stringResource(R.string.qidi_choose_year),
+                expanded = yearExpanded,
+                onExpandedChange = onYearExpandedChange,
+                onSelect = onSelectYear,
+                modifier = Modifier.weight(1f),
+            )
+            QidiTermSelector(
+                options = terms,
+                selectedValue = selectedTerm,
+                placeholder = stringResource(R.string.qidi_choose_term),
+                expanded = termExpanded,
+                onExpandedChange = onTermExpandedChange,
+                onSelect = onSelectTerm,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** 复用原有下拉菜单，选中后回传教务系统的选项值。 */
+@Composable
+private fun QidiTermSelector(
+    options: List<Pair<String, String>>,
+    selectedValue: String,
+    placeholder: String,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val selectedLabel = options.firstOrNull { it.first == selectedValue }?.second ?: selectedValue
+    Box(modifier = modifier) {
+        OutlinedButton(
+            onClick = { onExpandedChange(true) },
+            shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) {
+            Text(
+                text = selectedLabel.ifBlank { placeholder },
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+            )
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+        }
+        AnimatedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) },
+            modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
+        ) {
+            options.forEach { (value, label) ->
+                DropdownMenuItem(
+                    text = { Text(label, style = MaterialTheme.typography.bodyLarge.tabularNumbers()) },
+                    onClick = {
+                        onSelect(value)
+                        onExpandedChange(false)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 同步抽屉保留内嵌日志视口，独立回看使用关闭按钮上方的可用高度。 */
+/** 诊断仍使用原有步骤名称，界面在渲染时读取本地化资源。 */
+@Composable
+private fun qidiProgressLabel(step: String): String {
+    val label = when (step) {
+        "等待开始" -> R.string.qidi_progress_waiting
+        "读取绑定凭据" -> R.string.qidi_progress_credentials
+        "自动更新未完成" -> R.string.qidi_progress_not_finished
+        "未绑定账号" -> R.string.qidi_progress_no_account
+        "等待输入入口" -> R.string.qidi_progress_waiting_endpoint
+        "打开教务系统" -> R.string.qidi_progress_open_portal
+        "入口地址无效" -> R.string.qidi_progress_invalid_endpoint
+        "注入脚本并提取课程" -> R.string.qidi_progress_extracting
+        "WebView 未初始化" -> R.string.qidi_progress_web_unavailable
+        "未提取到有效内容" -> R.string.qidi_progress_no_content
+        "等待用户确认云端解析" -> R.string.qidi_progress_cloud_consent
+        "云端解析中" -> R.string.qidi_progress_cloud_parsing
+        "本地解析中" -> R.string.qidi_progress_local_parsing
+        "解析中" -> R.string.qidi_progress_parsing
+        "云端解析超时" -> R.string.qidi_progress_cloud_timeout
+        "解析失败" -> R.string.qidi_progress_parse_failed
+        "对比课表" -> R.string.qidi_progress_compare
+        "操作中止：未设置本地学期" -> R.string.qidi_progress_missing_term
+        "需要先导入课表" -> R.string.qidi_progress_initial_import
+        "同步未完成" -> R.string.qidi_progress_sync_incomplete
+        "课表无变动" -> R.string.qidi_progress_no_changes
+        "等待确认同步" -> R.string.qidi_progress_confirm_sync
+        "提取失败" -> R.string.qidi_progress_extract_failed
+        "等待学年学期加载" -> R.string.qidi_progress_waiting_options
+        "读取学年学期失败" -> R.string.qidi_progress_options_failed
+        "需要验证码或手动登录" -> R.string.qidi_progress_manual_login
+        "页面状态读取失败" -> R.string.qidi_progress_page_state_failed
+        "采集页面内容" -> R.string.qidi_progress_capture_page
+        "无法读取页面内容" -> R.string.qidi_progress_page_content_failed
+        "解析失败流程异常" -> R.string.qidi_progress_parse_flow_failed
+        "同步完成" -> R.string.qidi_progress_sync_complete
+        "已撤销同步" -> R.string.qidi_progress_sync_undone
+        "页面加载中" -> R.string.qidi_progress_page_loading
+        "页面加载完成" -> R.string.qidi_progress_page_loaded
+        "尝试 /jwglxt 入口" -> R.string.qidi_progress_alternate_endpoint
+        "入口地址可能不正确" -> R.string.qidi_progress_possible_invalid_endpoint
+        "页面加载失败" -> R.string.qidi_progress_page_failed
+        "等待稍后重试" -> R.string.qidi_progress_cloud_retry
+        "云端解析失败" -> R.string.qidi_progress_cloud_failed
+        else -> return step
+    }
+    return stringResource(label)
+}
+
+/** 本应用生成的错误使用本地化文案，门户和云端的原文由调用方直接显示。 */
+@Composable
+private fun qidiErrorReasonLabel(reason: String, providerName: String, providerLabel: String): String {
+    val label = when (reason) {
+        "未绑定${providerName}凭据" -> return stringResource(R.string.qidi_error_unlinked_provider, providerLabel)
+        "自动更新未完成" -> R.string.qidi_progress_not_finished
+        "WebView 未初始化" -> R.string.qidi_progress_web_unavailable
+        "入口地址无效" -> R.string.qidi_progress_invalid_endpoint
+        "未提取到有效内容" -> R.string.qidi_progress_no_content
+        "云端解析等待超时" -> R.string.qidi_progress_cloud_timeout
+        "提取失败" -> R.string.qidi_progress_extract_failed
+        "解析失败流程异常" -> R.string.qidi_progress_parse_flow_failed
+        "页面加载失败" -> R.string.qidi_progress_page_failed
+        "入口地址为空，无法自动更新" -> R.string.qidi_error_empty_endpoint
+        "解析失败或未发现课程" -> R.string.qidi_error_parse_or_empty
+        "未能正确读取学年学期选项" -> R.string.qidi_error_term_options
+        "页面内容读取失败，无法触发解析失败流程" -> R.string.qidi_error_page_content
+        "页面状态解析失败" -> R.string.qidi_error_page_state
+        else -> return reason
+    }
+    return stringResource(label)
+}
+
+/** 动画关闭时也展示并播报同步状态，常规进度条保留原生进度语义。 */
+@Composable
+private fun QidiProgressIndicator(reducedMotion: Boolean) {
+    val label = stringResource(R.string.qidi_sync_in_progress)
+    if (reducedMotion) {
+        val scheme = MaterialTheme.colorScheme
+        DawnStatusPill(
+            label, scheme.primaryContainer, scheme.onPrimaryContainer,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    } else {
+        LinearProgressIndicator(
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = label
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+    }
+}
+
+/** 状态用文字和主题柔色共同区分，日志正文保有统一的阅读对比度。 */
+private fun qidiPanelEnter(reducedMotion: Boolean): EnterTransition =
+    if (reducedMotion) {
+        fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
+    } else {
+        expandVertically(DawnMotionTokens.smoothSpring()) +
+            fadeIn(tween(DawnMotionTokens.DURATION_QUICK_MS, delayMillis = 40, easing = DawnMotionTokens.EaseOutStrong))
+    }
+
+/** 验证面板以较短的退场释放空间。 */
+private fun qidiPanelExit(reducedMotion: Boolean): ExitTransition =
+    if (reducedMotion) {
+        fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS))
+    } else {
+        shrinkVertically(DawnMotionTokens.snappySpring()) +
+            fadeOut(tween(DawnMotionTokens.DURATION_PRESS_MS, easing = DawnMotionTokens.EaseOutStrong))
+    }
+
+/** 保留步骤控件的状态驱动入口，用外侧连接线呈现三步进度。 */
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 private fun AnimatedStepCard(
@@ -2104,117 +2388,150 @@ private fun AnimatedStepCard(
     title: String,
     state: StepState,
     summaryText: String,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
-    val containerColor by animateColorAsState(
-        targetValue = if (state == StepState.ACTIVE) {
-            MaterialTheme.colorScheme.surface
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
+    val scheme = MaterialTheme.colorScheme
+    val surfaces = rememberDawnSurfacePalette()
+    val reducedMotion = LocalReducedMotion.current
+    val stateLabel = stringResource(
+        when (state) {
+            StepState.IDLE -> R.string.qidi_step_idle
+            StepState.ACTIVE -> R.string.qidi_step_active
+            StepState.COMPLETED -> R.string.qidi_step_completed
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "containerColor"
     )
-    val cardElevation by animateDpAsState(
-        targetValue = if (state == StepState.ACTIVE) 6.dp else 0.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
-        label = "elevation"
-    )
-    val titleColor by animateColorAsState(
-        targetValue = if (state == StepState.ACTIVE) MaterialTheme.colorScheme.onSurface else Color.Gray,
-        label = "titleColor"
-    )
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .zIndex(if (state == StepState.ACTIVE) 1f else 0f),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = containerColor
+    val containerColor by animateColorAsState(
+        targetValue = when (state) {
+            StepState.IDLE -> surfaces.cardMutedBackground
+            StepState.ACTIVE -> lerp(surfaces.cardBackground, scheme.primaryContainer, 0.18f)
+            StepState.COMPLETED -> surfaces.cardBackground
+        },
+        animationSpec = if (reducedMotion) snap() else tween(
+            durationMillis = DawnMotionTokens.DURATION_QUICK_MS,
+            easing = DawnMotionTokens.EaseOutStrong,
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
-    ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                AnimatedContent(
-                    targetState = state == StepState.COMPLETED,
-                    transitionSpec = {
-                        (scaleIn() + fadeIn()) with (scaleOut() + fadeOut())
-                    },
-                    label = "icon"
-                ) { isCompleted ->
-                    if (isCompleted) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .background(Color(0xFF34C759), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .border(
-                                    width = 2.dp,
-                                    color = if (state == StepState.ACTIVE) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.5f),
-                                    shape = CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = stepNumber.toString(),
-                                fontWeight = FontWeight.Bold,
-                                color = if (state == StepState.ACTIVE) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.5f)
-                            )
-                        }
-                    }
-                }
+        label = "qidiStepSurface",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (state == StepState.ACTIVE) scheme.primary.copy(alpha = 0.45f) else surfaces.cardBorder,
+        animationSpec = if (reducedMotion) snap() else tween(DawnMotionTokens.DURATION_QUICK_MS),
+        label = "qidiStepBorder",
+    )
 
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = titleColor
+    Box(modifier = Modifier.fillMaxWidth()) {
+        // 连接线跟随自然测量后的卡片高度，也跨过相邻卡片之间的间距。
+        val nodeTop = 14.dp
+        val nodeSize = 28.dp
+        Canvas(Modifier.matchParentSize()) {
+            val inset = (nodeSize / 2).toPx()
+            val x = if (layoutDirection == LayoutDirection.Ltr) inset else size.width - inset
+            val activeLine = scheme.primary.copy(alpha = 0.65f)
+            if (stepNumber > 1) {
+                drawLine(
+                    color = if (state == StepState.IDLE) scheme.outlineVariant else activeLine,
+                    start = Offset(x, 0f),
+                    end = Offset(x, nodeTop.toPx()),
+                    strokeWidth = 1.5.dp.toPx(),
                 )
             }
-
-            AnimatedVisibility(
-                visible = state != StepState.IDLE,
-                enter = expandVertically(
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                ) + fadeIn(),
-                exit = shrinkVertically(
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                ) + fadeOut()
+            if (stepNumber < 3) {
+                drawLine(
+                    color = if (state == StepState.COMPLETED) activeLine else scheme.outlineVariant,
+                    start = Offset(x, (nodeTop + nodeSize).toPx()),
+                    end = Offset(x, size.height),
+                    strokeWidth = 1.5.dp.toPx(),
+                )
+            }
+        }
+        AnimatedContent(
+            targetState = state,
+            modifier = Modifier.align(Alignment.TopStart).padding(top = nodeTop).clearAndSetSemantics {},
+            transitionSpec = {
+                val enterDuration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_QUICK_MS
+                val exitDuration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_PRESS_MS
+                fadeIn(tween(enterDuration, easing = DawnMotionTokens.EaseOutStrong)) togetherWith
+                    fadeOut(tween(exitDuration, easing = DawnMotionTokens.EaseOutStrong))
+            },
+            label = "qidiTimelineNode",
+        ) { nodeState ->
+            val (background, foreground) = when (nodeState) {
+                StepState.IDLE -> surfaces.cardMutedBackground to scheme.onSurfaceVariant
+                StepState.ACTIVE -> scheme.primaryContainer to scheme.onPrimaryContainer
+                StepState.COMPLETED -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+            }
+            Surface(
+                modifier = Modifier.size(nodeSize),
+                shape = CircleShape,
+                color = background,
+                contentColor = foreground,
+                border = dawnCardBorder(),
             ) {
-                Column(modifier = Modifier.padding(top = 16.dp, start = 40.dp)) {
-                    AnimatedContent(
-                        targetState = state,
-                        transitionSpec = {
-                            (fadeIn(animationSpec = tween(220, delayMillis = 90)) with fadeOut(animationSpec = tween(90)))
-                                .using(SizeTransform(clip = false))
-                        },
-                        label = "content"
-                    ) { currentState ->
-                        if (currentState == StepState.COMPLETED) {
-                            Text(
-                                text = summaryText,
-                                color = Color(0xFF34C759),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
+                Box(contentAlignment = Alignment.Center) {
+                    if (nodeState == StepState.COMPLETED) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    } else {
+                        Text(
+                            text = stepNumber.toString(),
+                            style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 40.dp, bottom = if (stepNumber < 3) 12.dp else 0.dp),
+            shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
+            colors = CardDefaults.cardColors(
+                containerColor = containerColor,
+                contentColor = scheme.onSurface,
+            ),
+            border = BorderStroke(1.2.dp, borderColor),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = title,
+                    color = if (state == StepState.IDLE) scheme.onSurfaceVariant else scheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics {
+                        heading()
+                        stateDescription = stateLabel
+                    },
+                )
+                AnimatedContent(
+                    targetState = state,
+                    transitionSpec = {
+                        val enter = if (reducedMotion) {
+                            fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
                         } else {
-                            content()
+                            fadeIn(tween(DawnMotionTokens.DURATION_MENU_MS, delayMillis = 50, easing = DawnMotionTokens.EaseOutStrong))
                         }
+                        val exit = fadeOut(tween(
+                            if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_PRESS_MS,
+                            easing = DawnMotionTokens.EaseOutStrong,
+                        ))
+                        (enter togetherWith exit).using(
+                            SizeTransform { _, _ ->
+                                if (reducedMotion) snap() else DawnMotionTokens.smoothSpring()
+                            },
+                        )
+                    },
+                    label = "qidiStepContent",
+                ) { bodyState ->
+                    when (bodyState) {
+                        StepState.IDLE -> Unit
+                        StepState.ACTIVE -> Column(modifier = Modifier.padding(top = 12.dp)) { content() }
+                        StepState.COMPLETED -> Text(
+                            text = summaryText,
+                            color = scheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
                     }
                 }
             }
