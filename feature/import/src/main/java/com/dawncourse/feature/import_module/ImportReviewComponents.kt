@@ -47,27 +47,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 
 /** 按实际发生日显示课次，课程块时间来自各日本身的作息和调课。 */
 @Composable
@@ -436,8 +415,6 @@ private fun ImportFormHeading(label: Int) {
 
 /** 核对事务返回的真实差异。合并允许逐条勾选，替换必须再次明确确认。 */
 @OptIn(ExperimentalLayoutApi::class)
-private val weekdays = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-
 @Composable
 internal fun ImportChangesDialog(
     preview: ImportChangePreview,
@@ -453,62 +430,119 @@ internal fun ImportChangesDialog(
     val added = preview.changes.count { it.before == null && it.id in selected }
     val removed = preview.changes.count { it.after == null && it.id in selected }
     val updated = selected.size - added - removed
-    AlertDialog(
+    val reduced = LocalReducedMotion.current
+    val scheme = MaterialTheme.colorScheme
+    val title = when {
+        replace && allowSelection -> R.string.review_v2_sync_title
+        replace -> R.string.review_v2_replace_title
+        else -> R.string.review_v2_merge_title
+    }
+    val submit = when {
+        replace && allowSelection -> R.string.review_v2_apply_changes
+        replace -> R.string.review_v2_replace
+        else -> R.string.review_v2_merge
+    }
+
+    DawnActionDialog(
+        title = stringResource(title),
+        subtitle = target.takeIf(String::isNotBlank),
         onDismissRequest = onDismiss,
-        title = { Text(if (replace && allowSelection) "确认同步差异" else if (replace) "确认替换课程" else "确认合并课程") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("$target\n新增 $added 项 · 移除 $removed 项 · 更新 $updated 项")
-                LazyColumn(Modifier.heightIn(max = 260.dp)) {
-                    items(additions, key = { it.id }) { change ->
-                        ImportChangeRow(change, change.id in selected, allowSelection) { toggle(change.id, it) }
-                    }
-                    if (removals.isNotEmpty()) {
-                        item {
-                            Text(
-                                "移除原记录需逐条确认",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        items(removals, key = { it.id }) { change ->
-                            ImportChangeRow(change, change.id in selected, true) { toggle(change.id, it) }
-                        }
+        onClose = onDismiss,
+        scrollContent = false,
+        actions = { enabled ->
+            TextButton(onClick = onDismiss, enabled = enabled) { Text(stringResource(R.string.review_v2_return)) }
+            Button(
+                onClick = { if (selected.isNotEmpty()) onConfirm(selected) },
+                enabled = enabled && selected.isNotEmpty(),
+                colors = if (removed > 0) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
+                else ButtonDefaults.buttonColors(),
+            ) { Text(stringResource(submit)) }
+        },
+    ) {
+        LazyColumn(
+            Modifier.fillMaxWidth().heightIn(max = 480.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "summary") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DawnStatusPill(stringResource(R.string.review_v2_added_count, added), scheme.primaryContainer, scheme.onPrimaryContainer)
+                    DawnStatusPill(stringResource(R.string.review_v2_updated_count, updated), scheme.secondaryContainer, scheme.onSecondaryContainer)
+                    DawnStatusPill(stringResource(R.string.review_v2_removed_count, removed), scheme.errorContainer, scheme.onErrorContainer)
+                }
+            }
+            items(additions, key = { it.id }) { change ->
+                ImportChangeRow(change, change.id in selected, allowSelection, if (reduced) Modifier else Modifier.animateItem()) {
+                    toggle(change.id, it)
+                }
+            }
+            if (removals.isNotEmpty()) {
+                item(key = "remove_note") {
+                    Text(stringResource(R.string.review_v2_confirm_each_removal), style = MaterialTheme.typography.labelLarge, color = scheme.error)
+                }
+                items(removals, key = { it.id }) { change ->
+                    ImportChangeRow(change, change.id in selected, true, if (reduced) Modifier else Modifier.animateItem()) {
+                        toggle(change.id, it)
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { onConfirm(selected) }, enabled = selected.isNotEmpty()) {
-            Text(if (replace && allowSelection) "应用所选变更" else if (replace) "确认替换" else "确认合并")
-        } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("返回检查") } },
-    )
+        }
+    }
 }
 
-/** 显示事务计划中的一条明确变更。 */
+/** 变更行只传回原差异 ID，整行和复选框提供一个可访问的选中动作。 */
 @Composable
 private fun ImportChangeRow(
     change: ImportCourseChange,
     checked: Boolean,
     selectable: Boolean,
+    modifier: Modifier,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val course = change.after ?: change.before ?: return
+    val scheme = MaterialTheme.colorScheme
+    val removing = change.after == null
+    val adding = change.before == null
     val label = when {
-        change.after == null -> "移除"
-        change.before == null -> "新增"
-        else -> "更新"
+        removing -> R.string.review_v2_removed
+        adding -> R.string.review_v2_added
+        else -> R.string.review_v2_updated
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (selectable) Checkbox(checked, onCheckedChange = onCheckedChange)
-        Text(
-            "$label · ${course.name}\n${weekdays.getOrNull(course.dayOfWeek - 1).orEmpty()} " +
-                "第 ${course.startSection} 节起 · ${course.startWeek}–${course.endWeek} 周",
-            style = MaterialTheme.typography.bodySmall,
-        )
+    val (container, content) = when {
+        removing -> scheme.errorContainer to scheme.onErrorContainer
+        adding -> scheme.primaryContainer to scheme.onPrimaryContainer
+        else -> scheme.secondaryContainer to scheme.onSecondaryContainer
+    }
+    val shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium)
+    Surface(
+        modifier = modifier.fillMaxWidth().clip(shape)
+            .then(if (selectable) Modifier.toggleable(checked, role = Role.Checkbox, onValueChange = onCheckedChange) else Modifier),
+        shape = shape,
+        color = rememberDawnSurfacePalette().cardBackground,
+        border = dawnCardBorder(),
+    ) {
+        Row(
+            Modifier.heightIn(min = 48.dp).padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selectable) Checkbox(checked, onCheckedChange = null)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DawnStatusPill(stringResource(label), container, content)
+                Text(course.name, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(
+                        R.string.review_v2_change_schedule, weekdayLabel(course.dayOfWeek),
+                        course.startSection, course.startWeek, course.endWeek,
+                    ),
+                    style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
+/** 星期与投影日期使用同一套周一至周日的顺序。 */
 @Composable
 private fun weekdayLabel(day: Int): String =
     androidx.compose.ui.res.stringArrayResource(R.array.review_v2_weekdays).getOrNull(day - 1).orEmpty()

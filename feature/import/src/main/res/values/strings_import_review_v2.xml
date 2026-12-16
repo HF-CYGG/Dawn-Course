@@ -34,6 +34,21 @@
     <string name="review_v2_problem_periods">节次范围</string>
     <string name="review_v2_problem_weeks">起止周</string>
     <string name="review_v2_problem_week_type">单双周</string>
+    <string name="review_v2_sync_title">确认同步差异</string>
+    <string name="review_v2_replace_title">确认替换课程</string>
+    <string name="review_v2_merge_title">确认合并课程</string>
+    <string name="review_v2_apply_changes">应用所选变更</string>
+    <string name="review_v2_replace">确认替换</string>
+    <string name="review_v2_merge">确认合并</string>
+    <string name="review_v2_return">返回检查</string>
+    <string name="review_v2_added_count">新增 %1$d 项</string>
+    <string name="review_v2_updated_count">更新 %1$d 项</string>
+    <string name="review_v2_removed_count">移除 %1$d 项</string>
+    <string name="review_v2_confirm_each_removal">移除原记录需逐条确认</string>
+    <string name="review_v2_removed">移除</string>
+    <string name="review_v2_added">新增</string>
+    <string name="review_v2_updated">更新</string>
+    <string name="review_v2_change_schedule">%1$s · 第 %2$d 节起 · 第 %3$d–%4$d 周</string>
     <string-array name="review_v2_weekdays">
         <item>周一</item>
         <item>周二</item>

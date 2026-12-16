@@ -34,6 +34,21 @@
     <string name="review_v2_problem_periods">period range</string>
     <string name="review_v2_problem_weeks">week range</string>
     <string name="review_v2_problem_week_type">odd or even weeks</string>
+    <string name="review_v2_sync_title">Review sync changes</string>
+    <string name="review_v2_replace_title">Review timetable replacement</string>
+    <string name="review_v2_merge_title">Review timetable merge</string>
+    <string name="review_v2_apply_changes">Apply selected changes</string>
+    <string name="review_v2_replace">Confirm replacement</string>
+    <string name="review_v2_merge">Confirm merge</string>
+    <string name="review_v2_return">Back to review</string>
+    <string name="review_v2_added_count">Add %1$d</string>
+    <string name="review_v2_updated_count">Update %1$d</string>
+    <string name="review_v2_removed_count">Remove %1$d</string>
+    <string name="review_v2_confirm_each_removal">Select each original record you want to remove.</string>
+    <string name="review_v2_removed">Remove</string>
+    <string name="review_v2_added">Add</string>
+    <string name="review_v2_updated">Update</string>
+    <string name="review_v2_change_schedule">%1$s · starts at period %2$d · weeks %3$d–%4$d</string>
     <string-array name="review_v2_weekdays">
         <item>Mon</item>
         <item>Tue</item>
