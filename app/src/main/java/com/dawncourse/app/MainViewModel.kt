@@ -325,7 +325,7 @@ class MainViewModel @Inject constructor(
 
     init {
         // 进程重建时从持久状态补齐专用恢复 Work；不依赖通知权限或触发器注册表。
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = runSuspendCatching {
                 muteRecoveryController.reconcilePersistedState()
             }
@@ -411,7 +411,7 @@ class MainViewModel @Inject constructor(
             eventChannel.send(MainUiEvent.MuteRecoveryOperationFailed)
         }.stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.WhileSubscribed(),
             initialValue = emptyList()
         )
 

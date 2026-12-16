@@ -72,12 +72,11 @@ import com.dawncourse.feature.timetable.TimetableQuickAdd
 import com.dawncourse.feature.timetable.notification.ReminderDiagnosticsRoute
 import com.dawncourse.feature.timetable.notification.ReminderScheduler
 import com.dawncourse.app.sync.WebDavAutoSyncScheduler
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
 import com.dawncourse.feature.widget.WidgetCourseLink
@@ -116,10 +115,15 @@ import androidx.compose.ui.platform.LocalView
 import android.os.Trace
 import java.util.concurrent.atomic.AtomicBoolean
 import com.dawncourse.core.domain.util.runSuspendCatching
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.LifecycleEventObserver
+import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.components.DawnSectionCard
+import com.dawncourse.core.ui.theme.DawnDesignTokens
 
 /**
  * 应用程序主 Activity
@@ -312,7 +316,7 @@ class MainActivity : ComponentActivity() {
                 DatabaseStartupUiDecision.LiveRoot -> {
             val viewModel = requireNotNull(databaseViewModel)
             val uiState = liveUiState
-            val exhaustedMuteRecoveries by viewModel.exhaustedMuteRecoveries.collectAsState()
+            val exhaustedMuteRecoveries by viewModel.exhaustedMuteRecoveries.collectAsStateWithLifecycle()
             var liveRootDrawn by remember { mutableStateOf(false) }
             // 全局 UpdateViewModel
             val updateViewModel: UpdateViewModel = hiltViewModel()
@@ -417,13 +421,15 @@ class MainActivity : ComponentActivity() {
 
             // 静音恢复的启动/重试/释放失败均只展示固定文案，不泄漏系统实现细节。
             LaunchedEffect(Unit) {
-                viewModel.eventFlow.collect { event ->
-                    when (event) {
-                        MainUiEvent.MuteRecoveryOperationFailed -> Toast.makeText(
-                            this@MainActivity,
-                            R.string.mute_recovery_operation_failed,
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    viewModel.eventFlow.collect { event ->
+                        when (event) {
+                            MainUiEvent.MuteRecoveryOperationFailed -> Toast.makeText(
+                                this@MainActivity,
+                                R.string.mute_recovery_operation_failed,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                     }
                 }
             }
@@ -937,16 +943,39 @@ class MainActivity : ComponentActivity() {
 
                         // 静音恢复责任来自持久 Store；即使通知权限关闭，前台仍必须可见且不可静默消失。
                         exhaustedMuteRecoveries.firstOrNull()?.let { recovery ->
-                            AlertDialog(
+                            // 权限页返回只刷新当前弹窗的按钮文字，仍在触发动作时读取实际权限。
+                            fun canRestoreRinger(): Boolean =
+                                Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                                    getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
+
+                            var hasMuteAccess by remember { mutableStateOf(canRestoreRinger()) }
+                            DisposableEffect(this@MainActivity) {
+                                val observer = LifecycleEventObserver { _, event ->
+                                    if (event == Lifecycle.Event.ON_RESUME) hasMuteAccess = canRestoreRinger()
+                                }
+                                lifecycle.addObserver(observer)
+                                onDispose { lifecycle.removeObserver(observer) }
+                            }
+                            val scheme = MaterialTheme.colorScheme
+                            DawnActionDialog(
                                 onDismissRequest = {},
-                                title = { Text(stringResource(R.string.mute_recovery_dialog_title)) },
-                                text = { Text(stringResource(R.string.mute_recovery_dialog_content)) },
-                                confirmButton = {
-                                    TextButton(
+                                dismissOnBackPress = false,
+                                dismissOnClickOutside = false,
+                                title = stringResource(R.string.mute_recovery_dialog_title),
+                                icon = Icons.Rounded.Warning,
+                                iconTint = scheme.error,
+                                actions = { enabled ->
+                                    OutlinedButton(
+                                        enabled = enabled,
+                                        onClick = { viewModel.releaseMuteRecovery(recovery.key) },
+                                    ) {
+                                        Text(stringResource(R.string.mute_recovery_release))
+                                    }
+                                    Button(
+                                        enabled = enabled,
                                         onClick = {
-                                            val manager = getSystemService(NotificationManager::class.java)
-                                            val hasAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-                                                manager.isNotificationPolicyAccessGranted
+                                            val hasAccess = canRestoreRinger()
+                                            hasMuteAccess = hasAccess
                                             if (hasAccess) {
                                                 viewModel.retryMuteRecovery(recovery.key)
                                             } else {
@@ -956,19 +985,27 @@ class MainActivity : ComponentActivity() {
                                                     // 系统设置页不可用时保留当前恢复面板，供用户稍后重试。
                                                 }
                                             }
-                                        }
+                                        },
                                     ) {
-                                        Text(stringResource(R.string.mute_recovery_retry))
+                                        Text(stringResource(
+                                            if (hasMuteAccess) R.string.mute_recovery_retry
+                                            else R.string.mute_recovery_open_permission
+                                        ))
                                     }
                                 },
-                                dismissButton = {
-                                    TextButton(
-                                        onClick = { viewModel.releaseMuteRecovery(recovery.key) }
-                                    ) {
-                                        Text(stringResource(R.string.mute_recovery_release))
-                                    }
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                                    color = scheme.errorContainer,
+                                    contentColor = scheme.onErrorContainer,
+                                ) {
+                                    Text(
+                                        stringResource(R.string.mute_recovery_dialog_content),
+                                        modifier = Modifier.padding(12.dp),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
                                 }
-                            )
+                            }
                         }
 
                         // 上次启动崩溃报告弹窗
