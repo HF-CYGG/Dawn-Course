@@ -11,6 +11,7 @@ import androidx.test.uiautomator.Until
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 
 /**
@@ -24,13 +25,16 @@ class DawnCourseBaselineProfile {
     @get:Rule
     val baselineProfileRule = BaselineProfileRule()
 
+    @get:Rule
+    val testName = TestName()
+
     @Before
     fun seedStableDataset() {
         check(InstrumentationRegistry.getArguments().getString("dawn.benchmark.isolatedTarget") == "true") {
             "Dawn profile capture requires a dedicated device and dawn.benchmark.isolatedTarget=true"
         }
         BaselineProfileSeedClient.checkTargetManifest()
-        check(BaselineProfileSeedClient.seedCourses() >= MINIMUM_COURSE_COUNT) {
+        check(BaselineProfileSeedClient.seedCourses(snapshotHit = testName.methodName == "startup_toToday") >= MINIMUM_COURSE_COUNT) {
             "Baseline Profile seed did not create the required course dataset"
         }
     }

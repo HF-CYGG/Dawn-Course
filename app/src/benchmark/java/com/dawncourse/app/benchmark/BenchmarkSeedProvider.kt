@@ -1,5 +1,6 @@
 package com.dawncourse.app.benchmark
 
+import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
@@ -53,7 +54,14 @@ import java.time.temporal.TemporalAdjusters
  * 它不会出现在 debug、release 或生产 manifest，所有写入仅针对基准测试安装的 app 数据目录。
  */
 class BenchmarkSeedProvider : ContentProvider() {
-    override fun onCreate(): Boolean = context != null
+    private val activityProbe = BenchmarkActivityProbe()
+
+    override fun onCreate(): Boolean {
+        val application = context?.applicationContext as? Application ?: return false
+        checkIsolatedPackage(application.packageName)
+        application.registerActivityLifecycleCallbacks(activityProbe)
+        return true
+    }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         checkIsolatedPackage(requireNotNull(context).packageName)
@@ -62,6 +70,7 @@ class BenchmarkSeedProvider : ContentProvider() {
             METHOD_SEED_COURSES -> seedCourses()
             "seed_snapshot_hit" -> seedCourses(snapshotHit = true)
             "seed_snapshot_miss" -> seedCourses(snapshotHit = false)
+            "resumed_activity" -> activityProbe.read()
             METHOD_WIDGET_DATA_BUILD -> buildWidgetTimeline()
             else -> throw IllegalArgumentException("Unsupported benchmark method: $method")
         }

@@ -1,5 +1,7 @@
 package com.dawncourse.benchmark
 
+import android.os.SystemClock
+import android.os.Trace
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
@@ -12,15 +14,17 @@ import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import org.junit.Before
 import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.Before
 
 /** P0 的可重复 Macrobenchmark 旅程；所有数据均由 benchmark-only Provider 写入。 */
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalMetricApi::class)
 class DawnCourseMacrobenchmark {
     @get:Rule
     val benchmarkRule = MacrobenchmarkRule()
@@ -29,53 +33,30 @@ class DawnCourseMacrobenchmark {
     fun requireDedicatedDevice() = requireIsolatedBenchmarkTarget()
 
     @Test
-    fun coldStart_toToday() = benchmarkRule.measureRepeated(
-        packageName = TARGET_PACKAGE,
-        metrics = listOf(StartupTimingMetric(), FrameTimingMetric()),
-        compilationMode = CompilationMode.None(),
-        startupMode = StartupMode.COLD,
-        iterations = ITERATIONS,
-        setupBlock = {
-            BenchmarkSeedClient.seedCourses()
-            pressHome()
-        }
-    ) {
-        startActivityAndWait()
-        waitForTimetable()
-    }
+    fun coldStart_toToday() = measureStartup("coldStart_toToday", StartupMode.COLD, snapshotHit = true)
 
     @Test
-    fun coldStart_toToday_withBaselineProfile() = benchmarkRule.measureRepeated(
-        packageName = TARGET_PACKAGE,
-        metrics = listOf(StartupTimingMetric(), FrameTimingMetric()),
+    fun coldStart_toToday_withBaselineProfile() = measureStartup(
+        "coldStart_toToday_withBaselineProfile", StartupMode.COLD, snapshotHit = true,
         compilationMode = CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
-        startupMode = StartupMode.COLD,
-        iterations = ITERATIONS,
-        setupBlock = {
-            BenchmarkSeedClient.seedCourses()
-            pressHome()
-        }
-    ) {
-        startActivityAndWait()
-        waitForTimetable()
-    }
+        profileMode = "require",
+    )
 
     @Test
-    fun coldStart_toWeekTimetable() = benchmarkRule.measureRepeated(
-        packageName = TARGET_PACKAGE,
-        metrics = listOf(StartupTimingMetric(), FrameTimingMetric()),
-        compilationMode = CompilationMode.None(),
-        startupMode = StartupMode.COLD,
-        iterations = ITERATIONS,
-        setupBlock = {
-            BenchmarkSeedClient.seedCourses()
-            pressHome()
-        }
-    ) {
-        startActivityAndWait()
-        waitForTimetable()
-        selectWeek(WEEK_FOR_COLD_START)
-    }
+    fun coldStart_toWeekTimetable() = measureStartup(
+        "coldStart_toWeekTimetable", StartupMode.COLD, snapshotHit = true, selectWeek = WEEK_FOR_COLD_START,
+    )
+
+    @Test
+    fun coldStart_toToday_withoutSnapshot() = measureStartup(
+        "coldStart_toToday_withoutSnapshot", StartupMode.COLD, snapshotHit = false,
+    )
+
+    @Test
+    fun warmStart_toToday() = measureStartup("warmStart_toToday", StartupMode.WARM, snapshotHit = true)
+
+    @Test
+    fun hotReturn_toSameActivity() = measureStartup("hotReturn_toSameActivity", StartupMode.HOT, snapshotHit = true)
 
     @Test
     fun switchWeek_fiveTimes() = benchmarkRule.measureRepeated(
@@ -119,23 +100,9 @@ class DawnCourseMacrobenchmark {
     }
 
     @Test
-    fun roomColdQuery_toTimetableUiState_withSeededLargeDataset() = benchmarkRule.measureRepeated(
-        packageName = TARGET_PACKAGE,
-        // StartupTimingMetric 的 TTFD 由 TimetableScreen 的 ReportDrawnWhen 在真实 UiState.Success 后上报。
-        metrics = listOf(StartupTimingMetric(), FrameTimingMetric()),
-        compilationMode = CompilationMode.None(),
-        startupMode = StartupMode.COLD,
-        iterations = ITERATIONS,
-        setupBlock = {
-            BenchmarkSeedClient.seedCourses()
-            // StartupMode.COLD 会在 setup 完成后统一停止目标进程；这里手动
-            // killProcess() 会破坏 Macrobenchmark 的冷启动前置状态检查。
-            pressHome()
-        }
-    ) {
-        startActivityAndWait()
-        waitForTimetable()
-    }
+    fun roomColdQuery_toTimetableUiState_withSeededLargeDataset() = measureStartup(
+        "roomColdQuery_toTimetableUiState_withSeededLargeDataset", StartupMode.COLD, snapshotHit = false,
+    )
 
     @Test
     @OptIn(ExperimentalMetricApi::class)
@@ -154,6 +121,93 @@ class DawnCourseMacrobenchmark {
         }
     }
 
+    /** 启动、课表就绪与首次用户操作共用一轮 Perfetto 采集。 */
+    private fun measureStartup(
+        journey: String,
+        mode: StartupMode,
+        snapshotHit: Boolean,
+        compilationMode: CompilationMode = CompilationMode.None(),
+        profileMode: String = "none",
+        selectWeek: Int? = null,
+    ) {
+        val evidence = DawnStartupEvidence(journey, mode, snapshotHit, profileMode)
+        val metrics = buildList {
+            if (mode != StartupMode.HOT) add(StartupTimingMetric())
+            add(FrameTimingMetric())
+            add(evidence)
+        }
+        var before: BenchmarkSeedClient.ActivityIdentity? = null
+        try {
+            benchmarkRule.measureRepeated(
+                packageName = TARGET_PACKAGE,
+                metrics = metrics,
+                compilationMode = compilationMode,
+                startupMode = mode,
+                iterations = ITERATIONS,
+                setupBlock = {
+                    // 先结束上轮 MainActivity，避免仍在运行的刷新任务污染本轮夹具。
+                    // COLD 的最终停进程及缓存准备仍由 Macrobenchmark 在 setup 之后完成。
+                    killProcess()
+                    evidence.snapshotProtocol = BenchmarkSeedClient.seedStartup(snapshotHit)
+                    if (mode != StartupMode.COLD) {
+                        startActivityAndWait()
+                        waitForTimetable()
+                        before = checkNotNull(BenchmarkSeedClient.resumedActivity())
+                    }
+                    pressHome()
+                    check(device.wait(Until.gone(By.pkg(TARGET_PACKAGE).depth(0)), UI_TIMEOUT_MS)) {
+                        "The target did not leave the foreground before the measured launch"
+                    }
+                },
+            ) {
+                val requestedAt = SystemClock.elapsedRealtimeNanos()
+                Trace.beginSection("DawnBenchmark#RequestLaunch")
+                try {
+                    startActivityAndWait()
+                } finally {
+                    Trace.endSection()
+                }
+                val readyAt = if (device.wait(Until.hasObject(By.res(TIMETABLE_READY_TEST_TAG)), UI_TIMEOUT_MS)) {
+                    SystemClock.elapsedRealtimeNanos()
+                } else null
+                val action = if (readyAt != null) openWeekPicker() else null
+                val after = BenchmarkSeedClient.resumedActivity()
+                evidence.observation = DawnStartupObservation(requestedAt, readyAt, action, before, after)
+                if (selectWeek != null && action?.observedAt != null) selectWeekFromOpenPicker(selectWeek)
+            }
+        } finally {
+            evidence.write()
+        }
+    }
+
+    /** 首次操作实际点击周次控件，观察弹出层的可访问资源节点。 */
+    private fun MacrobenchmarkScope.openWeekPicker(): DawnFirstAction? {
+        val options = By.res(WEEK_OPTIONS_TEST_TAG)
+        if (device.hasObject(options)) return null
+        val switch = device.wait(Until.findObject(By.res(WEEK_SWITCH_TEST_TAG)), UI_TIMEOUT_MS) ?: return null
+        val clickedAt = SystemClock.elapsedRealtimeNanos()
+        Trace.beginSection("DawnBenchmark#FirstActionOpenWeekPicker")
+        return try {
+            switch.click()
+            val popup = device.wait(Until.findObject(options), UI_TIMEOUT_MS)
+            val observedAt = if (popup != null) SystemClock.elapsedRealtimeNanos() else null
+            val title = popup?.accessibilityNodeInfo?.window?.title?.toString()
+                ?.takeIf(String::isNotBlank) ?: if (popup != null) popupWindowTitle() else null
+            if (popup != null) device.waitForIdle()
+            DawnFirstAction(clickedAt, observedAt, SystemClock.elapsedRealtimeNanos(), title)
+        } finally {
+            Trace.endSection()
+        }
+    }
+
+    /** Compose 使用目标 APK 的本地化弹窗标题作为独立 Window 的名称。 */
+    private fun popupWindowTitle(): String? {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val resources = instrumentation.context.packageManager.getResourcesForApplication(TARGET_PACKAGE)
+        val title = resources.getIdentifier("default_popup_window_title", "string", TARGET_PACKAGE)
+        return if (title != 0) resources.getString(title).takeIf(String::isNotBlank) else null
+    }
+
     private fun MacrobenchmarkScope.waitForTimetable() {
         check(device.wait(Until.hasObject(By.res(TIMETABLE_READY_TEST_TAG)), UI_TIMEOUT_MS)) {
             "Timetable content was not rendered from TimetableUiState.Success"
@@ -165,7 +219,11 @@ class DawnCourseMacrobenchmark {
             "Week switch was not available after ${UI_TIMEOUT_MS}ms"
         }
         weekSwitch.click()
-        val weekOptions = checkNotNull(
+        selectWeekFromOpenPicker(week)
+    }
+
+    private fun MacrobenchmarkScope.selectWeekFromOpenPicker(week: Int) {
+        val weekOptions: UiObject2 = checkNotNull(
             device.wait(Until.findObject(By.res(WEEK_OPTIONS_TEST_TAG)), UI_TIMEOUT_MS)
         ) { "Week options were not available in the picker after ${UI_TIMEOUT_MS}ms" }
         val selector = By.res("$WEEK_OPTION_TEST_TAG_PREFIX$week")

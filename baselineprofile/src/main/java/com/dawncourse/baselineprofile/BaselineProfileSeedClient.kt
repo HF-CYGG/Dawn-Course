@@ -25,7 +25,12 @@ internal object BaselineProfileSeedClient {
         ) { "The installed Profile provider or signature permission does not match $target" }
     }
 
-    fun seedCourses(): Int = callProvider("seed_courses").getInt("course_count")
+    /** Startup Profile 从快照命中入口采集，其余旅程保留原基表夹具。 */
+    fun seedCourses(snapshotHit: Boolean): Int = if (snapshotHit) {
+        callProvider("seed_snapshot_hit", SETUP_ACTIVITY).getInt("course_count")
+    } else {
+        callProvider("seed_courses").getInt("course_count")
+    }
 
     fun buildWidgetTimeline(): Int = callProvider("widget_data_build").getInt("course_count")
 
@@ -55,5 +60,6 @@ internal object BaselineProfileSeedClient {
     }
 
     private const val TARGET_ACTIVITY = "com.dawncourse.app.MainActivity"
+    private const val SETUP_ACTIVITY = "com.dawncourse.app.benchmark.BenchmarkSetupActivity"
     private val ISOLATED_PACKAGES = setOf("com.dawncourse.app.profilecollector", "com.dawncourse.app.profilebenchmark")
 }

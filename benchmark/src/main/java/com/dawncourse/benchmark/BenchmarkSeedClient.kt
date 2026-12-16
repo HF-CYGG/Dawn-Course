@@ -32,8 +32,28 @@ internal object BenchmarkSeedClient {
 
     fun buildWidgetTimeline(): Int = call("widget_data_build").getInt("course_count")
 
-    private fun call(method: String): Bundle {
-        ensureTargetProcessRunning(TARGET_ACTIVITY)
+    /** 冷启动夹具从空准备页落盘，避免 MainActivity 提前读取或自动刷新快照。 */
+    fun seedStartup(snapshotHit: Boolean): Int {
+        ensureTargetProcessRunning(SETUP_ACTIVITY)
+        val seed = call(if (snapshotHit) "seed_snapshot_hit" else "seed_snapshot_miss", launch = false)
+        check(seed.getInt("course_count") >= 120) { "Incomplete startup fixture" }
+        return seed.getInt("snapshot_protocol_version").also {
+            check(it > 0) { "Missing startup snapshot protocol version" }
+        }
+    }
+
+    /** 查询当前已 resume 的 MainActivity，原地读取且不借助 Activity 启动。 */
+    fun resumedActivity(): ActivityIdentity? {
+        val result = call("resumed_activity", launch = false)
+        val pid = result.getInt("pid")
+        val activity = result.getInt("activity_generation")
+        return if (pid > 0 && activity > 0) ActivityIdentity(pid, activity) else null
+    }
+
+    data class ActivityIdentity(val pid: Int, val generation: Int)
+
+    private fun call(method: String, launch: Boolean = true): Bundle {
+        if (launch) ensureTargetProcessRunning(TARGET_ACTIVITY)
         return requireNotNull(
             InstrumentationRegistry.getInstrumentation()
                 .context
@@ -58,6 +78,7 @@ internal object BenchmarkSeedClient {
     }
 
     private const val TARGET_ACTIVITY = "$TARGET_PACKAGE/com.dawncourse.app.MainActivity"
+    private const val SETUP_ACTIVITY = "$TARGET_PACKAGE/com.dawncourse.app.benchmark.BenchmarkSetupActivity"
 }
 
 /** connected 测试必须由已隔离单一设备的负责人显式启用。 */
