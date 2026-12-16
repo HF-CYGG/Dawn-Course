@@ -9,6 +9,11 @@
     <string name="dawn_time_input">Enter time</string>
     <string name="dawn_time_switch_dial">Switch to clock dial</string>
     <string name="dawn_time_switch_input">Switch to keyboard input</string>
+    <string name="dawn_week_all">Select all</string>
+    <string name="dawn_week_odd">Odd weeks</string>
+    <string name="dawn_week_even">Even weeks</string>
+    <string name="dawn_week_number">Week %1$s</string>
+    <string name="dawn_week_highlighted">Week %1$s, highlighted</string>
     <string name="dawn_batch_title">Quick schedule setup</string>
     <string name="dawn_batch_subtitle">Generate times for the whole day</string>
     <string name="dawn_batch_basic">Period lengths</string>

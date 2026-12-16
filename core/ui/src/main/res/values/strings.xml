@@ -9,6 +9,11 @@
     <string name="dawn_time_input">输入时间</string>
     <string name="dawn_time_switch_dial">切换至表盘模式</string>
     <string name="dawn_time_switch_input">切换至键盘输入</string>
+    <string name="dawn_week_all">全选</string>
+    <string name="dawn_week_odd">单周</string>
+    <string name="dawn_week_even">双周</string>
+    <string name="dawn_week_number">第 %1$s 周</string>
+    <string name="dawn_week_highlighted">第 %1$s 周，提示周</string>
     <string name="dawn_batch_title">快捷节次设置</string>
     <string name="dawn_batch_subtitle">快速生成全天课程时间表</string>
     <string name="dawn_batch_basic">基础设置</string>
