@@ -41,28 +41,6 @@ class MuteSessionCoordinatorTest {
     }
 
     @Test
-    fun `覆盖升级中旧 mute 已执行时无新会话也可安全恢复`() {
-        val store = FakeMuteSessionStore()
-        val ringer = FakeRingerController(RingerState.VIBRATE)
-
-        assertTrue(MuteSessionCoordinator(store).recoverLegacyUnmute(ringer))
-        assertEquals(RingerState.NORMAL, ringer.state)
-        assertTrue(store.keys.isEmpty())
-    }
-
-    @Test
-    fun `legacy 桥不碰非震动状态或缺少 DND 权限`() {
-        val store = FakeMuteSessionStore()
-        val silent = FakeRingerController(RingerState.SILENT)
-        val noPermission = FakeRingerController(RingerState.VIBRATE, hasPolicyAccess = false)
-
-        assertFalse(MuteSessionCoordinator(store).recoverLegacyUnmute(silent))
-        assertFalse(MuteSessionCoordinator(store).recoverLegacyUnmute(noPermission))
-        assertEquals(0, silent.normalWrites)
-        assertEquals(0, noPermission.normalWrites)
-    }
-
-    @Test
     fun `同刻双 unmute 仅最后会话恢复一次`() {
         val store = FakeMuteSessionStore(mutableSetOf(key(1), key(2)))
         val ringer = FakeRingerController(RingerState.VIBRATE)
@@ -130,16 +108,6 @@ class MuteSessionCoordinatorTest {
         assertEquals(setOf(exhausted), store.keys)
         assertEquals(RingerState.NORMAL, ringer.state)
         assertEquals(1, ringer.normalWrites)
-    }
-
-    @Test
-    fun `存在新式活动会话时 legacy unmute 不恢复铃声`() {
-        val store = FakeMuteSessionStore(mutableSetOf(key(1)))
-        val ringer = FakeRingerController(RingerState.VIBRATE)
-
-        assertFalse(MuteSessionCoordinator(store).recoverLegacyUnmute(ringer))
-        assertEquals(RingerState.VIBRATE, ringer.state)
-        assertEquals(0, ringer.normalWrites)
     }
 
     @Test

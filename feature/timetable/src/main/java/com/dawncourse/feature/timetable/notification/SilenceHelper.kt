@@ -37,10 +37,6 @@ class SilenceHelper @Inject constructor(
         running, allowHandoff, AndroidRingerController(context.applicationContext),
     )
 
-    /** 一个发布周期的旧版无 URI UNMUTE 恢复桥。 */
-    fun recoverLegacyUnmute(context: Context): Boolean =
-        coordinator.recoverLegacyUnmute(AndroidRingerController(context.applicationContext))
-
     private class AndroidRingerController(context: Context) : RingerController {
         private val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

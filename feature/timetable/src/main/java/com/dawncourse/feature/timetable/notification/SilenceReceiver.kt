@@ -56,19 +56,16 @@ class SilenceReceiver : BroadcastReceiver() {
         fun actualTriggerOccurrenceResolver(): ActualTriggerOccurrenceResolver
         /** 进程内唯一静音协调入口，内部持有同一 Singleton Store。 */
         fun silenceHelper(): SilenceHelper
-        /** 静音责任持久状态，用于阻止 legacy 恢复覆盖新会话。 */
-        fun appMuteSessionStore(): AppMuteSessionStore
         /** 按完整 Key 持久执行的专用恢复 Worker 调度器。 */
         fun muteRecoveryWorkScheduler(): MuteRecoveryWorkScheduler
         /** Receiver 恢复结果的异步入队与失败回滚编排器。 */
         fun muteRecoveryOutcomeDispatcher(): MuteRecoveryOutcomeDispatcher
     }
 
-    /** 旧 MUTE/Reminder 仍拒绝；仅首个发布周期桥接严格旧 UNMUTE。 */
     override fun onReceive(context: Context, intent: Intent) {
-        val legacyCandidate = LegacyUnmuteUpgradePolicy.shouldRecover(intent.action, intent.dataString)
-        val key = if (legacyCandidate) null else TriggerIntentPolicy.parse(intent.action, intent.dataString)
-        if (!legacyCandidate && (key == null || key.profileId == TriggerKey.LEGACY_PROFILE_ID)) return
+        if (LegacyUnmuteUpgradePolicy.isUnownedBroadcast(intent.action, intent.dataString)) return
+        val key = TriggerIntentPolicy.parse(intent.action, intent.dataString) ?: return
+        if (key.profileId == TriggerKey.LEGACY_PROFILE_ID) return
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -76,45 +73,33 @@ class SilenceReceiver : BroadcastReceiver() {
                     context.applicationContext,
                     ReceiverEntryPoint::class.java
                 )
-                if (legacyCandidate) {
-                    LegacyUnmuteUpgradePolicy.recoverOnce(
-                        context = context.applicationContext,
-                        action = intent.action,
-                        dataUri = intent.dataString,
-                        // EXHAUSTED 仍是应用持有的恢复责任，旧桥不得绕过它擅自恢复铃声。
-                        hasProtectedSession = entryPoint.appMuteSessionStore().protectedKeys().isNotEmpty(),
-                    ) {
-                        entryPoint.silenceHelper().recoverLegacyUnmute(context)
-                    }
-                } else if (key != null) {
-                    when (key.kind) {
-                        TriggerKind.MUTE -> {
-                            val readiness = entryPoint.operationalDataGate()
-                                .awaitReadiness(DATABASE_READY_AWAIT_TIMEOUT_MS)
-                            if (readiness == OperationalDataReadiness.READY) {
-                                muteIfStillValid(context, key, entryPoint)
-                            } else {
-                                // 一次性静音闹钟已被系统消费且无自身重试。数据库仍在启动
-                                // （STARTING）或需要前台恢复（RECOVERY_REQUIRED）时，都把完整
-                                // Key 交给 WorkManager 持久重试，就绪后按同一显式 Intent 补投，
-                                // 避免自动静音永久丢失。
-                                // MUTE 的窗口以 courseEnd 为界，不需要非精确迟到宽限，精度传 null。
-                                val enqueued = entryPoint.triggerReadinessRetryScheduler()
-                                    .enqueue(key, precision = null)
-                                if (!enqueued) {
-                                    // scheduler 已先同步写入独立 journal；不要输出 Key/课程数据。
-                                    Log.w(TAG, "自动静音补投任务入队未确认，将由后续对账重放")
-                                }
+                when (key.kind) {
+                    TriggerKind.MUTE -> {
+                        val readiness = entryPoint.operationalDataGate()
+                            .awaitReadiness(DATABASE_READY_AWAIT_TIMEOUT_MS)
+                        if (readiness == OperationalDataReadiness.READY) {
+                            muteIfStillValid(context, key, entryPoint)
+                        } else {
+                            // 一次性静音闹钟已被系统消费且无自身重试。数据库仍在启动
+                            // （STARTING）或需要前台恢复（RECOVERY_REQUIRED）时，都把完整
+                            // Key 交给 WorkManager 持久重试，就绪后按同一显式 Intent 补投，
+                            // 避免自动静音永久丢失。
+                            // MUTE 的窗口以 courseEnd 为界，不需要非精确迟到宽限，精度传 null。
+                            val enqueued = entryPoint.triggerReadinessRetryScheduler()
+                                .enqueue(key, precision = null)
+                            if (!enqueued) {
+                                // scheduler 已先同步写入独立 journal；不要输出 Key/课程数据。
+                                Log.w(TAG, "自动静音补投任务入队未确认，将由后续对账重放")
                             }
                         }
-                        TriggerKind.UNMUTE -> recoverOwnedSession(
-                            context = context,
-                            key = key,
-                            helper = entryPoint.silenceHelper(),
-                            dispatcher = entryPoint.muteRecoveryOutcomeDispatcher()
-                        )
-                        TriggerKind.REMINDER -> Unit
                     }
+                    TriggerKind.UNMUTE -> recoverOwnedSession(
+                        context = context,
+                        key = key,
+                        helper = entryPoint.silenceHelper(),
+                        dispatcher = entryPoint.muteRecoveryOutcomeDispatcher()
+                    )
+                    TriggerKind.REMINDER -> Unit
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation

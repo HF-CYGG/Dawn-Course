@@ -438,20 +438,6 @@ class MuteSessionCoordinator @Inject constructor(
         }
     }
 
-    /** 一个发布周期的旧版恢复桥；存在任一新式 ACTIVE/PENDING 会话时禁止执行。 */
-    @Synchronized
-    fun recoverLegacyUnmute(ringer: RingerController): Boolean {
-        if (persistence.activeKeys().isNotEmpty()) return false
-        if (!ringer.hasPolicyAccess || ringer.state != RingerState.VIBRATE) return false
-        return try {
-            if (ringer.hasActiveDnd) return false
-            ringer.setNormal()
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     /** 用户授权后显式把耗尽责任重新放回受控恢复窗口。 */
     @Synchronized
     fun prepareUserRetry(key: TriggerKey): Boolean = persistence.prepareUserRetry(key)
