@@ -62,7 +62,15 @@
     <string name="import_v2_clear_address">Clear URL</string>
     <string name="import_v2_secure_connection">Current page uses an HTTPS connection</string>
     <string name="import_v2_go">Go</string>
+    <string name="import_v2_school_hint">Extract from your personal timetable page</string>
+    <string name="import_v2_generic_hint">%1$s import · sign in and open your personal timetable</string>
+    <string name="import_v2_qiangzhi_hint">This may be a Qiangzhi portal. If extraction fails, try importing through the API.</string>
+    <string name="import_v2_qiangzhi_switch">Use Qiangzhi API</string>
+    <string name="import_v2_generic_web">Generic school import</string>
+    <string name="import_v2_back_to_files">Back to file options</string>
+    <string name="import_v2_refresh">Refresh</string>
     <string name="import_v2_export_success">Redacted diagnostic copy saved</string>
     <string name="import_v2_export_write_error">Could not save the copy. Try again.</string>
+    <string name="import_v2_no_data">No courses found. Sign in, open your personal timetable, and wait for the page to finish loading.</string>
     <string name="import_v2_file_picker_error">Could not open the timetable file picker</string>
 </resources>

@@ -62,7 +62,15 @@
     <string name="import_v2_clear_address">清除网址</string>
     <string name="import_v2_secure_connection">当前页面使用 HTTPS 连接</string>
     <string name="import_v2_go">前往</string>
+    <string name="import_v2_school_hint">在个人课表页面提取</string>
+    <string name="import_v2_generic_hint">%1$s 通用导入 · 登录后打开个人课表</string>
+    <string name="import_v2_qiangzhi_hint">可能为强智教务系统，提取失败时可使用 API 导入。</string>
+    <string name="import_v2_qiangzhi_switch">改用强智 API</string>
+    <string name="import_v2_generic_web">通用教务导入</string>
+    <string name="import_v2_back_to_files">返回选择课表文件</string>
+    <string name="import_v2_refresh">刷新</string>
     <string name="import_v2_export_success">已保存脱敏诊断副本</string>
     <string name="import_v2_export_write_error">保存失败，请重试</string>
+    <string name="import_v2_no_data">未识别到课程数据。请确认已登录教务系统、已打开个人课表，并等待页面加载完成。</string>
     <string name="import_v2_file_picker_error">无法打开课表文件选择器</string>
 </resources>

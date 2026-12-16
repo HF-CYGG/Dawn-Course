@@ -132,8 +132,6 @@ import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.shadow
@@ -1397,62 +1395,58 @@ private fun WebViewStep(
                         )
                     }
                 }
-            }
-        }
-
-        // 网页加载进度条
-        if (isLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-        }
-
-        if (schoolAdapter != null) {
-            val schoolName = uiState.schoolCatalog?.schools?.firstOrNull { it.id == schoolAdapter.schoolId }?.name
-            Text(
-                listOfNotNull(schoolName, schoolAdapter.campus, "在个人课表页面提取").joinToString(" · "),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        } else if (genericProvider != null) {
-            Text(
-                "${genericProvider.label}通用导入 · 登录后打开个人课表",
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-
-        if (showQiangZhiHint) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "检测到可能为强智教务系统，抓取失败可改用 API 导入",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                SuggestionChip(
-                    onClick = { if (ownsBrowser()) onOpenQiangZhiDialog(qiangZhiBaseUrl) },
-                    label = { Text("改用强智 API") },
-                    colors = SuggestionChipDefaults.suggestionChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                ImportVisibility(visible = isLoading) {
+                    LinearProgressIndicator(
+                        progress = { webProgress / 100f },
+                        modifier = Modifier.fillMaxWidth().height(2.dp),
+                        color = scheme.primary,
+                        trackColor = scheme.surfaceVariant,
                     )
-                )
+                }
             }
         }
-        
+
+        ImportVisibility(visible = schoolAdapter != null || genericProvider != null) {
+            val mode = if (schoolAdapter != null) {
+                val schoolName = uiState.schoolCatalog?.schools?.firstOrNull { it.id == schoolAdapter.schoolId }?.name
+                listOfNotNull(schoolName, schoolAdapter.campus, stringResource(R.string.import_v2_school_hint)).joinToString(" · ")
+            } else {
+                genericProvider?.let { stringResource(R.string.import_v2_generic_hint, it.label) }.orEmpty()
+            }
+            Text(
+                text = mode,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+
+        ImportVisibility(visible = showQiangZhiHint) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                color = scheme.secondaryContainer.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Info, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = stringResource(R.string.import_v2_qiangzhi_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        enabled = active,
+                        onClick = { if (ownsBrowser()) onOpenQiangZhiDialog(qiangZhiBaseUrl) },
+                    ) { Text(stringResource(R.string.import_v2_qiangzhi_switch)) }
+                }
+            }
+        }
+
         // WebView 容器
         key(webViewGeneration) {
             AndroidView(
@@ -1716,7 +1710,13 @@ private fun WebViewStep(
         }
 
         // 状态提示栏 (显示解析中或错误信息)
-        if (uiState.isLoading || uiState.resultText.isNotBlank()) {
+        val noDataText = stringResource(R.string.import_v2_no_data)
+        val statusMessage = when {
+            uiState.isLoading -> stringResource(R.string.import_v2_parsing)
+            uiState.resultText == noDataMessage -> noDataText
+            else -> uiState.resultText
+        }
+        ImportResultVisibility(statusMessage) { message ->
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
@@ -1732,45 +1732,38 @@ private fun WebViewStep(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp
                         )
-                        Text(
-                            text = "正在解析...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
                     } else {
-                        val isError = uiState.resultText.contains("失败") || uiState.resultText.contains("未识别")
+                        val isError = message.contains("失败") || message.contains("未识别") || message == noDataText
                         val icon = if (isError) Icons.Default.Warning else Icons.Default.Info
                         val tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                         Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = uiState.resultText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
                     }
+                    Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
         
-        if (schoolAdapter != null && !capturingSchool && !uiState.isLoading) {
-            Row(Modifier.padding(horizontal = 12.dp)) {
-                TextButton(onClick = { if (ownsBrowser()) showGenericFallback = true }) { Text("通用教务导入") }
-                TextButton(onClick = { if (ownsBrowser()) viewModel.setStep(ImportStep.Input) }) { Text("返回选择课表文件") }
-            }
-        }
-
-        // 底部操作栏
-        Surface(
-            tonalElevation = 8.dp,
-            shadowElevation = 8.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .navigationBarsPadding(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
+        // 浏览器操作栏和学校回退合用一个安全区。
+        Surface(color = surfaces.cardBackground, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                HorizontalDivider(thickness = 0.75.dp, color = surfaces.cardBorder)
+                ImportVisibility(visible = schoolAdapter != null && !capturingSchool && !uiState.isLoading) {
+                    FlowRow(
+                        modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(onClick = { if (ownsBrowser()) showGenericFallback = true }) {
+                            Text(stringResource(R.string.import_v2_generic_web))
+                        }
+                        TextButton(onClick = { if (ownsBrowser()) viewModel.setStep(ImportStep.Input) }) {
+                            Text(stringResource(R.string.import_v2_back_to_files))
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                 OutlinedButton(
                     enabled = active,
                     onClick = {
@@ -1785,7 +1778,7 @@ private fun WebViewStep(
                 ) {
                     Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("刷新")
+                    Text(stringResource(R.string.import_v2_refresh))
                 }
                 
                 Button(
@@ -1848,11 +1841,12 @@ private fun WebViewStep(
                             }
                         }
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("一键提取")
+                }
                 }
             }
         }
