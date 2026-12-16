@@ -65,6 +65,16 @@
     <string name="review_v2_day">Day</string>
     <string name="review_v2_teacher_name">Teacher</string>
     <string name="review_v2_location_name">Location</string>
+    <string name="review_v2_consent_title">Allow upload for cloud parsing?</string>
+    <string name="review_v2_upload">Agree and upload</string>
+    <string name="review_v2_consent_scope">Cloud parsing receives only the redacted timetable content shown below, its source and school information, and parsing diagnostics.</string>
+    <string name="review_v2_consent_origin">Source: %1$s</string>
+    <string name="review_v2_consent_length">%1$d characters</string>
+    <string name="review_v2_consent_empty">No preview content</string>
+    <string name="review_v2_consent_school">School name (optional)</string>
+    <string name="review_v2_consent_school_example">Example: Huazhong University of Science and Technology</string>
+    <string name="review_v2_consent_school_help">Enter the full school name when possible.</string>
+    <string name="review_v2_consent_checkbox">I understand and agree to upload the previewed timetable content for parsing.</string>
     <string-array name="review_v2_weekdays">
         <item>Mon</item>
         <item>Tue</item>

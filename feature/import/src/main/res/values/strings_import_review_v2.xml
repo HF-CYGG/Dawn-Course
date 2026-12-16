@@ -65,6 +65,16 @@
     <string name="review_v2_day">星期</string>
     <string name="review_v2_teacher_name">教师</string>
     <string name="review_v2_location_name">地点</string>
+    <string name="review_v2_consent_title">确认上传到云端解析</string>
+    <string name="review_v2_upload">同意并上传</string>
+    <string name="review_v2_consent_scope">云端解析只接收下方展示的脱敏课表内容及来源、学校和解析诊断信息。</string>
+    <string name="review_v2_consent_origin">来源：%1$s</string>
+    <string name="review_v2_consent_length">内容长度：%1$d 字符</string>
+    <string name="review_v2_consent_empty">（无预览内容）</string>
+    <string name="review_v2_consent_school">学校名称（可选）</string>
+    <string name="review_v2_consent_school_example">例如：华中科技大学</string>
+    <string name="review_v2_consent_school_help">请尽量填写完整学校名称，便于归类处理。</string>
+    <string name="review_v2_consent_checkbox">我已知情并同意上传预览中的课表内容用于解析</string>
     <string-array name="review_v2_weekdays">
         <item>周一</item>
         <item>周二</item>
