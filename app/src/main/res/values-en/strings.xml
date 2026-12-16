@@ -51,4 +51,9 @@
     <string name="database_recovery_local_title">Local app backup</string>
     <string name="database_recovery_busy">Recovery in progress…</string>
     <string name="database_recovery_danger_title">Permanent data removal</string>
+    <string name="crash_report_title">The app crashed on its last launch</string>
+    <string name="crash_report_explanation">The app closed unexpectedly. You can copy the details below and share them with the developers.</string>
+    <string name="crash_report_copy">Copy crash information</string>
+    <string name="crash_report_ignore">Ignore</string>
+    <string name="crash_report_copied">Copied to clipboard</string>
 </resources>

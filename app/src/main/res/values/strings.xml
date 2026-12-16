@@ -50,4 +50,9 @@
     <string name="database_recovery_local_title">本地应用备份</string>
     <string name="database_recovery_busy">正在处理恢复操作…</string>
     <string name="database_recovery_danger_title">高风险操作</string>
+    <string name="crash_report_title">上次启动时发生崩溃</string>
+    <string name="crash_report_explanation">应用上次运行时意外退出。可复制以下信息并手动反馈给开发者。</string>
+    <string name="crash_report_copy">复制崩溃信息</string>
+    <string name="crash_report_ignore">忽略</string>
+    <string name="crash_report_copied">已复制到剪贴板</string>
 </resources>
