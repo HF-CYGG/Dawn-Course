@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_schedule_semester_save_error">无法保存学期设置。若当前学期已变更，请重新打开后编辑。</string>
+</resources>

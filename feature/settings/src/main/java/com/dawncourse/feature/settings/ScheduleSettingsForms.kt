@@ -30,6 +30,35 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
+/** 表单和子页共用确认与取消操作，禁用状态覆盖写入期间。 */
+@Composable
+internal fun ScheduleFormActions(
+    onCancel: () -> Unit,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    canConfirm: Boolean = true,
+    enabled: Boolean = true,
+) {
+    DawnDialogActions(
+        actions = listOf(
+            DawnDialogAction(stringResource(R.string.profile_management_cancel), onCancel, DawnDialogActionKind.Cancel),
+            DawnDialogAction(confirmLabel, onConfirm, enabled = canConfirm),
+        ),
+        actionsEnabled = enabled,
+    )
+}
+
+/** 事务失败后保留草稿，错误在操作区上方可见并可被读屏播报。 */
+@Composable
+internal fun ScheduleSaveError(message: String) {
+    Text(
+        text = message,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
 /** 日历只接受可视年份内的初值，允许旧手输值继续留在上一级表单。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

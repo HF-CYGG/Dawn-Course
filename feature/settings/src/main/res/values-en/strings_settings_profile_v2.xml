@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="profile_v2_confirm">Confirm</string>
+    <string name="profile_v2_saving">Saving…</string>
+    <string name="profile_v2_semester_title">Semester settings</string>
+    <string name="profile_v2_semester_weeks">Total weeks</string>
+    <string name="profile_v2_semester_week_count">Weeks · %1$d</string>
+    <string name="profile_v2_semester_start">Semester start date (Monday of week 1)</string>
+    <string name="profile_v2_semester_weeks_warning">Shortening the semester will hide some classes.</string>
+    <string name="profile_v2_semester_confirm_title">Shorten the semester?</string>
+    <string name="profile_v2_semester_confirm_message">Classes are scheduled in week %1$d. Setting the semester to %2$d weeks will hide some classes.</string>
     <string name="profile_v2_date_button">%1$s · %2$s</string>
     <string name="profile_v2_date_unselected">Select a date</string>
     <string name="profile_v2_color_title">Grid line color</string>

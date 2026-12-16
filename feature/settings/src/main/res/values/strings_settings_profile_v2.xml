@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="profile_v2_confirm">确定</string>
+    <string name="profile_v2_saving">正在保存…</string>
+    <string name="profile_v2_semester_title">学期设置</string>
+    <string name="profile_v2_semester_weeks">总周数</string>
+    <string name="profile_v2_semester_week_count">%1$d 周</string>
+    <string name="profile_v2_semester_start">开学日期（第一周周一）</string>
+    <string name="profile_v2_semester_weeks_warning">缩短学期会隐藏部分课程。</string>
+    <string name="profile_v2_semester_confirm_title">确认缩短学期？</string>
+    <string name="profile_v2_semester_confirm_message">第 %1$d 周仍有课程。设置为 %2$d 周后，部分课程将无法显示。</string>
     <string name="profile_v2_date_button">%1$s · %2$s</string>
     <string name="profile_v2_date_unselected">请选择</string>
     <string name="profile_v2_color_title">选择网格线颜色</string>

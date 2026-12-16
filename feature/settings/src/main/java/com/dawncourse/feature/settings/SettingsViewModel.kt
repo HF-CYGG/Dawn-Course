@@ -788,24 +788,51 @@ class SettingsViewModel @Inject constructor(
         launchSettingsOperation { settingsRepository.setShowDateInHeader(show) }
     }
 
-    /**
-     * 更新当前学期元数据。
-     *
-     * 学期名称、周数和开学日期只写 Room，不再镜像到 AppSettings。
-     */
+    /** 兼容调用者也在发起请求时固定学期，进入协程后不重新选目标。 */
     fun updateCurrentSemester(name: String, weeks: Int, startDate: Long) {
-        launchSettingsOperation {
-            val semester = semesterRepository.getCurrentSemester().first() ?: return@launchSettingsOperation
-            semesterRepository.updateSemester(
-                semester.copy(
-                    name = name,
-                    weekCount = weeks,
-                    startDate = startDate,
-                    isCurrent = false
-                )
-            )
-            sendWidgetUpdateBroadcast()
+        val target = currentSemester.value
+        viewModelScope.launch {
+            if (target == null) {
+                uiEventChannel.send(SettingsUiEvent.OperationFailed)
+            } else {
+                saveSemesterMetadata(target, name, weeks, startDate)
+            }
         }
+    }
+
+    /** 验证表单快照仍有效，再用固定 ID 和 Profile 提交元数据。 */
+    internal suspend fun saveSemesterMetadata(
+        target: Semester,
+        name: String,
+        weeks: Int,
+        startDate: Long,
+    ): Result<Unit> {
+        val result = runSuspendCatching {
+            requireCurrentSemester(target)
+            semesterRepository.updateSemester(
+                target.copy(name = name, weekCount = weeks, startDate = startDate, isCurrent = false),
+            )
+        }
+        if (result.isSuccess) refreshWidgets()
+        else uiEventChannel.send(SettingsUiEvent.OperationFailed)
+        return result
+    }
+
+    /** 仅查询表单捕获的学期，查询失败由壳阻止打开表单。 */
+    internal fun getMaxCourseWeek(target: Semester, onResult: (Result<Int>) -> Unit) {
+        viewModelScope.launch {
+            val result = runSuspendCatching {
+                requireCurrentSemester(target)
+                courseRepository.getMaxWeekInSemester(target.id)
+            }
+            if (result.isFailure) uiEventChannel.send(SettingsUiEvent.OperationFailed)
+            onResult(result)
+        }
+    }
+
+    /** 数据库快照比对覆盖学期切换及已刷新元数据的旧表单。 */
+    private suspend fun requireCurrentSemester(target: Semester) {
+        check(semesterRepository.getCurrentSemester().first() == target) { "当前学期已变更" }
     }
 
     /**
