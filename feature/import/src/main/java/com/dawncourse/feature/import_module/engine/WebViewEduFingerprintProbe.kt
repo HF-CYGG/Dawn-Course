@@ -24,7 +24,7 @@ internal object WebViewEduFingerprintProbe {
     private val definitions = JSONArray(probes.map { probe -> JSONArray(listOf(probe.kind.name, probe.value)) })
 
     /** 路由片段在页内使用，WebView 回执只保留布尔值和固定证据索引。 */
-    private val inspectRoute = """
+    internal val inspectRoute = """
         function inspectRoute(location) {
           if (!/^https?:${'$'}/.test(location.protocol) || !location.hostname) return null;
           const parts = location.pathname.toLowerCase().split('/').slice(1, 17).map(s => s.split(';', 1)[0]);

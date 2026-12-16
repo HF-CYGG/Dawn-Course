@@ -16,6 +16,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -28,11 +29,7 @@ internal suspend fun evaluateWebViewScript(
     timeoutMillis: Long = WEBVIEW_SCRIPT_TIMEOUT_MS
 ): String = try {
     withTimeout(timeoutMillis.coerceAtMost(WEBVIEW_SCRIPT_TIMEOUT_MS)) {
-        suspendCancellableCoroutine { continuation ->
-            webView.evaluateJavascript(script) { value ->
-                if (continuation.isActive) continuation.resume(value ?: "null")
-            }
-        }
+        awaitWebViewJavascript(webView, script)
     }
 } catch (_: TimeoutCancellationException) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -41,6 +38,17 @@ internal suspend fun evaluateWebViewScript(
     resetWebViewAfterRendererLoss(webView)
     ""
 }
+
+/** 提示超时只放弃本次回执，保留浏览器和提取功能。 */
+internal suspend fun evaluateWebViewHintScript(webView: WebView, script: String): String? =
+    withTimeoutOrNull(450L) { awaitWebViewJavascript(webView, script) }
+
+private suspend fun awaitWebViewJavascript(webView: WebView, script: String): String =
+    suspendCancellableCoroutine { continuation ->
+        webView.evaluateJavascript(script) { value ->
+            if (continuation.isActive) continuation.resume(value ?: "null")
+        }
+    }
 
 internal fun resetWebViewAfterRendererLoss(webView: WebView): Boolean {
     @Suppress("UNCHECKED_CAST")

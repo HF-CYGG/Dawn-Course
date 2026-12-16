@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_web_page_hint_login">请先登录教务系统，再打开个人课表。</string>
+    <string name="import_web_page_hint_home">当前是教务首页，请打开个人课表后再提取。</string>
+    <string name="import_web_page_hint_grades">当前是成绩查询页，请切换到个人课表。</string>
+    <string name="import_web_page_hint_exams">当前是考试查询页，请切换到个人课表。</string>
+    <string name="import_web_page_hint_empty">当前课表没有课程，请检查所选学期或周次。</string>
+    <string name="import_web_page_hint_unknown">暂未识别当前页面为个人课表，你仍可尝试一键提取。</string>
+</resources>

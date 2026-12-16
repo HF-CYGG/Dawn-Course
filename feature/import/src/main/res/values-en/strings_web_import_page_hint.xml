@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_web_page_hint_login">Sign in to your academic portal, then open your personal timetable.</string>
+    <string name="import_web_page_hint_home">You’re on the academic portal home page. Open your personal timetable to import it.</string>
+    <string name="import_web_page_hint_grades">You’re on the grades page. Switch to your personal timetable.</string>
+    <string name="import_web_page_hint_exams">You’re on the exams page. Switch to your personal timetable.</string>
+    <string name="import_web_page_hint_empty">This timetable has no classes. Check the selected term or week.</string>
+    <string name="import_web_page_hint_unknown">This page hasn’t been recognized as a personal timetable. You can still try to extract it.</string>
+</resources>

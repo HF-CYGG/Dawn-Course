@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
@@ -925,6 +926,17 @@ private fun ImportResultVisibility(message: String, content: @Composable (String
     ImportVisibility(visible = message.isNotBlank()) { content(message.ifBlank { lastMessage }) }
 }
 
+private data class WebImportHintRequest(
+    val browser: WebView,
+    val epoch: Int,
+    val url: String,
+    val token: Any,
+)
+
+// 比较 WebView 的实际地址，保留原始 origin、path 和 query。
+private fun isWebAddressFragmentChange(previous: String, next: String): Boolean =
+    previous != next && previous.substringBefore('#') == next.substringBefore('#')
+
 /**
  * 步骤二：内置浏览器抓取
  *
@@ -971,6 +983,7 @@ private fun WebViewStep(
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var inputUrl by remember { mutableStateOf(uiState.webUrl) }
     var isLoading by remember { mutableStateOf(false) }
+    var pageLoadFailed by remember { mutableStateOf(false) }
     var showNoDataDialog by remember { mutableStateOf(false) }
     var pendingHtmlForExport by remember { mutableStateOf("") }
     var pageEpoch by remember { mutableIntStateOf(0) }
@@ -978,6 +991,74 @@ private fun WebViewStep(
     var showSchoolTermDialog by remember { mutableStateOf(false) }
     var capturingSchool by remember { mutableStateOf(false) }
     var smartPageCheck by remember { mutableStateOf<(suspend () -> Boolean)?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val hintSession = remember { WebImportHintSession() }
+    var pageHint by remember { mutableStateOf<WebImportPageHint?>(null) }
+    var hintRequest by remember { mutableStateOf<WebImportHintRequest?>(null) }
+    var hintScript by remember { mutableStateOf<String?>(null) }
+
+    fun clearPageHint() {
+        hintSession.cancel()
+        hintRequest = null
+        pageHint = null
+    }
+
+    fun awaitHintNavigation(url: String? = null) {
+        hintSession.awaitNavigation(url)
+        pageLoadFailed = false
+        clearPageHint()
+    }
+
+    fun requestHint(view: WebView, clear: Boolean = false) {
+        if (!ownsBrowser() || view !== webView || pageLoadFailed) return
+        if (clear) clearPageHint()
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        val url = view.url?.takeIf { URLUtil.isNetworkUrl(it) } ?: return
+        val token = hintSession.newRequest() ?: return
+        hintRequest = WebImportHintRequest(view, pageEpoch, url, token)
+    }
+
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> clearPageHint()
+                Lifecycle.Event.ON_RESUME -> webView?.let { requestHint(it) }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            clearPageHint()
+        }
+    }
+
+    LaunchedEffect(hintRequest, active) {
+        val request = hintRequest ?: return@LaunchedEffect
+        fun current() = active && ownsBrowser() && request.browser === webView &&
+            request.epoch == pageEpoch && request.browser.url == request.url &&
+            !pageLoadFailed && hintSession.isCurrent(request.token)
+        try {
+            if (!current()) return@LaunchedEffect
+            val script = hintScript ?: withContext(Dispatchers.IO) {
+                try {
+                    context.assets.open(WebImportHintProbe.ASSET).bufferedReader().use {
+                        WebImportHintProbe.script(it.readText())
+                    }
+                } catch (_: java.io.IOException) {
+                    null
+                }
+            }?.also { hintScript = it }
+            WebImportHintProbe.check(
+                current = ::current,
+                sample = { script?.let { evaluateWebViewHintScript(request.browser, it) } },
+                show = { pageHint = it },
+            )
+        } finally {
+            if (hintRequest === request) hintRequest = null
+        }
+    }
+
     fun invalidatePage() {
         pageEpoch++
         smartPageCheck = null
@@ -1076,6 +1157,10 @@ private fun WebViewStep(
             return
         }
         inputUrl = safeUrl
+        val sameDocument = webView?.url?.let { isWebAddressFragmentChange(it, safeUrl) } == true
+        hintSession.submitAddress(safeUrl, sameDocument)
+        pageLoadFailed = hintSession.hasFailed
+        clearPageHint()
         invalidatePage()
         if (schoolAdapter == null) viewModel.updateWebUrl(safeUrl)
         webView?.loadUrl(safeUrl)
@@ -1280,6 +1365,20 @@ private fun WebViewStep(
                     Text("前往")
                 }
             }
+                pageHint?.takeIf { active }?.let { hint ->
+                    Surface(
+                        modifier = addressWidth.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
+                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                        color = scheme.secondaryContainer,
+                        contentColor = scheme.onSecondaryContainer,
+                    ) {
+                        Text(
+                            text = stringResource(hint.message),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
             }
         }
 
@@ -1344,10 +1443,16 @@ private fun WebViewStep(
                     // 活动页面仍由 WebView 处理触摸，退场页面只保留画面。
                     setOnTouchListener { _, event ->
                         val blocked = !ownsBrowser()
+                        if (!blocked && event.actionMasked == MotionEvent.ACTION_UP) requestHint(this)
                         blocked
+                    }
+                    setOnKeyListener { _, _, event ->
+                        if (event.action == KeyEvent.ACTION_UP) requestHint(this)
+                        false
                     }
                     tag = {
                         if (webView === this) {
+                            awaitHintNavigation()
                             invalidatePage()
                             webView = null
                             if (ownsBrowser()) webViewGeneration++
@@ -1390,13 +1495,34 @@ private fun WebViewStep(
                     }
 
                     webViewClient = object : WebViewClient() {
+                        private fun prepareHintNavigation(view: WebView?, targetUrl: String, redirect: Boolean = false) {
+                            if (view !== webView) return
+                            val previous = view?.url
+                            if (!redirect && previous != null && isWebAddressFragmentChange(previous, targetUrl)) {
+                                clearPageHint()
+                            } else if (redirect) {
+                                hintSession.redirectNavigation(targetUrl)
+                                pageLoadFailed = false
+                                clearPageHint()
+                            } else {
+                                awaitHintNavigation(targetUrl)
+                            }
+                        }
+
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                             if (!ownsBrowser()) return true
                             val url = request?.url?.toString().orEmpty()
                             if (url == "about:blank") {
+                                if (view === webView && request?.isForMainFrame == true) {
+                                    awaitHintNavigation(url)
+                                }
                                 return false
                             }
-                            return !isAllowedNavigation(url, request?.isForMainFrame == true)
+                            val blocked = !isAllowedNavigation(url, request?.isForMainFrame == true)
+                            if (!blocked && view === webView && request?.isForMainFrame == true) {
+                                prepareHintNavigation(view, url, request.isRedirect)
+                            }
+                            return blocked
                         }
 
                         @Deprecated("Deprecated in Java")
@@ -1404,9 +1530,16 @@ private fun WebViewStep(
                             if (!ownsBrowser()) return true
                             val targetUrl = url.orEmpty()
                             if (targetUrl == "about:blank") {
+                                if (view === webView) {
+                                    awaitHintNavigation(targetUrl)
+                                }
                                 return false
                             }
-                            return !isAllowedNavigation(targetUrl)
+                            val blocked = !isAllowedNavigation(targetUrl)
+                            if (!blocked && view === webView) {
+                                prepareHintNavigation(view, targetUrl)
+                            }
+                            return blocked
                         }
 
                         override fun onReceivedError(
@@ -1414,17 +1547,39 @@ private fun WebViewStep(
                             request: WebResourceRequest?,
                             error: WebResourceError?
                         ) {
-                            if (ownsBrowser() && view === webView && request?.isForMainFrame == true) {
-                                isLoading = false
-                                viewModel.updateResultText("页面加载失败，请检查网络或网址后重试。")
-                            }
+                            if (reportMainFrameFailure(view, request)) isLoading = false
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            errorResponse: android.webkit.WebResourceResponse?,
+                        ) {
+                            reportMainFrameFailure(view, request)
+                        }
+
+                        private fun reportMainFrameFailure(view: WebView?, request: WebResourceRequest?): Boolean {
+                            if (!ownsBrowser() || view == null || view !== webView ||
+                                request == null || !request.isForMainFrame
+                            ) return false
+                            // 加载期间 view.url 可能仍是上一页。用已收到的主帧开始或重定向地址核对错误回执。
+                            if (!hintSession.failNavigation(request.url.toString())) return false
+                            pageLoadFailed = true
+                            clearPageHint()
+                            viewModel.updateResultText("页面加载失败，请检查网络或网址后重试。")
+                            return true
                         }
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             super.onPageStarted(view, url, favicon)
                             if (!ownsBrowser() || view !== webView) return
+                            hintSession.startNavigation(url)
+                            pageLoadFailed = hintSession.hasFailed
+                            clearPageHint()
                             invalidatePage()
-                            isLoading = true
+                            if (!pageLoadFailed) {
+                                isLoading = true
+                            }
                             url?.let {
                                 inputUrl = it
                                 if (schoolAdapter == null) viewModel.updateWebUrl(it)
@@ -1435,15 +1590,29 @@ private fun WebViewStep(
                             super.doUpdateVisitedHistory(view, url, isReload)
                             if (ownsBrowser() && view === webView) {
                                 if (uiState.smartWebImport) invalidatePage()
+                                if (view != null && view.url == url) requestHint(view, clear = true)
                             }
+                        }
+
+                        override fun onPageCommitVisible(view: WebView, url: String) {
+                            super.onPageCommitVisible(view, url)
+                            if (!ownsBrowser() || view !== webView || pageLoadFailed) return
+                            val visibleUrl = view.url ?: return
+                            if (visibleUrl != url && !isWebAddressFragmentChange(url, visibleUrl)) return
+                            if (!hintSession.commitVisible(url)) return
+                            requestHint(view)
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
-                            if (!ownsBrowser() || view !== webView || url == null) return
+                            if (!ownsBrowser() || view == null || view !== webView || url == null ||
+                                !hintSession.finishNavigation(url)
+                            ) return
                             isLoading = false
                             if (view.url == url) {
                                 inputUrl = url
+                                // 加载结束若落在已有窗口中，复用后续采样。极慢主文档只额外触发一次。
+                                if (hintRequest == null && pageHint == WebImportPageHint.UNKNOWN) requestHint(view)
                             }
                             if (schoolAdapter == null) viewModel.updateWebUrl(url)
                         }
@@ -1463,6 +1632,7 @@ private fun WebViewStep(
                         val safeUrl = normalizeHttpUrl(uiState.webUrl)
                         if (safeUrl != null && isAllowedNavigation(safeUrl)) {
                             inputUrl = safeUrl
+                            awaitHintNavigation(safeUrl)
                             loadUrl(safeUrl)
                         } else {
                             viewModel.updateResultText("请输入有效网址")
@@ -1483,6 +1653,7 @@ private fun WebViewStep(
                     .fillMaxWidth(),
                 onRelease = { view ->
                     if (webView === view) {
+                        awaitHintNavigation()
                         invalidatePage()
                         webView = null
                     }
@@ -1555,6 +1726,7 @@ private fun WebViewStep(
                     enabled = active,
                     onClick = {
                         if (ownsBrowser()) {
+                            awaitHintNavigation(webView?.url)
                             invalidatePage()
                             webView?.reload()
                         }
