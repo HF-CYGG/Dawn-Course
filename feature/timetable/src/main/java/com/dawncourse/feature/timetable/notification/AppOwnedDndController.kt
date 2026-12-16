@@ -3,25 +3,24 @@ package com.dawncourse.feature.timetable.notification
 import android.app.NotificationManager
 import android.os.Build
 
-/** 只暴露应用隐式 AutomaticZenRule 所需的两个过滤状态。 */
+/** 仅公开应用隐式勿扰规则的两个过滤状态。 */
 internal enum class AppDndFilter { PRIORITY, ALL }
 
 /** Android API 的可替换边界，JVM 测试不依赖 framework stub 行为。 */
 internal interface AppDndPlatform {
     val sdkInt: Int
+    val targetSdkInt: Int
     val hasPolicyAccess: Boolean
     fun setInterruptionFilter(filter: AppDndFilter)
 }
 
-/**
- * targetSdk 35+ 下 setInterruptionFilter 只激活/撤销调用方自己的隐式 AutomaticZenRule。
- * API 34 及以下拒绝调用，避免旧平台把请求应用到全局 DND。
- */
+/** 在 Android 与 target SDK 均为 35+ 时管理本应用的隐式 AutomaticZenRule。 */
 internal class AppOwnedDndController(
     private val platform: AppDndPlatform,
 ) {
     val isSupported: Boolean
-        get() = platform.sdkInt >= Build.VERSION_CODES.VANILLA_ICE_CREAM
+        get() = platform.sdkInt >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            platform.targetSdkInt >= Build.VERSION_CODES.VANILLA_ICE_CREAM
 
     fun activate(): Boolean = applyIfAllowed(AppDndFilter.PRIORITY)
 
@@ -34,19 +33,15 @@ internal class AppOwnedDndController(
     }
 }
 
-/** framework Adapter；不会枚举、更新或删除用户及其他应用的规则。 */
 internal class AndroidAppDndPlatform(
     private val notificationManager: NotificationManager,
+    override val targetSdkInt: Int,
 ) : AppDndPlatform {
     override val sdkInt: Int
         get() = Build.VERSION.SDK_INT
 
     override val hasPolicyAccess: Boolean
-        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            notificationManager.isNotificationPolicyAccessGranted
-        } else {
-            false
-        }
+        get() = notificationManager.isNotificationPolicyAccessGranted
 
     override fun setInterruptionFilter(filter: AppDndFilter) {
         val frameworkFilter = when (filter) {

@@ -3,7 +3,6 @@ package com.dawncourse.feature.timetable.notification
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
-import android.os.Build
 import com.dawncourse.core.domain.model.TriggerKey
 import java.time.Instant
 import javax.inject.Inject
@@ -47,15 +46,11 @@ class SilenceHelper @Inject constructor(
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         private val appOwnedDndController = AppOwnedDndController(
-            AndroidAppDndPlatform(notificationManager),
+            AndroidAppDndPlatform(notificationManager, context.applicationInfo.targetSdkVersion),
         )
 
         override val hasPolicyAccess: Boolean
-            get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                notificationManager.isNotificationPolicyAccessGranted
-            } else {
-                true
-            }
+            get() = notificationManager.isNotificationPolicyAccessGranted
 
         override val state: RingerState
             get() = when (audioManager.ringerMode) {

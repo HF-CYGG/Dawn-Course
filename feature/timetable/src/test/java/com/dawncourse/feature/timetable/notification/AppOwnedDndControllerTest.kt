@@ -6,36 +6,48 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppOwnedDndControllerTest {
-
     @Test
-    fun `Android 15 以上只用 PRIORITY 和 ALL 管理应用隐式规则`() {
-        val platform = FakeDndPlatform(sdkInt = 35, hasPolicyAccess = true)
+    fun `Android 15 且目标 SDK 支持时只切换应用隐式规则`() {
+        val platform = FakeDndPlatform()
         val controller = AppOwnedDndController(platform)
-
         assertTrue(controller.activate())
         assertTrue(controller.deactivate())
-
-        assertEquals(listOf(AppDndFilter.PRIORITY, AppDndFilter.ALL), platform.filters)
+        assertEquals(listOf(AppDndFilter.PRIORITY, AppDndFilter.ALL), platform.calls)
     }
 
     @Test
-    fun `旧系统或无权限时不调用可能修改全局 DND 的 API`() {
-        val oldPlatform = FakeDndPlatform(sdkInt = 34, hasPolicyAccess = true)
-        val deniedPlatform = FakeDndPlatform(sdkInt = 36, hasPolicyAccess = false)
-
-        assertFalse(AppOwnedDndController(oldPlatform).activate())
-        assertFalse(AppOwnedDndController(deniedPlatform).activate())
-        assertTrue(oldPlatform.filters.isEmpty())
-        assertTrue(deniedPlatform.filters.isEmpty())
+    fun `旧系统旧 target 或已撤权都不调用全局勿扰入口`() {
+        val unsupported = listOf(
+            FakeDndPlatform(sdkInt = 34),
+            FakeDndPlatform(targetSdkInt = 34),
+            FakeDndPlatform(hasPolicyAccess = false),
+        )
+        unsupported.forEach {
+            val controller = AppOwnedDndController(it)
+            assertFalse(controller.activate())
+            assertFalse(controller.deactivate())
+            assertTrue(it.calls.isEmpty())
+        }
     }
 
     private class FakeDndPlatform(
-        override val sdkInt: Int,
-        override val hasPolicyAccess: Boolean,
+        override val sdkInt: Int = 35,
+        override val targetSdkInt: Int = 36,
+        override var hasPolicyAccess: Boolean = true,
     ) : AppDndPlatform {
-        val filters = mutableListOf<AppDndFilter>()
+        val calls = mutableListOf<AppDndFilter>()
+        var manualDnd = false
+        var otherRuleActive = false
+        var appRuleActive = false
+        var losePriorityReply = false
+        var beforeFilter: (AppDndFilter) -> Unit = {}
+
         override fun setInterruptionFilter(filter: AppDndFilter) {
-            filters += filter
+            beforeFilter(filter)
+            calls += filter
+            appRuleActive = filter == AppDndFilter.PRIORITY
+            if (appRuleActive && losePriorityReply) error("Binder 回包丢失")
         }
     }
+
 }
