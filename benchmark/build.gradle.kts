@@ -46,7 +46,7 @@ dependencies {
 
 tasks.register<Exec>("aggregateMacrobenchmarkResults") {
     group = "verification"
-    description = "汇总 AndroidX Macrobenchmark JSON 为 TTID/TTFD/FrameTiming P50/P95/P99。"
+    description = "汇总 AndroidX Macrobenchmark、Dawn 启动及首次交互的 Perfetto 证据。"
     commandLine(
         "python",
         rootProject.file("scripts/qa/aggregate_macrobenchmark_results.py").absolutePath,
