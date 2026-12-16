@@ -1,9 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="course_v2_short_badge">Short name · %1$s</string>
+    <string name="course_v2_rescheduled">Rescheduled</string>
+    <string name="course_v2_date_value">%1$s · %2$s</string>
+    <string name="course_v2_day_periods">%1$s · Periods %2$d–%3$d</string>
+    <string name="course_v2_period_clock">%1$s (%2$s–%3$s)</string>
+    <string name="course_v2_before_teaching_weeks">Before the semester</string>
     <string name="course_v2_week_range">Weeks %1$d–%2$d</string>
     <string name="course_v2_week_pattern">%1$s (%2$s)</string>
     <string name="course_v2_odd">Odd weeks</string>
     <string name="course_v2_even">Even weeks</string>
+    <string name="course_v2_time">Time</string>
+    <string name="course_v2_location">Location</string>
+    <string name="course_v2_teacher">Teacher</string>
+    <string name="course_v2_weeks">Weeks</string>
+    <string name="course_v2_note">Note</string>
+    <string name="course_v2_set_short">Set short name</string>
+    <string name="course_v2_follow">Follow this class</string>
+    <string name="course_v2_short_title">Course short name</string>
     <string name="course_v2_save">Save</string>
+    <string name="course_v2_short_name">Short name</string>
+    <string name="course_v2_short_help">Leave blank to show the original name</string>
+    <string name="course_v2_delete">Delete</string>
+    <string name="course_v2_delete_title">Delete course</string>
+    <string name="course_v2_delete_choice">This course has %1$d time slots. Choose which to delete.</string>
+    <string name="course_v2_delete_single">Delete “%1$s”?</string>
+    <string name="course_v2_delete_slot">Delete this slot only</string>
+    <string name="course_v2_delete_all">Delete all %1$d time slots</string>
     <string name="course_v2_all_weeks">Every week</string>
 </resources>

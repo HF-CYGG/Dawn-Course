@@ -13,8 +13,10 @@
     <string name="timetable_return_to_week_grid">返回周课表</string>
     <string name="timetable_today_heading">%1$d月%2$d日 · 今日课程</string>
     <string name="timetable_next_day_heading">%1$d月%2$d日 · 下一教学日</string>
+    <string name="timetable_time_pending">第 %1$d 节 · 待配置时间</string>
     <string name="timetable_back">返回</string>
     <string name="timetable_clear">清除</string>
+    <string name="timetable_edit">修改</string>
     <string name="timetable_selected">已选中</string>
     <string name="timetable_original_time">原上课时间</string>
     <string name="timetable_week_number">第 %1$d 周</string>
@@ -27,6 +29,9 @@
     <string name="timetable_break">休息</string>
     <string name="timetable_add_course_slot">%1$d月%2$d日第%3$d节添加课程</string>
     <string name="timetable_schedule_makeup_slot">%1$d月%2$d日第%3$d节安排单次补课</string>
+    <string name="timetable_adjust_occurrence">课次调整</string>
+    <string name="timetable_reschedule_course">调课（部分周次变动）</string>
+    <string name="timetable_undo_reschedule_course">撤销调课（还原）</string>
     <string name="timetable_grid_empty">好好享受假期吧</string>
     <string name="timetable_holiday_before_title">还未开学哦</string>
     <string name="timetable_holiday_before_detail">开学后将自动显示课程表，请耐心等待。</string>

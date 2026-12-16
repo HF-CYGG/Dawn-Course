@@ -13,8 +13,10 @@
     <string name="timetable_return_to_week_grid">Back to weekly timetable</string>
     <string name="timetable_today_heading">%1$d/%2$d · Today’s courses</string>
     <string name="timetable_next_day_heading">%1$d/%2$d · Next teaching day</string>
+    <string name="timetable_time_pending">Period %1$d · Time pending</string>
     <string name="timetable_back">Back</string>
     <string name="timetable_clear">Clear</string>
+    <string name="timetable_edit">Edit</string>
     <string name="timetable_selected">Selected</string>
     <string name="timetable_original_time">Original class time</string>
     <string name="timetable_week_number">Week %1$d</string>
@@ -27,6 +29,9 @@
     <string name="timetable_break">Break</string>
     <string name="timetable_add_course_slot">Add course on %1$d/%2$d, period %3$d</string>
     <string name="timetable_schedule_makeup_slot">Schedule a makeup class on %1$d/%2$d, period %3$d</string>
+    <string name="timetable_adjust_occurrence">Adjust this class</string>
+    <string name="timetable_reschedule_course">Reschedule selected weeks</string>
+    <string name="timetable_undo_reschedule_course">Undo rescheduling</string>
     <string name="timetable_grid_empty">Enjoy the break</string>
     <string name="timetable_holiday_before_title">The semester hasn’t started</string>
     <string name="timetable_holiday_before_detail">The timetable will appear when the semester starts.</string>

@@ -1,9 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="course_v2_short_badge">简称 · %1$s</string>
+    <string name="course_v2_rescheduled">已调课</string>
+    <string name="course_v2_date_value">%1$s · %2$s</string>
+    <string name="course_v2_day_periods">%1$s 第 %2$d–%3$d 节</string>
+    <string name="course_v2_period_clock">%1$s（%2$s–%3$s）</string>
+    <string name="course_v2_before_teaching_weeks">学期开始前</string>
     <string name="course_v2_week_range">第 %1$d–%2$d 周</string>
     <string name="course_v2_week_pattern">%1$s（%2$s）</string>
     <string name="course_v2_odd">单周</string>
     <string name="course_v2_even">双周</string>
+    <string name="course_v2_time">时间</string>
+    <string name="course_v2_location">地点</string>
+    <string name="course_v2_teacher">教师</string>
+    <string name="course_v2_weeks">周次</string>
+    <string name="course_v2_note">备注</string>
+    <string name="course_v2_set_short">设置课程简称</string>
+    <string name="course_v2_follow">关注本节</string>
+    <string name="course_v2_short_title">课程简称</string>
     <string name="course_v2_save">保存</string>
+    <string name="course_v2_short_name">简称</string>
+    <string name="course_v2_short_help">留空时显示原课程名</string>
+    <string name="course_v2_delete">删除</string>
+    <string name="course_v2_delete_title">删除课程</string>
+    <string name="course_v2_delete_choice">该课程包含 %1$d 个时段，请选择要删除的范围。</string>
+    <string name="course_v2_delete_single">确定要删除《%1$s》吗？</string>
+    <string name="course_v2_delete_slot">仅删除本时段</string>
+    <string name="course_v2_delete_all">删除该课程全部 %1$d 个时段</string>
     <string name="course_v2_all_weeks">全周</string>
 </resources>

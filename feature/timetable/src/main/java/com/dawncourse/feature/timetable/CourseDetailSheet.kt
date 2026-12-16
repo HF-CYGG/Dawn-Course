@@ -1,55 +1,41 @@
 package com.dawncourse.feature.timetable
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.EditCalendar
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.EditCalendar
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.ShortText
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.Course
-import com.dawncourse.core.ui.theme.LocalAppSettings
+import com.dawncourse.core.ui.R as CoreUiR
+import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.theme.*
+import com.dawncourse.core.ui.util.CourseColorUtils
 
 /**
  * 课程详情底部弹窗
@@ -64,7 +50,7 @@ import com.dawncourse.core.ui.theme.LocalAppSettings
  * @param onUndoRescheduleClick 撤销调课按钮点击回调
  * @param onDeleteClick 删除按钮点击回调
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CourseDetailSheet(
     course: Course,
@@ -80,367 +66,349 @@ fun CourseDetailSheet(
     onFollowCourse: (() -> Unit)? = null,
     onOpenOccurrenceAdjustments: (() -> Unit)? = null,
 ) {
-    // 获取当前主题色，用于图标和按钮着色
-    val themePrimary = MaterialTheme.colorScheme.primary
     val settings = LocalAppSettings.current
+    val scheme = MaterialTheme.colorScheme
+    val surfaces = rememberDawnSurfacePalette()
+    // 实际课次可被改期、换教室或补课，其课程快照和发生信息优先于常规课表。
+    val displayedCourse = occurrence?.course ?: course
+    val colorKey = CourseColorUtils.getCourseColor(displayedCourse)
+    val dark = scheme.background.luminance() < 0.5f
+    val palette = remember(colorKey, dark) {
+        CourseColorUtils.resolveCardPalette(CourseColorUtils.parseColor(colorKey), dark)
+    }
     val savedShortName = settings.courseShortNames[course.id].orEmpty()
-    var editingShortName by remember(course.id) { mutableStateOf<String?>(null) }
-    // 底部弹窗状态，skipPartiallyExpanded = true 确保直接展开
+    var editingShortName by remember(course.id, readOnly, onSaveShortName != null) {
+        mutableStateOf<String?>(null)
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    
+
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
-        dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle() },
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        shape = RoundedCornerShape(
+            topStart = DawnDesignTokens.RadiusSheet, topEnd = DawnDesignTokens.RadiusSheet,
+        ),
+        sheetMaxWidth = 600.dp,
+        containerColor = surfaces.pageBackground,
     ) {
         Column(
-            modifier = Modifier
-                .navigationBarsPadding() // 适配导航栏高度
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 56.dp) // 底部留白增加，防止误触
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+                .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            // 1. 头部区域：显示课程颜色条和课程名称
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(bottom = 24.dp)
-            ) {
-                // 颜色指示条 (圆角矩形)
-                Box(
-                    modifier = Modifier
-                        .size(width = 6.dp, height = 32.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(themePrimary)
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                // 课程名称
-                Text(
-                    text = course.name,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            
-            // 2. 信息网格：显示时间、地点、教师等详细信息
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                // 时间信息处理
-                val startSectionIndex = course.startSection - 1
-                val endSectionIndex = course.startSection + course.duration - 2
-                // 如果配置了具体的作息时间，则显示具体的时间段 (e.g. 08:00-09:40)
-                val timeRangeText = if (startSectionIndex >= 0 && endSectionIndex < settings.sectionTimes.size && startSectionIndex <= endSectionIndex) {
-                     val start = settings.sectionTimes[startSectionIndex].startTime
-                     val end = settings.sectionTimes[endSectionIndex].endTime
-                     " ($start-$end)"
-                } else {
-                    ""
-                }
-
-                // 时间项
-                CourseDetailItem(
-                    icon = Icons.Default.Schedule,
-                    label = "时间",
-                    value = if (occurrence != null) {
-                        val time = occurrenceTimeText(occurrence, zone) ?: "第 ${course.startSection} 节 · 待配置时间"
-                        "${occurrence.actualDate} · $time"
-                    } else {
-                        "周${getDayText(course.dayOfWeek)} 第${course.startSection}-${course.startSection + course.duration - 1}节$timeRangeText"
-                    },
-                    iconTint = themePrimary
-                )
-                
-                // 地点信息 (非空才显示)
-                val location = occurrence?.location ?: course.location
-                if (location.isNotEmpty()) {
-                    CourseDetailItem(
-                        icon = Icons.Default.Place,
-                        label = "地点",
-                        value = location,
-                        iconTint = themePrimary
-                    )
-                }
-                
-                // 教师信息 (非空才显示)
-                val teacherText = cleanTeacherText(course.teacher)
-                if (teacherText.isNotEmpty()) {
-                    CourseDetailItem(
-                        icon = Icons.Default.Person,
-                        label = "教师",
-                        value = teacherText,
-                        iconTint = themePrimary
-                    )
-                }
-                
-                // 周次信息
-                CourseDetailItem(
-                    icon = Icons.Default.DateRange,
-                    label = "周次",
-                    value = "${course.startWeek}-${course.endWeek}周 ${getWeekType(course.weekType)}",
-                    iconTint = themePrimary
-                )
-                
-                // 备注信息 (非空才显示)
-                if (course.note.isNotEmpty()) {
-                    CourseDetailItem(
-                        icon = Icons.Default.Info,
-                        label = "备注",
-                        value = course.note,
-                        iconTint = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-                if (!readOnly && onSaveShortName != null) {
-                    androidx.compose.material3.TextButton(onClick = { editingShortName = savedShortName }) {
-                        Text(if (savedShortName.isBlank()) "设置课程简称" else "简称 · $savedShortName")
-                    }
-                }
-                if (!readOnly && onFollowCourse != null) {
-                    TextButton(onClick = onFollowCourse) { Text("关注本节") }
-                }
-                if (!readOnly && onOpenOccurrenceAdjustments != null) {
-                    TextButton(onClick = onOpenOccurrenceAdjustments) { Text("课次调整") }
-                }
-            }
-            
-            Spacer(modifier = Modifier.height(32.dp))
-            
-            // 3. 操作区域：调课、删除、编辑
-            if (!readOnly) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // 调课/撤销调课 按钮 (通栏按钮)
-                androidx.compose.material3.Button(
-                    onClick = if (course.isModified) onUndoRescheduleClick else onRescheduleClick,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (course.isModified) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
-                        contentColor = if (course.isModified) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSecondary
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
-                ) {
-                    Icon(
-                        imageVector = if (course.isModified) Icons.Default.Restore else Icons.Default.EditCalendar,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (course.isModified) "撤销调课 (还原)" else "调课 (部分周次变动)")
-                }
-
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // 删除按钮 (次要操作，OutlinedButton)
-                    OutlinedButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp, 
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                        )
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("删除")
-                    }
-                    
-                    // 编辑按钮 (主要操作，Filled Button)
-                    androidx.compose.material3.Button(
-                        onClick = onEditClick,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = themePrimary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("编辑")
+                    Box(Modifier.size(width = 6.dp, height = 32.dp).background(palette.accent, CircleShape))
+                    Text(
+                        displayedCourse.name,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.headlineSmall.tabularNumbers(),
+                    )
+                    IconButton(onClick = onDismissRequest) {
+                        Icon(Icons.Rounded.Close, stringResource(CoreUiR.string.dawn_close))
                     }
                 }
+                if (savedShortName.isNotBlank() || displayedCourse.isModified) {
+                    FlowRow(
+                        modifier = Modifier.padding(start = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (savedShortName.isNotBlank()) {
+                            DawnStatusPill(
+                                stringResource(R.string.course_v2_short_badge, savedShortName),
+                                scheme.secondaryContainer, scheme.onSecondaryContainer,
+                            )
+                        }
+                        if (displayedCourse.isModified) {
+                            DawnStatusPill(
+                                stringResource(R.string.course_v2_rescheduled),
+                                scheme.errorContainer, scheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 常规详情仍显示节次和全程周次，实际课次只使用解析后的教学周与作息。
+            val startIndex = displayedCourse.startSection - 1
+            val endIndex = startIndex + displayedCourse.duration - 1
+            val time = if (occurrence != null) {
+                stringResource(
+                    R.string.course_v2_date_value, occurrence.actualDate.toString(),
+                    occurrenceTimeText(occurrence, zone)
+                        ?: stringResource(R.string.timetable_time_pending, displayedCourse.startSection),
+                )
+            } else {
+                val weekday = stringArrayResource(R.array.timetable_weekdays)
+                    .getOrNull(displayedCourse.dayOfWeek - 1).orEmpty()
+                val sections = stringResource(
+                    R.string.course_v2_day_periods, weekday, displayedCourse.startSection, endIndex + 1,
+                )
+                if (startIndex in settings.sectionTimes.indices && endIndex in startIndex..settings.sectionTimes.lastIndex) {
+                    stringResource(
+                        R.string.course_v2_period_clock, sections,
+                        settings.sectionTimes[startIndex].startTime, settings.sectionTimes[endIndex].endTime,
+                    )
+                } else sections
+            }
+            val weeks = if (occurrence != null) {
+                if (occurrence.teachingWeek > 0) {
+                    stringResource(R.string.timetable_week_number, occurrence.teachingWeek)
+                } else {
+                    stringResource(R.string.course_v2_before_teaching_weeks)
+                }
+            } else {
+                val range = stringResource(
+                    R.string.course_v2_week_range, displayedCourse.startWeek, displayedCourse.endWeek,
+                )
+                val pattern = when (displayedCourse.weekType) {
+                    Course.WEEK_TYPE_ALL -> R.string.course_v2_all_weeks
+                    Course.WEEK_TYPE_ODD -> R.string.course_v2_odd
+                    Course.WEEK_TYPE_EVEN -> R.string.course_v2_even
+                    else -> null
+                }
+                if (pattern == null) range else stringResource(
+                    R.string.course_v2_week_pattern, range, stringResource(pattern),
+                )
+            }
+            val location = occurrence?.location ?: displayedCourse.location
+            val teacher = remember(displayedCourse.teacher) { cleanTeacherText(displayedCourse.teacher) }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
+                color = surfaces.cardBackground,
+                border = dawnCardBorder(),
+            ) {
+                Column {
+                    CourseDetailItem(Icons.Rounded.Schedule, R.string.course_v2_time, time, palette.accent)
+                    if (location.isNotEmpty()) {
+                        DetailDivider()
+                        CourseDetailItem(Icons.Rounded.Place, R.string.course_v2_location, location, palette.accent)
+                    }
+                    if (teacher.isNotEmpty()) {
+                        DetailDivider()
+                        CourseDetailItem(Icons.Rounded.Person, R.string.course_v2_teacher, teacher, palette.accent)
+                    }
+                    DetailDivider()
+                    CourseDetailItem(Icons.Rounded.DateRange, R.string.course_v2_weeks, weeks, palette.accent)
+                    if (displayedCourse.note.isNotEmpty()) {
+                        DetailDivider()
+                        CourseDetailItem(Icons.Rounded.Info, R.string.course_v2_note, displayedCourse.note, scheme.tertiary)
+                    }
+                }
+            }
+
+            // 只读入口共同约束快捷操作、主操作及简称编辑弹窗。
+            if (!readOnly) {
+                if (onSaveShortName != null || onFollowCourse != null || onOpenOccurrenceAdjustments != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onSaveShortName != null) {
+                            DetailActionChip(Icons.Rounded.ShortText, R.string.course_v2_set_short) {
+                                editingShortName = savedShortName
+                            }
+                        }
+                        if (onFollowCourse != null) {
+                            DetailActionChip(Icons.Rounded.NotificationsActive, R.string.course_v2_follow, onFollowCourse)
+                        }
+                        if (onOpenOccurrenceAdjustments != null) {
+                            DetailActionChip(Icons.Rounded.EditCalendar, R.string.timetable_adjust_occurrence, onOpenOccurrenceAdjustments)
+                        }
+                    }
+                }
+                DetailActions(course.isModified, onEditClick, onRescheduleClick, onUndoRescheduleClick, onDeleteClick)
             }
         }
     }
+
     val draftShortName = editingShortName
-    if (draftShortName != null && onSaveShortName != null) {
-        AlertDialog(
-            onDismissRequest = { editingShortName = null },
-            title = { Text("课程简称") },
-            text = {
-                androidx.compose.material3.OutlinedTextField(
-                    value = draftShortName,
-                    onValueChange = { editingShortName = it },
-                    label = { Text("简称") },
-                    supportingText = { Text("留空时显示原课程名") },
-                    singleLine = true,
-                )
+    if (!readOnly && draftShortName != null && onSaveShortName != null) {
+        val close = { editingShortName = null }
+        DawnActionDialog(
+            title = stringResource(R.string.course_v2_short_title),
+            onDismissRequest = close,
+            onClose = close,
+            actions = { available ->
+                TextButton(onClick = close, enabled = available) { Text(stringResource(CoreUiR.string.dawn_cancel)) }
+                Button(
+                    enabled = available,
+                    onClick = {
+                        editingShortName?.let { onSaveShortName(it.trim()) }
+                        close()
+                    },
+                ) { Text(stringResource(R.string.course_v2_save)) }
             },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    onSaveShortName(draftShortName.trim())
-                    editingShortName = null
-                }) { Text("保存") }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { editingShortName = null }) { Text("取消") }
-            },
-        )
+        ) {
+            OutlinedTextField(
+                value = draftShortName,
+                onValueChange = { editingShortName = it },
+                label = { Text(stringResource(R.string.course_v2_short_name)) },
+                supportingText = { Text(stringResource(R.string.course_v2_short_help)) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                singleLine = true,
+            )
+        }
     }
 }
 
-/**
- * 删除确认对话框
- *
- * 处理单课程删除和多时段重复课程的删除逻辑。
- *
- * @param coursesToDelete 待删除的课程列表
- * @param targetCourse 触发删除的目标课程 (用户点击的那个)
- * @param onConfirmDelete 确认删除回调
- * @param onDismiss 取消回调
- */
+/** 快捷操作的图标辅助识别，读屏直接朗读按钮文案。 */
+@Composable
+private fun DetailActionChip(icon: ImageVector, label: Int, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    AssistChip(
+        onClick = onClick,
+        label = { Text(stringResource(label)) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.pressScale(interaction),
+        interactionSource = interaction,
+    )
+}
+
+/** 调课与编辑同排，删除单列放置，长标签可自然增高。 */
+@Composable
+private fun DetailActions(
+    modified: Boolean,
+    onEdit: () -> Unit,
+    onReschedule: () -> Unit,
+    onUndoReschedule: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val editInteraction = remember { MutableInteractionSource() }
+    val rescheduleInteraction = remember { MutableInteractionSource() }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton(
+                onClick = if (modified) onUndoReschedule else onReschedule,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).fillMaxHeight().pressScale(rescheduleInteraction),
+                interactionSource = rescheduleInteraction,
+                colors = if (modified) {
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = scheme.tertiaryContainer, contentColor = scheme.onTertiaryContainer,
+                    )
+                } else ButtonDefaults.filledTonalButtonColors(),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    stringResource(if (modified) R.string.timetable_undo_reschedule_course else R.string.timetable_reschedule_course),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Button(
+                onClick = onEdit,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).fillMaxHeight().pressScale(editInteraction),
+                interactionSource = editInteraction,
+                elevation = null,
+            ) { Text(stringResource(R.string.timetable_edit)) }
+        }
+        OutlinedButton(
+            onClick = onDelete,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.error),
+            border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.35f)),
+        ) { Text(stringResource(R.string.course_v2_delete)) }
+    }
+}
+
+/** 保留单时段与多时段的删除选择，包括同一时段内的重复记录。 */
 @Composable
 fun DeleteConfirmationDialog(
     coursesToDelete: List<Course>,
     targetCourse: Course,
     onConfirmDelete: (List<Course>) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
 ) {
-    // 判断是否包含多个不同时间段的课程（忽略完全重复的脏数据）
     val distinctTimeSlots = remember(coursesToDelete) {
         coursesToDelete.distinctBy { Triple(it.dayOfWeek, it.startSection, it.duration) }
     }
     val isMultiple = distinctTimeSlots.size > 1
+    val scheme = MaterialTheme.colorScheme
+    val destructive = ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
 
-    AlertDialog(
+    DawnActionDialog(
+        title = stringResource(R.string.course_v2_delete_title),
         onDismissRequest = onDismiss,
-        title = { Text("删除课程") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (isMultiple) "该课程包含 ${distinctTimeSlots.size} 个时段，你想如何删除？" else "确定要删除《${targetCourse.name}》吗？")
-            }
-        },
-        confirmButton = {
-            if (isMultiple) {
-                // 多时段课程，提供两种删除选项
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    horizontalAlignment = Alignment.End
-                ) {
-                    TextButton(
-                        onClick = {
-                            onConfirmDelete(coursesToDelete)
-                        }
-                    ) {
-                        Text("删除所有时段", color = MaterialTheme.colorScheme.error)
-                    }
-
-                    TextButton(
-                        onClick = {
-                            // 仅删除本时段（包括该时段下的所有重复记录）
-                            val duplicates = coursesToDelete.filter {
-                                it.dayOfWeek == targetCourse.dayOfWeek &&
-                                        it.startSection == targetCourse.startSection &&
-                                        it.duration == targetCourse.duration
-                            }
-                            onConfirmDelete(duplicates)
-                        }
-                    ) {
-                        Text("仅删除本时段")
-                    }
-                }
-            } else {
-                // 单时段课程（可能包含重复数据），直接全部删除
-                TextButton(
-                    onClick = {
-                        onConfirmDelete(coursesToDelete)
-                    }
-                ) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+        onClose = onDismiss,
+        actions = { available ->
+            TextButton(onClick = onDismiss, enabled = available) { Text(stringResource(CoreUiR.string.dawn_cancel)) }
+            if (!isMultiple) {
+                Button(onClick = { onConfirmDelete(coursesToDelete) }, enabled = available, colors = destructive) {
+                    Text(stringResource(R.string.course_v2_delete))
                 }
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
-}
-
-/**
- * 课程详情项组件
- *
- * 显示带图标的标签和值。
- *
- * @param icon 图标资源
- * @param label 标签文本
- * @param value 内容文本
- * @param iconTint 图标颜色
- */
-@Composable
-private fun CourseDetailItem(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    iconTint: Color
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
     ) {
-        // Icon Container：圆形半透明背景
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                if (isMultiple) stringResource(R.string.course_v2_delete_choice, distinctTimeSlots.size)
+                else stringResource(R.string.course_v2_delete_single, targetCourse.name),
+                style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+            )
+            if (isMultiple) {
+                FilledTonalButton(
+                    onClick = {
+                        val duplicates = coursesToDelete.filter {
+                            it.dayOfWeek == targetCourse.dayOfWeek &&
+                                it.startSection == targetCourse.startSection && it.duration == targetCourse.duration
+                        }
+                        onConfirmDelete(duplicates)
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.course_v2_delete_slot)) }
+                Button(
+                    onClick = { onConfirmDelete(coursesToDelete) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = destructive,
+                ) {
+                    Text(
+                        stringResource(R.string.course_v2_delete_all, distinctTimeSlots.size),
+                        style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 信息行图标与文本分别呈现，数值使用等宽字形。 */
+@Composable
+private fun CourseDetailItem(icon: ImageVector, label: Int, value: String, tint: Color) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box(
-            modifier = Modifier
-                .size(40.dp)
-                .background(iconTint.copy(alpha = 0.1f), CircleShape),
-            contentAlignment = Alignment.Center
+            Modifier.size(36.dp).background(tint.copy(alpha = 0.12f), CircleShape),
+            contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp)
-            )
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
         }
-        
-        Spacer(modifier = Modifier.width(16.dp))
-        
-        // 文本信息列
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                stringResource(label), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Text(value, style = MaterialTheme.typography.bodyLarge.tabularNumbers())
         }
     }
 }
 
-/**
- * 获取星期文本
- * @param day 1-7
- * @return 中文星期
- */
-private fun getDayText(day: Int): String {
-    return when (day) {
-        1 -> "一"
-        2 -> "二"
-        3 -> "三"
-        4 -> "四"
-        5 -> "五"
-        6 -> "六"
-        7 -> "日"
-        else -> ""
-    }
+/** 分割线从图标列之后开始。 */
+@Composable
+private fun DetailDivider() {
+    HorizontalDivider(Modifier.padding(start = 64.dp, end = 16.dp), color = rememberDawnSurfacePalette().divider)
 }
 
+/** 清除教务系统附带的教师字段前缀及尾部元数据。 */
 private fun cleanTeacherText(raw: String): String {
     if (raw.isBlank()) return ""
     var cleaned = raw.replace(Regex("\\s+"), " ").trim()
@@ -452,18 +420,4 @@ private fun cleanTeacherText(raw: String): String {
     }
     cleaned = cleaned.trimEnd { it == '，' || it == ',' || it == ';' || it == '；' || it == '/' }
     return cleaned
-}
-
-/**
- * 获取周次类型文本
- * @param type 0=全周, 1=单周, 2=双周
- * @return 简写文本
- */
-private fun getWeekType(type: Int): String {
-    return when (type) {
-        Course.WEEK_TYPE_ALL -> "(全)"
-        Course.WEEK_TYPE_ODD -> "(单)"
-        Course.WEEK_TYPE_EVEN -> "(双)"
-        else -> ""
-    }
 }
