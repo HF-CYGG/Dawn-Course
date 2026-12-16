@@ -28,7 +28,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -220,10 +219,7 @@ class WebDavSyncRepositoryImpl internal constructor(
             runSuspendCatching {
                 val credentials = webDavCredentialsRepository.getCredentials()
                     ?: return@runSuspendCatching WebDavSyncResult(false, "未配置 WebDAV 账号", SyncErrorCode.NO_CREDENTIALS)
-                val base = requireNotNull(credentials.serverUrl.toHttpUrlOrNull()) { "WebDAV 地址无效" }
-                require(base.username.isEmpty() && base.password.isEmpty() && base.query == null &&
-                    base.fragment == null
-                ) { "WebDAV 地址须使用独立的凭据配置" }
+                val base = requireWebDavBaseUrl(credentials.serverUrl)
                 val directory = DatabaseRecoveryWebDavPathPolicy.directory(base)
                 block(credentials, directory)
             }.getOrElse { WebDavSyncResult(false, "WebDAV 操作失败，请重新检查云端备份", SyncErrorCode.SERVER_ERROR) }

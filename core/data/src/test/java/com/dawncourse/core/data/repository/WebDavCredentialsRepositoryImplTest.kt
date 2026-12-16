@@ -11,7 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** WebDAV 凭据在提交失败后保护已确认的读取状态。 */
+/** WebDAV 凭据拒绝非法地址，并在提交失败后保护已确认的读取状态。 */
 class WebDavCredentialsRepositoryImplTest {
     private val original = WebDavCredentials("https://old.example.invalid/dav/", "test-user", "test-password")
 
@@ -48,6 +48,33 @@ class WebDavCredentialsRepositoryImplTest {
         repository.clearCredentials()
         assertNull(repository.getCredentials())
         assertNull(repository.credentials.first())
+    }
+
+    @Test
+    fun saveRejectsInvalidAddressesBeforeOpeningStorageAndKeepsBareHostSupport() = runBlocking {
+        val beforeOpen = WebDavCredentialsRepositoryImpl { error("非法地址不能打开凭据文件") }
+        listOf(
+            "ftp://dav.example.invalid/path",
+            "https://",
+            "https:///path",
+            "https://:443/path",
+            "https://user:password@dav.example.invalid/path",
+            "https://@dav.example.invalid/path",
+            "https://dav.example.invalid/path?",
+            "https://dav.example.invalid/path#",
+            "https://dav.example.invalid:99999/path",
+        ).forEach { address ->
+            assertTrue(address, runCatching {
+                beforeOpen.saveCredentials(original.copy(serverUrl = address))
+            }.exceptionOrNull() is IllegalArgumentException)
+        }
+
+        val store = CommitControlledPreferences()
+        val repository = WebDavCredentialsRepositoryImpl { store.prefs }
+        repository.saveCredentials(original.copy(serverUrl = "  dav.local:8443/路径///  "))
+        assertEquals("https://dav.local:8443/路径/", repository.getCredentials()?.serverUrl)
+        repository.saveCredentials(original.copy(serverUrl = "http://[::1]:8080/dav"))
+        assertEquals("http://[::1]:8080/dav/", repository.getCredentials()?.serverUrl)
     }
 
     /** 模拟 SharedPreferences 可能先改内存再报告失败的提交边界。 */

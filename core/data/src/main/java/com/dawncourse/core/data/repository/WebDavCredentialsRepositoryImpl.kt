@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * WebDAV 账号仓库实现
@@ -81,10 +83,11 @@ class WebDavCredentialsRepositoryImpl internal constructor(
     }
 
     /**
-     * 同步保存账号，成功才更新 Flow。
+     * 校验地址后同步保存账号，成功才更新 Flow。
      */
     override suspend fun saveCredentials(credentials: WebDavCredentials) {
-        replaceCredentials(credentials)
+        val serverUrl = normalizeWebDavServerUrl(credentials.serverUrl)
+        replaceCredentials(credentials.copy(serverUrl = serverUrl))
     }
 
     /**
@@ -138,4 +141,31 @@ class WebDavCredentialsRepositoryImpl internal constructor(
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
         )
     }
+}
+
+/** 账号保存与同步请求共用原有 HttpUrl 校验，错误不包含用户输入。 */
+internal fun requireWebDavBaseUrl(serverUrl: String): HttpUrl {
+    val base = requireNotNull(serverUrl.toHttpUrlOrNull()) { "WebDAV 地址无效" }
+    require(
+        base.username.isEmpty() && base.password.isEmpty() && base.query == null && base.fragment == null,
+    ) { "WebDAV 地址须使用独立的凭据配置" }
+    return base
+}
+
+/** 区分显式协议与兼容的裸主机端口，避免给非 HTTP(S) 地址再套一层 HTTPS。 */
+private val webDavSchemePrefix = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+
+private fun normalizeWebDavServerUrl(raw: String): String {
+    val input = raw.trim()
+    val port = input.substringAfter(':', "").takeWhile { it !in "/\\?#" }
+    val hostWithPort = port.isNotEmpty() && port.all { it in '0'..'9' }
+    val address = if (webDavSchemePrefix.containsMatchIn(input) && !hostWithPort) input else "https://$input"
+    require(address.startsWith("http://", ignoreCase = true) || address.startsWith("https://", ignoreCase = true)) {
+        "WebDAV 地址无效"
+    }
+    // HttpUrl 会容忍缺失的 authority 分隔或空 userinfo，新配置写入前拒绝这两种输入。
+    val authority = address.substringAfter("://").takeWhile { it !in "/\\?#" }
+    require(authority.isNotBlank() && '@' !in authority) { "WebDAV 地址无效" }
+    requireWebDavBaseUrl(address)
+    return address.trimEnd('/') + "/"
 }

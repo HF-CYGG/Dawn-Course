@@ -646,12 +646,6 @@ class SettingsViewModel @Inject constructor(
         return if (URLUtil.isNetworkUrl(guessed)) guessed else ""
     }
 
-    private fun normalizeWebDavUrl(raw: String): String {
-        val normalized = normalizeEndpointInput(raw)
-        if (normalized.isBlank()) return ""
-        return if (normalized.endsWith("/")) normalized else "$normalized/"
-    }
-
     /**
      * 设置应用字体样式
      *
@@ -920,8 +914,7 @@ class SettingsViewModel @Inject constructor(
     /** 编辑表单额外接收本次保存的成功回执。 */
     fun saveWebDavCredentials(serverUrl: String, username: String, password: String, onSaved: () -> Unit) {
         runWebDavOperation {
-            val normalizedUrl = normalizeWebDavUrl(serverUrl)
-            if (normalizedUrl.isBlank()) {
+            if (serverUrl.isBlank()) {
                 _webDavActionResult.emit(
                     WebDavSyncResult(false, "服务器地址无效", SyncErrorCode.UNKNOWN)
                 )
@@ -935,7 +928,7 @@ class SettingsViewModel @Inject constructor(
             }
             val saved = runSuspendCatching {
                 webDavCredentialsRepository.saveCredentials(
-                    WebDavCredentials(normalizedUrl, username.trim(), password),
+                    WebDavCredentials(serverUrl, username.trim(), password),
                 )
             }
             _webDavActionResult.emit(
