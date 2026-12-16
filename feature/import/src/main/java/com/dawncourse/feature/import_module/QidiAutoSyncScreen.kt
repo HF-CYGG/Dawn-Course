@@ -1648,6 +1648,7 @@ fun QidiAutoSyncScreen(
                             }
                         }
                     }
+                    QidiLogPanel(logs = logItems)
                     OutlinedButton(
                         onClick = { showProgressDialog = false },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -2271,6 +2272,77 @@ private fun QidiTermSelector(
 }
 
 /** 同步抽屉保留内嵌日志视口，独立回看使用关闭按钮上方的可用高度。 */
+@Composable
+private fun QidiLogPanel(
+    logs: List<SyncLog>,
+    modifier: Modifier = Modifier,
+    listModifier: Modifier = Modifier.height(200.dp),
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val surfaces = rememberDawnSurfacePalette()
+    val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
+    val listState = rememberLazyListState()
+    val visibleLogs = logs
+
+    LaunchedEffect(visibleLogs.size, reducedMotion) {
+        val lastIndex = visibleLogs.lastIndex
+        if (lastIndex >= 0) {
+            if (reducedMotion) listState.scrollToItem(lastIndex) else listState.animateScrollToItem(lastIndex)
+        }
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+        color = surfaces.cardMutedBackground,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = dawnCardBorder(),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.qidi_log_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+            }
+            HorizontalDivider(color = surfaces.divider)
+            if (visibleLogs.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.qidi_log_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = listModifier.fillMaxWidth(),
+                    state = listState,
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(visibleLogs, key = { it.id }) { item ->
+                        QidiLogEntry(
+                            log = item,
+                            modifier = if (reducedMotion) Modifier else Modifier.animateItem(
+                                fadeInSpec = tween(DawnMotionTokens.DURATION_QUICK_MS, easing = DawnMotionTokens.EaseOutStrong),
+                                placementSpec = DawnMotionTokens.smoothSpring(),
+                                fadeOutSpec = tween(DawnMotionTokens.DURATION_PRESS_MS, easing = DawnMotionTokens.EaseOutStrong),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** 诊断仍使用原有步骤名称，界面在渲染时读取本地化资源。 */
 @Composable
 private fun qidiProgressLabel(step: String): String {
@@ -2363,6 +2435,42 @@ private fun QidiProgressIndicator(reducedMotion: Boolean) {
 }
 
 /** 状态用文字和主题柔色共同区分，日志正文保有统一的阅读对比度。 */
+@Composable
+private fun QidiLogEntry(log: SyncLog, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val (background, foreground) = when (log.type) {
+        SyncLogType.INFO -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+        SyncLogType.SUCCESS -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+        SyncLogType.WARNING -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        SyncLogType.ERROR -> scheme.errorContainer to scheme.onErrorContainer
+        SyncLogType.ACTION -> scheme.primaryContainer to scheme.onPrimaryContainer
+    }
+    Column(
+        modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(DawnDesignTokens.RadiusSmall),
+            color = background,
+            contentColor = foreground,
+        ) {
+            Text(
+                text = stringResource(log.type.labelRes),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        Text(
+            text = log.displayText(LocalResources.current),
+            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+            color = scheme.onSurface,
+            fontFamily = FontFamily.Monospace,
+        )
+    }
+}
+
+/** 验证面板展开时遵循系统减弱动效偏好。 */
 private fun qidiPanelEnter(reducedMotion: Boolean): EnterTransition =
     if (reducedMotion) {
         fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))

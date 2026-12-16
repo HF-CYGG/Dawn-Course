@@ -13,6 +13,8 @@
     <string name="qidi_step_idle">Pending</string>
     <string name="qidi_step_active">Current step</string>
     <string name="qidi_step_completed">Complete</string>
+    <string name="qidi_log_title">Activity log</string>
+    <string name="qidi_log_empty">No activity logged yet</string>
     <string name="qidi_log_info">Info</string>
     <string name="qidi_log_success">Success</string>
     <string name="qidi_log_warning">Warning</string>

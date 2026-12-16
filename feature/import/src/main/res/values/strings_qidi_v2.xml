@@ -13,6 +13,8 @@
     <string name="qidi_step_idle">未开始</string>
     <string name="qidi_step_active">当前步骤</string>
     <string name="qidi_step_completed">已完成</string>
+    <string name="qidi_log_title">运行日志</string>
+    <string name="qidi_log_empty">暂无运行日志</string>
     <string name="qidi_log_info">信息</string>
     <string name="qidi_log_success">成功</string>
     <string name="qidi_log_warning">提示</string>
