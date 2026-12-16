@@ -50,6 +50,21 @@
     <string name="review_v2_updated">Update</string>
     <string name="review_v2_change_schedule">%1$s · starts at period %2$d · weeks %3$d–%4$d</string>
     <string name="review_v2_clear_search">Clear school search</string>
+    <string name="review_v2_choose_system">Choose a generic timetable system</string>
+    <string name="review_v2_recommended">Recommended</string>
+    <string name="review_v2_smart_hint">Try to identify the timetable system and available readers for the current page.</string>
+    <string name="review_v2_unavailable">Unavailable</string>
+    <string name="review_v2_pending">Awaiting verification</string>
+    <string name="review_v2_trial">Trial · not verified</string>
+    <string name="review_v2_verified">Verified</string>
+    <string name="review_v2_undergraduate">Undergraduate</string>
+    <string name="review_v2_postgraduate">Postgraduate</string>
+    <string name="review_v2_student">Student</string>
+    <string name="review_v2_checked_on">Public materials checked on %1$s</string>
+    <string name="review_v2_open_portal">Open academic portal</string>
+    <string name="review_v2_day">Day</string>
+    <string name="review_v2_teacher_name">Teacher</string>
+    <string name="review_v2_location_name">Location</string>
     <string-array name="review_v2_weekdays">
         <item>Mon</item>
         <item>Tue</item>

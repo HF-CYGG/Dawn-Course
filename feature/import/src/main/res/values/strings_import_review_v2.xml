@@ -50,6 +50,21 @@
     <string name="review_v2_updated">更新</string>
     <string name="review_v2_change_schedule">%1$s · 第 %2$d 节起 · 第 %3$d–%4$d 周</string>
     <string name="review_v2_clear_search">清空学校搜索</string>
+    <string name="review_v2_choose_system">选择通用教务系统</string>
+    <string name="review_v2_recommended">推荐</string>
+    <string name="review_v2_smart_hint">尝试自动识别当前页面使用的教务系统和可用解析方式。</string>
+    <string name="review_v2_unavailable">不可用</string>
+    <string name="review_v2_pending">待验证</string>
+    <string name="review_v2_trial">可试用 · 未实测</string>
+    <string name="review_v2_verified">已实测</string>
+    <string name="review_v2_undergraduate">本科生</string>
+    <string name="review_v2_postgraduate">研究生</string>
+    <string name="review_v2_student">学生</string>
+    <string name="review_v2_checked_on">公开资料核对 %1$s</string>
+    <string name="review_v2_open_portal">打开教务入口</string>
+    <string name="review_v2_day">星期</string>
+    <string name="review_v2_teacher_name">教师</string>
+    <string name="review_v2_location_name">地点</string>
     <string-array name="review_v2_weekdays">
         <item>周一</item>
         <item>周二</item>

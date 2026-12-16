@@ -1,27 +1,5 @@
 package com.dawncourse.feature.import_module
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.dawncourse.core.domain.model.SchoolCatalogAdapter
-import com.dawncourse.core.domain.model.SchoolCatalogMode
-import com.dawncourse.core.domain.model.SchoolCatalogStatus
-import com.dawncourse.feature.import_module.model.TimetableHtmlProvider
 import android.icu.text.AlphabeticIndex
 import android.icu.util.ULocale
 import androidx.activity.compose.BackHandler
@@ -35,7 +13,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +28,7 @@ import androidx.compose.material.icons.rounded.TipsAndUpdates
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -65,12 +46,17 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.core.domain.model.SchoolCatalogMode
 import com.dawncourse.core.domain.model.SchoolCatalogSchool
 import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
+import com.dawncourse.core.domain.model.SchoolCatalogStatus
 import com.dawncourse.core.ui.R as CoreUiR
 import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.components.DawnSheetHeader
 import com.dawncourse.core.ui.theme.*
+import com.dawncourse.feature.import_module.model.TimetableHtmlProvider
 import kotlinx.coroutines.launch
 
 internal fun schoolAdapterStatus(status: SchoolCatalogStatus): String = when (status) {
@@ -97,7 +83,6 @@ private fun supportLabel(field: String): String = when (field) {
     else -> field
 }
 
-/** 搜索学校后选择具体的校区和学生身份。试用范围和单独的本地文件入口可见。 */
 /** 只用于展示的分组；不改变目录中的学校身份和名称。 */
 internal data class SchoolDirectoryGroup(val letter: String, val schools: List<SchoolCatalogSchool>)
 
@@ -167,57 +152,168 @@ internal fun SchoolDirectoryDialog(
 ) {
     var query by remember { mutableStateOf("") }
     var selectedSchoolId by remember { mutableStateOf<String?>(null) }
-    val catalog = state.schoolCatalog
     // 学校列表只使用这一份状态，切到适配器时不重新创建，也不把适配器位置写入学校列表。
     val schoolListState = rememberLazyListState()
+    val catalog = state.schoolCatalog
+    val latestCatalog by rememberUpdatedState(catalog)
     val groups = remember(catalog, query) { groupDirectorySchools(searchDirectorySchools(catalog, query)) }
     val groupIndices = remember(groups) { directoryGroupHeaderIndices(groups) }
-    val reduced = LocalReducedMotion.current
     val selectedSchool = catalog?.schools?.firstOrNull { it.id == selectedSchoolId }
-    AlertDialog(
+    // 同一过渡驱动标题、返回和正文；目录刷新同一个学校时仍使用原有页面键。
+    val pageTransition = updateTransition(targetState = selectedSchool, label = "schoolDirectoryPage")
+    val reduced = LocalReducedMotion.current
+    LaunchedEffect(catalog, state.schoolDirectoryLoading, selectedSchoolId) {
+        if (catalog != null && !state.schoolDirectoryLoading && selectedSchoolId != null && selectedSchool == null) {
+            selectedSchoolId = null
+        }
+    }
+    val goBack: () -> Unit = { if (selectedSchoolId != null) selectedSchoolId = null else onDismiss() }
+
+    DawnActionDialog(
         onDismissRequest = onDismiss,
-        title = { Text(selectedSchool?.name ?: "选择学校") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                when {
-                    state.schoolDirectoryLoading -> Text("正在读取学校目录")
-                    catalog == null && state.schoolDirectoryUnavailable ->
-                        Text("学校目录暂不可用，可选择通用教务系统或导入文件。")
-                    catalog?.refreshIssue != null || state.schoolDirectoryUnavailable ->
-                        Text("目录更新失败，当前显示上次可用目录。")
-                    catalog?.isStale == true -> Text("目录已过有效日期，可刷新查看最新入口。")
-                    selectedSchool == null && groups.isEmpty() -> Text("未找到学校。")
-                }
-                if (selectedSchool == null) {
-                    Box(Modifier.heightIn(max = 320.dp)) {
-                        SchoolDirectoryList(
-                            state, query, groups, groupIndices, schoolListState, reduced, true, Modifier,
-                            showIndex = query.isBlank(), fallbackActions = null,
-                            onQuery = { query = it }, onSchool = { selectedSchoolId = it },
+        dismissOnBackPress = false,
+        modifier = Modifier.fillMaxHeight(),
+        scrollContent = false,
+        header = {
+            BackHandler(onBack = goBack)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                pageTransition.AnimatedContent(
+                    modifier = Modifier.weight(1f).clipToBounds(),
+                    contentKey = { it?.id },
+                    transitionSpec = {
+                        DawnMotionTokens.horizontalStepTransform(targetState != null, reduced).using(null)
+                    },
+                ) { shown ->
+                    val active = shown?.id == selectedSchool?.id
+                    // 旧标题继续绘制退场，但不暴露标题或返回按钮的无障碍节点。
+                    val accessibility = if (active) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().then(accessibility),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (shown != null) {
+                            IconButton(
+                                onClick = { if (selectedSchoolId == shown.id) goBack() },
+                                enabled = active,
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.import_school_directory_back))
+                            }
+                        }
+                        DawnSheetHeader(
+                            title = shown?.name ?: stringResource(R.string.import_school_directory_title),
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                } else {
-                    TextButton(onClick = { selectedSchoolId = null }) { Text("返回学校列表") }
-                    LazyColumn(Modifier.heightIn(max = 300.dp)) {
-                        items(catalog?.adapters.orEmpty().filter { it.schoolId == selectedSchool.id }, key = { it.id }) { adapter ->
-                            SchoolAdapterChoice(
-                                adapter = adapter,
-                                available = catalog?.let { canOpenSchoolAdapter(adapter, it) } == true || canImportSchoolFile(adapter),
-                                onClick = {
-                                    if (adapter.mode == SchoolCatalogMode.FILE) onFile(adapter.id) else onOpen(adapter.id)
-                                },
+                }
+                IconButton(onClick = onRefresh, enabled = !state.schoolDirectoryLoading) {
+                    if (state.schoolDirectoryLoading) {
+                        val description = stringResource(R.string.import_school_directory_refreshing)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp).semantics { contentDescription = description },
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.import_school_directory_refresh))
+                    }
+                }
+            }
+        },
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // 内层读到的是 Dialog 窗口的 IME 和扣除标题后的真实剩余高度。
+            val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val inlineActions = imeVisible || maxHeight < 360.dp || (selectedSchool == null && query.isNotBlank())
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 页面与标题同步，通用入口随可用高度切换到列表末尾。
+                pageTransition.AnimatedContent(
+                    contentKey = { it?.id },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = {
+                        DawnMotionTokens.horizontalStepTransform(targetState != null, reduced).using(null)
+                    },
+                ) { shown ->
+                    val active = shown?.id == selectedSchool?.id
+                    val pageModifier = if (active) Modifier else Modifier.semantics { hideFromAccessibility() }
+                    val listActions: (@Composable () -> Unit)? = if (inlineActions) {
+                        {
+                            DirectoryFallbackActions(
+                                enabled = active,
+                                onGenericFile = { if (active && selectedSchoolId == shown?.id) onGenericFile() },
+                                onGenericWeb = { if (active && selectedSchoolId == shown?.id) onGenericWeb() },
                             )
+                        }
+                    } else null
+                    if (shown == null) {
+                        SchoolDirectoryList(
+                            state, query, groups, groupIndices, schoolListState, reduced, active, pageModifier,
+                            showIndex = !imeVisible && query.isBlank(),
+                            fallbackActions = listActions,
+                            onQuery = { if (selectedSchoolId == null && active) query = it },
+                            onSchool = { id -> if (selectedSchoolId == null && active) selectedSchoolId = id },
+                        )
+                    } else {
+                        val adapters = remember(catalog, shown.id) { catalog?.adapters.orEmpty().filter { it.schoolId == shown.id } }
+                        // 详情列表使用独立滚动位置；实际进入入口前用最新目录重新核对授权。
+                        key(shown.id) {
+                            LazyColumn(
+                                modifier = pageModifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                userScrollEnabled = active,
+                            ) {
+                                directoryStatusLabel(state, noMatches = false)?.let { label ->
+                                    item(key = "directoryStatus") { DirectoryStatus(label) }
+                                }
+                                items(adapters, key = { it.id }) { adapter ->
+                                    val allowed = catalog?.let { canOpenSchoolAdapter(adapter, it) } == true || canImportSchoolFile(adapter)
+                                    SchoolAdapterChoice(
+                                        adapter = adapter,
+                                        available = allowed,
+                                        active = active,
+                                        modifier = if (reduced) Modifier else Modifier.animateItem(),
+                                        onClick = {
+                                            if (selectedSchoolId == shown.id && active) {
+                                                val snapshot = latestCatalog
+                                                val current = snapshot?.adapters?.firstOrNull { it.id == adapter.id && it.schoolId == shown.id }
+                                                if (current != null && snapshot != null) {
+                                                    if (current.mode == SchoolCatalogMode.FILE && canImportSchoolFile(current)) {
+                                                        onFile(current.id)
+                                                    } else if (current.mode != SchoolCatalogMode.FILE && canOpenSchoolAdapter(current, snapshot)) {
+                                                        onOpen(current.id)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                                if (listActions != null) item(key = "directoryFallback") { listActions() }
+                            }
                         }
                     }
                 }
-                TextButton(onClick = onRefresh, enabled = !state.schoolDirectoryLoading) { Text("刷新目录") }
+                if (!inlineActions) DirectoryFallbackActions(true, onGenericFile, onGenericWeb)
             }
-        },
-        confirmButton = { TextButton(onClick = onGenericWeb) { Text("通用教务导入") } },
-        dismissButton = { TextButton(onClick = onGenericFile) { Text("选择课表文件") } },
-    )
+        }
+    }
 }
 
+/** 通用和文件导入共用同一组按钮，固定或随列表滚动。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DirectoryFallbackActions(enabled: Boolean, onGenericFile: () -> Unit, onGenericWeb: () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        TextButton(onClick = onGenericFile, enabled = enabled) { Text(stringResource(R.string.import_school_directory_generic_file)) }
+        FilledTonalButton(onClick = onGenericWeb, enabled = enabled) { Text(stringResource(R.string.import_school_directory_generic_web)) }
+    }
+}
+
+/** 搜索状态和目录缓存仍受原有优先顺序约束。 */
 private fun directoryStatusLabel(state: ImportUiState, noMatches: Boolean): Int? {
     val catalog = state.schoolCatalog
     return when {
@@ -449,46 +545,114 @@ internal fun GenericTimetableDialog(
     onChoose: (TimetableHtmlProvider) -> Unit,
     onSmart: () -> Unit,
 ) {
-    AlertDialog(
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    DawnActionDialog(
+        title = stringResource(R.string.review_v2_choose_system),
         onDismissRequest = onDismiss,
-        title = { Text("选择通用教务系统") },
-        text = {
-            Column {
-                TextButton(onClick = onSmart, modifier = Modifier.fillMaxWidth()) {
-                    Text("智能识别", modifier = Modifier.fillMaxWidth())
-                }
-                TimetableHtmlProvider.entries.forEach { provider ->
-                    TextButton(onClick = { onChoose(provider) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(provider.label, modifier = Modifier.fillMaxWidth())
-                    }
+        onClose = onDismiss,
+        actions = { enabled ->
+            TextButton(onClick = onDismiss, enabled = enabled) { Text(stringResource(R.string.review_v2_return)) }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                onClick = onSmart,
+                interactionSource = interaction,
+                modifier = Modifier.fillMaxWidth().pressScale(interaction),
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusLarge),
+                color = scheme.primaryContainer,
+                border = dawnCardBorder(scheme.primary.copy(alpha = 0.22f)),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.TipsAndUpdates, contentDescription = null, tint = scheme.onPrimaryContainer)
+                    Text("智能识别", style = MaterialTheme.typography.titleMedium)
+                    DawnStatusPill(stringResource(R.string.review_v2_recommended), scheme.surface, scheme.onSurface)
+                    Text(stringResource(R.string.review_v2_smart_hint), style = MaterialTheme.typography.bodyMedium)
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("返回") } },
-    )
-}
-
-@Composable
-private fun SchoolAdapterChoice(adapter: SchoolCatalogAdapter, available: Boolean, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(adapter.name, style = MaterialTheme.typography.titleSmall)
-        Text(
-            listOfNotNull(adapter.campus, studentTypeLabel(adapter.studentType), timetableProvider(adapter.provider)?.label)
-                .joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(schoolAdapterStatus(adapter.status), style = MaterialTheme.typography.bodySmall)
-        adapter.loginUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        adapter.entryCheckedOn?.let { Text("公开资料核对 $it", style = MaterialTheme.typography.bodySmall) }
-        adapter.supportNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (adapter.supports.isNotEmpty()) {
-            Text("支持字段 " + adapter.supports.joinToString("、", transform = ::supportLabel),
-                style = MaterialTheme.typography.bodySmall)
-        }
-        if (available) {
-            TextButton(onClick = onClick) {
-                Text(if (adapter.mode == SchoolCatalogMode.FILE) "选择课表文件" else "打开教务入口")
+            TimetableHtmlProvider.entries.forEach { provider ->
+                Surface(
+                    onClick = { onChoose(provider) }, modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                    color = rememberDawnSurfacePalette().cardBackground,
+                    border = dawnCardBorder(),
+                ) {
+                    Text(provider.label, Modifier.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.bodyLarge)
+                }
             }
         }
     }
+}
+
+/** 仅展示目录中实际声明的状态、身份和支持字段，不为入口生成额外能力。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SchoolAdapterChoice(
+    adapter: SchoolCatalogAdapter,
+    available: Boolean,
+    active: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val (label, container, content) = when (adapter.status) {
+        SchoolCatalogStatus.UNAVAILABLE -> Triple(R.string.review_v2_unavailable, scheme.errorContainer, scheme.onErrorContainer)
+        SchoolCatalogStatus.PENDING -> Triple(R.string.review_v2_pending, scheme.surfaceContainerHigh, scheme.onSurfaceVariant)
+        SchoolCatalogStatus.TRIAL -> Triple(R.string.review_v2_trial, scheme.tertiaryContainer, scheme.onTertiaryContainer)
+        SchoolCatalogStatus.VERIFIED -> Triple(R.string.review_v2_verified, scheme.primaryContainer, scheme.onPrimaryContainer)
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = rememberDawnSurfacePalette().cardBackground,
+        border = dawnCardBorder(),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(adapter.name, style = MaterialTheme.typography.titleMedium)
+            DawnStatusPill(stringResource(label), container, content)
+            val identity = when (adapter.studentType) {
+                "undergraduate" -> stringResource(R.string.review_v2_undergraduate)
+                "postgraduate" -> stringResource(R.string.review_v2_postgraduate)
+                "unspecified" -> stringResource(R.string.review_v2_student)
+                else -> studentTypeLabel(adapter.studentType)
+            }
+            val provider = timetableProvider(adapter.provider)?.label ?: adapter.provider
+            val metadata = listOfNotNull(adapter.campus, identity, provider)
+                .filter(String::isNotBlank).joinToString(" · ")
+            if (metadata.isNotEmpty()) Text(metadata, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            adapter.loginUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
+            adapter.entryCheckedOn?.let {
+                Text(stringResource(R.string.review_v2_checked_on, it.toString()), style = MaterialTheme.typography.bodySmall.tabularNumbers())
+            }
+            adapter.supportNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (adapter.supports.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    adapter.supports.forEach { field ->
+                        DawnStatusPill(schoolSupportLabel(field), scheme.surfaceContainerHigh, scheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (available) {
+                Button(onClick = onClick, enabled = active, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(stringResource(
+                        if (adapter.mode == SchoolCatalogMode.FILE) R.string.import_school_directory_generic_file
+                        else R.string.review_v2_open_portal,
+                    ))
+                }
+            }
+        }
+    }
+}
+
+/** 只本地化已有字段名，未知字段仍原样展示。 */
+@Composable
+private fun schoolSupportLabel(field: String): String = when (field) {
+    "name" -> stringResource(R.string.review_v2_name)
+    "day" -> stringResource(R.string.review_v2_day)
+    "weeks" -> stringResource(R.string.review_v2_weeks)
+    "sections" -> stringResource(R.string.review_v2_periods)
+    "teacher" -> stringResource(R.string.review_v2_teacher_name)
+    "location" -> stringResource(R.string.review_v2_location_name)
+    else -> supportLabel(field)
 }
