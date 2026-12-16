@@ -92,17 +92,20 @@ android {
         // Macrobenchmark 使用接近 release 的配置，但只使用本地 debug 签名，绝不用于发布。
         create("benchmark") {
             initWith(getByName("release"))
+            applicationIdSuffix = ".macrobenchmark"
             buildConfigField("boolean", "BENCHMARK_MODE", "true")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
-        // 以下变体由 Baseline Profile 插件用于生成/验证；仅覆盖签名，关键性能开关由插件控制。
+        // Profile 插件控制编译开关，三个性能变体各自拥有测试数据目录。
         create("benchmarkRelease") {
+            applicationIdSuffix = ".profilebenchmark"
             buildConfigField("boolean", "BENCHMARK_MODE", "true")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
         create("nonMinifiedRelease") {
+            applicationIdSuffix = ".profilecollector"
             buildConfigField("boolean", "BENCHMARK_MODE", "true")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
@@ -309,9 +312,14 @@ tasks.register("verifyGeneratedBaselineProfileSource") {
             packagedManifestRoot.walkTopDown()
                 .filter { it.isFile && it.name == "AndroidManifest.xml" }
                 .single { it.invariantSeparatorsPath.contains("/$variant/") }
-        listOf("benchmarkRelease", "nonMinifiedRelease").forEach { variant ->
-            check(packagedManifest(variant).readText().contains("BenchmarkSeedProvider")) {
-                "$variant 未包含 benchmark-only 数据种子 Provider。"
+        mapOf(
+            "benchmarkRelease" to "com.dawncourse.app.profilebenchmark",
+            "nonMinifiedRelease" to "com.dawncourse.app.profilecollector"
+        ).forEach { (variant, id) ->
+            val manifest = packagedManifest(variant).readText()
+            check(manifest.contains("package=\"$id\"") && manifest.contains("authorities=\"$id.benchmark\"") &&
+                manifest.contains("permission=\"$id.permission.BENCHMARK_SEED\"") && manifest.contains("BenchmarkSeedProvider")) {
+                "$variant 的打包身份、Provider 或 signature 权限不匹配。"
             }
         }
         check(!packagedManifest("release").readText().contains("BenchmarkSeedProvider")) {

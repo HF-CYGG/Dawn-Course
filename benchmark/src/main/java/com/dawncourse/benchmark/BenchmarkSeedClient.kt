@@ -1,5 +1,6 @@
 package com.dawncourse.benchmark
 
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
@@ -11,15 +12,28 @@ import java.io.FileInputStream
  * Provider 只注册在 app 的 benchmark 相关构建类型中，因此不会出现在 release manifest。
  */
 internal object BenchmarkSeedClient {
-    private const val AUTHORITY = "com.dawncourse.app.benchmark"
+    const val TARGET_PACKAGE = "com.dawncourse.app.macrobenchmark"
+    private const val AUTHORITY = "$TARGET_PACKAGE.benchmark"
     private val uri = Uri.parse("content://$AUTHORITY")
+
+    /** 在测试规则启动目标、复位编译状态或落盘种子前校验已安装的隔离 Provider。 */
+    fun checkTargetManifest() {
+        val context = InstrumentationRegistry.getInstrumentation().context
+        val permission = "$TARGET_PACKAGE.permission.BENCHMARK_SEED"
+        val provider = checkNotNull(context.packageManager.resolveContentProvider(AUTHORITY, 0)) {
+            "The isolated benchmark provider is missing"
+        }
+        check(provider.packageName == TARGET_PACKAGE && provider.name == "com.dawncourse.app.benchmark.BenchmarkSeedProvider" &&
+            provider.writePermission == permission && context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        ) { "The installed benchmark provider or signature permission does not match $TARGET_PACKAGE" }
+    }
 
     fun seedCourses(): Int = call("seed_courses").getInt("course_count")
 
     fun buildWidgetTimeline(): Int = call("widget_data_build").getInt("course_count")
 
     private fun call(method: String): Bundle {
-        ensureTargetProcessRunning()
+        ensureTargetProcessRunning(TARGET_ACTIVITY)
         return requireNotNull(
             InstrumentationRegistry.getInstrumentation()
                 .context
@@ -29,10 +43,10 @@ internal object BenchmarkSeedClient {
     }
 
     /** HyperOS 会阻止后台测试包直接唤醒目标 Provider，Shell 显式启动不受该限制。 */
-    private fun ensureTargetProcessRunning() {
+    private fun ensureTargetProcessRunning(activity: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val output = instrumentation.uiAutomation
-            .executeShellCommand("am start -W -n $TARGET_ACTIVITY")
+            .executeShellCommand("am start -W -n $activity")
             .use { descriptor ->
                 FileInputStream(descriptor.fileDescriptor).bufferedReader().use { reader ->
                     reader.readText()
@@ -43,5 +57,13 @@ internal object BenchmarkSeedClient {
         }
     }
 
-    private const val TARGET_ACTIVITY = "com.dawncourse.app/.MainActivity"
+    private const val TARGET_ACTIVITY = "$TARGET_PACKAGE/com.dawncourse.app.MainActivity"
+}
+
+/** connected 测试必须由已隔离单一设备的负责人显式启用。 */
+internal fun requireIsolatedBenchmarkTarget() {
+    check(InstrumentationRegistry.getArguments().getString("dawn.benchmark.isolatedTarget") == "true") {
+        "Dawn benchmark requires a dedicated device and dawn.benchmark.isolatedTarget=true"
+    }
+    BenchmarkSeedClient.checkTargetManifest()
 }

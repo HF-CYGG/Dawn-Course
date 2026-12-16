@@ -29,6 +29,19 @@ baselineProfile {
     useConnectedDevices = true
 }
 
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        // Producer 自插桩变体的 testedApplicationId 指向测试 APK，显式绑定目标 APK。
+        val targetPackage = when (variant.buildType) {
+            "nonMinifiedRelease" -> "com.dawncourse.app.profilecollector"
+            "benchmarkRelease" -> "com.dawncourse.app.profilebenchmark"
+            else -> return@onVariants
+        }
+        variant.manifestPlaceholders.put("dawnBenchmarkTarget", targetPackage)
+        variant.instrumentationRunnerArguments.put("dawn.benchmark.targetPackage", targetPackage)
+    }
+}
+
 dependencies {
     implementation(libs.androidx.benchmark.macro.junit4)
     implementation(libs.androidx.test.ext.junit)

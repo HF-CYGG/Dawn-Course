@@ -17,12 +17,16 @@ import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.Before
 
 /** P0 的可重复 Macrobenchmark 旅程；所有数据均由 benchmark-only Provider 写入。 */
 @RunWith(AndroidJUnit4::class)
 class DawnCourseMacrobenchmark {
     @get:Rule
     val benchmarkRule = MacrobenchmarkRule()
+
+    @Before
+    fun requireDedicatedDevice() = requireIsolatedBenchmarkTarget()
 
     @Test
     fun coldStart_toToday() = benchmarkRule.measureRepeated(
@@ -180,7 +184,7 @@ class DawnCourseMacrobenchmark {
     fun profileSwitching_isDeferredToP1() = Unit
 
     private companion object {
-        const val TARGET_PACKAGE = "com.dawncourse.app"
+        const val TARGET_PACKAGE = BenchmarkSeedClient.TARGET_PACKAGE
         const val WEEK_SWITCH_TEST_TAG = "timetable_week_switch"
         const val WEEK_OPTIONS_TEST_TAG = "timetable_week_options"
         const val WEEK_OPTION_TEST_TAG_PREFIX = "timetable_week_option_"

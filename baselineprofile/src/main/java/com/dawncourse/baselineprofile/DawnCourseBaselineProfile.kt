@@ -3,6 +3,7 @@ package com.dawncourse.baselineprofile
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiObject2
@@ -25,6 +26,10 @@ class DawnCourseBaselineProfile {
 
     @Before
     fun seedStableDataset() {
+        check(InstrumentationRegistry.getArguments().getString("dawn.benchmark.isolatedTarget") == "true") {
+            "Dawn profile capture requires a dedicated device and dawn.benchmark.isolatedTarget=true"
+        }
+        BaselineProfileSeedClient.checkTargetManifest()
         check(BaselineProfileSeedClient.seedCourses() >= MINIMUM_COURSE_COUNT) {
             "Baseline Profile seed did not create the required course dataset"
         }
@@ -32,7 +37,7 @@ class DawnCourseBaselineProfile {
 
     @Test
     fun startup_toToday() = baselineProfileRule.collect(
-        packageName = TARGET_PACKAGE,
+        packageName = BaselineProfileSeedClient.targetPackage,
         includeInStartupProfile = true,
         strictStability = true,
         filterPredicate = ProfileRuleFilter::shouldKeep
@@ -43,7 +48,7 @@ class DawnCourseBaselineProfile {
 
     @Test
     fun timetable_weekSwitchingAndCourseGridFling() = baselineProfileRule.collect(
-        packageName = TARGET_PACKAGE,
+        packageName = BaselineProfileSeedClient.targetPackage,
         includeInStartupProfile = false,
         strictStability = true,
         filterPredicate = ProfileRuleFilter::shouldKeep
@@ -65,7 +70,7 @@ class DawnCourseBaselineProfile {
 
     @Test
     fun roomToTimetableUiState() = baselineProfileRule.collect(
-        packageName = TARGET_PACKAGE,
+        packageName = BaselineProfileSeedClient.targetPackage,
         includeInStartupProfile = false,
         strictStability = true,
         filterPredicate = ProfileRuleFilter::shouldKeep
@@ -76,7 +81,7 @@ class DawnCourseBaselineProfile {
 
     @Test
     fun widgetDataBuild_throughProductionRepositoryChain() = baselineProfileRule.collect(
-        packageName = TARGET_PACKAGE,
+        packageName = BaselineProfileSeedClient.targetPackage,
         includeInStartupProfile = false,
         strictStability = true,
         filterPredicate = ProfileRuleFilter::shouldKeep
@@ -117,7 +122,6 @@ class DawnCourseBaselineProfile {
     }
 
     private companion object {
-        const val TARGET_PACKAGE = "com.dawncourse.app"
         const val TIMETABLE_READY_TEST_TAG = "timetable_content_ready"
         const val WEEK_SWITCH_TEST_TAG = "timetable_week_switch"
         const val WEEK_OPTIONS_TEST_TAG = "timetable_week_options"

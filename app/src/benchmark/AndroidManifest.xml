@@ -20,7 +20,7 @@
 
         <!-- 仅 debug 签名 benchmark 变体注册；用于跨进程构造可重复测试数据。 -->
         <provider
-            android:name=".benchmark.BenchmarkSeedProvider"
+            android:name="com.dawncourse.app.benchmark.BenchmarkSeedProvider"
             android:authorities="${applicationId}.benchmark"
             android:exported="true"
             android:grantUriPermissions="false"

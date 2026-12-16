@@ -9,8 +9,9 @@ android {
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // AndroidX Benchmark 1.4.1 只有在显式开启时才会导出 BenchmarkData JSON。
+        // 显式导出 AndroidX BenchmarkData，和同一迭代的 Dawn Perfetto 证据一并拉取。
         testInstrumentationRunnerArguments["androidx.benchmark.output.enable"] = "true"
+        manifestPlaceholders["dawnBenchmarkTarget"] = "com.dawncourse.app.macrobenchmark"
     }
 
     buildTypes {
