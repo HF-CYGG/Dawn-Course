@@ -166,8 +166,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.platform.LocalClipboardManager
 
 /** 外部脚本/仓库操作统一保证失败后释放 busy；取消和 Error 绝不能被吞掉。 */
 internal suspend fun <T> runQidiUiAction(
@@ -216,6 +214,7 @@ private data class SyncLog(
     val time: String,
     private val message: (Resources) -> String,
     val type: SyncLogType,
+    val liveOnly: Boolean,
 ) {
     fun displayText(resources: Resources) = "[$time] ${message(resources)}"
 }
@@ -234,7 +233,7 @@ private enum class StepState {
 }
 
 /** 同步提示保留诊断原文的显示边界，重试提示只使用应用资源。 */
-private enum class QidiNoticeKind { ERROR, CLOUD_RETRY }
+private enum class QidiNoticeKind { ERROR, CLOUD_DIAGNOSTIC, CLOUD_RETRY }
 
 private data class QidiSyncNotice(val step: String, val kind: QidiNoticeKind, val reason: String = "")
 
@@ -293,6 +292,7 @@ fun QidiAutoSyncScreen(
     var currentStep by remember { mutableStateOf("等待开始") }
     val logItems = remember { mutableStateListOf<SyncLog>() }
     // 回看独立于同步面板，复用页面内的日志列表。
+    var showLogHistory by remember { mutableStateOf(false) }
     val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm:ss") }
     var captchaUrl by remember { mutableStateOf("") }
     var captchaCode by remember { mutableStateOf("") }
@@ -340,7 +340,7 @@ fun QidiAutoSyncScreen(
     var pendingParsedCourses by remember { mutableStateOf<List<ParsedCourse>>(emptyList()) }
     var syncNotice by remember { mutableStateOf<QidiSyncNotice?>(null) }
     var undoFeedbackRes by remember { mutableStateOf<Int?>(null) }
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val autoUpdateSupported = provider == SyncProviderType.ZF
     var pageStatePollingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var selectableOptionsFetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -356,8 +356,8 @@ fun QidiAutoSyncScreen(
         onSchoolNameChange = { importViewModel.updateLlmConsentSchoolName(it) }
     )
 
-    fun appendLog(type: SyncLogType, message: (Resources) -> String) {
-        logItems.add(SyncLog(logItems.size, LocalTime.now().format(timeFormatter), message, type))
+    fun appendLog(type: SyncLogType, liveOnly: Boolean = false, message: (Resources) -> String) {
+        logItems.add(SyncLog(logItems.size, LocalTime.now().format(timeFormatter), message, type, liveOnly))
     }
 
     // 记录资源和参数，等到界面显示或复制时再按当前语言格式化。
@@ -365,8 +365,9 @@ fun QidiAutoSyncScreen(
         @StringRes messageRes: Int,
         type: SyncLogType = SyncLogType.INFO,
         vararg formatArgs: Any,
+        liveOnly: Boolean = false,
     ) {
-        appendLog(type) { resources -> resources.getString(messageRes, *formatArgs) }
+        appendLog(type, liveOnly) { resources -> resources.getString(messageRes, *formatArgs) }
     }
 
     fun presentCloudFailure(failure: CloudParseFailurePresentation) {
@@ -379,9 +380,9 @@ fun QidiAutoSyncScreen(
             addLog(R.string.qidi_log_cloud_retry, type)
             syncNotice = QidiSyncNotice(currentStep, QidiNoticeKind.CLOUD_RETRY)
         } else {
-            appendLog(type) { failure.userMessage }
+            appendLog(type, liveOnly = true) { failure.userMessage }
             if (failure.shouldReportError) {
-                reportError(failure.userMessage)
+                syncNotice = QidiSyncNotice(currentStep, QidiNoticeKind.CLOUD_DIAGNOSTIC, failure.userMessage)
             }
         }
     }
@@ -1264,12 +1265,15 @@ fun QidiAutoSyncScreen(
             val dismiss = { syncNotice = null }
             val copyLabel = stringResource(R.string.qidi_error_copy)
             val retryable = notice.kind == QidiNoticeKind.CLOUD_RETRY
+            val diagnosticOnly = notice.kind == QidiNoticeKind.CLOUD_DIAGNOSTIC
             val reason = when (notice.kind) {
                 QidiNoticeKind.CLOUD_RETRY -> stringResource(R.string.qidi_log_cloud_retry)
+                QidiNoticeKind.CLOUD_DIAGNOSTIC -> notice.reason
                 QidiNoticeKind.ERROR -> qidiErrorReasonLabel(notice.reason, providerName, providerLabel)
             }
             val stepLine = stringResource(R.string.qidi_error_stage, qidiProgressLabel(notice.step))
-            val summary = stringResource(R.string.qidi_error_reason, reason) + "\n" + stepLine
+            val shareableReason = if (diagnosticOnly) stringResource(R.string.qidi_progress_cloud_failed) else reason
+            val summary = stringResource(R.string.qidi_error_reason, shareableReason) + "\n" + stepLine
             val scheme = MaterialTheme.colorScheme
             DawnActionDialog(
                 onDismissRequest = dismiss,
@@ -1283,7 +1287,7 @@ fun QidiAutoSyncScreen(
                     Button(
                         enabled = enabled,
                         onClick = {
-                            clipboardManager.setText(AnnotatedString(summary))
+                            scope.launch { clipboard.copyQidiSummary(copyLabel, summary) }
                             dismiss()
                         },
                     ) { Text(copyLabel) }
@@ -1291,7 +1295,7 @@ fun QidiAutoSyncScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        stringResource(R.string.qidi_error_copy_help),
+                        stringResource(if (diagnosticOnly) R.string.qidi_error_copy_limited else R.string.qidi_error_copy_help),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -1307,6 +1311,7 @@ fun QidiAutoSyncScreen(
                             Text(
                                 stringResource(R.string.qidi_error_reason, reason),
                                 style = MaterialTheme.typography.bodySmall,
+                                fontFamily = if (diagnosticOnly) FontFamily.Monospace else null,
                             )
                             Text(stepLine, style = MaterialTheme.typography.bodySmall)
                         }
@@ -1502,6 +1507,39 @@ fun QidiAutoSyncScreen(
                 Text(stringResource(R.string.qidi_initial_import_body), style = MaterialTheme.typography.bodyMedium)
             }
         }
+        if (showLogHistory && !showProgressDialog) {
+            ModalBottomSheet(
+                onDismissRequest = { showLogHistory = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                shape = RoundedCornerShape(
+                    topStart = DawnDesignTokens.RadiusSheet,
+                    topEnd = DawnDesignTokens.RadiusSheet,
+                ),
+                containerColor = surfaces.cardBackground,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = DawnDesignTokens.ScreenHorizontalPadding)
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    QidiLogPanel(
+                        logs = logItems,
+                        includeLiveDetails = false,
+                        modifier = Modifier.weight(1f, fill = false),
+                        listModifier = Modifier.heightIn(max = 460.dp),
+                    )
+                    OutlinedButton(
+                        onClick = { showLogHistory = false },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                    ) { Text(stringResource(R.string.qidi_panel_close)) }
+                }
+            }
+        }
         if (showProgressDialog) {
             ModalBottomSheet(
                 onDismissRequest = { if (!loading && !needManualLogin) showProgressDialog = false },
@@ -1659,7 +1697,7 @@ fun QidiAutoSyncScreen(
                             }
                         }
                     }
-                    QidiLogPanel(logs = logItems)
+                    QidiLogPanel(logs = logItems, includeLiveDetails = true)
                     OutlinedButton(
                         onClick = { showProgressDialog = false },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -1688,6 +1726,7 @@ fun QidiAutoSyncScreen(
                     isZhengfang = provider == SyncProviderType.ZF,
                     address = addressBar,
                     onEditAddress = { endpointInput = addressBar; showEndpointDialog = true },
+                    onViewLogs = { showLogHistory = true },
                 )
 
                 Column {
@@ -2079,7 +2118,7 @@ fun QidiAutoSyncScreen(
                         subTitle = "页面加载失败：$desc"
                         if (showProgressDialog) {
                             currentStep = "页面加载失败"
-                            addLog(R.string.qidi_log_page_load_failed, SyncLogType.ERROR, desc)
+                            addLog(R.string.qidi_log_page_load_failed, SyncLogType.ERROR, desc, liveOnly = true)
                         }
                         reportError("页面加载失败")
                     }
@@ -2134,6 +2173,7 @@ private fun QidiSyncOverview(
     isZhengfang: Boolean,
     address: String,
     onEditAddress: () -> Unit,
+    onViewLogs: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val surfaces = rememberDawnSurfacePalette()
@@ -2173,6 +2213,17 @@ private fun QidiSyncOverview(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f).semantics { heading() },
                 )
+                IconButton(
+                    onClick = onViewLogs,
+                    interactionSource = logsInteraction,
+                    modifier = Modifier.pressScale(logsInteraction),
+                ) {
+                    Icon(
+                        Icons.Outlined.ReceiptLong,
+                        contentDescription = stringResource(R.string.qidi_view_logs),
+                        tint = scheme.onSurface,
+                    )
+                }
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2286,15 +2337,21 @@ private fun QidiTermSelector(
 @Composable
 private fun QidiLogPanel(
     logs: List<SyncLog>,
+    includeLiveDetails: Boolean,
     modifier: Modifier = Modifier,
     listModifier: Modifier = Modifier.height(200.dp),
 ) {
     val reducedMotion = LocalReducedMotion.current
     val surfaces = rememberDawnSurfacePalette()
+    val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
+    val clipLabel = stringResource(R.string.qidi_log_title)
+    val copyInteraction = remember { MutableInteractionSource() }
     val listState = rememberLazyListState()
-    val visibleLogs = logs
+    val visibleLogs by remember(logs, includeLiveDetails) {
+        derivedStateOf { if (includeLiveDetails) logs.toList() else logs.filterNot { it.liveOnly } }
+    }
 
     LaunchedEffect(visibleLogs.size, reducedMotion) {
         val lastIndex = visibleLogs.lastIndex
@@ -2322,6 +2379,20 @@ private fun QidiLogPanel(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f).semantics { heading() },
                 )
+                val canCopy = visibleLogs.any { !it.liveOnly }
+                TextButton(
+                    enabled = canCopy,
+                    interactionSource = copyInteraction,
+                    onClick = {
+                        // 只复制当前列表可见且允许回看的消息，排除外部诊断原文。
+                        val text = visibleLogs.filterNot { it.liveOnly }.joinToString("\n") { it.displayText(resources) }
+                        if (text.isNotEmpty()) scope.launch { clipboard.copyQidiSummary(clipLabel, text) }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).pressScale(copyInteraction, enabled = canCopy),
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.qidi_log_copy), modifier = Modifier.padding(start = 8.dp))
+                }
             }
             HorizontalDivider(color = surfaces.divider)
             if (visibleLogs.isEmpty()) {
@@ -2352,6 +2423,17 @@ private fun QidiLogPanel(
             }
         }
     }
+}
+
+/** 仅响应用户复制操作，用敏感标记隐藏 Android 的系统剪贴板预览。 */
+private suspend fun Clipboard.copyQidiSummary(label: String, text: String) {
+    val clip = ClipData.newPlainText(label, text)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    setClipEntry(ClipEntry(clip))
 }
 
 /** 诊断仍使用原有步骤名称，界面在渲染时读取本地化资源。 */

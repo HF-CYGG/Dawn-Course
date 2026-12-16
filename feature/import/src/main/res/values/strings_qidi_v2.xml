@@ -2,6 +2,7 @@
 <resources>
     <string name="qidi_overview_title">教务同步</string>
     <string name="qidi_overview_zhengfang">正方教务同步</string>
+    <string name="qidi_view_logs">查看日志</string>
     <string name="qidi_no_endpoint">未记录入口地址</string>
     <string name="qidi_edit_endpoint">修改入口</string>
     <string name="qidi_choose_year">选学年</string>
@@ -14,6 +15,7 @@
     <string name="qidi_step_active">当前步骤</string>
     <string name="qidi_step_completed">已完成</string>
     <string name="qidi_log_title">运行日志</string>
+    <string name="qidi_log_copy">复制日志</string>
     <string name="qidi_log_empty">暂无运行日志</string>
     <string name="qidi_log_info">信息</string>
     <string name="qidi_log_success">成功</string>
@@ -101,6 +103,7 @@
     <string name="qidi_cloud_retry_title">云端课表结果尚未就绪</string>
     <string name="qidi_error_copy">复制摘要</string>
     <string name="qidi_error_copy_help">可以复制错误摘要，供排查问题。</string>
+    <string name="qidi_error_copy_limited">可以复制错误摘要。外部诊断原文只在此处显示。</string>
     <string name="qidi_error_reason">原因：%1$s</string>
     <string name="qidi_error_stage">当前步骤：%1$s</string>
     <string name="qidi_error_unlinked_provider">未绑定%1$s账号</string>

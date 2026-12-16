@@ -2,6 +2,7 @@
 <resources>
     <string name="qidi_overview_title">Timetable sync</string>
     <string name="qidi_overview_zhengfang">Zhengfang timetable sync</string>
+    <string name="qidi_view_logs">View logs</string>
     <string name="qidi_no_endpoint">No portal address saved</string>
     <string name="qidi_edit_endpoint">Edit portal</string>
     <string name="qidi_choose_year">Choose year</string>
@@ -14,6 +15,7 @@
     <string name="qidi_step_active">Current step</string>
     <string name="qidi_step_completed">Complete</string>
     <string name="qidi_log_title">Activity log</string>
+    <string name="qidi_log_copy">Copy logs</string>
     <string name="qidi_log_empty">No activity logged yet</string>
     <string name="qidi_log_info">Info</string>
     <string name="qidi_log_success">Success</string>
@@ -101,6 +103,7 @@
     <string name="qidi_cloud_retry_title">Cloud timetable result is not ready</string>
     <string name="qidi_error_copy">Copy summary</string>
     <string name="qidi_error_copy_help">You can copy a summary to help troubleshoot.</string>
+    <string name="qidi_error_copy_limited">You can copy a summary. External diagnostic details are shown here only.</string>
     <string name="qidi_error_reason">Reason: %1$s</string>
     <string name="qidi_error_stage">Current step: %1$s</string>
     <string name="qidi_error_unlinked_provider">No %1$s account linked</string>
