@@ -1,5 +1,6 @@
 package com.dawncourse.feature.widget
 
+import androidx.annotation.StringRes
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.CourseOccurrence
@@ -30,7 +31,7 @@ data class WidgetTimeline(
     val today: LocalDate,
     val currentWeek: Int,
     val sectionTimes: List<SectionTime>,
-    val emptyMessage: String,
+    val emptyMessage: WidgetEmptyMessage?,
     val isBeforeSemesterStart: Boolean,
     val nextUpdateMillis: Long?,
     val sourceCourseCount: Int,
@@ -40,6 +41,12 @@ data class WidgetTimeline(
     internal val resolvedAtMillis: Long? = null,
     internal val semesterId: Long? = null,
 )
+
+/** 空态只携带文案类型与参数，由 Glance 按当前语言解析。 */
+sealed interface WidgetEmptyMessage {
+    data class Label(@StringRes val resId: Int) : WidgetEmptyMessage
+    data class DaysUntilSemesterStart(val days: Long) : WidgetEmptyMessage
+}
 
 /**
  * Widget 的生产数据构建链路。
@@ -83,7 +90,7 @@ class WidgetTimelineBuilder @Inject constructor(
                 rows = emptyList(),
                 profileName = latest?.profile?.name,
                 semesterId = latest?.semester?.id,
-                emptyMessage = "课表已切换，正在刷新",
+                emptyMessage = WidgetEmptyMessage.Label(R.string.widget_empty_switching),
                 nextUpdateMillis = null,
                 sourceCourseCount = 0
             )
@@ -172,17 +179,17 @@ class WidgetTimelineBuilder @Inject constructor(
             currentWeek = currentWeek,
             sectionTimes = sectionTimes,
             emptyMessage = if (rows.isNotEmpty()) {
-                ""
+                null
             } else if (activeContext == null && binding.profileId != null) {
-                "绑定的课表已不可用，请重新选择"
+                WidgetEmptyMessage.Label(R.string.widget_empty_missing_profile)
             } else if (semester == null) {
-                "暂无当前学期"
+                WidgetEmptyMessage.Label(R.string.widget_empty_no_semester)
             } else if (binding.purpose == WidgetPurpose.CURRENT) {
-                "当前没有课程"
+                WidgetEmptyMessage.Label(R.string.widget_empty_no_current_class)
             } else if (binding.purpose == WidgetPurpose.NEXT) {
-                "暂无下一节课"
+                WidgetEmptyMessage.Label(R.string.widget_empty_no_next_class)
             } else if (binding.purpose == WidgetPurpose.REMAINING && occurrences.any { it.actualDate == today }) {
-                "今日课程已结束 🌙"
+                WidgetEmptyMessage.Label(R.string.widget_empty_day_finished)
             } else {
                 emptyMessage(allCourses, currentWeek, isBeforeSemesterStart, isSemesterEnded, daysUntilSemesterStart)
             },
@@ -252,25 +259,25 @@ class WidgetTimelineBuilder @Inject constructor(
         isBeforeSemesterStart: Boolean,
         isSemesterEnded: Boolean,
         daysUntilSemesterStart: Long?
-    ): String {
+    ): WidgetEmptyMessage {
         if (isBeforeSemesterStart) {
             return when (daysUntilSemesterStart) {
-                0L -> "明天就要接受知识的洗礼了"
-                null -> "还未开学哦"
-                else -> "距开学还有 $daysUntilSemesterStart 天"
+                0L -> WidgetEmptyMessage.Label(R.string.widget_empty_semester_tomorrow)
+                null -> WidgetEmptyMessage.Label(R.string.widget_empty_semester_not_started)
+                else -> WidgetEmptyMessage.DaysUntilSemesterStart(daysUntilSemesterStart)
             }
         }
-        if (isSemesterEnded) return "学期已结束 🎉"
+        if (isSemesterEnded) return WidgetEmptyMessage.Label(R.string.widget_empty_semester_ended)
 
         val hasCourseThisWeek = allCourses.any { course ->
             currentWeek in course.startWeek..course.endWeek && course.matchesWeekType(currentWeek)
         }
         return if (hasCourseThisWeek) {
-            "今日已无课 ☕"
+            WidgetEmptyMessage.Label(R.string.widget_empty_no_classes_today)
         } else if (allCourses.any { it.endWeek > currentWeek }) {
-            "本周无课 🌴"
+            WidgetEmptyMessage.Label(R.string.widget_empty_no_classes_this_week)
         } else {
-            "好好享受假期吧 🎉"
+            WidgetEmptyMessage.Label(R.string.widget_empty_holiday)
         }
     }
 

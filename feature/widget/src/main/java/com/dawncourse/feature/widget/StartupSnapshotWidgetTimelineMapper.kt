@@ -39,7 +39,7 @@ class StartupSnapshotWidgetTimelineMapper {
                 today = today,
                 currentWeek = 0,
                 sectionTimes = sectionTimes,
-                emptyMessage = "暂无当前学期",
+                emptyMessage = WidgetEmptyMessage.Label(R.string.widget_empty_no_semester),
                 isBeforeSemesterStart = false,
                 nextUpdateMillis = null,
                 sourceCourseCount = 0,
@@ -84,9 +84,9 @@ class StartupSnapshotWidgetTimelineMapper {
             currentWeek = currentWeek,
             sectionTimes = sectionTimes,
             emptyMessage = if (displayCourses.isNotEmpty()) {
-                ""
+                null
             } else if (todayCourses.isNotEmpty()) {
-                "今日课程已结束 🌙"
+                WidgetEmptyMessage.Label(R.string.widget_empty_day_finished)
             } else {
                 emptyMessage(
                     sourceCourses = sourceCourses,
@@ -136,20 +136,20 @@ class StartupSnapshotWidgetTimelineMapper {
         isBeforeSemesterStart: Boolean,
         isSemesterEnded: Boolean,
         daysUntilSemesterStart: Long?,
-    ): String {
+    ): WidgetEmptyMessage {
         if (isBeforeSemesterStart) {
-            return "距开学还有 ${daysUntilSemesterStart ?: 0L} 天"
+            return WidgetEmptyMessage.DaysUntilSemesterStart(daysUntilSemesterStart ?: 0L)
         }
-        if (isSemesterEnded) return "学期已结束 🎉"
+        if (isSemesterEnded) return WidgetEmptyMessage.Label(R.string.widget_empty_semester_ended)
         val hasCourseThisWeek = sourceCourses.any { course ->
             currentWeek in course.startWeek..course.endWeek && course.matchesWeekType(currentWeek)
         }
         return if (hasCourseThisWeek) {
-            "今日已无课 ☕"
+            WidgetEmptyMessage.Label(R.string.widget_empty_no_classes_today)
         } else if (sourceCourses.any { course -> course.endWeek > currentWeek }) {
-            "本周无课 🌴"
+            WidgetEmptyMessage.Label(R.string.widget_empty_no_classes_this_week)
         } else {
-            "好好享受假期吧 🎉"
+            WidgetEmptyMessage.Label(R.string.widget_empty_holiday)
         }
     }
 

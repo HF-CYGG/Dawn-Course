@@ -6,6 +6,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -19,6 +21,7 @@ import androidx.glance.GlanceTheme
 import androidx.glance.LocalContext
 import androidx.glance.currentState
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -41,6 +44,7 @@ import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
@@ -55,6 +59,8 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.text.TextAlign
+import androidx.glance.Image
+import androidx.glance.ImageProvider
 import androidx.glance.ColorFilter
 import com.dawncourse.feature.widget.R
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
@@ -228,7 +234,7 @@ class DawnWidget : GlanceAppWidget() {
             WidgetSyncManager.scheduleStartupRetry(appContext)
             WidgetContentBatch(
                 fallback = WidgetTimelineResolution(
-                    timeline = safeTimeline("课表暂时不可用，请稍后重试"),
+                    timeline = safeTimeline(R.string.widget_empty_unavailable),
                     source = WidgetContentSource.STARTING_RETRY,
                 ),
             )
@@ -248,7 +254,7 @@ class DawnWidget : GlanceAppWidget() {
     /** 不接触 Room/快照的 Recovery 安全投影，可同步发布为更高代际。 */
     internal fun recoverySafeTimeline(): WidgetContentBatch = WidgetContentBatch(
         fallback = WidgetTimelineResolution(
-            safeTimeline("请打开应用恢复课表数据"),
+            safeTimeline(R.string.widget_empty_recovery),
             WidgetContentSource.RECOVERY_SAFE_UI,
         ),
     )
@@ -308,7 +314,7 @@ class DawnWidget : GlanceAppWidget() {
             bindings[id] = WidgetBinding.readFrom(preferences)
         }
         val starting = WidgetTimelineResolution(
-            safeTimeline("正在准备课表数据"),
+            safeTimeline(R.string.widget_empty_preparing),
             WidgetContentSource.STARTING_RETRY,
         )
         if (bindings.isEmpty()) {
@@ -397,13 +403,13 @@ class DawnWidget : GlanceAppWidget() {
         } ?: state.value
     }
 
-    private fun safeTimeline(message: String): WidgetTimeline = WidgetTimeline(
+    private fun safeTimeline(@StringRes messageRes: Int): WidgetTimeline = WidgetTimeline(
         profileId = null,
         displayCourses = emptyList(),
         today = LocalDate.now(),
         currentWeek = 0,
         sectionTimes = emptyList(),
-        emptyMessage = message,
+        emptyMessage = WidgetEmptyMessage.Label(messageRes),
         isBeforeSemesterStart = false,
         nextUpdateMillis = null,
         sourceCourseCount = 0,
@@ -424,63 +430,153 @@ class DawnWidget : GlanceAppWidget() {
     }
 
     /** Glance 紧凑卡片与可滚动列表共用实例范围、课次身份和桌面刷新动作。 */
+    /** 宿主图标直接使用 RemoteViews 支持的资源和动作，图标本身带读屏说明。 */
+    @Composable
+    private fun InstanceActionIcon(
+        @DrawableRes icon: Int,
+        description: String,
+        action: Action,
+        compact: Boolean,
+    ) {
+        val colors = GlanceTheme.colors
+        Image(
+            provider = ImageProvider(icon),
+            contentDescription = description,
+            colorFilter = ColorFilter.tint(colors.onSecondaryContainer),
+            modifier = GlanceModifier
+                .size(if (compact) 34.dp else 44.dp)
+                .background(colors.secondaryContainer)
+                .cornerRadius(if (compact) 8.dp else 12.dp)
+                .clickable(action)
+                .padding(if (compact) 8.dp else 11.dp),
+        )
+    }
+
+    /** 按实例保留刷新和齿轮，紧凑窗口也能直接操作。 */
+    @Composable
+    private fun InstanceActions(id: Int, compact: Boolean) {
+        val context = LocalContext.current
+        InstanceActionIcon(
+            icon = R.drawable.ic_widget_refresh,
+            description = context.getString(R.string.widget_action_refresh_description),
+            action = actionRunCallback<RefreshWidgetAction>(),
+            compact = compact,
+        )
+        Spacer(GlanceModifier.width(if (compact) 6.dp else 8.dp))
+        InstanceActionIcon(
+            icon = R.drawable.ic_widget_settings,
+            description = context.getString(R.string.widget_action_settings_description),
+            action = actionStartIntent(WidgetConfigurationActivity.intentFor(context, id)),
+            compact = compact,
+        )
+    }
+
     @Composable
     private fun InstanceContent(id: Int, binding: WidgetBinding, resolved: WidgetTimelineResolution?) {
         val context = LocalContext.current
+        val colors = GlanceTheme.colors
         val timeline = resolved?.timeline
         val rows = timeline?.rows.orEmpty()
         val compact = LocalSize.current.height < 110.dp
+        val title = listOfNotNull(
+            timeline?.profileName?.takeIf { binding.profileId != null },
+            context.getString(binding.purpose.labelRes),
+        ).joinToString(" · ")
+        val emptyMessage = when (val message = timeline?.emptyMessage) {
+            is WidgetEmptyMessage.Label -> context.getString(message.resId)
+            is WidgetEmptyMessage.DaysUntilSemesterStart -> context.resources.getQuantityString(
+                R.plurals.widget_empty_days_until_semester,
+                message.days.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                message.days,
+            )
+            null -> context.getString(R.string.widget_empty_preparing)
+        }
+        val openTimetable = actionStartActivity(ComponentName(context.packageName, MAIN_ACTIVITY))
         val now = System.currentTimeMillis()
         val status = when {
-            resolved?.source == WidgetContentSource.STARTUP_SNAPSHOT -> "正在同步"
-            timeline?.nextUpdateMillis?.let { it <= now } == true -> "内容已过期"
-            timeline?.resolvedAtMillis != null -> {
+            resolved?.source == WidgetContentSource.STARTUP_SNAPSHOT -> context.getString(R.string.widget_status_syncing)
+            timeline?.nextUpdateMillis?.let { it <= now } == true ->
+                context.getString(R.string.widget_status_stale)
+            !compact && timeline?.resolvedAtMillis != null -> {
                 val time = java.time.Instant.ofEpochMilli(timeline.resolvedAtMillis)
                     .atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
-                "更新于 $time"
+                context.getString(R.string.widget_status_updated_at, time)
             }
-            else -> ""
+            else -> null
         }
-        Column(
-            modifier = GlanceModifier.fillMaxSize().background(WidgetColors.Background)
-                .appWidgetBackground().cornerRadius(16.dp)
-                .padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
-        ) {
+        val widgetModifier = GlanceModifier.fillMaxSize().background(colors.widgetBackground)
+            .appWidgetBackground().cornerRadius(16.dp)
+            .padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp)
+        if (compact) {
+            // 两行内容与 34dp 操作并列，4×1 不再为操作区或状态另占一行。
+            Row(modifier = widgetModifier, verticalAlignment = Alignment.CenterVertically) {
+                Box(GlanceModifier.defaultWeight().padding(end = 6.dp)) {
+                    val first = rows.firstOrNull()
+                    if (first == null) {
+                        Column(GlanceModifier.fillMaxWidth().clickable(openTimetable)) {
+                            Text(
+                                text = emptyMessage,
+                                maxLines = 1,
+                                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.onSurface),
+                            )
+                            Text(
+                                text = listOfNotNull(status, title).joinToString(" · "),
+                                maxLines = 1,
+                                style = TextStyle(fontSize = 11.sp, color = colors.onSurfaceVariant),
+                            )
+                        }
+                    } else {
+                        InstanceCourseRow(
+                            id, first, timeline, binding.purpose, highlight = true,
+                            compactTitle = title,
+                            compactStatus = status,
+                        )
+                    }
+                }
+                InstanceActions(id, compact = true)
+            }
+            return
+        }
+
+        Column(modifier = widgetModifier) {
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val title = listOfNotNull(timeline?.profileName?.takeIf { binding.profileId != null }, context.getString(binding.purpose.labelRes))
-                    .joinToString(" · ")
-                Text(title, modifier = GlanceModifier.defaultWeight(), maxLines = 1,
-                    style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WidgetColors.TextPrimary))
-                Text("刷新", modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgetAction>())
-                    .padding(horizontal = 5.dp, vertical = 3.dp),
-                    style = TextStyle(fontSize = 12.sp, color = WidgetColors.Primary))
-                Text("设置", modifier = GlanceModifier.clickable(
-                    actionStartIntent(WidgetConfigurationActivity.intentFor(context, id)),
-                ).padding(horizontal = 5.dp, vertical = 3.dp),
-                    style = TextStyle(fontSize = 12.sp, color = WidgetColors.Primary))
+                Text(
+                    text = title,
+                    modifier = GlanceModifier.defaultWeight().padding(end = 8.dp),
+                    maxLines = 1,
+                    style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.onSurface),
+                )
+                InstanceActions(id, compact = false)
             }
+            Spacer(GlanceModifier.height(6.dp))
             if (rows.isEmpty()) {
                 Text(
-                    timeline?.emptyMessage ?: "正在准备课表数据",
+                    text = emptyMessage,
                     modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(top = 3.dp)
-                        .clickable(actionStartActivity(ComponentName(context.packageName, MAIN_ACTIVITY))),
-                    maxLines = if (compact) 1 else 3,
-                    style = TextStyle(fontSize = 14.sp, color = WidgetColors.TextSecondary),
+                        .clickable(openTimetable),
+                    maxLines = 3,
+                    style = TextStyle(fontSize = 14.sp, color = colors.onSurfaceVariant),
                 )
-            } else if (compact) {
-                InstanceCourseRow(id, rows.first(), timeline, binding.purpose, highlight = true, compact = true)
             } else {
                 LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                     itemsIndexed(rows) { index, row ->
-                        InstanceCourseRow(id, row, timeline, binding.purpose, highlight = index == 0, compact = false)
+                        // 列表留白在行点击区域外，紧凑组件仍只显示首行。
+                        Box(GlanceModifier.fillMaxWidth().padding(top = if (index == 0) 0.dp else 6.dp)) {
+                            InstanceCourseRow(id, row, timeline, binding.purpose, highlight = index == 0)
+                        }
                     }
                 }
             }
-            if (status.isNotEmpty() && (!compact || status == "内容已过期" || status == "正在同步")) {
-                Text(status, style = TextStyle(fontSize = 10.sp, color = WidgetColors.TextSecondary), maxLines = 1)
+            if (status != null) {
+                Text(
+                    text = status,
+                    modifier = GlanceModifier.padding(top = 4.dp),
+                    style = TextStyle(fontSize = 10.sp, color = colors.onSurfaceVariant),
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -493,9 +589,11 @@ class DawnWidget : GlanceAppWidget() {
         timeline: WidgetTimeline?,
         purpose: WidgetPurpose,
         highlight: Boolean,
-        compact: Boolean,
+        compactTitle: String? = null,
+        compactStatus: String? = null,
     ) {
         val context = LocalContext.current
+        val colors = GlanceTheme.colors
         val profileId = timeline?.profileId
         val rowAction = if (profileId != null) {
             actionStartIntent(WidgetCourseLink.intentFor(context, widgetId, profileId, row))
@@ -505,22 +603,45 @@ class DawnWidget : GlanceAppWidget() {
         val showDate = purpose in listOf(WidgetPurpose.TWO_DAYS, WidgetPurpose.WEEK, WidgetPurpose.NEXT) ||
             row.date != timeline?.today
         val time = row.startAt?.atZone(ZoneId.systemDefault())?.format(DateTimeFormatter.ofPattern("HH:mm"))
-            ?: "第 ${row.course.startSection} 节"
+            ?: context.getString(R.string.widget_course_period, row.course.startSection)
+        val compact = compactTitle != null
         val detail = listOfNotNull(
+            compactStatus,
             "${row.date.monthValue}/${row.date.dayOfMonth}".takeIf { showDate },
             time,
             row.course.location.takeIf(String::isNotBlank),
+            compactTitle,
         ).joinToString(" · ")
-        Column(
+        val titleColor = if (highlight) colors.onPrimaryContainer else colors.onSurface
+        val detailColor = if (highlight) colors.onPrimaryContainer else colors.onSurfaceVariant
+        Row(
             modifier = GlanceModifier.fillMaxWidth()
-                .background(if (highlight) WidgetColors.PrimaryContainer else WidgetColors.Surface)
+                .background(if (highlight) colors.primaryContainer else colors.surfaceVariant)
                 .cornerRadius(10.dp).clickable(rowAction)
                 .padding(horizontal = 8.dp, vertical = if (compact) 1.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            val color = if (highlight) WidgetColors.OnPrimaryContainer else WidgetColors.TextPrimary
-            Text(row.displayName, maxLines = if (compact) 1 else 2,
-                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = color))
-            Text(detail, maxLines = if (compact) 1 else 2, style = TextStyle(fontSize = 11.sp, color = color))
+            // 竖条的圆角由矢量几何提供，兼容不支持 RemoteViews 描边圆角的旧宿主。
+            Image(
+                provider = ImageProvider(R.drawable.widget_course_accent),
+                contentDescription = null,
+                modifier = GlanceModifier.width(3.5.dp).height(if (compact) 18.dp else 28.dp),
+                contentScale = ContentScale.FillBounds,
+                colorFilter = ColorFilter.tint(if (highlight) colors.primary else colors.secondary),
+            )
+            Spacer(GlanceModifier.width(8.dp))
+            Column(modifier = GlanceModifier.defaultWeight()) {
+                Text(
+                    text = row.displayName,
+                    maxLines = if (compact) 1 else 2,
+                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = titleColor),
+                )
+                Text(
+                    text = detail,
+                    maxLines = if (compact) 1 else 2,
+                    style = TextStyle(fontSize = 11.sp, color = detailColor),
+                )
+            }
         }
     }
 

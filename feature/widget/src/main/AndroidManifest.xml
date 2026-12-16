@@ -16,7 +16,7 @@
 
         <receiver
             android:name=".DawnWidgetReceiver"
-            android:label="课程表"
+            android:label="@string/widget_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

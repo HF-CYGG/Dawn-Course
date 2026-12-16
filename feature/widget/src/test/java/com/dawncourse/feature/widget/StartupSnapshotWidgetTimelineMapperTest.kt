@@ -59,7 +59,7 @@ class StartupSnapshotWidgetTimelineMapperTest {
         assertEquals(sectionTimes, timeline.sectionTimes)
         assertEquals(7, timeline.sourceCourseCount)
         assertEquals(instantAt(today, "09:40"), timeline.nextUpdateMillis)
-        assertEquals("", timeline.emptyMessage)
+        assertNull(timeline.emptyMessage)
     }
 
     @Test
@@ -100,11 +100,11 @@ class StartupSnapshotWidgetTimelineMapperTest {
 
         assertTrue(before.isBeforeSemesterStart)
         assertEquals(0, before.currentWeek)
-        assertEquals("距开学还有 5 天", before.emptyMessage)
+        assertEquals(WidgetEmptyMessage.DaysUntilSemesterStart(5), before.emptyMessage)
         assertNull(before.nextUpdateMillis)
         assertFalse(after.isBeforeSemesterStart)
         assertEquals(2, after.currentWeek)
-        assertEquals("学期已结束 🎉", after.emptyMessage)
+        assertEquals(WidgetEmptyMessage.Label(R.string.widget_empty_semester_ended), after.emptyMessage)
         assertNull(after.nextUpdateMillis)
     }
 
@@ -119,7 +119,7 @@ class StartupSnapshotWidgetTimelineMapperTest {
         )
 
         assertEquals(emptyList<Course>(), timeline.displayCourses)
-        assertEquals("今日课程已结束 🌙", timeline.emptyMessage)
+        assertEquals(WidgetEmptyMessage.Label(R.string.widget_empty_day_finished), timeline.emptyMessage)
         assertNull(timeline.nextUpdateMillis)
     }
 
@@ -185,7 +185,7 @@ class StartupSnapshotWidgetTimelineMapperTest {
         assertEquals(9L, timeline.profileId)
         assertEquals(0, timeline.currentWeek)
         assertFalse(timeline.isBeforeSemesterStart)
-        assertEquals("暂无当前学期", timeline.emptyMessage)
+        assertEquals(WidgetEmptyMessage.Label(R.string.widget_empty_no_semester), timeline.emptyMessage)
         assertEquals(0, timeline.sourceCourseCount)
         assertNull(timeline.nextUpdateMillis)
     }

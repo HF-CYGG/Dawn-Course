@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="widget_label">课程表</string>
     <string name="widget_description">显示今日课程</string>
     <string name="widget_config_title">桌面课程表</string>
     <string name="widget_config_follow_active">跟随活动课表</string>
@@ -15,4 +16,30 @@
     <string name="widget_purpose_today">今日</string>
     <string name="widget_purpose_two_days">今明</string>
     <string name="widget_purpose_week">整周</string>
+    <string name="widget_action_refresh">刷新</string>
+    <string name="widget_action_refresh_description">刷新桌面课程表</string>
+    <string name="widget_action_settings">设置</string>
+    <string name="widget_action_settings_description">配置桌面课程表</string>
+    <string name="widget_status_syncing">正在同步</string>
+    <string name="widget_status_stale">内容已过期</string>
+    <string name="widget_status_updated_at">更新于 %1$s</string>
+    <string name="widget_course_period">第 %1$d 节</string>
+    <string name="widget_empty_preparing">正在准备课表数据</string>
+    <string name="widget_empty_unavailable">课表暂时不可用，请稍后重试</string>
+    <string name="widget_empty_recovery">请打开应用恢复课表数据</string>
+    <string name="widget_empty_switching">课表已切换，正在刷新</string>
+    <string name="widget_empty_missing_profile">绑定的课表已不可用，请重新选择</string>
+    <string name="widget_empty_no_semester">暂无当前学期</string>
+    <string name="widget_empty_no_current_class">当前没有课程</string>
+    <string name="widget_empty_no_next_class">暂无下一节课</string>
+    <string name="widget_empty_day_finished">今日课程已结束 🌙</string>
+    <string name="widget_empty_semester_tomorrow">明天就要接受知识的洗礼了</string>
+    <string name="widget_empty_semester_not_started">还未开学哦</string>
+    <string name="widget_empty_semester_ended">学期已结束 🎉</string>
+    <string name="widget_empty_no_classes_today">今日已无课 ☕</string>
+    <string name="widget_empty_no_classes_this_week">本周无课 🌴</string>
+    <string name="widget_empty_holiday">好好享受假期吧 🎉</string>
+    <plurals name="widget_empty_days_until_semester">
+        <item quantity="other">距开学还有 %1$d 天</item>
+    </plurals>
 </resources>

@@ -55,7 +55,7 @@ class WidgetInstanceBindingTest {
     }
 
     private fun timeline(profileId: Long, boundary: Long) = WidgetTimelineResolution(
-        WidgetTimeline(profileId, emptyList(), LocalDate.of(2026, 12, 14), 1, emptyList(), "", false, boundary, 0),
+        WidgetTimeline(profileId, emptyList(), LocalDate.of(2026, 12, 14), 1, emptyList(), null, false, boundary, 0),
         WidgetContentSource.DATABASE,
     )
 }
