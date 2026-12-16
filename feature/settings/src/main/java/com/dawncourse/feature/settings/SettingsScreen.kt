@@ -77,6 +77,8 @@ private val settingsStackSaver = listSaver<List<SettingsPage>, String>(
     restore = { names -> names.map { SettingsPage.valueOf(it) }.ifEmpty { listOf(SettingsPage.Home) } },
 )
 
+private enum class NotificationPermissionAction { ClassReminder, CourseStatus }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -349,41 +351,59 @@ fun SettingsScreen(
         }
     }
 
-    // Notification Permission Handling
-    var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // 授权返回只处理发起请求的访问；同一访问可跨 Activity 重建恢复。
+    var pendingNotificationAction by rememberSaveable { mutableStateOf<NotificationPermissionAction?>(null) }
+    var pendingNotificationVisit by rememberSaveable { mutableStateOf<Long?>(null) }
     val notificationPermissionDeniedMessage = stringResource(R.string.notification_permission_denied)
-    
+
+    fun applyNotificationPermission(action: NotificationPermissionAction) {
+        when (action) {
+            NotificationPermissionAction.ClassReminder -> viewModel.setEnableClassReminder(true)
+            NotificationPermissionAction.CourseStatus -> {
+                val availability = CourseStatusNotificationAvailabilityHelper.resolve(context)
+                val message = when (availability) {
+                    CourseStatusNotificationAvailability.AVAILABLE -> null
+                    CourseStatusNotificationAvailability.APP_NOTIFICATIONS_DISABLED -> R.string.course_status_app_notifications_disabled
+                    CourseStatusNotificationAvailability.CHANNEL_DISABLED -> R.string.course_status_channel_disabled
+                }
+                viewModel.setEnablePersistentNotification(message == null)
+                if (message != null) {
+                    Toast.makeText(context, context.getString(message), Toast.LENGTH_LONG).show()
+                    CourseStatusNotificationAvailabilityHelper.openSettings(context, availability)
+                }
+            }
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean ->
-        if (isGranted) {
-            pendingNotificationAction?.invoke()
-        } else {
-            Toast.makeText(
-                context,
-                notificationPermissionDeniedMessage,
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+        val action = pendingNotificationAction
+        val visit = pendingNotificationVisit
         pendingNotificationAction = null
+        pendingNotificationVisit = null
+        if (action != null && ownsVisit(SettingsPage.Notification, visit)) {
+            if (isGranted) applyNotificationPermission(action)
+            else Toast.makeText(context, notificationPermissionDeniedMessage, Toast.LENGTH_SHORT).show()
+        }
     }
 
-    fun checkAndRequestNotificationPermission(onGranted: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (androidx.core.content.ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                onGranted()
-            } else {
-                pendingNotificationAction = onGranted
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+    fun checkAndRequestNotificationPermission(action: NotificationPermissionAction) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            if (pendingNotificationAction != null) return
+            pendingNotificationAction = action
+            pendingNotificationVisit = pageVisit
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            onGranted()
+            applyNotificationPermission(action)
         }
     }
+
     fun openSemesterDialog(ownsPage: () -> Boolean) {
         if (!ownsPage() || lifecycle.currentState != Lifecycle.State.RESUMED) return
         val semester = currentSemester
@@ -425,50 +445,13 @@ fun SettingsScreen(
     )
 
     fun setClassReminder(enabled: Boolean) {
-        if (enabled) {
-            checkAndRequestNotificationPermission { viewModel.setEnableClassReminder(true) }
-        } else {
-            viewModel.setEnableClassReminder(false)
-        }
+        if (enabled) checkAndRequestNotificationPermission(NotificationPermissionAction.ClassReminder)
+        else viewModel.setEnableClassReminder(false)
     }
 
     fun setCourseStatusNotification(enabled: Boolean) {
-        if (enabled) {
-            checkAndRequestNotificationPermission {
-                val availability = CourseStatusNotificationAvailabilityHelper.resolve(context)
-                when (availability) {
-                    CourseStatusNotificationAvailability.AVAILABLE -> {
-                        viewModel.setEnablePersistentNotification(true)
-                    }
-                    CourseStatusNotificationAvailability.APP_NOTIFICATIONS_DISABLED -> {
-                        viewModel.setEnablePersistentNotification(false)
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.course_status_app_notifications_disabled),
-                            Toast.LENGTH_LONG
-                        ).show()
-                        CourseStatusNotificationAvailabilityHelper.openSettings(
-                            context,
-                            availability
-                        )
-                    }
-                    CourseStatusNotificationAvailability.CHANNEL_DISABLED -> {
-                        viewModel.setEnablePersistentNotification(false)
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.course_status_channel_disabled),
-                            Toast.LENGTH_LONG
-                        ).show()
-                        CourseStatusNotificationAvailabilityHelper.openSettings(
-                            context,
-                            availability
-                        )
-                    }
-                }
-            }
-        } else {
-            viewModel.setEnablePersistentNotification(false)
-        }
+        if (enabled) checkAndRequestNotificationPermission(NotificationPermissionAction.CourseStatus)
+        else viewModel.setEnablePersistentNotification(false)
     }
 
     fun pickWallpaper() {
