@@ -70,4 +70,10 @@
     <string name="settings_operation_failed">The setting was not saved. Please try again later.</string>
     <string name="profile_management_load_failed">Timetable data is temporarily unavailable. Please try again later.</string>
     <string name="sync_credentials_inconsistent">The account and auto-update binding did not fully converge. Keep the app open and verify the timetable account state.</string>
+    <!-- 设置首页、分类与外观预览 -->
+    <string name="settings_status_available">Available</string>
+    <string name="settings_status_check">Check</string>
+    <string name="settings_status_limited">Limited</string>
+    <string name="settings_check_update">Check for updates</string>
+    <string name="settings_current_version">Version v%1$s</string>
 </resources>

@@ -1,25 +1,17 @@
 package com.dawncourse.feature.settings
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.webkit.URLUtil
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ListAlt
-import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
-import androidx.compose.material.icons.automirrored.filled.StickyNote2
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -32,73 +24,104 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ListAlt
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
+import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
+import androidx.compose.ui.window.Dialog
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.AppSettings
-import com.dawncourse.core.domain.model.Course
-import com.dawncourse.core.ui.components.TimetableCourseCard
-import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.domain.model.AppThemeMode
-import com.dawncourse.core.domain.model.WallpaperMode
-import com.dawncourse.core.domain.model.SyncProviderType
-import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.DividerType
+import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SyncProviderType
+import com.dawncourse.core.domain.model.WallpaperMode
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
-import com.dawncourse.core.domain.model.WebDavCredentials
 import com.dawncourse.core.domain.model.WebDavBackup
 import com.dawncourse.core.domain.model.WebDavBackupSource
+import com.dawncourse.core.domain.model.WebDavCredentials
 import com.dawncourse.core.domain.model.WebDavSyncResult
 import com.dawncourse.core.domain.model.WebDavUploadRequest
 import com.dawncourse.core.domain.model.WebDavUploadRevision
-import com.dawncourse.core.domain.model.Semester
-import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
 import com.dawncourse.core.ui.components.OptimizedTimePickerDialog
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import android.Manifest
-import android.os.Build
-import android.widget.Toast
-import android.content.Context
-import android.content.Intent
-import android.provider.Settings
-import android.webkit.URLUtil
+import com.dawncourse.core.ui.components.TimetableCourseCard
+import com.dawncourse.core.ui.components.dawnSettingsClickable
+import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnStatusPill
+import com.dawncourse.core.ui.theme.LocalAppSettings
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
+import com.dawncourse.core.ui.theme.rememberListInsets
+import com.dawncourse.core.ui.theme.tabularNumbers
 import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.PathEffect
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import java.util.Date
+import java.util.Locale
 /**
  * 设置主页面
  *
@@ -2592,5 +2615,31 @@ private fun AboutBrandFooter(
             }
         }
     }
+}
+
+
+internal enum class SettingsPage {
+    Home, Timetable, SectionTimes, SemesterCalendar, TeachingDayRules,
+    Appearance, CardAppearance, Notification, DataSync, WebDavSync, About,
+}
+
+@Composable
+internal fun SettingsScrollableColumn(
+    pageScroll: NestedScrollConnection,
+    modifier: Modifier,
+    padding: PaddingValues,
+    verticalArrangement: Arrangement.Vertical,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val interactive = LocalSettingsPageInteraction.current()
+    LaunchedEffect(interactive) {
+        if (!interactive) scrollState.stopScroll(MutatePriority.PreventUserInput)
+    }
+    Column(
+        modifier = modifier.nestedScroll(pageScroll).verticalScroll(scrollState, enabled = interactive).padding(padding),
+        verticalArrangement = verticalArrangement,
+        content = content,
+    )
 }
 

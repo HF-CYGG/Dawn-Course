@@ -60,6 +60,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
@@ -107,6 +110,8 @@ class SettingsViewModel @Inject constructor(
     private val uiEventChannel = Channel<SettingsUiEvent>(Channel.BUFFERED)
     /** 普通写入和根流失败的独立事件，不能伪装成凭据绑定结果。 */
     val uiEvents = settingsUiEventFlow(uiEventChannel)
+    private val appearanceSliderWrites = Mutex()
+    private val numericSettingWrites = Mutex()
 
     /** 普通设置写入统一收敛为语义失败事件，取消语义由 runSuspendCatching 保留。 */
     private fun launchSettingsOperation(operation: suspend () -> Unit) {
@@ -114,6 +119,68 @@ class SettingsViewModel @Inject constructor(
             if (runSuspendCatching(operation).isFailure) {
                 uiEventChannel.send(SettingsUiEvent.OperationFailed)
             }
+        }
+    }
+
+    /** 按提交顺序写入并回执对应草稿，沿用普通设置保存失败提示。 */
+    internal fun saveAppearanceSlider(setting: AppearanceSlider, value: Float, onFinished: (Boolean) -> Unit) {
+        saveSliderValue(appearanceSliderWrites, value, setting::persistedValue, onFinished) {
+            when (setting) {
+                AppearanceSlider.OVERLAY -> settingsRepository.setTransparency(value)
+                AppearanceSlider.BLUR -> settingsRepository.setBackgroundBlur(value)
+                AppearanceSlider.BRIGHTNESS -> settingsRepository.setBackgroundBrightness(value)
+                AppearanceSlider.CARD_HEIGHT -> settingsRepository.setCourseItemHeight(value.toInt())
+                AppearanceSlider.CARD_RADIUS -> settingsRepository.setCardCornerRadius(value.toInt())
+                AppearanceSlider.CARD_ALPHA -> settingsRepository.setCardAlpha(value)
+                AppearanceSlider.DIVIDER_WIDTH -> settingsRepository.setDividerWidth(value)
+                AppearanceSlider.DIVIDER_ALPHA -> settingsRepository.setDividerAlpha(value)
+            }
+        }
+    }
+
+    internal fun saveMaxDailySections(count: Int, onFinished: (Boolean) -> Unit) {
+        saveSliderValue(numericSettingWrites, count, AppSettings::maxDailySections, onFinished) {
+            settingsRepository.setMaxDailySections(count)
+        }
+    }
+
+    internal fun saveDefaultCourseDuration(duration: Int, onFinished: (Boolean) -> Unit) {
+        saveSliderValue(numericSettingWrites, duration, AppSettings::defaultCourseDuration, onFinished) {
+            settingsRepository.setDefaultCourseDuration(duration)
+        }
+    }
+
+    internal fun saveReminderMinutes(minutes: Int, onFinished: (Boolean) -> Unit) {
+        saveSliderValue(numericSettingWrites, minutes, AppSettings::reminderMinutes, onFinished) {
+            settingsRepository.setReminderMinutes(minutes)
+        }
+    }
+
+    private fun <T> saveSliderValue(
+        writes: Mutex,
+        value: T,
+        persistedValue: (AppSettings) -> T,
+        onFinished: (Boolean) -> Unit,
+        write: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            var saved = false
+            var observed = false
+            try {
+                writes.withLock {
+                    saved = runSuspendCatching(write).isSuccess
+                    if (saved) {
+                        // 先让共享设置流追上本次已落盘的值，再允许下次写回旧值。
+                        // 外部重置可能覆盖本次值，确认窗口必须有上限。
+                        observed = withTimeoutOrNull(5_000L) {
+                            settings.first { persistedValue(it) == value }
+                        } != null
+                    }
+                }
+            } finally {
+                onFinished(observed)
+            }
+            if (!saved) uiEventChannel.send(SettingsUiEvent.OperationFailed)
         }
     }
 
@@ -998,6 +1065,23 @@ enum class CredentialBindingUiEvent {
 
 /** 普通设置或根 Flow 的固定失败语义。 */
 enum class SettingsUiEvent { OperationFailed }
+
+/** 需要提交回执的外观滑杆。 */
+internal enum class AppearanceSlider {
+    OVERLAY, BLUR, BRIGHTNESS, CARD_HEIGHT, CARD_RADIUS, CARD_ALPHA, DIVIDER_WIDTH, DIVIDER_ALPHA;
+
+    /** 读取持久化字段的滑杆表示，整数项也使用已提交的精确刻度。 */
+    fun persistedValue(settings: AppSettings): Float = when (this) {
+        OVERLAY -> settings.transparency
+        BLUR -> settings.backgroundBlur
+        BRIGHTNESS -> settings.backgroundBrightness
+        CARD_HEIGHT -> settings.courseItemHeightDp.toFloat()
+        CARD_RADIUS -> settings.cardCornerRadius.toFloat()
+        CARD_ALPHA -> settings.cardAlpha
+        DIVIDER_WIDTH -> settings.dividerWidthDp
+        DIVIDER_ALPHA -> settings.dividerAlpha
+    }
+}
 
 internal fun settingsUiEventFlow(channel: Channel<SettingsUiEvent>) = channel.receiveAsFlow()
 
