@@ -11,6 +11,15 @@
     <string name="import_overwrite_confirm_message">This replaces %3$d existing course entries in “%1$s · %2$s”. Other timetables and semesters are unchanged.</string>
     <string name="import_overwrite_confirm_action">Overwrite</string>
     <string name="import_overwrite_cancel">Cancel</string>
+    <string name="import_school_directory_search">School, alias, or URL</string>
+    <string name="import_school_directory_loading">Loading school directory</string>
+    <string name="import_school_directory_unavailable">The school directory is unavailable. Use generic web import or choose a timetable file.</string>
+    <string name="import_school_directory_cached">Could not refresh the directory. Showing the last available directory.</string>
+    <string name="import_school_directory_stale">This directory has expired. Refresh to see the latest entries.</string>
+    <string name="import_school_directory_no_results">No schools found.</string>
+    <string name="import_school_directory_recent">%1$s · Recently used</string>
+    <string name="import_school_directory_jump_group">Jump to group %1$s</string>
+    <string name="import_school_directory_jump_other">Jump to other schools</string>
     <!-- 导入三步页面 -->
     <string name="import_v2_wakeup_consent_title">Get timetable from WakeUp?</string>
     <string name="import_v2_cancel">Cancel</string>

@@ -49,6 +49,7 @@
     <string name="review_v2_added">Add</string>
     <string name="review_v2_updated">Update</string>
     <string name="review_v2_change_schedule">%1$s · starts at period %2$d · weeks %3$d–%4$d</string>
+    <string name="review_v2_clear_search">Clear school search</string>
     <string-array name="review_v2_weekdays">
         <item>Mon</item>
         <item>Tue</item>

@@ -11,6 +11,15 @@
     <string name="import_overwrite_confirm_message">将覆盖“%1$s”的“%2$s”，替换 %3$d 条现有课程。其他课表和学期不会受影响。</string>
     <string name="import_overwrite_confirm_action">确认覆盖</string>
     <string name="import_overwrite_cancel">取消</string>
+    <string name="import_school_directory_search">校名、别名或网址</string>
+    <string name="import_school_directory_loading">正在读取学校目录</string>
+    <string name="import_school_directory_unavailable">学校目录暂不可用，可选择通用教务系统或导入文件。</string>
+    <string name="import_school_directory_cached">目录更新失败，当前显示上次可用目录。</string>
+    <string name="import_school_directory_stale">目录已过有效日期，可刷新查看最新入口。</string>
+    <string name="import_school_directory_no_results">未找到学校。</string>
+    <string name="import_school_directory_recent">%1$s · 最近使用</string>
+    <string name="import_school_directory_jump_group">跳转到 %1$s 组</string>
+    <string name="import_school_directory_jump_other">跳转到其他学校组</string>
     <!-- 导入三步页面 -->
     <string name="import_v2_wakeup_consent_title">确认获取 WakeUp 课表</string>
     <string name="import_v2_cancel">取消</string>

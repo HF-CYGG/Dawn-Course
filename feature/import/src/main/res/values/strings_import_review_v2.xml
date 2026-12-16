@@ -49,6 +49,7 @@
     <string name="review_v2_added">新增</string>
     <string name="review_v2_updated">更新</string>
     <string name="review_v2_change_schedule">%1$s · 第 %2$d 节起 · 第 %3$d–%4$d 周</string>
+    <string name="review_v2_clear_search">清空学校搜索</string>
     <string-array name="review_v2_weekdays">
         <item>周一</item>
         <item>周二</item>
