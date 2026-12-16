@@ -5,4 +5,23 @@
     <string name="update_downloading_percent">下载中 %1$d%%</string>
     <string name="update_cancel_download">取消下载</string>
     <string name="update_background_download">后台下载</string>
+    <!-- 更新与错误窗口 -->
+    <string name="update_later">稍后</string>
+    <string name="update_acknowledge">我知道了</string>
+    <string name="update_required">必须更新</string>
+    <string name="update_available_title">发现新版本</string>
+    <string name="update_version_details">版本详情</string>
+    <string name="update_release_notes">更新内容</string>
+    <string name="update_no_release_notes">无更新说明</string>
+    <string name="update_more_options">更多选项</string>
+    <string name="update_ignore_version">忽略此版本</string>
+    <string name="update_type_standard">标准更新</string>
+    <string name="update_type_bugfix">问题修复</string>
+    <string name="update_type_security">安全更新</string>
+    <string name="update_type_feature">功能更新</string>
+    <string name="update_type_major">重要更新</string>
+    <string name="update_version_type">%1$s · %2$s</string>
+    <string name="update_unknown_date">未知</string>
+    <string name="update_released_on">发布日期 %1$s</string>
+    <string name="update_package_size_mb">安装包 %1$.1f MB</string>
 </resources>

@@ -857,28 +857,24 @@ class MainActivity : ComponentActivity() {
                         // 恢复责任需要用户立即决策时，不与普通版本更新弹窗叠加。
                         if (!isBenchmarkMode && exhaustedMuteRecoveries.isEmpty()) {
                             when (val state = updateUiState) {
-                                is UpdateUiState.Available -> {
-                                    UpdateDialog(
-                                        info = state.updateInfo,
-                                        onDismiss = { updateViewModel.dismissDialog() },
-                                        onUpdate = { updateViewModel.downloadUpdate(state.updateInfo) },
-                                        onIgnore = { updateViewModel.ignoreVersion(state.updateInfo.versionCode) },
-                                        isUpdate = true
-                                    )
-                                }
-                                is UpdateUiState.Downloading -> {
-                                    if (!state.isBackgrounded) {
+                                is UpdateUiState.Available, is UpdateUiState.Downloading -> {
+                                    val available = state as? UpdateUiState.Available
+                                    val download = state as? UpdateUiState.Downloading
+                                    val info = available?.updateInfo
+                                        ?: download?.takeUnless { it.isBackgrounded }?.updateInfo
+                                    if (info != null) {
+                                        // 前台下载沿用更新弹窗的窗口和正文滚动位置。
                                         UpdateDialog(
-                                            info = state.updateInfo,
-                                            onDismiss = { updateViewModel.dismissDialog() },
-                                            onUpdate = {},
-                                            onIgnore = {},
+                                            info = info,
+                                            onDismiss = updateViewModel::dismissDialog,
+                                            onUpdate = { available?.let { updateViewModel.downloadUpdate(it.updateInfo) } },
+                                            onIgnore = { available?.let { updateViewModel.ignoreVersion(it.updateInfo.versionCode) } },
                                             isUpdate = true,
-                                            isDownloading = true,
-                                            progressPercent = state.progressPercent,
-                                            onBackgroundDownload = {
-                                                updateViewModel.minimizeDownloadToBackground()
-                                            }
+                                            isDownloading = download != null,
+                                            progressPercent = download?.progressPercent,
+                                            onBackgroundDownload = if (download != null) {
+                                                updateViewModel::minimizeDownloadToBackground
+                                            } else null,
                                         )
                                     }
                                 }

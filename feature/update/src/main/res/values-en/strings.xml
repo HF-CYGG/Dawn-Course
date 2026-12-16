@@ -5,4 +5,23 @@
     <string name="update_downloading_percent">Downloading %1$d%%</string>
     <string name="update_cancel_download">Cancel download</string>
     <string name="update_background_download">Background</string>
+    <!-- 更新与错误窗口 -->
+    <string name="update_later">Later</string>
+    <string name="update_acknowledge">Got it</string>
+    <string name="update_required">Update required</string>
+    <string name="update_available_title">Update available</string>
+    <string name="update_version_details">Version details</string>
+    <string name="update_release_notes">What’s new</string>
+    <string name="update_no_release_notes">No release notes</string>
+    <string name="update_more_options">More options</string>
+    <string name="update_ignore_version">Skip this version</string>
+    <string name="update_type_standard">Standard update</string>
+    <string name="update_type_bugfix">Bug fixes</string>
+    <string name="update_type_security">Security update</string>
+    <string name="update_type_feature">Feature update</string>
+    <string name="update_type_major">Major update</string>
+    <string name="update_version_type">%1$s · %2$s</string>
+    <string name="update_unknown_date">Unknown</string>
+    <string name="update_released_on">Released %1$s</string>
+    <string name="update_package_size_mb">Package %1$.1f MB</string>
 </resources>

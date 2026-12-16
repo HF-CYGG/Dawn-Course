@@ -1,74 +1,80 @@
 package com.dawncourse.feature.update
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Error
-import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.res.stringResource
-
-import androidx.compose.ui.zIndex
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.offset
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.dawncourse.core.ui.components.AnimatedDropdownMenu
+import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.DawnStatusPill
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.pressScale
+import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
+import com.dawncourse.core.ui.theme.tabularNumbers
 
+private enum class UpdateDialogPhase { Available, Downloading, Details }
 
 /**
- * 更新弹窗组件
- * 展示新版本的详细信息，提供更新、忽略或稍后提醒的选项
+ * 显示版本详情、更新入口或下载状态。
  *
- * @param info 更新信息数据对象
- * @param onUpdate 点击“立即更新”时的回调
- * @param onDismiss 点击“稍后”或关闭时的回调
- * @param onIgnore 点击“忽略此版本”时的回调
- * @param isUpdate 是否为更新弹窗（true）还是版本详情弹窗（false）
- * @param isDownloading 是否正在应用内下载
- * @param progressPercent 下载百分比；无法取得总大小时为 null
+ * @param onDismiss 根据当前状态关闭窗口或取消前台下载。
+ * @param progressPercent 下载百分比。总长度未知时为 null。
+ * @param onBackgroundDownload 可选的后台下载入口。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun UpdateDialog(
     info: UpdateInfo,
@@ -80,231 +86,292 @@ fun UpdateDialog(
     progressPercent: Int? = null,
     onBackgroundDownload: (() -> Unit)? = null
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    val phase = when {
+        !isUpdate -> UpdateDialogPhase.Details
+        isDownloading -> UpdateDialogPhase.Downloading
+        else -> UpdateDialogPhase.Available
+    }
+    val canDefer = !info.isForce
+    val latestPhase by rememberUpdatedState(phase)
+    val latestCanDefer by rememberUpdatedState(canDefer)
+    val reducedMotion = LocalReducedMotion.current
+    val buttonShape = RoundedCornerShape(DawnDesignTokens.RadiusMedium)
+    val buttonPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+    // 更新转入下载时保持弹窗内的操作区过渡，直接进入下载时也保留入场。
+    val footerState = remember {
+        MutableTransitionState<UpdateDialogPhase?>(phase.takeUnless { it == UpdateDialogPhase.Downloading })
+    }.apply { targetState = phase }
+    val footerTransition = rememberTransition(footerState, label = "updateActions")
 
-    // 使用 BasicAlertDialog 获取完全的自定义控制权
-    BasicAlertDialog(
+    DawnActionDialog(
         onDismissRequest = {
-            if (!info.isForce) {
-                if (isDownloading && onBackgroundDownload != null) {
-                    onBackgroundDownload()
-                } else {
-                    onDismiss()
-                }
+            if (canDefer) {
+                if (isDownloading && onBackgroundDownload != null) onBackgroundDownload() else onDismiss()
             }
-        }, // 强制更新不可点击外部关闭；下载中点外部优先转入后台下载
-        properties = DialogProperties(dismissOnBackPress = !info.isForce)
-    ) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column {
-                // 1. 顶部视觉区域 (Header Art)
-                // 使用主色调背景，展示图标和版本号 Badge
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RocketLaunch, // 或 CloudDownload
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    
-                    // 版本号 Badge (移动到右上角，避免遮挡标题)
-                    // 显示更新类型（标准/功能/修复等）和版本号
-                    Card(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                        )
-                    ) {
-                        val versionText = if (info.versionName.startsWith("v", ignoreCase = true)) {
-                            info.versionName
-                        } else {
-                            "v${info.versionName}"
-                        }
-
-                        // 组合文本：类型 • 版本号
-                        val displayText = "${info.type.label} • $versionText"
-
-                        Text(
-                            text = displayText,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
-                }
-
-                // 2. 内容区域
-                // 包含标题、发布日期和具体的更新日志
-                Column(modifier = Modifier.padding(24.dp)) {
-                    // 标题
-                    Text(
-                        text = info.title.orEmpty().ifEmpty { "发现新版本" },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    // 日期与安装包体积
-                    val sizeText = info.fileSize.takeIf { it > 0L }?.let { bytes ->
-                        String.format(java.util.Locale.US, " · %.1f MB", bytes / (1024.0 * 1024.0))
-                    }.orEmpty()
-                    Text(
-                        text = "发布于 ${info.releaseDate ?: "未知时间"}$sizeText",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // 更新日志 (支持滚动)
-                    // 限制最大高度，防止内容过长导致弹窗超出屏幕
-                    Text(
-                        text = "更新内容",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    Box(modifier = Modifier.heightIn(max = 200.dp)) {
-                        val scrollState = rememberScrollState()
-                        Text(
-                            text = info.content ?: "无更新说明",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 24.sp,
-                            modifier = Modifier.verticalScroll(scrollState)
-                        )
-                    }
-                }
-
-                // 3. 底部按钮区域
-                // 根据是否强制更新、是否为详情模式显示不同的按钮组合
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (isUpdate) {
-                        if (!info.isForce && !isDownloading) {
-                            // Split Button: 左侧稍后(Dismiss)，右侧下拉忽略(Ignore)
-                            // 允许用户推迟更新或永久忽略该版本
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // 左侧：稍后 (Dismiss)
-                                OutlinedButton(
-                                    onClick = onDismiss,
-                                    modifier = Modifier.weight(1f).zIndex(1f),
-                                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 0.dp, bottomEnd = 0.dp),
-                                    contentPadding = PaddingValues(0.dp)
-                                ) {
-                                    Text("稍后")
-                                }
-                                
-                                // 右侧：菜单触发器
-                                Box {
-                                    OutlinedButton(
-                                        onClick = { expanded = true },
-                                        modifier = Modifier.offset(x = (-1).dp), // 边框重叠
-                                        shape = RoundedCornerShape(topStart = 0.dp, bottomStart = 0.dp, topEnd = 24.dp, bottomEnd = 24.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = "更多选项")
-                                    }
-                                    
-                                    AnimatedDropdownMenu(
-                                        expanded = expanded,
-                                        onDismissRequest = { expanded = false }
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("忽略此版本") },
-                                            onClick = {
-                                                expanded = false
-                                                onIgnore()
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (!info.isForce) {
+        },
+        dismissOnBackPress = canDefer,
+        dismissOnClickOutside = canDefer,
+        footer = { actionsEnabled ->
+            footerTransition.AnimatedContent(
+                transitionSpec = {
+                    val enterDuration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_QUICK_MS
+                    val exitDuration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 120
+                    (fadeIn(tween(enterDuration)) togetherWith fadeOut(tween(exitDuration))).using(null)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { visiblePhase ->
+                val enabled = actionsEnabled && visiblePhase == phase
+                when (visiblePhase) {
+                    UpdateDialogPhase.Available -> UpdateActionPair(
+                        secondary = if (canDefer) { modifier ->
                             OutlinedButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.weight(1f),
-                                shape = CircleShape
-                            ) {
-                                Text(stringResource(R.string.update_cancel_download))
-                            }
-                            if (onBackgroundDownload != null) {
+                                onClick = { if (latestPhase == UpdateDialogPhase.Available && latestCanDefer) onDismiss() },
+                                modifier = modifier,
+                                enabled = enabled,
+                                shape = buttonShape,
+                                contentPadding = buttonPadding,
+                            ) { Text(stringResource(R.string.update_later)) }
+                        } else null,
+                        primary = { modifier ->
+                            val interaction = remember { MutableInteractionSource() }
+                            Button(
+                                onClick = { if (latestPhase == UpdateDialogPhase.Available) onUpdate() },
+                                modifier = modifier.pressScale(interaction, enabled),
+                                enabled = enabled,
+                                shape = buttonShape,
+                                contentPadding = buttonPadding,
+                                interactionSource = interaction,
+                            ) { Text(stringResource(R.string.update_download_and_install)) }
+                        },
+                    )
+                    UpdateDialogPhase.Downloading -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        UpdateDownloadProgress(progressPercent)
+                        if (canDefer) {
+                            val cancelAction: @Composable (Modifier) -> Unit = { modifier ->
                                 OutlinedButton(
-                                    onClick = onBackgroundDownload,
-                                    modifier = Modifier.weight(1f),
-                                    shape = CircleShape
-                                ) {
-                                    Text(stringResource(R.string.update_background_download))
+                                    onClick = { if (latestPhase == UpdateDialogPhase.Downloading && latestCanDefer) onDismiss() },
+                                    modifier = modifier,
+                                    enabled = enabled,
+                                    shape = buttonShape,
+                                    contentPadding = buttonPadding,
+                                ) { Text(stringResource(R.string.update_cancel_download)) }
+                            }
+                            if (onBackgroundDownload == null) {
+                                UpdateActionPair(secondary = null, primary = cancelAction)
+                            } else {
+                                UpdateActionPair(secondary = cancelAction) { modifier ->
+                                    FilledTonalButton(
+                                        onClick = {
+                                            if (latestPhase == UpdateDialogPhase.Downloading && latestCanDefer) onBackgroundDownload()
+                                        },
+                                        modifier = modifier,
+                                        enabled = enabled,
+                                        shape = buttonShape,
+                                        contentPadding = buttonPadding,
+                                    ) { Text(stringResource(R.string.update_background_download)) }
                                 }
                             }
                         }
-                        
-                        // 立即更新按钮
-                        Button(
-                            onClick = onUpdate,
-                            enabled = !isDownloading,
-                            modifier = Modifier.weight(1f),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary
-                            )
-                        ) {
-                            if (isDownloading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    progressPercent?.let { percent ->
-                                        stringResource(R.string.update_downloading_percent, percent)
-                                    } ?: stringResource(R.string.update_downloading)
-                                )
-                            } else {
-                                Text(stringResource(R.string.update_download_and_install))
-                            }
-                        }
-                    } else {
-                        // 仅显示版本详情时的“我知道了”按钮
-                        Button(
-                            onClick = onDismiss,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary
-                            )
-                        ) {
-                            Text("我知道了")
-                        }
                     }
+                    UpdateDialogPhase.Details -> Button(
+                        onClick = { if (latestPhase == UpdateDialogPhase.Details) onDismiss() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        enabled = enabled,
+                        shape = buttonShape,
+                        contentPadding = buttonPadding,
+                    ) { Text(stringResource(R.string.update_acknowledge)) }
+                    null -> Unit
                 }
             }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            UpdateDialogHeader(
+                info = info,
+                isUpdate = isUpdate,
+                onIgnore = if (phase == UpdateDialogPhase.Available && canDefer) {
+                    { if (latestPhase == UpdateDialogPhase.Available && latestCanDefer) onIgnore() }
+                } else null,
+            )
+            Text(
+                text = stringResource(R.string.update_release_notes),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = info.content ?: stringResource(R.string.update_no_release_notes),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 小窗口和较大的系统字号下纵向排列，按钮保持足够触达面积。 */
+@Composable
+internal fun UpdateActionPair(
+    secondary: (@Composable (Modifier) -> Unit)?,
+    primary: @Composable (Modifier) -> Unit,
+) {
+    val minimumHeight = Modifier.heightIn(min = 48.dp)
+    if (secondary == null) {
+        primary(minimumHeight.fillMaxWidth())
+    } else {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val fontScale = LocalDensity.current.fontScale
+            val buttonGap = 8.dp
+            // 360dp 窗口扣除弹窗和正文边距后只剩 288dp，两个按钮需要为间距另留空间。
+            val horizontalWidth = 280.dp * fontScale.coerceAtLeast(1f) + buttonGap
+            if (maxWidth <= horizontalWidth || fontScale >= 1.4f) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    secondary(minimumHeight.fillMaxWidth())
+                    primary(minimumHeight.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(buttonGap),
+                ) {
+                    secondary(minimumHeight.weight(1f).fillMaxHeight())
+                    primary(minimumHeight.weight(1f).fillMaxHeight())
+                }
+            }
+        }
+    }
+}
+
+/** 下载进度优先显示在操作区上方。减弱动效时直接更新进度，未知长度显示静态轨道。 */
+@Composable
+private fun UpdateDownloadProgress(progressPercent: Int?) {
+    val percent = progressPercent?.coerceIn(0, 100)
+    val reducedMotion = LocalReducedMotion.current
+    val surfaces = rememberDawnSurfacePalette()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = if (percent == null) stringResource(R.string.update_downloading)
+                else stringResource(R.string.update_downloading_percent, percent),
+            style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+        )
+        if (percent != null) {
+            val progress by animateFloatAsState(
+                targetValue = percent / 100f,
+                animationSpec = if (reducedMotion) snap() else tween(180, easing = DawnMotionTokens.EaseOutStrong),
+                label = "updateDownloadProgress",
+            )
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        } else if (reducedMotion) {
+            Box(
+                Modifier.fillMaxWidth().height(4.dp)
+                    .background(surfaces.trackBackground, RoundedCornerShape(4.dp))
+                    .progressSemantics(),
+            )
+        } else {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** 版本、更新类型和安装包元信息使用当前语言及主题。 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun UpdateDialogHeader(info: UpdateInfo, isUpdate: Boolean, onIgnore: (() -> Unit)?) {
+    val scheme = MaterialTheme.colorScheme
+    val version = if (info.versionName.startsWith("v", ignoreCase = true)) info.versionName else "v${info.versionName}"
+    val type = stringResource(
+        when (info.type) {
+            UpdateType.STANDARD -> R.string.update_type_standard
+            UpdateType.BUG_FIX -> R.string.update_type_bugfix
+            UpdateType.SECURITY -> R.string.update_type_security
+            UpdateType.FEATURE -> R.string.update_type_feature
+            UpdateType.MAJOR -> R.string.update_type_major
+        },
+    )
+    val shape = RoundedCornerShape(DawnDesignTokens.RadiusCard)
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        scheme.primaryContainer.copy(alpha = 0.42f),
+                        scheme.surfaceContainerHigh,
+                        scheme.surfaceContainerHigh,
+                    ),
+                ),
+                shape,
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(24.dp), tint = scheme.primary)
+            Text(
+                text = info.title.orEmpty().ifBlank {
+                    stringResource(if (isUpdate) R.string.update_available_title else R.string.update_version_details)
+                },
+                modifier = Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (onIgnore != null) UpdateIgnoreMenu(onIgnore)
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            DawnStatusPill(stringResource(R.string.update_version_type, type, version), scheme.primaryContainer, scheme.onPrimaryContainer)
+            if (isUpdate && info.isForce) {
+                DawnStatusPill(stringResource(R.string.update_required), scheme.tertiaryContainer, scheme.onTertiaryContainer)
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val releaseDate = info.releaseDate?.takeUnless { it.isBlank() }
+                ?: stringResource(R.string.update_unknown_date)
+            Text(
+                text = stringResource(R.string.update_released_on, releaseDate),
+                style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                color = scheme.onSurfaceVariant,
+            )
+            if (info.fileSize > 0L) {
+                Text(
+                    text = stringResource(R.string.update_package_size_mb, info.fileSize / (1024.0 * 1024.0)),
+                    style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** 忽略版本与稍后操作分离，菜单随可用状态移除。 */
+@Composable
+private fun UpdateIgnoreMenu(onIgnore: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Rounded.MoreVert, stringResource(R.string.update_more_options))
+        }
+        AnimatedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            transformOrigin = TransformOrigin(0.92f, 0f),
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.update_ignore_version)) },
+                enabled = expanded,
+                onClick = {
+                    if (expanded) {
+                        expanded = false
+                        onIgnore()
+                    }
+                },
+            )
         }
     }
 }
