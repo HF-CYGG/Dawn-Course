@@ -3,9 +3,7 @@ package com.dawncourse.core.ui.components
 import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 import android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -15,9 +13,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerColors
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DatePickerState
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
@@ -25,7 +24,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -35,11 +33,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.IntOffset
@@ -50,23 +49,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.dawncourse.core.ui.R
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.LocalReducedMotion
-import kotlinx.coroutines.delay
+import com.dawncourse.core.ui.theme.tabularNumbers
 import java.time.Instant
-import java.time.ZoneId
-import java.util.Locale
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /**
  * 通用日期选择对话框
  *
- * 统一应用内的日期选择样式，并强制使用简体中文显示。
+ * 日期文案服从应用配置，月份和所选日期沿用调用方传入的语种与 UTC 日历契约。
  *
  * @param state DatePickerState，用于控制选中的日期
  * @param onDismissRequest 取消/关闭对话框的回调
  * @param onConfirm 确认选择的回调
- * @param title 对话框标题，默认为 "选择日期"
+ * @param title 对话框标题，默认取应用资源
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,60 +75,65 @@ fun DawnDatePickerDialog(
     state: DatePickerState,
     onDismissRequest: () -> Unit,
     onConfirm: () -> Unit,
-    title: String = "选择日期"
+    title: String = stringResource(R.string.dawn_date_select)
 ) {
-    // 强制使用简体中文配置
-    val configuration = LocalConfiguration.current
-    val newConfiguration = remember(configuration) {
-        android.content.res.Configuration(configuration).apply {
-            setLocale(Locale.SIMPLIFIED_CHINESE)
-        }
-    }
-
-    CompositionLocalProvider(
-        LocalConfiguration provides newConfiguration
+    val colors = DatePickerDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    DatePickerDialog(
+        onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(28.dp),
+        colors = colors,
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.dawn_confirm)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.dawn_cancel)) }
+        },
     ) {
-        DatePickerDialog(
-            onDismissRequest = onDismissRequest,
-            confirmButton = {
-                TextButton(onClick = onConfirm) {
-                    Text("确定")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissRequest) {
-                    Text("取消")
-                }
-            }
-        ) {
-            DatePicker(
-                state = state,
-                title = {
-                    Text(
-                        text = title,
-                        modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp)
-                    )
-                },
-                headline = {
-                    val selectedDate = state.selectedDateMillis
-                    val dateText = if (selectedDate != null) {
-                        // Use UTC for calendar selection to avoid timezone shifts on display
-                        val date = Instant.ofEpochMilli(selectedDate)
-                            .atZone(ZoneId.of("UTC"))
-                            .toLocalDate()
-                        "${date.year}年${date.monthValue}月${date.dayOfMonth}日"
-                    } else {
-                        "请选择日期"
-                    }
-                    Text(
-                        text = dateText,
-                        modifier = Modifier.padding(start = 24.dp, end = 12.dp, bottom = 12.dp),
-                        style = MaterialTheme.typography.headlineLarge
-                    )
-                }
-            )
-        }
+        DawnDatePickerBody(state, Modifier, title, colors)
     }
+}
+
+/** 在调用者持有的 Sheet 或页面里展示同一日历，选中结果沿用状态中的 UTC 毫秒。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DawnDatePickerContent(
+    state: DatePickerState,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+) {
+    DawnDatePickerBody(
+        state, modifier, title,
+        DatePickerDefaults.colors(containerColor = Color.Transparent),
+    )
+}
+
+/** 内嵌和对话框共用本地化日期标题。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DawnDatePickerBody(state: DatePickerState, modifier: Modifier, title: String?, colors: DatePickerColors) {
+    val formatter = remember(state.locale) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(state.locale)
+    }
+    DatePicker(
+        state = state,
+        modifier = modifier,
+        colors = colors,
+        title = title?.let { text ->
+            @Composable {
+                Text(text, modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp))
+            }
+        },
+        headline = {
+            val dateText = state.selectedDateMillis?.let { millis ->
+                Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC).toLocalDate().format(formatter)
+            } ?: stringResource(R.string.dawn_date_empty)
+            Text(
+                text = dateText,
+                modifier = Modifier.padding(start = 24.dp, end = 12.dp, bottom = 12.dp),
+                style = MaterialTheme.typography.headlineLarge.tabularNumbers(),
+            )
+        },
+    )
 }
 
 /** 使用左上缩放锚点的通用下拉菜单。 */
