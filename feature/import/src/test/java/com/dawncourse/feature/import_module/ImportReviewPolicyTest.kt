@@ -5,6 +5,7 @@ import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.DatedSectionTimes
 import com.dawncourse.core.domain.model.ImportCourseChange
+import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.TeachingDayOverride
@@ -15,6 +16,8 @@ import java.time.LocalTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -86,6 +89,24 @@ class ImportReviewPolicyTest {
             ImportCourseChange(1, before = null, after = course),
             ImportCourseChange(2, before = course.copy(id = 99), after = null),
         )))
+    }
+
+    /** 删除首项会让剩余课程前移，旧投影中的候选索引不能用于编辑或提交。 */
+    @Test
+    fun projectionBecomesStaleWhenCandidateIndicesOrDestinationChange() {
+        val first = ParsedCourse("第一门", "", "", 1, 1, 1, 1, 1, 0)
+        val second = first.copy(name = "第二门", startSection = 2)
+        val input = ImportReviewProjectionInput(
+            ImportDestination.NewSemester(semester.profileId), calendar(emptyList()), listOf(first, second), sections = 12,
+        )
+        val projection = inspectImportCourses(input.courses, input.calendar, input.sections)
+        val snapshot = ImportReviewSnapshot(input, projection)
+        assertSame(projection, snapshot.currentFor(input.copy()))
+        assertEquals(first.name, projection.lessons.first { it.candidateIndex == 0 }.occurrence.course.name)
+        assertNull(snapshot.currentFor(input.copy(courses = listOf(second))))
+        assertNull(snapshot.currentFor(input.copy(courses = listOf(second, first))))
+        assertNull(snapshot.currentFor(input.copy(destination = ImportDestination.NewProfile)))
+        assertNull(snapshot.currentFor(input.copy(sections = 10)))
     }
 
     @Test

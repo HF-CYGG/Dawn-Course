@@ -63,6 +63,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
 import com.dawncourse.core.domain.model.ImportDestination
@@ -241,15 +243,22 @@ fun ImportScreen(
         )
     }
 
-    uiState.pendingChanges?.let { preview ->
+    uiState.pendingChanges?.takeIf { uiState.step == ImportStep.Review }?.let { preview ->
         val destination = preview.request.destination as? ImportDestination.OverwriteSemester
         val profile = uiState.profileTargets.firstOrNull { it.profileId == destination?.profileId }
         val semester = profile?.semesters?.firstOrNull { it.semesterId == destination?.semesterId }
         ImportChangesDialog(
             preview = preview,
             target = listOfNotNull(profile?.profileName, semester?.semesterName).joinToString(" · "),
-            onDismiss = viewModel::dismissImportChanges,
-            onConfirm = viewModel::confirmImportChanges,
+            onDismiss = {
+                if (viewModel.uiState.value.pendingChanges === preview) viewModel.dismissImportChanges()
+            },
+            onConfirm = { ids ->
+                val current = viewModel.uiState.value
+                if (current.step == ImportStep.Review && current.pendingChanges === preview) {
+                    viewModel.confirmImportChanges(ids)
+                }
+            },
         )
     }
 
@@ -1653,9 +1662,23 @@ private fun ReviewStep(
     active: Boolean,
     ownsStep: () -> Boolean,
     onDone: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
-    
+    // 预览与操作使用同一份状态，脱离当前快照的旧操作不能提交。
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val canUseReview = { ownsStep() && viewModel.uiState.value === uiState && !uiState.isLoading }
+    val canEditReview = { canUseReview() && !uiState.commitFinished }
+    fun canEditNewProfileName(): Boolean {
+        if (!ownsStep() || lifecycle.currentState != Lifecycle.State.RESUMED ||
+            uiState.destination != ImportDestination.NewProfile
+        ) return false
+        val current = viewModel.uiState.value
+        // 连续输入只会改变名称。候选身份、落点和其余预览状态仍须与所显示的内容一致。
+        return !current.isLoading && !current.commitFinished &&
+            current.destination == ImportDestination.NewProfile &&
+            current.parsedCourses === uiState.parsedCourses &&
+            (current === uiState || current.copy(newProfileName = uiState.newProfileName) == uiState)
+    }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimeSettingDialog by remember { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
@@ -1664,12 +1687,12 @@ private fun ReviewStep(
             .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
     )
 
-    if (showDatePicker) {
+    if (active && showDatePicker) {
         DawnDatePickerDialog(
             state = datePickerState,
             onDismissRequest = { showDatePicker = false },
             onConfirm = {
-                datePickerState.selectedDateMillis?.let { timestamp ->
+                datePickerState.selectedDateMillis?.takeIf { canEditReview() }?.let { timestamp ->
                     val selected = Instant.ofEpochMilli(timestamp).atOffset(ZoneOffset.UTC).toLocalDate()
                     viewModel.updateSemesterSettings(
                         selected.atStartOfDay(zone).toInstant().toEpochMilli(), uiState.weekCount, confirmedDate = true,
@@ -1680,7 +1703,7 @@ private fun ReviewStep(
         )
     }
 
-    if (showTimeSettingDialog) {
+    if (active && showTimeSettingDialog) {
         BatchGenerateTimeDialog(
             maxDailySections = uiState.reviewSectionCount(),
             initialDuration = uiState.courseDuration,
@@ -1692,6 +1715,7 @@ private fun ReviewStep(
             initialEveStart = uiState.eveStartTime,
             onDismissRequest = { showTimeSettingDialog = false },
             onConfirm = { times ->
+                if (!canEditReview()) return@BatchGenerateTimeDialog
                 viewModel.updateSectionTimes(times)
                 // 同时更新最大节次，保持一致
                 viewModel.updateTimeSettings(
@@ -1708,24 +1732,45 @@ private fun ReviewStep(
 
     RefinedReviewScreen(
         uiState = uiState,
-        onDeleteCourse = viewModel::deleteParsedCourse,
-        onEditCourse = viewModel::updateParsedCourse,
-        onDone = onDone,
-        onUndo = viewModel::undoLastImport,
-        onConfirm = viewModel::requestImportConfirmation,
-        onUpdateSemester = { start, weeks -> viewModel.updateSemesterSettings(start, weeks) },
-        onOpenDatePicker = { showDatePicker = true },
-        onOpenTimeSettings = { showTimeSettingDialog = true },
-        onSelectNewSemester = viewModel::selectNewSemesterDestination,
-        onSelectNewProfile = viewModel::selectNewProfileDestination,
-        onNewProfileNameChange = viewModel::updateNewProfileName,
-        onSelectExisting = viewModel::selectExistingDestination,
+        active = active,
+        onDeleteCourse = { index -> if (canEditReview()) viewModel.deleteParsedCourse(index) },
+        onEditCourse = { index, course -> if (canEditReview()) viewModel.updateParsedCourse(index, course) },
+        onDone = { if (canUseReview() && uiState.commitFinished) onDone() },
+        onUndo = { if (canUseReview() && uiState.lastBatchId != null) viewModel.undoLastImport() },
+        onConfirm = { if (canEditReview()) viewModel.requestImportConfirmation() },
+        onUpdateSemester = { start, weeks -> if (canEditReview()) viewModel.updateSemesterSettings(start, weeks) },
+        onOpenDatePicker = { if (canEditReview()) showDatePicker = true },
+        onOpenTimeSettings = { if (canEditReview()) showTimeSettingDialog = true },
+        onSelectNewSemester = { id -> if (canEditReview()) viewModel.selectNewSemesterDestination(id) },
+        onSelectNewProfile = { if (canEditReview()) viewModel.selectNewProfileDestination() },
+        onNewProfileNameChange = { name -> if (canEditNewProfileName()) viewModel.updateNewProfileName(name) },
+        onSelectExisting = { profile, semester, mode ->
+            if (canEditReview()) viewModel.selectExistingDestination(profile, semester, mode)
+        },
     )
 }
+
+/** 所有影响校验和课次的输入同属一个投影，候选顺序决定课次索引。 */
+internal data class ImportReviewProjectionInput(
+    val destination: ImportDestination?,
+    val calendar: ImportReviewCalendar,
+    val courses: List<ParsedCourse>,
+    val sections: Int,
+)
+
+/** 旧课次只能显示，提交和索引交互必须使用当前输入对应的投影。 */
+internal data class ImportReviewSnapshot(val input: ImportReviewProjectionInput, val projection: ImportReviewProjection) {
+    fun currentFor(currentInput: ImportReviewProjectionInput?): ImportReviewProjection? =
+        projection.takeIf { input == currentInput }
+}
+
+/** 编辑弹窗绑定打开时的列表和落点，列表被替换后旧索引失效。 */
+private data class ImportDraftEdit(val courses: List<ParsedCourse>, val destination: ImportDestination?, val index: Int)
 
 @Composable
 private fun RefinedReviewScreen(
     uiState: ImportUiState,
+    active: Boolean,
     onDeleteCourse: (Int) -> Unit,
     onEditCourse: (Int, ParsedCourse) -> Unit,
     onDone: () -> Unit,
@@ -1741,8 +1786,8 @@ private fun RefinedReviewScreen(
 ) {
     var isListExpanded by remember { mutableStateOf(false) }
     var isConfigExpanded by remember { mutableStateOf(false) }
-    var editIndex by remember { mutableStateOf<Int?>(null) }
-    val editable = !uiState.isLoading && !uiState.commitFinished
+    var draftEdit by remember { mutableStateOf<ImportDraftEdit?>(null) }
+    val editable = active && !uiState.isLoading && !uiState.commitFinished
     val weeks = uiState.reviewWeekCount()
     val sections = uiState.reviewSectionCount()
     val zone = ZoneId.systemDefault()
@@ -1757,22 +1802,32 @@ private fun RefinedReviewScreen(
         )
         ImportReviewCalendar(draft, emptyList(), CourseCalendarPolicy(), uiState.sectionTimes, zone)
     }
-    val projection = key(calendar, uiState.parsedCourses, sections) {
-        val inspection by produceState<ImportReviewProjection?>(null) {
-            if (calendar != null) {
-                value = withContext(Dispatchers.Default) {
-                    inspectImportCourses(uiState.parsedCourses, calendar, sections)
-                }
+    val input = calendar?.let { ImportReviewProjectionInput(uiState.destination, it, uiState.parsedCourses, sections) }
+    val snapshot by produceState<ImportReviewSnapshot?>(null, input) {
+        if (input != null) {
+            val projection = withContext(Dispatchers.Default) {
+                inspectImportCourses(input.courses, input.calendar, input.sections)
             }
+            value = ImportReviewSnapshot(input, projection)
         }
-        inspection
     }
-    val reviewStatuses = projection?.statuses.orEmpty()
-    val draftEdit = editIndex
-    if (draftEdit != null) uiState.parsedCourses.getOrNull(draftEdit)?.let { course ->
-        ImportCourseEditor(course, onDismiss = { editIndex = null }, onSave = {
-            onEditCourse(draftEdit, it)
-            editIndex = null
+    val currentProjection = snapshot?.currentFor(input)
+    // 重算时沿用同一落点的旧课次，节次与周数也从这份投影的输入读取。
+    val displayedSnapshot = snapshot?.takeIf { it.input.destination == uiState.destination }
+    val storedEdit = draftEdit
+    val currentEdit = storedEdit?.takeIf { it.courses === uiState.parsedCourses && it.destination == uiState.destination }
+    fun openEditor(index: Int) {
+        if (editable && index in uiState.parsedCourses.indices) {
+            draftEdit = ImportDraftEdit(uiState.parsedCourses, uiState.destination, index)
+        }
+    }
+    LaunchedEffect(storedEdit, currentEdit) {
+        if (currentEdit == null && draftEdit === storedEdit) draftEdit = null
+    }
+    if (editable && currentEdit != null) {
+        ImportCourseEditor(currentEdit.courses[currentEdit.index], onDismiss = { draftEdit = null }, onSave = {
+            if (draftEdit === currentEdit) onEditCourse(currentEdit.index, it)
+            draftEdit = null
         })
     }
 
@@ -1802,21 +1857,23 @@ private fun RefinedReviewScreen(
                     Text("撤销本次导入")
                 }
             } else {
+                val projection = displayedSnapshot?.projection
+                val reviewStatuses = projection?.statuses.orEmpty()
                 val duplicate = reviewStatuses.count { it.duplicate }
                 val conflict = reviewStatuses.count { it.conflict }
                 val incomplete = reviewStatuses.count { it.missing.isNotEmpty() }
                 val added = reviewStatuses.size - reviewStatuses.count {
                     it.duplicate || it.conflict || it.missing.isNotEmpty()
                 }
-                if (projection != null) {
+                if (displayedSnapshot != null && projection != null) {
                     Text("新增 $added · 重复 $duplicate · 冲突 $conflict · 待补全 $incomplete")
-                    ImportWeekGrid(projection, weeks, sections, zone, onEdit = { if (editable) editIndex = it })
+                    ImportWeekGrid(projection, displayedSnapshot.input.calendar.semester.weekCount.coerceIn(1, MAX_WEEKS), displayedSnapshot.input.sections, displayedSnapshot.input.calendar.zoneId, onEdit = { if (currentProjection != null) openEditor(it) })
                     CourseSection(
                         courses = uiState.parsedCourses,
                         statuses = reviewStatuses,
                         isExpanded = isListExpanded,
                         onToggle = { isListExpanded = !isListExpanded },
-                        onEdit = { if (editable) editIndex = it },
+                        onEdit = ::openEditor,
                         onDelete = { if (editable) onDeleteCourse(it) },
                     )
                 } else if (uiState.targetReady) {
@@ -1857,11 +1914,12 @@ private fun RefinedReviewScreen(
                 )
                 .padding(horizontal = 20.dp, vertical = 24.dp)
         ) {
+            val canCommit = active && !uiState.isLoading && (uiState.commitFinished ||
+                (uiState.targetReady && uiState.destination != null && uiState.parsedCourses.isNotEmpty() &&
+                    currentProjection != null && currentProjection.statuses.none { it.missing.isNotEmpty() }))
             Button(
-                onClick = if (uiState.commitFinished) onDone else onConfirm,
-                enabled = !uiState.isLoading && (uiState.commitFinished ||
-                    (uiState.targetReady && projection != null && uiState.parsedCourses.isNotEmpty() && uiState.destination != null &&
-                        reviewStatuses.none { it.missing.isNotEmpty() })),
+                onClick = { if (canCommit) { if (uiState.commitFinished) onDone() else onConfirm() } },
+                enabled = canCommit,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
