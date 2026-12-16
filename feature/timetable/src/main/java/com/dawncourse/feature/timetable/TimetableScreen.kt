@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.draw.clipToBounds
@@ -214,6 +215,15 @@ internal fun TimetableScreen(
     val currentReadyState by remember { mutableStateOf(readyState, referentialEqualityPolicy()) }
         .apply { value = readyState }
     var drawnWeek by remember { mutableStateOf<DrawnTimetableWeek?>(null) }
+    var prefetchAdjacentWeeks by remember { mutableStateOf(false) }
+    val hasDrawnWeek = drawnWeek != null
+    LaunchedEffect(hasDrawnWeek) {
+        if (hasDrawnWeek) {
+            // 邻页组合从选中页绘制后的下一帧开始，保留常态翻周时的邻页预取。
+            withFrameNanos { }
+            prefetchAdjacentWeeks = true
+        }
+    }
 
     // 显示 Snackbar
     LaunchedEffect(userMessage) {
@@ -422,7 +432,7 @@ internal fun TimetableScreen(
                                 state = pagerState,
                                 modifier = Modifier.fillMaxSize().then(pageFocus),
                                 userScrollEnabled = weekActive,
-                                beyondViewportPageCount = 1, // 预加载前后各 1 页
+                                beyondViewportPageCount = if (prefetchAdjacentWeeks) 1 else 0,
                                 key = weekPages::weekAt,
                             ) { page ->
                                 val week = weekPages.weekAt(page)
