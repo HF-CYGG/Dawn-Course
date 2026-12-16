@@ -113,23 +113,29 @@ class StartupSnapshotRootContractTest {
     }
 
     @Test
-    fun `Widget only refreshes through direct revision effect and keeps Reminder independent`() {
+    fun `首绘后由每个真实前台回合在 IO 对账 Widget 并独立于提醒调度`() {
         val source = File("src/main/java/com/dawncourse/app/MainActivity.kt").readText()
         val onStart = source.substring(source.indexOf("override fun onStart"), source.indexOf("override fun onStop"))
         val onStop = source.substring(source.indexOf("override fun onStop"), source.indexOf("override fun onCreate"))
-        val revisionEffectStart = source.indexOf("LaunchedEffect(scheduleRevision, widgetForegroundGeneration)")
-        val revisionEffect = source.substring(revisionEffectStart, source.indexOf("// 监听 WebDAV", revisionEffectStart))
-        val widgetCall = revisionEffect.indexOf("WidgetSyncManager.updateWidgetNow(applicationContext)")
-        val reminderWork = revisionEffect.indexOf("runStartupBackgroundWork")
+        val widgetStart = source.indexOf("LaunchedEffect(viewModel) {")
+        val liveWorkStart = source.lastIndexOf("if (!isBenchmarkMode && liveRootDrawn) {", widgetStart)
+        assertTrue("Widget 对账应位于实时首绘后的联动路径", liveWorkStart >= 0 && widgetStart > liveWorkStart)
+        assertTrue(source.substring(liveWorkStart, widgetStart).contains("val calendarSemesterId"))
+        val widget = source.substring(widgetStart).substringBefore("LaunchedEffect(scheduleRevision, scheduleForegroundGeneration)")
+        val reminders = source.substringAfter("LaunchedEffect(scheduleRevision, scheduleForegroundGeneration)")
+            .substringBefore("// 监听 WebDAV")
 
-        assertTrue("Widget 必须由 revision effect 领取", revisionEffectStart >= 0)
-        assertTrue("首次 onStart 只能写入初始 generation 0", onStart.contains("widgetForegroundGeneration = 0L"))
-        assertTrue("onStop 后的下一次 onStart 才递增 generation", onStart.contains("widgetForegroundGeneration += 1"))
-        assertTrue("onStop 仅记录生命周期事实", onStop.contains("hasWidgetStoppedSinceStart = true"))
-        assertFalse("onStop 自身不得改变 Compose key 或重启 effect", onStop.contains("widgetForegroundGeneration"))
-        assertFalse("首次 onStart 不得直接广播 Widget", onStart.contains("WidgetSyncManager"))
-        assertFalse("不得保留跨 dispatcher 的 Widget 去重状态", source.contains("WidgetRefreshDeduplicator"))
-        assertFalse("Widget 失败不得提前返回并跳过 Reminder", revisionEffect.contains("return@LaunchedEffect"))
-        assertTrue("Widget 必须在进入后台 Reminder 前同步 best-effort 调用", widgetCall in 0 until reminderWork)
+        assertTrue(onStart.contains("scheduleForegroundGeneration = 0L"))
+        assertTrue(onStart.contains("scheduleForegroundGeneration += 1"))
+        assertFalse(onStop.contains("scheduleForegroundGeneration"))
+        assertFalse(onStart.contains("WidgetSyncManager"))
+        assertTrue(widget.contains("lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED)"))
+        assertTrue(widget.contains("reconcileWidgetInForeground(viewModel.uiState,"))
+        assertTrue(widget.contains("runStartupBackgroundWork"))
+        assertTrue(widget.contains("WidgetSyncManager.refreshDueBoundary(applicationContext)"))
+        assertTrue(widget.contains("if (!refreshed) WidgetSyncManager.scheduleStartupRetry(applicationContext)"))
+        assertFalse(widget.contains("ReminderScheduler"))
+        assertTrue(reminders.contains("ReminderScheduler.triggerImmediateWork"))
+        assertFalse(reminders.contains("WidgetSyncManager"))
     }
 }

@@ -89,10 +89,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import javax.inject.Inject
@@ -198,29 +201,29 @@ class MainActivity : ComponentActivity() {
     private var keepStartupSplash = true
 
     /** 仅由 Activity 主线程读写；onStop 只记录事实，下一次 onStart 才改变 Compose key。 */
-    private var hasWidgetForegroundStarted = false
-    private var hasWidgetStoppedSinceStart = false
-    private var widgetForegroundGeneration by mutableLongStateOf(0L)
+    private var hasForegroundStarted = false
+    private var hasStoppedSinceStart = false
+    private var scheduleForegroundGeneration by mutableLongStateOf(0L)
 
     override fun onStart() {
         super.onStart()
         when {
-            !hasWidgetForegroundStarted -> {
+            !hasForegroundStarted -> {
                 // 首次显式写入初始 key 0，不触发新 effect。
-                hasWidgetForegroundStarted = true
-                widgetForegroundGeneration = 0L
+                hasForegroundStarted = true
+                scheduleForegroundGeneration = 0L
             }
-            hasWidgetStoppedSinceStart -> {
+            hasStoppedSinceStart -> {
                 // 只有真正回前台时才让 Compose 看见新 key。
-                hasWidgetStoppedSinceStart = false
-                widgetForegroundGeneration += 1
+                hasStoppedSinceStart = false
+                scheduleForegroundGeneration += 1
             }
         }
     }
 
     override fun onStop() {
         // 不修改 Compose state，避免后台生命周期阶段重启 LaunchedEffect。
-        hasWidgetStoppedSinceStart = true
+        hasStoppedSinceStart = true
         super.onStop()
     }
 
@@ -504,8 +507,8 @@ class MainActivity : ComponentActivity() {
                 // 因此 WorkManager 的调度条件必须与上述“任一功能开关”一致：
                 // - 只要【上课提醒】、【自动静音】或【课程状态通知】任一开启，就需要周期保底
                 // - 三者都关闭时，仍先执行一次即时对账以清理旧 Alarm/通知，再取消周期保底任务
-                // - revision 同时包含当前学期及 Widget 显示/筛选字段（含教师、颜色），编辑、导入、还原后都会触发即时收敛
-                if (!isBenchmarkMode) {
+                // - 编辑、导入和还原后的课程变化也会触发即时对账
+                if (!isBenchmarkMode && liveRootDrawn) {
                     val calendarSemesterId = scheduleRevision.semester?.id
                     val latestCalendarPolicy = rememberUpdatedState(successState.calendarPolicy)
                     LaunchedEffect(calendarSemesterId) {
@@ -514,7 +517,6 @@ class MainActivity : ComponentActivity() {
                         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                             runSuspendCatching {
                                 snapshotFlow { latestCalendarPolicy.value }.drop(1).collectLatest {
-                                    WidgetSyncManager.updateWidgetNow(applicationContext)
                                     ReminderScheduler.triggerImmediateWorkAndAwait(applicationContext)
                                 }
                             }.onFailure {
@@ -522,17 +524,27 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    LaunchedEffect(scheduleRevision, widgetForegroundGeneration) {
-                        // `updateWidgetNow` 只启动 Widget 自己受 Supervisor/IO 保护的协程；必须在
-                        // 任何后台挂起点前同步调用，Compose key 的取消与重启负责相邻版本线性化。
-                        runSuspendCatching {
-                            WidgetSyncManager.updateWidgetNow(applicationContext)
-                        }.onFailure { error ->
-                            android.util.Log.w(
-                                "MainActivity",
-                                "widget refresh failed",
-                            )
+                    LaunchedEffect(viewModel) {
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            val day = viewModel.timetableClock.map {
+                                val zone = ZoneId.systemDefault()
+                                // 时钟可能先重放退到后台前的分钟值。用当前日期生成本回合的输入。
+                                LocalDate.now(zone) to zone
+                            }
+                            reconcileWidgetInForeground(viewModel.uiState, startupSnapshotRuntime.scheduleMutationRevision, day) {
+                                runStartupBackgroundWork {
+                                    val refreshed = runSuspendCatching {
+                                        WidgetSyncManager.refreshDueBoundary(applicationContext)
+                                    }.getOrElse {
+                                        android.util.Log.w("MainActivity", "widget refresh failed")
+                                        false
+                                    }
+                                    if (!refreshed) WidgetSyncManager.scheduleStartupRetry(applicationContext)
+                                }
+                            }
                         }
+                    }
+                    LaunchedEffect(scheduleRevision, scheduleForegroundGeneration) {
                         // LaunchedEffect 中的未捕获异常会冒泡到 Recomposer。此处仅下发后台
                         // 对账任务，WorkManager 或 OEM JobScheduler 的临时失败不应阻断主界面。
                         runSuspendCatching {
@@ -609,7 +621,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }.getOrNull()
                             if (widgetCourse == null) {
-                                Toast.makeText(this@MainActivity, "这节课已不可用，请刷新桌面组件", Toast.LENGTH_LONG).show()
+                                Toast.makeText(this@MainActivity, R.string.widget_course_unavailable, Toast.LENGTH_LONG).show()
                             }
                             pendingWidgetCourse = null
                         }
@@ -1121,6 +1133,36 @@ private fun isExternalContent(uri: Uri, appPackage: String): Boolean {
     val authority = uri.authority?.substringAfterLast('@') ?: return false
     return uri.scheme == ContentResolver.SCHEME_CONTENT && authority.isNotBlank() &&
         authority != appPackage && !authority.startsWith("$appPackage.")
+}
+
+/**
+ * 调用者每次进入 STARTED 都重新收集，首次对账由 Widget 解析实际绑定。
+ * 活动课表输入只负责当前回合的重复信号，无法证明非活动的固定绑定在后台期间没有修改。
+ */
+internal suspend fun reconcileWidgetInForeground(
+    uiState: Flow<MainUiState>,
+    scheduleMutationRevision: Flow<Long>,
+    localDay: Flow<Pair<LocalDate, ZoneId>>,
+    refresh: suspend () -> Unit,
+) {
+    combine(uiState, scheduleMutationRevision, localDay) { state, revision, date ->
+        (state as? MainUiState.Success)?.let { WidgetForegroundInput(it, revision, date) }
+    }.distinctUntilChanged().collectLatest { input ->
+        if (input != null) refresh()
+    }
+}
+
+/** 小组件在前台对账时关心的课表、日历、简称和本地日期。 */
+private data class WidgetForegroundInput(
+    val schedule: ScheduleRevision,
+    val calendar: CourseCalendarPolicy?,
+    val courseShortNames: Map<Long, String>,
+    val mutationRevision: Long,
+    val localDay: Pair<LocalDate, ZoneId>,
+) {
+    constructor(state: MainUiState.Success, mutationRevision: Long, localDay: Pair<LocalDate, ZoneId>) : this(
+        state.scheduleRevision, state.calendarPolicy, state.settings.courseShortNames, mutationRevision, localDay,
+    )
 }
 
 /** 记录真实绘制，后续启动工作从绘制回调返回主线程消息队列后再提交。 */
