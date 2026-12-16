@@ -117,16 +117,20 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Language
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.dawnCardBorder
+import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
@@ -218,17 +222,20 @@ fun ImportScreen(
     }
 
     if (uiState.showWakeUpShareConsent) {
-        AlertDialog(
+        DawnActionDialog(
             onDismissRequest = viewModel::dismissWakeUpShareConsent,
-            title = { Text("确认获取 WakeUp 课表") },
-            text = { Text("将向 i.wakeup.fun 发送提取出的分享口令。取得课表后可先检查再导入。") },
-            confirmButton = {
-                TextButton(onClick = viewModel::confirmWakeUpShare) { Text("同意并获取") }
+            title = stringResource(R.string.import_v2_wakeup_consent_title),
+            actions = { enabled ->
+                TextButton(onClick = viewModel::dismissWakeUpShareConsent, enabled = enabled) {
+                    Text(stringResource(R.string.import_v2_cancel))
+                }
+                Button(onClick = viewModel::confirmWakeUpShare, enabled = enabled) {
+                    Text(stringResource(R.string.import_v2_wakeup_agree))
+                }
             },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissWakeUpShareConsent) { Text("取消") }
-            },
-        )
+        ) {
+            Text(stringResource(R.string.import_v2_wakeup_consent_body))
+        }
     }
 
     if (!uiState.smartWebImport) {
@@ -309,15 +316,20 @@ fun ImportScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { 
-                    Text(
-                        when (uiState.step) {
-                            ImportStep.Input -> "导入课程"
-                            ImportStep.WebView -> "网页提取"
-                            ImportStep.Review -> "确认导入"
+                title = {
+                    AnimatedContent(
+                        targetState = currentState.step,
+                        transitionSpec = {
+                            DawnMotionTokens.horizontalStepTransform(targetState.ordinal > initialState.ordinal, reducedMotion)
                         },
-                        fontWeight = FontWeight.Bold
-                    ) 
+                        label = "importStepTitle",
+                    ) { step ->
+                        Text(
+                            text = stringResource(step.importTitle()),
+                            modifier = Modifier.semantics { heading() },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 },
                 navigationIcon = {
                     IconButton(
@@ -410,6 +422,13 @@ fun ImportScreen(
     }
 }
 
+private fun ImportStep.importTitle(): Int = when (this) {
+    ImportStep.Input -> R.string.import_v2_title
+    ImportStep.WebView -> R.string.import_v2_web_title
+    ImportStep.Review -> R.string.import_v2_review_title
+}
+
+/** 过渡中的旧步骤退出触摸与无障碍导航，操作回调另核对当前步骤。 */
 private fun Modifier.importStepInteraction(active: Boolean): Modifier = if (active) this else {
     semantics { hideFromAccessibility() }.pointerInput(Unit) {
         awaitPointerEventScope {
@@ -561,56 +580,52 @@ private fun QiangZhiApiImportDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    AlertDialog(
+    DawnActionDialog(
         onDismissRequest = onDismiss,
-        title = { Text("强智 API 导入") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = baseUrl,
-                    onValueChange = onBaseUrlChange,
-                    label = { Text("教务系统地址") },
-                    placeholder = { Text("例如：https://jwxt.xxx.edu.cn") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = studentId,
-                    onValueChange = onStudentIdChange,
-                    label = { Text("学号") },
-                    placeholder = { Text("请输入学号") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = onPasswordChange,
-                    label = { Text("密码") },
-                    placeholder = { Text("请输入密码") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "仅用于本次导入，不会保存账号与密码",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        title = stringResource(R.string.import_v2_qiangzhi_title),
+        actions = { enabled ->
+            TextButton(onClick = onDismiss, enabled = enabled) { Text(stringResource(R.string.import_v2_cancel)) }
+            Button(onClick = onConfirm, enabled = enabled) { Text(stringResource(R.string.import_v2_start)) }
         },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text("开始导入")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = onBaseUrlChange,
+                label = { Text(stringResource(R.string.import_v2_qiangzhi_url)) },
+                placeholder = { Text(stringResource(R.string.import_v2_qiangzhi_url_example)) },
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = studentId,
+                onValueChange = onStudentIdChange,
+                label = { Text(stringResource(R.string.import_v2_student_id)) },
+                placeholder = { Text(stringResource(R.string.import_v2_student_id_hint)) },
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = onPasswordChange,
+                label = { Text(stringResource(R.string.import_v2_password)) },
+                placeholder = { Text(stringResource(R.string.import_v2_password_hint)) },
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                text = stringResource(R.string.import_v2_qiangzhi_privacy),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-    )
+    }
 }
 
 /**
@@ -621,7 +636,6 @@ private fun QiangZhiApiImportDialog(
  * 2. 强智 API 导入：使用学号密码拉取课表
  * 3. 文件导入：调用系统文件选择器读取 .ics 文件
  */
-
 @Composable
 private fun SelectionStep(
     viewModel: ImportViewModel,
@@ -639,16 +653,27 @@ private fun SelectionStep(
 
     uiState.htmlFileTerm?.takeIf { active }?.let { term ->
         var provider by remember(term, uiState.htmlFileProvider) { mutableStateOf(uiState.htmlFileProvider) }
-        AlertDialog(
+        DawnActionDialog(
             onDismissRequest = { if (ownsStep()) viewModel.dismissHtmlFile() },
-            title = { Text("核对网页课表") },
-            text = {
-                Column {
-                    uiState.htmlFileSchoolLabel?.let { Text(it) }
-                    Text("来源学期 $term。文件在本地解析，请核对它来自你的个人课表。")
-                    if (uiState.htmlFileProvider == null) Text("请根据保存课表时使用的教务系统选择类型。")
+            title = stringResource(R.string.import_v2_file_title),
+            actions = { available ->
+                TextButton(
+                    onClick = { if (ownsStep()) viewModel.dismissHtmlFile() },
+                    enabled = available,
+                ) { Text(stringResource(R.string.import_v2_cancel)) }
+                Button(
+                    enabled = available && provider != null,
+                    onClick = { if (ownsStep()) provider?.let(viewModel::confirmHtmlFile) },
+                ) { Text(stringResource(R.string.import_v2_preview_courses)) }
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                uiState.htmlFileSchoolLabel?.let { Text(it) }
+                Text(stringResource(R.string.import_v2_file_term, term))
+                if (uiState.htmlFileProvider == null) Text(stringResource(R.string.import_v2_file_provider))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TimetableHtmlProvider.entries.forEach { option ->
-                        androidx.compose.material3.FilterChip(
+                        FilterChip(
                             selected = provider == option,
                             onClick = { provider = option },
                             enabled = !uiState.htmlFileProviderLocked || provider == option,
@@ -656,15 +681,8 @@ private fun SelectionStep(
                         )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = provider != null,
-                    onClick = { if (ownsStep()) provider?.let(viewModel::confirmHtmlFile) },
-                ) { Text("预览课程") }
-            },
-            dismissButton = { TextButton(onClick = { if (ownsStep()) viewModel.dismissHtmlFile() }) { Text("取消") } },
-        )
+            }
+        }
     }
     if (active && showDirectory) {
         SchoolDirectoryDialog(
@@ -707,214 +725,170 @@ private fun SelectionStep(
     }
     if (active && showWakeUp) {
         var text by remember { mutableStateOf("") }
-        AlertDialog(
+        DawnActionDialog(
             onDismissRequest = { showWakeUp = false },
-            title = { Text("导入 WakeUp 分享") },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(16_384) },
-                    label = { Text("粘贴分享文本或口令") },
-                    supportingText = { Text("分享口令需要联网。也可以从文件入口选择本地课表。") },
-                    minLines = 2,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = text.isNotBlank(),
+            title = stringResource(R.string.import_v2_wakeup_title),
+            actions = { available ->
+                TextButton(onClick = { showWakeUp = false }, enabled = available) {
+                    Text(stringResource(R.string.import_v2_cancel))
+                }
+                Button(
+                    enabled = available && text.isNotBlank(),
                     onClick = {
                         showWakeUp = false
                         if (canSelect()) viewModel.importWakeUpText(text)
                     },
-                ) { Text("检查课程") }
+                ) { Text(stringResource(R.string.import_v2_preview_courses)) }
             },
-            dismissButton = { TextButton(onClick = { showWakeUp = false }) { Text("取消") } },
-        )
+        ) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(16_384) },
+                label = { Text(stringResource(R.string.import_v2_wakeup_paste)) },
+                supportingText = { Text(stringResource(R.string.import_v2_wakeup_network)) },
+                minLines = 2,
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 
-    val scrollState = rememberScrollState()
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 24.dp, vertical = 24.dp)
-            .navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(modifier = Modifier.height(32.dp))
-        
-        Text(
-            text = "选择导入方式",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        
-        Text(
-            text = "从学校教务系统、课表文件或 WakeUp 分享导入",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // 选项卡：教务系统网页导入
-        ImportOptionCard(
-            title = "教务系统网页导入",
-            description = "按学校、校区和学生身份选择入口",
-            icon = Icons.Default.Search,
-            onClick = {
-                if (canSelect()) {
-                    viewModel.loadSchoolDirectory()
-                    showDirectory = true
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier.widthIn(max = 632.dp).fillMaxSize()
+                .verticalScroll(rememberScrollState()).navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.import_v2_choose_method),
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.import_v2_choose_description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            ImportOptionCard(
+                title = stringResource(R.string.import_v2_school_title),
+                description = stringResource(R.string.import_v2_school_desc),
+                icon = Icons.Default.Search,
+                enabled = enabled,
+                recommended = true,
+                onClick = {
+                    if (canSelect()) {
+                        viewModel.loadSchoolDirectory()
+                        showDirectory = true
+                    }
+                },
+            )
+            ImportOptionCard(
+                title = stringResource(R.string.import_v2_local_title),
+                description = stringResource(R.string.import_v2_local_desc),
+                icon = Icons.Default.DateRange,
+                enabled = enabled,
+                onClick = { onOpenFile(null) },
+            )
+            ImportOptionCard(
+                title = stringResource(R.string.import_v2_wakeup_method),
+                description = stringResource(R.string.import_v2_wakeup_paste),
+                icon = Icons.AutoMirrored.Filled.ArrowForward,
+                enabled = enabled,
+                onClick = { if (canSelect()) showWakeUp = true },
+            )
+            ImportOptionCard(
+                title = stringResource(R.string.import_v2_qiangzhi_title),
+                description = stringResource(R.string.import_v2_qiangzhi_desc),
+                icon = Icons.Default.Security,
+                enabled = enabled,
+                onClick = { onOpenQiangZhiDialog(deriveQiangZhiBaseUrl(uiState.webUrl)) },
+            )
+            if (uiState.lastBatchId != null) {
+                OutlinedButton(
+                    onClick = { if (canSelect()) viewModel.undoLastImport() },
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.import_v2_undo_last)) }
+            }
+            ImportVisibility(visible = uiState.isLoading) {
+                DawnSectionCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text(stringResource(R.string.import_v2_parsing))
+                    }
                 }
             }
-        )
-
-        // 选项卡：强智 API 导入
-        ImportOptionCard(
-            title = "强智 API 导入（学号/密码）",
-            description = "适用于强智教务系统，账号密码换取 token 后拉取课表",
-            icon = Icons.Default.Security,
-            onClick = { if (canSelect()) onOpenQiangZhiDialog(deriveQiangZhiBaseUrl(uiState.webUrl)) }
-        )
-        ImportOptionCard(
-            title = "课表文件导入",
-            description = "支持网页课表 HTML、.xlsx、CSV UTF-8、.ics 和 WakeUp 导出文件",
-            icon = Icons.Default.DateRange,
-            onClick = { if (canSelect()) onOpenFile(null) }
-        )
-        ImportOptionCard(
-            title = "WakeUp 分享",
-            description = "粘贴 WakeUp 分享文本或口令",
-            icon = Icons.AutoMirrored.Filled.ArrowForward,
-            onClick = { if (canSelect()) showWakeUp = true },
-        )
-
-        if (uiState.lastBatchId != null) {
-            OutlinedButton(onClick = { if (canSelect()) viewModel.undoLastImport() }, enabled = !uiState.isLoading) {
-                Text("撤销上次导入")
-            }
-        }
-
-        // 加载状态显示
-        if (uiState.isLoading) {
-            Spacer(modifier = Modifier.height(16.dp))
-            CircularProgressIndicator()
-            Text("正在解析数据...", color = MaterialTheme.colorScheme.primary)
-        }
-
-        // 结果/错误信息显示
-        if (uiState.resultText.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = if (uiState.resultText.contains("失败")) 
-                        MaterialTheme.colorScheme.errorContainer 
-                    else 
-                        MaterialTheme.colorScheme.primaryContainer
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        if (uiState.resultText.contains("失败")) Icons.Default.Warning else Icons.Default.Info,
-                        contentDescription = null,
-                        tint = if (uiState.resultText.contains("失败")) 
-                            MaterialTheme.colorScheme.onErrorContainer 
-                        else 
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = uiState.resultText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (uiState.resultText.contains("失败")) 
-                            MaterialTheme.colorScheme.onErrorContainer 
-                        else 
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+            ImportResultVisibility(uiState.resultText) { message ->
+                DawnSectionCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val error = message.contains("失败")
+                        Icon(
+                            if (error) Icons.Default.Warning else Icons.Default.Info,
+                            contentDescription = null,
+                            tint = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(message, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }
     }
 }
 
-/**
- * 导入选项卡片组件
- * 统一的 UI 风格封装
- */
+/** 导入方式独立响应加载与按压态。 */
 @Composable
 private fun ImportOptionCard(
     title: String,
     description: String,
     icon: ImageVector,
-    onClick: () -> Unit
+    enabled: Boolean,
+    recommended: Boolean = false,
+    onClick: () -> Unit,
 ) {
-    ElevatedCard(
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = Modifier.fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f)
+            .pressScale(interaction, enabled = enabled, pressedScale = 0.97f),
+        shape = RoundedCornerShape(if (recommended) DawnDesignTokens.RadiusLarge else DawnDesignTokens.RadiusCard),
+        color = if (recommended) scheme.primaryContainer.copy(alpha = 0.45f) else rememberDawnSurfacePalette().cardBackground,
+        border = if (recommended) dawnCardBorder(scheme.primary.copy(alpha = 0.22f)) else dawnCardBorder(),
     ) {
         Row(
-            modifier = Modifier.padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 左侧图标容器
             Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        RoundedCornerShape(12.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                modifier = Modifier.size(44.dp)
+                    .background(scheme.primaryContainer, RoundedCornerShape(DawnDesignTokens.RadiusSmall)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, null, tint = scheme.onPrimaryContainer) }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(description, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
             }
-            
-            Spacer(modifier = Modifier.width(16.dp))
-            
-            // 中间文本区域
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+            if (recommended) {
+                DawnStatusPill(
+                    stringResource(R.string.import_v2_recommended),
+                    scheme.primaryContainer,
+                    scheme.onPrimaryContainer,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = MaterialTheme.typography.bodyMedium.lineHeight * 1.2
-                )
+            } else {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = scheme.onSurfaceVariant)
             }
-            
-            // 右侧箭头
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            )
         }
     }
 }
 
+/** 设置减弱动效时，条件信息只作短淡入淡出。 */
 @Composable
 private fun ImportVisibility(visible: Boolean, content: @Composable () -> Unit) {
     val reducedMotion = LocalReducedMotion.current
