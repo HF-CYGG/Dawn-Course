@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="course_v2_week_range">第 %1$d–%2$d 周</string>
+    <string name="course_v2_week_pattern">%1$s（%2$s）</string>
+    <string name="course_v2_odd">单周</string>
+    <string name="course_v2_even">双周</string>
+    <string name="course_v2_save">保存</string>
+    <string name="course_v2_all_weeks">全周</string>
+</resources>

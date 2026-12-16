@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="course_v2_week_range">Weeks %1$d–%2$d</string>
+    <string name="course_v2_week_pattern">%1$s (%2$s)</string>
+    <string name="course_v2_odd">Odd weeks</string>
+    <string name="course_v2_even">Even weeks</string>
+    <string name="course_v2_save">Save</string>
+    <string name="course_v2_all_weeks">Every week</string>
+</resources>

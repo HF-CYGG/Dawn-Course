@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -784,12 +783,12 @@ class MainActivity : ComponentActivity() {
                             ) { backStackEntry ->
                                 val courseId = backStackEntry.arguments?.getString("courseId")
                                 val courseEditorViewModel: CourseEditorViewModel = hiltViewModel()
-                                val course by courseEditorViewModel.course.collectAsState()
-                                val currentSemesterId by courseEditorViewModel.currentSemesterId.collectAsState()
-                                val currentSemesterWeekCount by courseEditorViewModel.currentSemesterWeekCount.collectAsState()
-                                val hasValidTargetSemester by courseEditorViewModel.hasValidTargetSemester.collectAsState()
-                                val editorOperationError by courseEditorViewModel.operationError.collectAsState()
-                                val conflictPrompt by courseEditorViewModel.conflictPrompt.collectAsState()
+                                val course by courseEditorViewModel.course.collectAsStateWithLifecycle()
+                                val currentSemesterId by courseEditorViewModel.currentSemesterId.collectAsStateWithLifecycle()
+                                val currentSemesterWeekCount by courseEditorViewModel.currentSemesterWeekCount.collectAsStateWithLifecycle()
+                                val hasValidTargetSemester by courseEditorViewModel.hasValidTargetSemester.collectAsStateWithLifecycle()
+                                val editorOperationError by courseEditorViewModel.operationError.collectAsStateWithLifecycle()
+                                val conflictPrompt by courseEditorViewModel.conflictPrompt.collectAsStateWithLifecycle()
                                 val quickAdd = backStackEntry.arguments?.let { args ->
                                     val day = args.getLong("slotDay", Long.MIN_VALUE)
                                     val week = args.getInt("slotWeek")

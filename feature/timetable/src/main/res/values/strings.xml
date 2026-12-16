@@ -14,6 +14,9 @@
     <string name="timetable_today_heading">%1$d月%2$d日 · 今日课程</string>
     <string name="timetable_next_day_heading">%1$d月%2$d日 · 下一教学日</string>
     <string name="timetable_back">返回</string>
+    <string name="timetable_clear">清除</string>
+    <string name="timetable_selected">已选中</string>
+    <string name="timetable_original_time">原上课时间</string>
     <string name="timetable_week_number">第 %1$d 周</string>
     <string name="timetable_holiday">假期中</string>
     <string name="timetable_showing_holiday">当前展示：假期中</string>
