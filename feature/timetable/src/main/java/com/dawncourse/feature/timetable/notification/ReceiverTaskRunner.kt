@@ -20,7 +20,7 @@ object ReceiverTaskRunner {
             task()
         } catch (cancellation: CancellationException) {
             throw cancellation
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
             onFailureType(failure.javaClass.simpleName)
         } finally {
             finish()

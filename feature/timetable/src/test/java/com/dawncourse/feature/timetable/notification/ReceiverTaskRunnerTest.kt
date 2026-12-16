@@ -39,6 +39,22 @@ class ReceiverTaskRunnerTest {
     }
 
     @Test
+    fun `非 Exception 的 Throwable 只记录类型并 finish 恰好一次`() = runBlocking {
+        val events = mutableListOf<String>()
+
+        ReceiverTaskRunner.run(
+            task = {
+                events += "task"
+                throw AssertionError("sensitive payload")
+            },
+            onFailureType = { type -> events += "failure:$type" },
+            finish = { events += "finish" },
+        )
+
+        assertEquals(listOf("task", "failure:AssertionError", "finish"), events)
+    }
+
+    @Test
     fun `取消异常向上传播且 finish 恰好一次`() {
         val events = mutableListOf<String>()
 
