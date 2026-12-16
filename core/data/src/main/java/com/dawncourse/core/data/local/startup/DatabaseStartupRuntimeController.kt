@@ -109,7 +109,17 @@ class DatabaseStartupRuntimeController<T : Any>(
     private val started = AtomicBoolean(false)
     private val mutableState = MutableStateFlow<DatabaseRuntimeState>(DatabaseRuntimeState.Starting)
     private val handleLock = Any()
-    private var readyHandle: T? = null
+    /** 单次读取同时获得授权状态和句柄，Hilt provider 自身持锁时也无需获取 handleLock。 */
+    @Volatile
+    private var publication = Publication<T>(DatabaseRuntimeState.Starting)
+
+    private data class Publication<out T : Any>(val state: DatabaseRuntimeState, val handle: T? = null)
+
+    /** 调用者持有 handleLock，先发布真实授权，再通知只观察状态的入口。 */
+    private fun publish(next: Publication<T>) {
+        publication = next
+        mutableState.value = next.state
+    }
 
     /** 只读启动状态。 */
     val state: StateFlow<DatabaseRuntimeState> = mutableState.asStateFlow()
@@ -127,13 +137,14 @@ class DatabaseStartupRuntimeController<T : Any>(
             }.getOrNull()
             if (outcome == null) {
                 // 锁获取失败或控制器级异常时不得伪造可点击的 RecoveryRequired 页面。
-                mutableState.value = DatabaseRuntimeState.StartupBlocked
+                synchronized(handleLock) { publish(Publication(DatabaseRuntimeState.StartupBlocked)) }
                 return@launch
             }
             when (outcome) {
                 is DatabaseStartupInitialization.Ready -> {
-                    synchronized(handleLock) { readyHandle = outcome.handle }
-                    mutableState.value = DatabaseRuntimeState.Ready
+                    synchronized(handleLock) {
+                        publish(Publication(DatabaseRuntimeState.Ready, outcome.handle))
+                    }
                     outcome.postReadyAction?.let { action ->
                         // 独立协程保证 Ready 发布不等待后台双扫描；action 返回 Recovery 前已经
                         // 完成专用 marker 与写门线性化，Controller 只负责最后的状态切换。
@@ -163,14 +174,16 @@ class DatabaseStartupRuntimeController<T : Any>(
                     }
                 }
                 is DatabaseStartupInitialization.RecoveryRequired -> {
-                    mutableState.value = DatabaseRuntimeState.RecoveryRequired(outcome.reason)
+                    synchronized(handleLock) {
+                        publish(Publication(DatabaseRuntimeState.RecoveryRequired(outcome.reason)))
+                    }
                 }
             }
         }
     }
 
     /** Feature 后台守卫所需的无阻塞瞬时状态。 */
-    fun readiness(): OperationalDataReadiness = when (state.value) {
+    fun readiness(): OperationalDataReadiness = when (publication.state) {
         DatabaseRuntimeState.Starting -> OperationalDataReadiness.STARTING
         DatabaseRuntimeState.Ready -> OperationalDataReadiness.READY
         is DatabaseRuntimeState.RecoveryRequired -> OperationalDataReadiness.RECOVERY_REQUIRED
@@ -187,7 +200,7 @@ class DatabaseStartupRuntimeController<T : Any>(
         reason: DatabaseRecoveryReason,
         entryMode: DatabaseRecoveryEntryMode,
     ) = synchronized(handleLock) {
-        val current = mutableState.value
+        val current = publication.state
         val allowed = when {
             current is DatabaseRuntimeState.Ready -> true
             current is DatabaseRuntimeState.RecoveryRequired &&
@@ -195,17 +208,18 @@ class DatabaseStartupRuntimeController<T : Any>(
                 entryMode == DatabaseRecoveryEntryMode.RESTART_REQUIRED -> true
             else -> false
         }
-        if (allowed) mutableState.value = DatabaseRuntimeState.RecoveryRequired(reason, entryMode)
+        if (allowed) publish(Publication(DatabaseRuntimeState.RecoveryRequired(reason, entryMode)))
     }
 
     /** 仅供同步创建首个数据库依赖 ViewModel；与在线恢复共用锁，避免检查后状态被撤销。 */
     fun <R : Any> runWhileReady(factory: () -> R): R? = synchronized(handleLock) {
-        if (mutableState.value == DatabaseRuntimeState.Ready) factory() else null
+        if (publication.state == DatabaseRuntimeState.Ready) factory() else null
     }
 
     /** 只允许 DataModule 在 Runtime 已发布 Ready 后取同一个已验证句柄。 */
-    fun requireReadyHandle(): T = synchronized(handleLock) {
-        check(mutableState.value == DatabaseRuntimeState.Ready) { "数据库已停止业务访问" }
-        checkNotNull(readyHandle) { "数据库尚未通过启动验证" }
+    fun requireReadyHandle(): T {
+        val current = publication
+        check(current.state == DatabaseRuntimeState.Ready) { "数据库已停止业务访问" }
+        return checkNotNull(current.handle) { "数据库尚未通过启动验证" }
     }
 }

@@ -6,6 +6,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -153,6 +155,43 @@ class DatabaseStartupRuntimeControllerTest {
         assertEquals(null, created)
         assertEquals(0, calls)
         assertThrows(IllegalStateException::class.java) { controller.requireReadyHandle() }
+    }
+
+    @Test
+    fun providerCanResolveThePublishedHandleWhileReadyFactoryWaitsForProvider() {
+        val handle = Any()
+        val controller = readyController(handle)
+        val providerLock = ReentrantLock()
+        val providerEntered = CountDownLatch(1)
+        val factoryEntered = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val provider = executor.submit<Any> {
+                providerLock.withLock {
+                    providerEntered.countDown()
+                    check(factoryEntered.await(5, TimeUnit.SECONDS))
+                    controller.requireReadyHandle()
+                }
+            }
+            assertTrue(providerEntered.await(5, TimeUnit.SECONDS))
+            val factory = executor.submit<Any?> {
+                controller.runWhileReady {
+                    factoryEntered.countDown()
+                    // 模拟首次注入等待已有持有者的 scoped provider，超时仅用于让失败可退出。
+                    check(providerLock.tryLock(5, TimeUnit.SECONDS)) { "provider 与 Runtime 形成锁环" }
+                    try {
+                        controller.requireReadyHandle()
+                    } finally {
+                        providerLock.unlock()
+                    }
+                }
+            }
+
+            assertSame(handle, provider.get(10, TimeUnit.SECONDS))
+            assertSame(handle, factory.get(10, TimeUnit.SECONDS))
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     @Test
