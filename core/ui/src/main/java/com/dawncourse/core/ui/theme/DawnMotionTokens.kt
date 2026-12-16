@@ -96,6 +96,12 @@ object DawnMotionTokens {
         stiffness = 380f,
     )
 
+    /** 设置行尾指示与整个展开块共用的临界阻尼弹簧。 */
+    fun <T> unfoldSpring(): FiniteAnimationSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 631.65f,
+    )
+
     /** 轻量确认框进场只对内容层缩放。 */
     internal fun <T> dialogEnterSpring(): FiniteAnimationSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
