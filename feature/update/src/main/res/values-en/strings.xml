@@ -24,4 +24,12 @@
     <string name="update_unknown_date">Unknown</string>
     <string name="update_released_on">Released %1$s</string>
     <string name="update_package_size_mb">Package %1$.1f MB</string>
+    <string name="update_error_title">Could not check for updates</string>
+    <string name="update_error_help">Copy the error details to share with the developer.</string>
+    <string name="update_error_help_with_download">Copy the error details or continue downloading in your browser.</string>
+    <string name="update_error_close">Close</string>
+    <string name="update_error_copy">Copy error details</string>
+    <string name="update_error_copied">Copied to clipboard</string>
+    <string name="update_error_browser_download">Download in browser</string>
+    <string name="update_error_browser_unavailable">No browser available</string>
 </resources>
