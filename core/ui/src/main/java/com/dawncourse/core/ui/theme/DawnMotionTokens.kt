@@ -96,6 +96,12 @@ object DawnMotionTokens {
         stiffness = 380f,
     )
 
+    /** 轻量确认框进场只对内容层缩放。 */
+    internal fun <T> dialogEnterSpring(): FiniteAnimationSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 522.35f,
+    )
+
     /** 水平方向页内切换规格：前进右侧滑入、返回左侧滑回；减弱动画时退化为短淡入淡出 */
     fun horizontalStepTransform(
         forward: Boolean,
