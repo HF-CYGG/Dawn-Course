@@ -55,8 +55,6 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.text.TextAlign
-import androidx.glance.Image
-import androidx.glance.ImageProvider
 import androidx.glance.ColorFilter
 import com.dawncourse.feature.widget.R
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
@@ -160,6 +158,10 @@ internal data class WidgetContentBatch(
 
     val usedStartupSnapshot: Boolean
         get() = instances.values.any { it.second.source == WidgetContentSource.STARTUP_SNAPSHOT }
+
+    val awaitingTrustedData: Boolean
+        get() = usedStartupSnapshot || fallback?.source == WidgetContentSource.STARTING_RETRY ||
+            instances.values.any { it.second.source == WidgetContentSource.STARTING_RETRY }
 }
 
 class DawnWidget : GlanceAppWidget() {
@@ -181,7 +183,14 @@ class DawnWidget : GlanceAppWidget() {
         val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
         val startupRuntime = EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
             .startupSnapshotRuntime()
-        refreshTimeline(context)
+        try {
+            refreshTimeline(context)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            Log.w(TAG, "Widget 初始刷新边界提交失败", failure)
+            WidgetSyncManager.scheduleStartupRetry(context)
+        }
         provideContent {
             // Glance 1.1.x 的活跃 session 不会在 updateAll 时重跑 provideGlance 外层；
             // 共享 StateFlow 让新 snapshot/live 结果进入现有 composition。
@@ -198,7 +207,11 @@ class DawnWidget : GlanceAppWidget() {
     }
 
     /** 重新解析并发布内容；供活跃 Glance session、Worker 与 Receiver 共享。 */
-    internal suspend fun refreshTimeline(context: Context): WidgetContentBatch {
+    internal suspend fun refreshTimeline(
+        context: Context,
+        preferLive: Boolean = false,
+        beforeScheduling: suspend (WidgetContentBatch) -> Unit = {},
+    ): WidgetContentBatch {
         val appContext = context.applicationContext
         // 在任何快照/Room 解析前登记代际，较晚开始的 live 更新必须压过较早的旧快照。
         val nextUpdateRequest = WidgetSyncManager.registerNextCourseUpdateRequest()
@@ -207,7 +220,7 @@ class DawnWidget : GlanceAppWidget() {
                 appContext,
                 WidgetEntryPoint::class.java,
             )
-            resolveTimelines(appContext, entryPoint)
+            resolveTimelines(appContext, entryPoint, preferLive)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Throwable) {
@@ -220,12 +233,15 @@ class DawnWidget : GlanceAppWidget() {
                 ),
             )
         }
-        WidgetSyncManager.publishWidgetTimeline(nextUpdateRequest, resolution)
-        WidgetSyncManager.scheduleNextCourseUpdate(
-            context = appContext,
-            request = nextUpdateRequest,
-            triggerAtMillis = resolution.nextUpdateMillis,
-        )
+        if (!WidgetSyncManager.publishWidgetTimeline(nextUpdateRequest, resolution)) return resolution
+        beforeScheduling(resolution)
+        if (!resolution.awaitingTrustedData) {
+            WidgetSyncManager.scheduleNextCourseUpdate(
+                context = appContext,
+                request = nextUpdateRequest,
+                triggerAtMillis = resolution.nextUpdateMillis,
+            )
+        }
         return resolution
     }
 
@@ -241,6 +257,7 @@ class DawnWidget : GlanceAppWidget() {
     private suspend fun resolveTimelines(
         context: Context,
         entryPoint: WidgetEntryPoint,
+        preferLive: Boolean,
     ): WidgetContentBatch {
         val operationalDataGate = entryPoint.operationalDataGate()
         if (operationalDataGate.readiness() == OperationalDataReadiness.RECOVERY_REQUIRED) {
@@ -249,12 +266,23 @@ class DawnWidget : GlanceAppWidget() {
         }
 
         val startupRuntime = entryPoint.startupSnapshotRuntime()
-        val snapshotState = startupRuntime.awaitSettledSnapshot()
+        val firstReadiness = if (preferLive) {
+            operationalDataGate.awaitReadiness(DATABASE_WAIT_MILLIS)
+        } else {
+            operationalDataGate.readiness()
+        }
+        val snapshotState = if (firstReadiness == OperationalDataReadiness.STARTING) {
+            startupRuntime.start()
+            startupRuntime.awaitSettledSnapshot()
+        } else {
+            startupRuntime.state.value
+        }
         val snapshot = (snapshotState as? StartupSnapshotRuntimeState.Available)?.snapshot
         val afterSnapshotReadiness = operationalDataGate.readiness()
         val readiness = when {
             afterSnapshotReadiness != OperationalDataReadiness.STARTING -> afterSnapshotReadiness
-            snapshot != null -> OperationalDataReadiness.STARTING
+            preferLive -> afterSnapshotReadiness
+            snapshot != null -> operationalDataGate.awaitReadiness(1L)
             else -> operationalDataGate.awaitReadiness(DATABASE_WAIT_MILLIS)
         }
         val decision = WidgetContentSourcePolicy.decide(snapshot, readiness)
@@ -283,6 +311,10 @@ class DawnWidget : GlanceAppWidget() {
             safeTimeline("正在准备课表数据"),
             WidgetContentSource.STARTING_RETRY,
         )
+        if (bindings.isEmpty()) {
+            WidgetSyncManager.scheduleStartupRetry(context)
+            return WidgetContentBatch(fallback = starting)
+        }
         val nowMillis = System.currentTimeMillis()
         val now = java.time.Instant.ofEpochMilli(nowMillis)
         val zone = ZoneId.systemDefault()
@@ -326,8 +358,20 @@ class DawnWidget : GlanceAppWidget() {
         val visibleStartupRevision = (startupRuntime.state.value as? StartupSnapshotRuntimeState.Available)?.snapshot?.revision
         val verified = if (decision == WidgetContentDecision.Database) {
             contentByBinding.mapValues { (binding, result) ->
-                if (entryPoint.widgetTimelineBuilder().matchesBinding(binding, result.timeline)) {
-                    result
+                val stillBound = entryPoint.widgetTimelineBuilder().matchesBinding(binding, result.timeline)
+                val nowAtPublication = System.currentTimeMillis()
+                if (stillBound && ZoneId.systemDefault() == zone &&
+                    result.timeline.nextUpdateMillis?.let { it <= nowAtPublication } != true
+                ) {
+                    val midnight = result.timeline.today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                    if (midnight <= nowAtPublication) {
+                        WidgetSyncManager.scheduleStartupRetry(context)
+                        starting
+                    } else {
+                        result.copy(timeline = result.timeline.copy(
+                            nextUpdateMillis = minOf(midnight, result.timeline.nextUpdateMillis ?: midnight),
+                        ))
+                    }
                 } else {
                     WidgetSyncManager.scheduleStartupRetry(context)
                     starting
@@ -336,6 +380,9 @@ class DawnWidget : GlanceAppWidget() {
         } else if (startupRevision != null && startupRevision != visibleStartupRevision) {
             contentByBinding.mapValues { starting }
         } else contentByBinding
+        if (operationalDataGate.readiness() == OperationalDataReadiness.RECOVERY_REQUIRED) {
+            return recoverySafeTimeline()
+        }
         return WidgetContentBatch(
             instances = bindings.mapValues { (_, binding) -> binding to verified.getValue(binding) },
             startupRevision = startupRevision,
@@ -386,8 +433,7 @@ class DawnWidget : GlanceAppWidget() {
         val now = System.currentTimeMillis()
         val status = when {
             resolved?.source == WidgetContentSource.STARTUP_SNAPSHOT -> "正在同步"
-            timeline?.nextUpdateMillis?.let { it <= now } == true ||
-                timeline?.resolvedAtMillis?.let { now - it >= 30 * 60_000L } == true -> "内容已过期"
+            timeline?.nextUpdateMillis?.let { it <= now } == true -> "内容已过期"
             timeline?.resolvedAtMillis != null -> {
                 val time = java.time.Instant.ofEpochMilli(timeline.resolvedAtMillis)
                     .atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))

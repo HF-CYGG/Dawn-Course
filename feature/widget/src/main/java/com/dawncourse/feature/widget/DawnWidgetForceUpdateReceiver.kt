@@ -4,17 +4,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import androidx.glance.appwidget.updateAll
-import com.dawncourse.feature.widget.policy.ForceUpdateCompletionPolicy
-import com.dawncourse.feature.widget.policy.WidgetForceUpdatePolicy
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** 仅供应用内部显式广播使用的 Widget 强制刷新入口。 */
+/** 承接升级前可能仍在系统中的一次性显式 Widget 刷新广播。 */
 class DawnWidgetForceUpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_FORCE_UPDATE) return
@@ -22,32 +20,21 @@ class DawnWidgetForceUpdateReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         receiverScope.launch {
             try {
-                ForceUpdateCompletionPolicy.execute(
-                    updateAll = {
-                        WidgetForceUpdatePolicy.execute(
-                            hasWidgetInstances = WidgetSyncManager.hasWidgetInstances(appContext),
-                            clearResponsibilities = {
-                                WidgetSyncManager.cancelUpdateAndAwait(appContext)
-                            },
-                            refreshWidgetContent = {
-                                WidgetSyncManager.refreshWidgetContent(appContext)
-                            },
-                        )
-                    },
-                    enqueueRetry = { failure ->
-                        Log.w(TAG, "force widget update failed", failure)
-                        if (WidgetSyncManager.hasWidgetInstances(appContext)) {
-                            WidgetSyncManager.enqueueBoundaryDelivery(appContext)
-                        } else {
-                            WidgetSyncManager.cancelUpdateAndAwait(appContext)
-                        }
-                    },
-                    finishPendingResult = pendingResult::finish,
-                )
+                val confirmed = withTimeoutOrNull(5_000L) {
+                    if (WidgetSyncManager.widgetPresence(appContext) == false) {
+                        WidgetSyncManager.cancelUpdateAndAwait(appContext)
+                    } else {
+                        WidgetSyncManager.enqueueBoundaryDelivery(appContext)
+                    }
+                    true
+                } == true
+                if (!confirmed) Log.w(TAG, "旧 Widget 刷新交接超时")
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (failure: Throwable) {
-                Log.w(TAG, "force widget retry handoff failed", failure)
+            } catch (failure: Exception) {
+                Log.w(TAG, "旧 Widget 刷新交接失败: ${failure.javaClass.simpleName}")
+            } finally {
+                pendingResult.finish()
             }
         }
     }

@@ -127,11 +127,8 @@ object NotificationHelper {
     /**
      * 显示或覆盖唯一的课程状态通知。
      */
-    fun showCourseStatus(context: Context, title: String, content: String) {
-        if (!canPostNotifications(context)) {
-            cancelCourseStatus(context)
-            return
-        }
+    fun showCourseStatus(context: Context, title: String, content: String): Boolean {
+        if (!canPostNotifications(context)) return false
         createCourseStatusChannel(context)
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -154,25 +151,37 @@ object NotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(contentIntent)
             .build()
-        try {
+        return try {
             NotificationManagerCompat.from(context).notify(COURSE_STATUS_NOTIFICATION_ID, notification)
-        } catch (_: SecurityException) {
-            // 权限可能在检查后被撤销；状态通知失败时静默降级。
-        } catch (_: Throwable) {
-            // OEM 通知实现异常不应影响课表主流程。
+            true
+        } catch (_: RuntimeException) {
+            false
         }
     }
 
     /**
-     * 取消当前状态通知，并清理由旧前台服务使用过的通知 ID。
+     * 取消当前状态通知及旧前台服务的通知，两个 ID 都提交成功后才确认完成。
      */
-    fun cancelCourseStatus(context: Context) {
-        runCatching {
-            NotificationManagerCompat.from(context).apply {
-                cancel(COURSE_STATUS_NOTIFICATION_ID)
-                cancel(LEGACY_PERSISTENT_NOTIFICATION_ID)
+    fun cancelCourseStatus(context: Context): Boolean {
+        val manager = try {
+            NotificationManagerCompat.from(context)
+        } catch (_: RuntimeException) {
+            return false
+        }
+        return cancelCourseStatusIds(manager::cancel)
+    }
+
+    /** 一个 ID 的异常不跳过另一个 ID，未确认的取消可以整体幂等重试。 */
+    internal fun cancelCourseStatusIds(cancel: (Int) -> Unit): Boolean {
+        var allCancelled = true
+        for (id in listOf(COURSE_STATUS_NOTIFICATION_ID, LEGACY_PERSISTENT_NOTIFICATION_ID)) {
+            try {
+                cancel(id)
+            } catch (_: RuntimeException) {
+                allCancelled = false
             }
         }
+        return allCancelled
     }
 
     /**

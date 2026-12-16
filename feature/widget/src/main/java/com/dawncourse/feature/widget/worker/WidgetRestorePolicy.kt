@@ -1,26 +1,7 @@
 package com.dawncourse.feature.widget.worker
 
-/**
- * Widget 系统事件恢复计划。
- *
- * 该值对象不依赖 Android API，便于锁定“无实例不唤醒”的资源边界。
- */
-internal data class WidgetRestorePlan(
-    val schedulePeriodicWork: Boolean,
-    val scheduleMidnightAlarm: Boolean,
-    val enqueueImmediateUpdate: Boolean
-) {
-    companion object {
-        /**
-         * 无 Widget 实例时禁止一切恢复副作用。
-         */
-        val NONE = WidgetRestorePlan(
-            schedulePeriodicWork = false,
-            scheduleMidnightAlarm = false,
-            enqueueImmediateUpdate = false
-        )
-    }
-}
+/** 最后一个实例的清理需要确定的系统拓扑。 */
+internal enum class WidgetRestorePlan { REFRESH, CLEANUP, RETRY_QUERY }
 
 /**
  * Widget 系统事件恢复策略。
@@ -30,17 +11,11 @@ internal object WidgetRestorePolicy {
     /**
      * 根据 Widget 实例存在性生成唯一的恢复动作计划。
      *
-     * @param hasWidget 是否存在 DawnWidgetReceiver 对应的系统实例。
+     * @param hasWidget 系统已确认的实例存在性；null 表示查询失败。
      */
-    fun planFor(hasWidget: Boolean): WidgetRestorePlan {
-        return if (hasWidget) {
-            WidgetRestorePlan(
-                schedulePeriodicWork = true,
-                scheduleMidnightAlarm = true,
-                enqueueImmediateUpdate = true
-            )
-        } else {
-            WidgetRestorePlan.NONE
-        }
+    fun planFor(hasWidget: Boolean?): WidgetRestorePlan = when (hasWidget) {
+        true -> WidgetRestorePlan.REFRESH
+        false -> WidgetRestorePlan.CLEANUP
+        null -> WidgetRestorePlan.RETRY_QUERY
     }
 }

@@ -35,27 +35,29 @@ class DailySchedulerFailureBoundaryContractTest {
     }
 
     @Test
-    fun `persistent 开启不预取消且对账失败后仍进入 Surface 更新`() {
+    fun `普通对账失败后仍进入独立状态通知更新`() {
         val reconcileIndex = source.indexOf("triggerReconciler.reconcile")
-        val surfaceIndex = source.indexOf("if (snapshot.settings.enablePersistentNotification)")
+        val surfaceIndex = source.indexOf("surfaceRefreshed = courseStatusSurface.refresh()")
         assertTrue(reconcileIndex >= 0)
         assertTrue(surfaceIndex > reconcileIndex)
-        val enabledBranch = source.substring(surfaceIndex, source.indexOf("} else {", surfaceIndex))
-        assertFalse(enabledBranch.contains("PersistentNotificationRefreshScheduler.cancel"))
-        val disabledBranch = source.substring(source.indexOf("} else {", surfaceIndex))
-        assertTrue(disabledBranch.contains("PersistentNotificationRefreshScheduler.cancel"))
-        assertTrue(disabledBranch.contains("NotificationHelper.cancelCourseStatus"))
+        assertFalse(source.contains("PersistentNotificationRefreshScheduler.schedule"))
+        val status = File(
+            "src/main/java/com/dawncourse/feature/timetable/notification/CourseStatusSurface.kt",
+        ).readText()
+        assertTrue(status.contains("boundaries.setBoundary(CourseSurface.STATUS_NOTIFICATION, result.nextAtMillis)"))
+        assertTrue(status.contains("NotificationHelper.cancelCourseStatus"))
     }
 
     @Test
     fun `Surface 成功后才确认本轮持久刷新责任`() {
         val captureIndex = source.indexOf("captureCourseSurfaceRefreshClaim")
-        val surfaceIndex = source.indexOf("if (snapshot.settings.enablePersistentNotification)")
+        val surfaceIndex = source.indexOf("surfaceRefreshed = courseStatusSurface.refresh()")
         val acknowledgeIndex = source.indexOf("acknowledgeCourseSurfaceRefresh")
         assertTrue(captureIndex >= 0)
         assertTrue(surfaceIndex > captureIndex)
         assertTrue(acknowledgeIndex > surfaceIndex)
-        assertTrue(source.contains("surfaceRefreshed = true"))
+        assertTrue(source.contains("if (!surfaceRefreshed) shouldRetry = true"))
         assertTrue(source.substring(acknowledgeIndex).contains("shouldRetry = true"))
     }
+
 }

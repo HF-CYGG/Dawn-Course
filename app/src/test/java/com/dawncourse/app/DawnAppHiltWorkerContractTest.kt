@@ -9,16 +9,16 @@ import org.junit.Test
  * Hilt Worker 与 App Startup 初始化顺序的源码契约测试。
  *
  * WorkManager 的自定义 Factory 依赖 Application 完成 Hilt 字段注入；因此自动
- * Startup metadata 必须被主应用移除，并在 [DawnApp.onCreate] 中手动启动 Widget 初始化器。
+ * Startup metadata 必须被主应用移除；真实 Widget 和系统事件入口各自恢复同步。
  */
 class DawnAppHiltWorkerContractTest {
 
     @Test
-    fun `Application 完成 Hilt 与 Widget 初始化后才对 benchmark Provider 就绪`() {
+    fun `Application 完成 Hilt 并提交恢复态观察后才对 benchmark Provider 就绪`() {
         val source = projectFile("src/main/java/com/dawncourse/app/DawnApp.kt").readText()
         val superOnCreateIndex = source.indexOf("super.onCreate()")
         val workerFactoryCheckIndex = source.indexOf("requireHiltWorkerFactoryInjected()")
-        val widgetInitializerIndex = source.indexOf("WidgetSyncInitializer::class.java")
+        val recoveryObserverIndex = source.indexOf("startupRuntimeScope.launch")
         val readySignalIndex = source.indexOf("hiltWorkerFactoryInitializationGate.markReady()")
 
         assertTrue(source.contains("Configuration.Provider"))
@@ -29,8 +29,9 @@ class DawnAppHiltWorkerContractTest {
         assertTrue(source.contains("hiltWorkerFactoryInitializationGate.markFailed(cause)"))
         assertTrue(superOnCreateIndex >= 0)
         assertTrue(workerFactoryCheckIndex > superOnCreateIndex)
-        assertTrue(widgetInitializerIndex > workerFactoryCheckIndex)
-        assertTrue(readySignalIndex > widgetInitializerIndex)
+        assertTrue(recoveryObserverIndex > workerFactoryCheckIndex)
+        assertTrue(readySignalIndex > recoveryObserverIndex)
+        assertFalse(source.contains("WidgetSyncInitializer::class.java"))
     }
 
     @Test

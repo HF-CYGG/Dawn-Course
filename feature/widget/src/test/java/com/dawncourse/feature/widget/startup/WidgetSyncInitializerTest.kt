@@ -9,7 +9,7 @@ import org.junit.Test
 class WidgetSyncInitializerTest {
 
     @Test
-    fun `初始化器由 Application 手动启动且不声明自动依赖`() {
+    fun `保留的旧初始化标识没有自动启动依赖`() {
         val dependencies = WidgetSyncInitializer().dependencies()
 
         assertTrue(dependencies.isEmpty())

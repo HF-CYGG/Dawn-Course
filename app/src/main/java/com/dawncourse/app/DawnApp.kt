@@ -4,13 +4,11 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import androidx.hilt.work.HiltWorkerFactory
-import androidx.startup.AppInitializer
 import androidx.work.Configuration
 import com.dawncourse.app.crash.CrashReporter
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.data.local.startup.DatabaseRuntimeState
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
-import com.dawncourse.feature.widget.startup.WidgetSyncInitializer
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -65,8 +63,7 @@ class DawnApp : Application(), Configuration.Provider {
         // Android 进程启动顺序为
         //   Application.attachBaseContext() → 各 ContentProvider.onCreate() → Application.onCreate()
         //
-        // androidx.startup.InitializationProvider 及其 App Startup 初始化器
-        // （WidgetSyncInitializer / WorkManagerInitializer 等）都在 onCreate() 之前的
+        // androidx.startup.InitializationProvider 及其自动 App Startup 初始化器在 onCreate() 之前的
         // provider 阶段执行。冷启动白屏闪退恰恰可能发生在这一段——若等到 onCreate()
         // 再安装 handler，这段崩溃就永远落不了盘。
         CrashReporter.install(base)
@@ -99,9 +96,6 @@ class DawnApp : Application(), Configuration.Provider {
                         }
                     }
                 }
-                // 主进程先恢复 Widget 的 WorkManager 状态，再允许 benchmark Provider 清理和播种。
-                AppInitializer.getInstance(this)
-                    .initializeComponent(WidgetSyncInitializer::class.java)
             }
             hiltWorkerFactoryInitializationGate.markReady()
         } catch (cause: Throwable) {
@@ -112,7 +106,7 @@ class DawnApp : Application(), Configuration.Provider {
 
     /**
      * Hilt 生成的 Application 会在此类调用 [super.onCreate] 时完成字段注入。
-     * 完整的 Application 初始化在 Widget 初始化器完成后才对 benchmark Provider 可见。
+     * benchmark Provider 等待字段注入和恢复态监听任务提交，再访问 WorkManager。
      */
     private fun requireHiltWorkerFactoryInjected() {
         check(::workerFactory.isInitialized) {

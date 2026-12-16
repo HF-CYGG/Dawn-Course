@@ -176,6 +176,11 @@ internal class SerializedWidgetRefreshCoordinator<T>(
         return true
     }
 
+    /** 共享调度提交与实例注销保持串行，排队时过期的请求直接放弃。 */
+    suspend fun applyLatest(request: WidgetNextUpdateRequest, action: suspend () -> Unit) = mutex.withLock {
+        if (isLatest(request)) action()
+    }
+
     suspend fun reconcile(
         request: WidgetNextUpdateRequest,
         triggerAtMillis: Long?,

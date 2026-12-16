@@ -7,10 +7,14 @@ import android.util.Log
 import com.dawncourse.feature.timetable.notification.ReminderScheduler
 import com.dawncourse.feature.timetable.notification.ReceiverTaskRunner
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 系统事件后的课表调度恢复广播接收器。
@@ -32,20 +36,46 @@ class SystemScheduleReceiver : BroadcastReceiver() {
         receiverScope.launch {
             ReceiverTaskRunner.run(
                 task = {
-                    if (!ReminderScheduler.triggerImmediateWorkAndAwait(
-                        appContext,
-                        forceReplay = true,
-                        )
-                    ) {
-                        Log.w(TAG, "系统事件调度恢复任务未确认入队")
+                    val finished = withTimeoutOrNull(7_000L) {
+                        supervisorScope {
+                            launch {
+                                restoreSafely {
+                                    check(ReminderScheduler.triggerImmediateWorkAndAwait(
+                                        appContext,
+                                        forceReplay = true,
+                                    ))
+                                }
+                            }
+                            launch {
+                                restoreSafely { WidgetSyncManager.restoreAfterSystemEventAndAwait(appContext) }
+                            }
+                            launch {
+                                restoreSafely {
+                                    EntryPointAccessors.fromApplication(appContext, CourseSurfaceEntryPoint::class.java)
+                                        .courseSurfaceBoundaryDispatch().restore()
+                                }
+                            }
+                        }
+                        true
                     }
-                    WidgetSyncManager.restoreAfterSystemEvent(appContext)
+                    if (finished != true) Log.w(TAG, "系统事件调度恢复确认超时")
                 },
                 onFailureType = { failureType ->
                     Log.e(TAG, "系统事件调度恢复失败 type=$failureType")
                 },
                 finish = pendingResult::finish,
             )
+        }
+    }
+
+    /** 一个用途的恢复异常不能取消其余入口。 */
+    private suspend fun restoreSafely(restore: suspend () -> Unit) {
+        try {
+            restore()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            Log.w(TAG, "系统事件恢复路径失败: ${failure.javaClass.simpleName}")
         }
     }
 

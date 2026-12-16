@@ -13,12 +13,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Widget 广播接收器
  *
  * 负责处理 Widget 的生命周期事件和更新广播。
- * 集成了 [WidgetSyncManager] 和 [MidnightUpdateReceiver] 以确保数据及时更新。
+ * 实例启用、刷新和注销由 [WidgetSyncManager] 接入共享期限调度。
  */
 class DawnWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = DawnWidget()
@@ -34,7 +35,11 @@ class DawnWidgetReceiver : GlanceAppWidgetReceiver() {
                 val appContext = context.applicationContext
                 receiverScope.launch {
                     try {
-                        WidgetSyncManager.enqueueImmediateWidgetUpdateAndAwait(appContext)
+                        val confirmed = withTimeoutOrNull(5_000L) {
+                            WidgetSyncManager.enqueueImmediateWidgetUpdateAndAwait(appContext)
+                            true
+                        } == true
+                        if (!confirmed) Log.w(TAG, "Widget 更新入队确认超时")
                     } catch (cancellation: CancellationException) {
                         throw cancellation
                     } catch (failure: Throwable) {

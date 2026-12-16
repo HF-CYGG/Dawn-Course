@@ -18,9 +18,7 @@ import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.repository.OperationalDataGate
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
-import com.dawncourse.core.domain.usecase.CalculateWeekUseCase
 import com.dawncourse.core.domain.usecase.GenerateDailyDesiredTriggersUseCase
-import com.dawncourse.feature.timetable.R
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dagger.Lazy
@@ -31,7 +29,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.ZoneId
 import java.time.Instant
-import java.time.format.DateTimeFormatter
 
 /**
  * 每日闹钟重建的进程级串行锁。
@@ -65,7 +62,6 @@ class DailySchedulerWorker @AssistedInject constructor(
     private val operationalDataGate: OperationalDataGate,
     private val settingsRepository: Lazy<SettingsRepository>,
     private val timetableProfileRepository: Lazy<TimetableProfileRepository>,
-    private val calculateWeekUseCase: CalculateWeekUseCase,
     private val generateDesiredTriggers: GenerateDailyDesiredTriggersUseCase,
     private val calendarRepository: Lazy<CourseCalendarRepository>,
     private val activeTimetableActionGate: Lazy<ActiveTimetableActionGate>,
@@ -76,7 +72,8 @@ class DailySchedulerWorker @AssistedInject constructor(
     private val muteRecoveryOutcomeDispatcher: MuteRecoveryOutcomeDispatcher,
     private val muteRecoveryWorkScheduler: MuteRecoveryWorkScheduler,
     private val followedCourseNotification: FollowedCourseNotification,
-    private val triggerReadinessRetryScheduler: TriggerReadinessRetryScheduler
+    private val courseStatusSurface: CourseStatusSurface,
+    private val triggerReadinessRetryScheduler: TriggerReadinessRetryScheduler,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result = DailySchedulerExecutionLock.withLock {
@@ -287,20 +284,8 @@ class DailySchedulerWorker @AssistedInject constructor(
         val surfaceRefreshClaim = captureCourseSurfaceRefreshClaim(surfaceRefreshJournal)
         var surfaceRefreshed = false
         try {
-            if (snapshot.settings.enablePersistentNotification) {
-                // 不预先取消旧刷新；新通知与下一边界成功发布后由同一 PendingIntent 身份覆盖。
-                refreshCourseStatusNotification(
-                    semester = snapshot.semester,
-                    currentWeek = snapshot.currentWeek,
-                    occurrences = snapshot.occurrences,
-                    now = snapshot.now,
-                    zoneId = snapshot.zoneId
-                )
-            } else {
-                PersistentNotificationRefreshScheduler.cancel(applicationContext)
-                NotificationHelper.cancelCourseStatus(applicationContext)
-            }
-            surfaceRefreshed = true
+            surfaceRefreshed = courseStatusSurface.refresh()
+            if (!surfaceRefreshed) shouldRetry = true
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
@@ -335,118 +320,11 @@ class DailySchedulerWorker @AssistedInject constructor(
         return SchedulingSnapshot(
             settings = settings,
             now = now,
-            zoneId = zoneId,
             profileId = active?.profile?.id,
             semester = semester,
             occurrences = occurrences,
-            currentWeek = semester?.let { calculateWeekUseCase(it.startDate, now.toEpochMilli()) } ?: 0,
         )
     }
-
-    /**
-     * 生成课程状态通知，并只在下一真实边界或本地午夜安排一次刷新。
-     */
-    private fun refreshCourseStatusNotification(
-        semester: Semester?,
-        currentWeek: Int,
-        occurrences: List<CourseOccurrence>,
-        now: Instant,
-        zoneId: ZoneId
-    ) {
-        val initialPlan = PersistentNotificationPlanResolver.resolveActual(now, zoneId, occurrences)
-        // 数据读取、格式化与系统调度可能正好跨过课程边界；发布前用新时钟至多重算一次，
-        // 避免先展示已过期状态，再因过期 Alarm 被取消后永久失去刷新入口。
-        val publicationNow = Instant.now()
-        val plan = if (publicationNow < initialPlan.nextRefreshAt) initialPlan else {
-            PersistentNotificationPlanResolver.resolveActual(publicationNow, zoneId, occurrences)
-        }
-        val titleAndContent = when {
-            semester == null -> {
-                applicationContext.getString(R.string.course_status_no_semester_title) to
-                    applicationContext.getString(R.string.course_status_no_semester_content)
-            }
-            currentWeek !in 1..semester.weekCount && plan.status == PersistentCourseStatus.NO_COURSES -> {
-                applicationContext.getString(R.string.course_status_out_of_semester_title) to
-                    applicationContext.getString(R.string.course_status_out_of_semester_content)
-            }
-            plan.status == PersistentCourseStatus.IN_CLASS -> {
-                val current = plan.currentCourses.firstOrNull()
-                if (current == null) {
-                    noCoursesText()
-                } else {
-                    val label = formatCourseLabel(plan.currentCourses)
-                    val location = current.course.location.ifBlank {
-                        applicationContext.getString(R.string.course_status_location_unknown)
-                    }
-                    applicationContext.getString(R.string.course_status_in_class_title, label) to
-                        applicationContext.getString(
-                            R.string.course_status_in_class_content,
-                            formatTime(current.endAt, zoneId),
-                            location
-                        )
-                }
-            }
-            plan.status == PersistentCourseStatus.UPCOMING -> {
-                val next = plan.nextCourses.firstOrNull()
-                if (next == null) {
-                    noCoursesText()
-                } else {
-                    val label = formatCourseLabel(plan.nextCourses)
-                    val location = next.course.location.ifBlank {
-                        applicationContext.getString(R.string.course_status_location_unknown)
-                    }
-                    applicationContext.getString(R.string.course_status_upcoming_title, label) to
-                        applicationContext.getString(
-                            R.string.course_status_upcoming_content,
-                            formatTime(next.startAt, zoneId),
-                            location
-                        )
-                }
-            }
-            plan.status == PersistentCourseStatus.FINISHED -> {
-                applicationContext.getString(R.string.course_status_finished_title) to
-                    applicationContext.getString(R.string.course_status_finished_content)
-            }
-            else -> noCoursesText()
-        }
-
-        NotificationHelper.showCourseStatus(
-            context = applicationContext,
-            title = titleAndContent.first,
-            content = titleAndContent.second
-        )
-        PersistentNotificationRefreshScheduler.schedule(applicationContext, plan.nextRefreshAt)
-    }
-
-    /**
-     * 返回“今天无课”的资源化展示文案。
-     */
-    private fun noCoursesText(): Pair<String, String> =
-        applicationContext.getString(R.string.course_status_no_courses_title) to
-            applicationContext.getString(R.string.course_status_no_courses_content)
-
-    /**
-     * 使用领域层稳定顺序选择主课程，并显式展示被折叠的课程数量。
-     */
-    private fun formatCourseLabel(courses: List<PersistentCourseOccurrence>): String {
-        val primaryName = courses.firstOrNull()?.course?.name.orEmpty()
-        val hiddenCount = (courses.size - 1).coerceAtLeast(0)
-        return if (hiddenCount == 0) {
-            primaryName
-        } else {
-            applicationContext.getString(
-                R.string.course_status_course_with_more,
-                primaryName,
-                hiddenCount
-            )
-        }
-    }
-
-    /**
-     * 以当前系统时区格式化课程边界。
-     */
-    private fun formatTime(value: Instant, zoneId: ZoneId): String =
-        value.atZone(zoneId).toLocalTime().format(STATUS_TIME_FORMATTER)
 
     /** 显式广播复用 Receiver 的 Profile、课程窗口、设置与 v3 ownership 二次校验。 */
     private fun deliverMissedMute(catchUp: MissedMuteCatchUp) {
@@ -458,8 +336,6 @@ class DailySchedulerWorker @AssistedInject constructor(
     }
 
     private companion object {
-        /** 课程状态通知使用的固定 24 小时时间格式。 */
-        val STATUS_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
         const val TAG = "DailySchedulerWorker"
         const val MUTE_RECOVERY_WAIT_MILLIS = 8_000L
         const val DATABASE_READY_WAIT_MILLIS = 15_000L
@@ -468,10 +344,8 @@ class DailySchedulerWorker @AssistedInject constructor(
     private data class SchedulingSnapshot(
         val settings: com.dawncourse.core.domain.model.AppSettings,
         val now: Instant,
-        val zoneId: ZoneId,
         val profileId: Long?,
         val semester: Semester?,
         val occurrences: List<CourseOccurrence>,
-        val currentWeek: Int
     )
 }
