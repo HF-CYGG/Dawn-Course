@@ -1,29 +1,11 @@
 package com.dawncourse.feature.settings
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material3.*
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -41,8 +23,8 @@ import com.dawncourse.core.ui.components.DawnFormSheet
 import com.dawncourse.core.ui.components.DawnSheetBackHandler
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.tabularNumbers
-import kotlinx.coroutines.launch
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 
 /** 从同一活动上下文固定编辑目标与原规则。 */
 internal data class SettingsCalendarTarget(
@@ -52,152 +34,313 @@ internal data class SettingsCalendarTarget(
     val policy: CourseCalendarPolicy,
 )
 
-/** 作息区间编辑草稿保留起止日期和列表位置，以便编辑已有范围。 */
+/** 区间起止日使用原有 ISO 输入，编辑位置只在当前页面草稿内生效。 */
 private data class DatedTimesDraft(
     val index: Int?,
     val first: String,
     val last: String,
-    val times: List<SectionTime>,
 )
 
-/** 学期默认与日期区间在一次用户确认后保存。缺省时沿用全局作息。 */
+private data class CalendarTimesDraft(val times: List<SectionTime>, val range: DatedTimesDraft? = null)
+
+private data class CalendarSchedule(val defaults: List<SectionTime>?, val ranges: List<DatedSectionTimes>)
+
+private enum class CalendarDateField { First, Last }
+
+/** 默认与指定区间在一次确认后提交，由壳固定学期与事务期间的返回保护。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SemesterCalendarSettingsDialog(
+internal fun SemesterCalendarSettingsPage(
     target: SettingsCalendarTarget,
     settings: AppSettings,
     onDismiss: () -> Unit,
     onSave: suspend (List<SectionTime>?, List<DatedSectionTimes>) -> Result<Unit>,
 ) {
+    val ownsPage = LocalSettingsPageInteraction.current
     val scope = rememberCoroutineScope()
-    var defaults by remember(target) { mutableStateOf(target.policy.defaultSectionTimes) }
-    var ranges by remember(target) { mutableStateOf(target.policy.datedSectionTimes) }
-    var defaultEditor by remember { mutableStateOf(false) }
-    var rangeEditor by remember { mutableStateOf<DatedTimesDraft?>(null) }
-    var rangeTimesEditor by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf("") }
-    val today = LocalDate.now().toString()
-    val activeRange = rangeEditor
-    val inherited = defaults ?: settings.sectionTimes
-
-    if (defaultEditor || (rangeTimesEditor && activeRange != null)) {
-        val times = if (defaultEditor) inherited else activeRange?.times.orEmpty()
-        SectionTimeSettingsDialog(
-            settings = settings.copy(
-                sectionTimes = times,
-                maxDailySections = if (times.isEmpty()) settings.maxDailySections else times.size,
-            ),
-            onSaveTimes = { newTimes ->
-                if (defaultEditor) defaults = newTimes
-                else if (activeRange != null) rangeEditor = activeRange.copy(times = newTimes)
-            },
-            onDismissRequest = {
-                defaultEditor = false
-                rangeTimesEditor = false
-            },
-        )
-    } else if (activeRange != null) {
-        val first = parseRuleDate(activeRange.first)
-        val last = parseRuleDate(activeRange.last)
-        val overlaps = first != null && last != null && ranges.withIndex().any { (index, interval) ->
-            index != activeRange.index && first <= interval.lastDate && last >= interval.firstDate
+    val original = remember(target) {
+        CalendarSchedule(target.policy.defaultSectionTimes, target.policy.datedSectionTimes.sortedBy { it.firstDate })
+    }
+    var schedule by remember(target) { mutableStateOf(original) }
+    var undo by remember(target) { mutableStateOf<CalendarSchedule?>(null) }
+    var edit by remember(target) { mutableStateOf<CalendarTimesDraft?>(null) }
+    var saving by remember(target) { mutableStateOf(false) }
+    var failed by remember(target) { mutableStateOf(false) }
+    val inherited = schedule.defaults ?: settings.sectionTimes
+    val canInteract = ownsPage() && !saving
+    ScheduleSettingsList {
+        PreferenceCategory(title = stringResource(R.string.profile_v2_calendar_default)) {
+            val summary = schedule.defaults?.let {
+                if (it.isEmpty()) stringResource(R.string.profile_v2_calendar_missing)
+                else stringResource(R.string.profile_v2_calendar_independent, it.size)
+            } ?: stringResource(R.string.profile_v2_calendar_inherited)
+            SettingRow(
+                title = target.semester.name,
+                description = summary,
+                onClick = if (canInteract) {
+                    { if (ownsPage() && !saving) edit = CalendarTimesDraft(inherited) }
+                } else null,
+                showArrow = true,
+                showDivider = schedule.defaults != null,
+            )
+            if (schedule.defaults != null) {
+                SettingRow(
+                    title = stringResource(R.string.profile_v2_calendar_revert_default),
+                    onClick = if (canInteract) {
+                        {
+                            if (ownsPage() && !saving) {
+                                undo = schedule
+                                schedule = schedule.copy(defaults = null)
+                            }
+                        }
+                    } else null,
+                )
+            }
         }
-        AlertDialog(
-            onDismissRequest = { rangeEditor = null },
-            title = { Text("按日期设置作息") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = activeRange.first,
-                        onValueChange = { rangeEditor = activeRange.copy(first = it.take(10)) },
-                        label = { Text("起始日期 yyyy-MM-dd") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = activeRange.last,
-                        onValueChange = { rangeEditor = activeRange.copy(last = it.take(10)) },
-                        label = { Text("结束日期 yyyy-MM-dd") },
-                        singleLine = true,
-                    )
-                    TextButton(onClick = { rangeTimesEditor = true }) {
-                        Text(if (activeRange.times.isEmpty()) "配置此区间的节次时间" else "编辑 ${activeRange.times.size} 节作息")
+        PreferenceCategory(title = stringResource(R.string.settings_schedule_date_ranges)) {
+            schedule.ranges.forEachIndexed { index, interval ->
+                SettingRow(
+                    title = stringResource(R.string.profile_v2_date_range, interval.firstDate, interval.lastDate),
+                    description = stringResource(R.string.profile_v2_calendar_section_count, interval.sectionTimes.size),
+                    onClick = if (canInteract) {
+                        {
+                            if (ownsPage() && !saving) {
+                                edit = CalendarTimesDraft(
+                                    interval.sectionTimes,
+                                    DatedTimesDraft(index, interval.firstDate.toString(), interval.lastDate.toString()),
+                                )
+                            }
+                        }
+                    } else null,
+                    action = {
+                        TextButton(enabled = canInteract, onClick = {
+                            if (ownsPage() && !saving) {
+                                undo = schedule
+                                schedule = schedule.copy(ranges = schedule.ranges.filterIndexed { oldIndex, _ -> oldIndex != index })
+                            }
+                        }) { Text(stringResource(R.string.profile_v2_remove)) }
+                    },
+                    showDivider = true,
+                )
+            }
+            SettingRow(
+                title = stringResource(R.string.profile_v2_calendar_add_range),
+                onClick = if (canInteract) {
+                    {
+                        if (ownsPage() && !saving) {
+                            val today = LocalDate.now().toString()
+                            edit = CalendarTimesDraft(inherited, DatedTimesDraft(null, today, today))
+                        }
                     }
-                    if (overlaps) Text("日期区间重叠", color = MaterialTheme.colorScheme.error)
+                } else null,
+                showArrow = true,
+            )
+        }
+        Text(
+            stringResource(R.string.profile_v2_calendar_range_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        if (undo != null) {
+            TextButton(enabled = canInteract, onClick = {
+                if (ownsPage() && !saving) {
+                    undo?.let { schedule = it }
+                    undo = null
+                }
+            }) { Text(stringResource(R.string.settings_schedule_undo)) }
+        }
+        if (failed) ScheduleSaveError(stringResource(R.string.profile_v2_calendar_save_error))
+        ScheduleFormActions(
+            onCancel = { if (ownsPage() && !saving) onDismiss() },
+            confirmLabel = stringResource(if (saving) R.string.profile_v2_saving else R.string.profile_v2_calendar_save),
+            canConfirm = schedule != original,
+            enabled = canInteract,
+            onConfirm = {
+                if (ownsPage() && !saving && schedule != original) {
+                    val snapshot = schedule
+                    saving = true
+                    failed = false
+                    scope.launch {
+                        val result = try {
+                            runSuspendCatching { onSave(snapshot.defaults, snapshot.ranges).getOrThrow() }
+                        } finally {
+                            saving = false
+                        }
+                        if (result.isSuccess) onDismiss() else failed = true
+                    }
                 }
             },
-            confirmButton = {
-                TextButton(
-                    enabled = first != null && last != null && first <= last && !overlaps && activeRange.times.isNotEmpty(),
-                    onClick = {
-                        if (first != null && last != null) {
-                            val entry = DatedSectionTimes(first, last, activeRange.times)
-                            ranges = ranges.filterIndexed { index, _ -> index != activeRange.index } + entry
-                            rangeEditor = null
+        )
+    }
+    val active = edit ?: return
+    CalendarTimesEditor(
+        initial = active,
+        fallbackCount = settings.maxDailySections,
+        intervals = schedule.ranges,
+        onDismiss = { edit = null },
+        onApply = { times, interval ->
+            if (ownsPage() && edit === active) {
+                schedule = if (interval == null) {
+                    schedule.copy(defaults = times)
+                } else {
+                    val others = schedule.ranges.filterIndexed { index, _ -> index != active.range?.index }
+                    schedule.copy(ranges = (others + interval).sortedBy { it.firstDate })
+                }
+                undo = null
+                edit = null
+            }
+        },
+    )
+}
+
+/** 作息表单从区间、日历、方案及单节之间切换，同一个窗口内逐层确认草稿。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CalendarTimesEditor(
+    initial: CalendarTimesDraft,
+    fallbackCount: Int,
+    intervals: List<DatedSectionTimes>,
+    onDismiss: () -> Unit,
+    onApply: (List<SectionTime>, DatedSectionTimes?) -> Unit,
+) {
+    val focus = LocalFocusManager.current
+    var range by remember { mutableStateOf(initial.range) }
+    var times by remember { mutableStateOf(initial.times) }
+    var schemeTimes by remember { mutableStateOf(initial.times) }
+    var showsScheme by remember { mutableStateOf(initial.range == null) }
+    var timeStep by remember { mutableStateOf<SectionTimesStep?>(null) }
+    var dateField by remember { mutableStateOf<CalendarDateField?>(null) }
+    val cancelDate = { dateField = null }
+    val cancelTime = { timeStep = null }
+    val cancelScheme = { showsScheme = false }
+    val activeDate = dateField
+    val activeTime = timeStep
+    val dates = range
+    val first = dates?.first?.let(::parseRuleDate)
+    val last = dates?.last?.let(::parseRuleDate)
+    val overlaps = first != null && last != null && intervals.withIndex().any { (index, interval) ->
+        index != dates?.index && first <= interval.lastDate && last >= interval.firstDate
+    }
+    val rangeError = when {
+        first == null || last == null -> R.string.profile_v2_date_format_error
+        first > last -> R.string.profile_v2_date_order_error
+        overlaps -> R.string.profile_v2_calendar_overlap
+        else -> null
+    }
+    val startLabel = stringResource(R.string.profile_management_start_date)
+    val endLabel = stringResource(R.string.profile_v2_date_end_input)
+    val picker = when (activeDate) {
+        CalendarDateField.First -> rememberScheduleDatePickerState(first)
+        CalendarDateField.Last -> rememberScheduleDatePickerState(last)
+        null -> null
+    }
+    val displayTimes = remember(schemeTimes, fallbackCount) {
+        displayedSectionTimes(schemeTimes, schemeTimes.size.takeIf { it > 0 } ?: fallbackCount)
+    }
+    DawnFormSheet(
+        title = when {
+            activeDate == CalendarDateField.First -> startLabel
+            activeDate == CalendarDateField.Last -> endLabel
+            activeTime != null -> sectionTimesStepTitle(activeTime)
+            showsScheme -> stringResource(if (dates == null) R.string.profile_v2_calendar_default else R.string.profile_v2_section_title)
+            else -> stringResource(R.string.profile_v2_calendar_range_title)
+        },
+        onDismissRequest = onDismiss,
+        scrollContent = activeTime != SectionTimesStep.Batch,
+        error = if (!showsScheme && picker == null) rangeError?.let { stringResource(it) } else null,
+        actions = { enabled ->
+            when {
+                activeDate != null -> ScheduleFormActions(
+                    onCancel = cancelDate,
+                    confirmLabel = stringResource(R.string.profile_v2_confirm),
+                    canConfirm = picker?.selectedDateMillis != null,
+                    enabled = enabled,
+                    onConfirm = {
+                        val selected = picker?.selectedDateMillis?.toScheduleDate()?.toString()
+                        if (dates != null && selected != null) {
+                            range = when (activeDate) {
+                                CalendarDateField.First -> dates.copy(first = selected)
+                                CalendarDateField.Last -> dates.copy(last = selected)
+                            }
+                        }
+                        dateField = null
+                    },
+                )
+                activeTime != null -> Unit
+                showsScheme -> ScheduleFormActions(
+                    onCancel = if (dates == null) onDismiss else cancelScheme,
+                    confirmLabel = stringResource(R.string.settings_schedule_use_times),
+                    canConfirm = displayTimes.isNotEmpty(),
+                    enabled = enabled,
+                    onConfirm = {
+                        if (dates == null) onApply(displayTimes, null)
+                        else {
+                            times = displayTimes
+                            showsScheme = false
                         }
                     },
-                ) { Text("确认区间") }
-            },
-            dismissButton = { TextButton(onClick = { rangeEditor = null }) { Text("取消") } },
-        )
-    } else {
-        AlertDialog(
-            onDismissRequest = { if (!saving) onDismiss() },
-            title = { Text("当前学期作息") },
-            text = {
-                Column(
-                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(target.semester.name, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        defaults?.let { if (it.isEmpty()) "学期作息待配置" else "独立作息 · ${it.size} 节" }
-                            ?: "沿用全局节次时间",
-                    )
-                    TextButton(enabled = !saving, onClick = { defaultEditor = true }) { Text("编辑学期默认作息") }
-                    if (defaults != null) TextButton(enabled = !saving, onClick = { defaults = null }) {
-                        Text("沿用全局作息")
-                    }
-                    Text("日期区间优先使用区间作息，含起止日。", style = MaterialTheme.typography.bodySmall)
-                    ranges.forEachIndexed { index, interval ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            TextButton(
-                                enabled = !saving,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    rangeEditor = DatedTimesDraft(
-                                        index, interval.firstDate.toString(), interval.lastDate.toString(), interval.sectionTimes,
-                                    )
-                                },
-                            ) { Text("${interval.firstDate} 至 ${interval.lastDate}") }
-                            TextButton(enabled = !saving, onClick = {
-                                ranges = ranges.filterIndexed { oldIndex, _ -> oldIndex != index }
-                            }) { Text("移除") }
+                )
+                else -> ScheduleFormActions(
+                    onCancel = onDismiss,
+                    confirmLabel = stringResource(R.string.profile_v2_calendar_confirm_range),
+                    canConfirm = rangeError == null && times.isNotEmpty(),
+                    enabled = enabled,
+                    onConfirm = {
+                        if (rangeError == null && first != null && last != null && times.isNotEmpty()) {
+                            onApply(times, DatedSectionTimes(first, last, times))
                         }
-                    }
-                    TextButton(enabled = !saving, onClick = {
-                        rangeEditor = DatedTimesDraft(null, today, today, inherited)
-                    }) { Text("添加日期区间") }
-                    if (problem.isNotBlank()) Text(problem, color = MaterialTheme.colorScheme.error)
+                    },
+                )
+            }
+        },
+    ) {
+        DawnSheetBackHandler {
+            val cancelStep = when {
+                dateField != null -> cancelDate
+                timeStep != null -> cancelTime
+                showsScheme && range != null -> cancelScheme
+                else -> null
+            }
+            if (cancelStep == null) false else {
+                cancelStep()
+                true
+            }
+        }
+        when {
+            picker != null -> DawnDatePickerContent(picker)
+            activeTime != null -> SectionTimesStepContent(activeTime, displayTimes, onCancel = cancelTime) {
+                schemeTimes = it
+                timeStep = null
+            }
+            showsScheme -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionTimeRows(displayTimes) { timeStep = it }
+            }
+            dates != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScheduleDateInput(dates.first, startLabel, { range = dates.copy(first = it.take(10)) }) {
+                    focus.clearFocus()
+                    dateField = CalendarDateField.First
                 }
-            },
-            confirmButton = {
-                TextButton(enabled = !saving, onClick = {
-                    saving = true
-                    scope.launch {
-                        val result = onSave(defaults, ranges.sortedBy { it.firstDate })
-                        saving = false
-                        if (result.isSuccess) onDismiss()
-                        else problem = "无法保存作息，请检查区间或重新打开学期设置"
-                    }
-                }) { Text(if (saving) "正在保存…" else "保存作息") }
-            },
-            dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("取消") } },
-        )
+                ScheduleDateInput(dates.last, endLabel, { range = dates.copy(last = it.take(10)) }) {
+                    focus.clearFocus()
+                    dateField = CalendarDateField.Last
+                }
+                FilledTonalButton(onClick = {
+                    focus.clearFocus()
+                    schemeTimes = times
+                    showsScheme = true
+                }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(
+                        if (times.isEmpty()) stringResource(R.string.profile_v2_calendar_configure_times)
+                        else stringResource(R.string.profile_v2_calendar_edit_times, times.size),
+                    )
+                }
+            }
+        }
     }
 }
 
 private fun parseRuleDate(input: String): LocalDate? = runCatching { LocalDate.parse(input) }.getOrNull()
-
 
 /** 旧资料页仍可手输 ISO 日期或打开原来的独立日期选择器。 */
 @Composable
@@ -219,6 +362,32 @@ internal fun SettingsDateTextField(
             showPicker = false
         }
     }
+}
+
+/** 可复用的手输日期行由调用者决定在哪个载体展示日历。 */
+@Composable
+private fun ScheduleDateInput(
+    value: String,
+    label: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean = true,
+    onOpenPicker: () -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(),
+        enabled = enabled,
+        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
+        textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+        singleLine = true,
+        trailingIcon = {
+            IconButton(enabled = enabled, onClick = onOpenPicker) {
+                Icon(Icons.Default.CalendarToday, stringResource(R.string.profile_v2_open_calendar, label))
+            }
+        },
+    )
 }
 
 /** 日期按钮置入完整字段名和日期，使窄屏换行时仍能识别编辑对象。 */

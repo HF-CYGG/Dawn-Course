@@ -627,9 +627,8 @@ fun SettingsScreen(
                                             showWidgetManualAddHint = showWidgetManualAddHint,
                                             onAddWidget = guard(onAddWidget),
                                         )
-                                        SettingsPage.SectionTimes -> SectionTimeSettingsDialog(
+                                        SettingsPage.SectionTimes -> SectionTimesSettingsPage(
                                             settings = settings,
-                                            onDismissRequest = guard(::goBack),
                                             onSaveTimes = { times -> if (ownsPage()) viewModel.setSectionTimes(times) },
                                         )
                                         SettingsPage.SemesterCalendar, SettingsPage.TeachingDayRules -> {
@@ -640,7 +639,7 @@ fun SettingsScreen(
                                                 CalendarEditorUnavailable(restoring)
                                             } else key(calendarVisit) {
                                                 if (page == SettingsPage.SemesterCalendar) {
-                                                    SemesterCalendarSettingsDialog(
+                                                    SemesterCalendarSettingsPage(
                                                         target = target,
                                                         settings = settings,
                                                         onDismiss = guard(::goBack),
