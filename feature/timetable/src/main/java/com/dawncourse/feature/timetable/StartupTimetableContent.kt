@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.AppFontStyle
 import com.dawncourse.core.domain.model.AppSettings
@@ -93,7 +94,7 @@ fun StartupTimetableContent(
             StartupTimetablePresentationMode.InSemester -> {
                 Column(modifier = Modifier.fillMaxSize().padding(top = 20.dp)) {
                     Text(
-                        text = "第 ${presentation.currentWeek} 周",
+                        text = stringResource(R.string.timetable_week_number, presentation.currentWeek),
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.titleLarge,
                         color = textColor,

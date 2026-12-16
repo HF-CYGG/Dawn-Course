@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timetable_switch_week">Switch week</string>
+    <string name="timetable_auto_update">Auto update</string>
+    <string name="timetable_import_courses">Import courses</string>
+    <string name="timetable_add_course">Add course</string>
+    <string name="timetable_settings">Settings</string>
+    <string name="timetable_today_courses">Today’s courses</string>
+    <string name="timetable_pull_for_today">Pull down to see today’s courses</string>
+    <string name="timetable_release_for_today">Release to see today’s courses</string>
+    <string name="timetable_return_to_this_week">Go to this week</string>
+    <string name="timetable_adjustment_records">Adjustment history</string>
+    <string name="timetable_return_to_week_grid">Back to weekly timetable</string>
+    <string name="timetable_today_heading">%1$d/%2$d · Today’s courses</string>
+    <string name="timetable_next_day_heading">%1$d/%2$d · Next teaching day</string>
+    <string name="timetable_week_number">Week %1$d</string>
+    <string name="timetable_holiday">Semester break</string>
+    <string name="timetable_showing_holiday">Showing the semester break</string>
+    <string name="timetable_showing_week">Showing week %1$d</string>
+    <string name="timetable_this_week">This week</string>
+    <string name="timetable_current">Current</string>
+    <string name="timetable_current_time">Current time %1$s</string>
+    <string name="timetable_break">Break</string>
+    <string name="timetable_add_course_slot">Add course on %1$d/%2$d, period %3$d</string>
+    <string name="timetable_schedule_makeup_slot">Schedule a makeup class on %1$d/%2$d, period %3$d</string>
+    <string name="timetable_grid_empty">Enjoy the break</string>
+    <string name="timetable_holiday_before_title">The semester hasn’t started</string>
+    <string name="timetable_holiday_before_detail">The timetable will appear when the semester starts.</string>
+    <string name="timetable_holiday_starts_tomorrow">The semester starts tomorrow</string>
+    <string name="timetable_holiday_after_title">Enjoy your break!</string>
+    <string name="timetable_holiday_after_detail">Classes for this semester have ended.</string>
+    <plurals name="timetable_holiday_starts_in_days">
+        <item quantity="one">The semester starts in %1$d day</item>
+        <item quantity="other">The semester starts in %1$d days</item>
+    </plurals>
+    <string-array name="timetable_weekdays">
+        <item>Mon</item>
+        <item>Tue</item>
+        <item>Wed</item>
+        <item>Thu</item>
+        <item>Fri</item>
+        <item>Sat</item>
+        <item>Sun</item>
+    </string-array>
+    <string name="course_status_no_courses_title">No courses scheduled today</string>
+    <string name="timetable_today_count">Today: %1$d</string>
+    <string name="timetable_overnight_heading">Overnight in progress</string>
+    <string name="timetable_period_short">Period %1$d</string>
+    <string name="timetable_time_short_pending">Pending</string>
+    <string name="timetable_in_class">In class</string>
+    <string name="timetable_today_empty">No classes today</string>
+</resources>

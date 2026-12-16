@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,18 +54,32 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import com.dawncourse.core.domain.model.Course
@@ -110,11 +125,12 @@ private val TIMETABLE_BREAK_HEIGHT = 18.dp
  * @param displayedWeek 当前展示的周次（用户正在查看的周次）
  * @param realCurrentWeek 当前日期所属的真实周次（用于“当前”标记与本周提示）
  * @param isHolidayMode 是否处于假期模式（开学前或学期结束）
- * @param totalWeeks 学期总周数
+ * @param totalWeeks 有网格的最后一个日历周
  * @param onWeekSelected 周次选择回调
  * @param onSettingsClick 设置按钮点击回调
  * @param onAddClick 添加按钮点击回调
  * @param onImportClick 导入按钮点击回调
+ * @param holidayWeek 假期项代表的真实周次，没有对应页面时置空
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,10 +143,20 @@ fun TimetableTopBar(
     onSettingsClick: () -> Unit,
     onAddClick: () -> Unit,
     onImportClick: () -> Unit,
-    onSyncClick: () -> Unit
+    onSyncClick: () -> Unit,
+    onOpenTodayAccessibility: (() -> Unit)? = null,
+    onReturnToCurrentWeek: (() -> Unit)? = null,
+    onShowAdjustmentRecords: (() -> Unit)? = null,
+    holidayWeek: Int? = null,
 ) {
     var showWeekMenu by remember { mutableStateOf(false) }
-    val weekMenuScrollState = rememberScrollState()
+    val hasMenuActions = onReturnToCurrentWeek != null || onShowAdjustmentRecords != null
+    val todayActionLabel = stringResource(R.string.timetable_today_courses)
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    // 普通窗口为假期项和前五周留足空间，矮窗口给下方操作留出滚动入口。
+    val weekOptionsMaxHeight = if (hasMenuActions) {
+        maxOf(minOf(304.dp, screenHeight - 144.dp), screenHeight * 0.55f).coerceAtMost(360.dp)
+    } else 360.dp
     val contrastColor = LocalWallpaperContrastColor.current
     val topBarIconColor = if (contrastColor != Color.Unspecified) {
         contrastColor
@@ -144,12 +170,22 @@ fun TimetableTopBar(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .semantics { testTagsAsResourceId = true }
+                        .semantics {
+                            testTagsAsResourceId = true
+                            // 读屏可从周次标题打开窄屏今日列表。
+                            if (!showWeekMenu && onOpenTodayAccessibility != null) {
+                                customActions = listOf(CustomAccessibilityAction(todayActionLabel) {
+                                    onOpenTodayAccessibility()
+                                    true
+                                })
+                            }
+                        }
                         .testTag(TimetableBenchmarkContract.WEEK_SWITCH_TEST_TAG)
                         .clickable { showWeekMenu = true }
                 ) {
                     Text(
-                        text = if (isHolidayMode) "假期中" else "第 $displayedWeek 周",
+                        text = if (isHolidayMode) stringResource(R.string.timetable_holiday)
+                        else stringResource(R.string.timetable_week_number, displayedWeek),
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold
                         ),
@@ -157,14 +193,15 @@ fun TimetableTopBar(
                     )
                     Icon(
                         imageVector = Icons.Default.ArrowDropDown,
-                        contentDescription = "切换周次",
+                        contentDescription = stringResource(R.string.timetable_switch_week),
                         modifier = Modifier.padding(start = 4.dp),
                         tint = topBarIconColor
                     )
                 }
                 if (isHolidayMode) {
                     Text(
-                        text = if (displayedWeek <= 0) "当前展示：假期中" else "当前展示：第 $displayedWeek 周",
+                        text = if (displayedWeek == 0) stringResource(R.string.timetable_showing_holiday)
+                        else stringResource(R.string.timetable_showing_week, displayedWeek),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -172,7 +209,7 @@ fun TimetableTopBar(
                     )
                 } else if (displayedWeek == realCurrentWeek) {
                     Text(
-                        text = "本周",
+                        text = stringResource(R.string.timetable_this_week),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -184,35 +221,23 @@ fun TimetableTopBar(
                     expanded = showWeekMenu,
                     onDismissRequest = { showWeekMenu = false },
                     modifier = Modifier
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = 576.dp)
                         .width(220.dp)
                         .clip(RoundedCornerShape(16.dp))
                 ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "选择周次",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        onClick = { },
-                        enabled = false
-                    )
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                    )
-
+                    // 周次独立滚动，常用操作留在下方。极矮窗口仍可滚动整个弹层。
                     Column(
                         modifier = Modifier
-                            .heightIn(max = 360.dp)
-                            .verticalScroll(weekMenuScrollState)
+                            .heightIn(max = weekOptionsMaxHeight)
+                            .semantics { testTagsAsResourceId = true }
+                            .testTag(TimetableBenchmarkContract.WEEK_OPTIONS_TEST_TAG)
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 6.dp, vertical = 6.dp)
                     ) {
-                        val isHolidaySelected = displayedWeek <= 0
-                        val isHolidayCurrent = realCurrentWeek <= 0
+                        val isHolidaySelected = holidayWeek != null && displayedWeek == holidayWeek
+                        val isHolidayCurrent = holidayWeek != null && realCurrentWeek == holidayWeek
+                        val holidayTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            .let { if (holidayWeek != null) it else it.copy(alpha = 0.38f) }
                         DropdownMenuItem(
                             text = {
                                 Row(
@@ -221,22 +246,22 @@ fun TimetableTopBar(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.BeachAccess,
-                                        contentDescription = "假期中",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        contentDescription = null,
+                                        tint = holidayTextColor,
                                         modifier = Modifier
                                             .size(18.dp)
                                             .padding(end = 8.dp)
                                     )
                                     Text(
-                                        text = "假期中",
+                                        text = stringResource(R.string.timetable_holiday),
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = holidayTextColor,
                                         fontWeight = if (isHolidaySelected) FontWeight.Bold else FontWeight.Normal
                                     )
                                     Spacer(modifier = Modifier.weight(1f))
                                     if (isHolidayCurrent) {
                                         Text(
-                                            text = "当前",
+                                            text = stringResource(R.string.timetable_current),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.Bold
@@ -255,11 +280,13 @@ fun TimetableTopBar(
                             } else {
                                 null
                             },
+                            enabled = holidayWeek != null,
                             onClick = {
-                                onWeekSelected(0)
+                                holidayWeek?.let(onWeekSelected)
                                 showWeekMenu = false
                             },
                             modifier = Modifier
+                                .semantics { selected = isHolidaySelected }
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
@@ -280,14 +307,14 @@ fun TimetableTopBar(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            text = "第 $i 周",
+                                            text = stringResource(R.string.timetable_week_number, i),
                                             style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = if (isDisplayedWeek) FontWeight.Bold else FontWeight.Normal
                                         )
                                         Spacer(modifier = Modifier.weight(1f))
                                         if (isRealCurrent) {
                                             Text(
-                                                text = "当前",
+                                                text = stringResource(R.string.timetable_current),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.primary,
                                                 fontWeight = FontWeight.Bold
@@ -311,6 +338,11 @@ fun TimetableTopBar(
                                     showWeekMenu = false
                                 },
                                 modifier = Modifier
+                                    .semantics {
+                                        selected = isDisplayedWeek
+                                        testTagsAsResourceId = true
+                                    }
+                                    .testTag(TimetableBenchmarkContract.weekOptionTag(i))
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(
@@ -323,21 +355,42 @@ fun TimetableTopBar(
                             )
                         }
                     }
+                    if (hasMenuActions) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp))
+                        if (onReturnToCurrentWeek != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.timetable_return_to_this_week)) },
+                                onClick = {
+                                    showWeekMenu = false
+                                    onReturnToCurrentWeek()
+                                },
+                            )
+                        }
+                        if (onShowAdjustmentRecords != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.timetable_adjustment_records)) },
+                                onClick = {
+                                    showWeekMenu = false
+                                    onShowAdjustmentRecords()
+                                },
+                            )
+                        }
+                    }
                 }
             }
         },
         actions = {
             IconButton(onClick = onSyncClick) {
-                Icon(Icons.Default.Refresh, contentDescription = "自动更新")
+                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.timetable_auto_update))
             }
             IconButton(onClick = onImportClick) {
-                Icon(Icons.Default.CloudDownload, contentDescription = "导入课程")
+                Icon(Icons.Default.CloudDownload, contentDescription = stringResource(R.string.timetable_import_courses))
             }
             IconButton(onClick = onAddClick) {
-                Icon(Icons.Default.Add, contentDescription = "添加课程")
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.timetable_add_course))
             }
             IconButton(onClick = onSettingsClick) {
-                Icon(Icons.Default.Settings, contentDescription = "设置")
+                Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.timetable_settings))
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
@@ -348,6 +401,58 @@ fun TimetableTopBar(
         ),
         modifier = Modifier
     )
+}
+
+internal data class WeekTimeMarker(val positionDp: Float, val label: String)
+
+/** 圆点与网格横线共享纵坐标，轴侧标签提供唯一的当前时间语义。 */
+@Composable
+internal fun CurrentTimeAxisMarker(
+    timeMarker: State<WeekTimeMarker?>,
+    modifier: Modifier = Modifier,
+) {
+    val marker = timeMarker.value ?: return
+    val primary = MaterialTheme.colorScheme.primary
+    val surface = MaterialTheme.colorScheme.surface
+    val description = stringResource(R.string.timetable_current_time, marker.label)
+    Layout(
+        modifier = modifier.drawBehind {
+            val edge = if (layoutDirection == LayoutDirection.Ltr) size.width else 0f
+            drawCircle(
+                color = primary,
+                radius = 2.5.dp.toPx(),
+                center = Offset(edge, marker.positionDp.dp.toPx()),
+            )
+        },
+        content = {
+            Text(
+                text = marker.label,
+                modifier = Modifier
+                    .clearAndSetSemantics { contentDescription = description }
+                    .background(surface)
+                    .padding(horizontal = 1.dp),
+                style = TextStyle(
+                    color = primary,
+                    fontSize = with(LocalDensity.current) { 8.dp.toSp() },
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val labelSpace = (width - 3.dp.roundToPx()).coerceAtLeast(0)
+        val label = measurables.single().measure(
+            constraints.copy(minWidth = 0, maxWidth = labelSpace, minHeight = 0),
+        )
+        val x = (labelSpace - label.width) / 2
+        val y = (marker.positionDp.dp.roundToPx() - label.height / 2).coerceIn(0, height - label.height)
+        layout(width, height) {
+            label.placeRelative(x, y)
+        }
+    }
 }
 
 /**
@@ -372,8 +477,7 @@ fun WeekHeader(
     todayDate: LocalDate = LocalDate.now(),
 ) {
     val settings = LocalAppSettings.current
-    // 性能优化：将静态列表放入 remember 中，避免每次重组重复创建
-    val labels = remember { listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日") }
+    val labels = stringArrayResource(R.array.timetable_weekdays)
     val days = weekDates?.map { it.dayOfWeek.value } ?: (1..if (settings.showWeekend) 7 else 5).toList()
     val today = todayDate.dayOfWeek.value // 1 (Mon) - 7 (Sun)
     
@@ -504,7 +608,9 @@ internal fun TimeColumnIndicator(
             val gap = row?.gapAfter?.dp ?: if (i in breaks) TIMETABLE_BREAK_HEIGHT else 0.dp
             if (gap > 0.dp) {
                 Box(Modifier.height(gap), contentAlignment = Alignment.Center) {
-                    if (gap >= TIMETABLE_BREAK_HEIGHT) Text("休息", style = MaterialTheme.typography.labelSmall, color = textColor)
+                    if (gap >= TIMETABLE_BREAK_HEIGHT) {
+                        Text(stringResource(R.string.timetable_break), style = MaterialTheme.typography.labelSmall, color = textColor)
+                    }
                 }
             }
         }
@@ -536,6 +642,7 @@ internal fun TimetableGrid(
     onEmptySlotClick: ((LocalDate, Int) -> Unit)? = null,
     weekLayout: WeekOccurrenceLayout? = null,
     emptySlotLabel: ((LocalDate, Int) -> String?)? = null,
+    timeMarker: State<WeekTimeMarker?>? = null,
 ) {
     val settings = LocalAppSettings.current
     val maxNodes = settings.maxDailySections
@@ -549,6 +656,7 @@ internal fun TimetableGrid(
         }
     }
     val totalHeight = (weekLayout?.height ?: (rows.last().bottom + rows.last().gapAfter)).dp
+    val timeLineColor = MaterialTheme.colorScheme.primary
     
     val dividerColor = remember(settings.dividerColor, settings.dividerAlpha) {
         runCatching { Color(android.graphics.Color.parseColor(settings.dividerColor)) }
@@ -599,13 +707,35 @@ internal fun TimetableGrid(
                         drawRect(
                             color = dividerColor.copy(alpha = dividerColor.alpha * 0.18f),
                             topLeft = Offset(0f, row.bottom.dp.toPx()),
-                            size = androidx.compose.ui.geometry.Size(width, row.gapAfter.dp.toPx()),
+                            size = Size(width, row.gapAfter.dp.toPx()),
                         )
+                    }
+                }
+                timeMarker?.value?.let { marker ->
+                    // 画在背景和分割线上方，课程卡片及正文随后覆盖。
+                    val y = marker.positionDp.dp.toPx()
+                    clipRect {
+                        drawLine(timeLineColor, Offset(0f, y), Offset(width, y), strokeWidth = 1.dp.toPx())
                     }
                 }
             }
     ) {
         if (interactive && weekDates != null && onEmptySlotClick != null) {
+            // 卡片位置由周布局决定，分钟信号不参与空格占用缓存。
+            val occupiedSlots = remember(rows, layoutItems, weekDates.size) {
+                Array(rows.size) { BooleanArray(weekDates.size) }.also { occupied ->
+                    layoutItems.forEach { item ->
+                        val day = item.safeDayOfWeek - 1
+                        if (day in weekDates.indices) {
+                            val top = item.topDp ?: rows[item.safeStartSection - 1].top
+                            val bottom = item.bottomDp ?: rows[item.safeEndSection - 1].bottom
+                            rows.forEachIndexed { index, row ->
+                                if (top < row.bottom && bottom > row.top) occupied[index][day] = true
+                            }
+                        }
+                    }
+                }
+            }
             Column(Modifier.fillMaxSize()) {
                 if (rows.first().top > 0f) Spacer(Modifier.height(rows.first().top.dp))
                 rows.forEachIndexed { index, row ->
@@ -613,12 +743,7 @@ internal fun TimetableGrid(
                     val rowHeight = (row.bottom - row.top).dp
                     Row(Modifier.fillMaxWidth().height(rowHeight)) {
                         weekDates.forEachIndexed { day, date ->
-                            val hasCourse = layoutItems.any { item ->
-                                item.safeDayOfWeek == day + 1 &&
-                                    (item.topDp ?: rows[item.safeStartSection - 1].top) < row.bottom &&
-                                    (item.bottomDp ?: rows[item.safeEndSection - 1].bottom) > row.top
-                            }
-                            val label = if (hasCourse) null else emptySlotLabel?.invoke(date, section)
+                            val label = if (occupiedSlots[index][day]) null else emptySlotLabel?.invoke(date, section)
                             val slot = Modifier.weight(1f).height(rowHeight)
                             Spacer(if (label != null) slot.clickable(onClickLabel = label) {
                                 onEmptySlotClick(date, section)
@@ -643,7 +768,7 @@ internal fun TimetableGrid(
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
                 Text(
-                    text = "好好享受假期吧",
+                    text = stringResource(R.string.timetable_grid_empty),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     fontWeight = FontWeight.Medium
@@ -803,19 +928,25 @@ fun HolidayView(
     daysUntilSemesterStart: Long? = null
 ) {
     // 提示文案：区分“开学前”与“学期结束”
-    val titleText = if (isBeforeSemesterStart) "还未开学哦" else "好好享受假期吧！"
+    val titleText = stringResource(
+        if (isBeforeSemesterStart) R.string.timetable_holiday_before_title else R.string.timetable_holiday_after_title,
+    )
     val descText = if (isBeforeSemesterStart) {
         if (daysUntilSemesterStart != null) {
             if (daysUntilSemesterStart == 0L) {
-                "明天就要接受知识的洗礼了"
+                stringResource(R.string.timetable_holiday_starts_tomorrow)
             } else {
-                "距开学还有 ${daysUntilSemesterStart} 天"
+                pluralStringResource(
+                    R.plurals.timetable_holiday_starts_in_days,
+                    daysUntilSemesterStart.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                    daysUntilSemesterStart,
+                )
             }
         } else {
-            "开学后将自动显示课程表，请耐心等待。"
+            stringResource(R.string.timetable_holiday_before_detail)
         }
     } else {
-        "本学期课程已全部结束，下学期也要加油哦。"
+        stringResource(R.string.timetable_holiday_after_detail)
     }
     Box(
         modifier = modifier.fillMaxSize(),

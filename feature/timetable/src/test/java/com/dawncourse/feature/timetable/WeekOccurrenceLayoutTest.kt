@@ -8,11 +8,13 @@ import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.TeachingDayOverride
 import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,6 +62,7 @@ class WeekOccurrenceLayoutTest {
 
         assertEquals(2, afternoonItem.safeDayOfWeek)
         assertEquals(grid.rows[2].top + 10f, afternoonItem.topDp)
+        assertEquals(afternoonItem.topDp, grid.currentTimePosition(at(tuesday, 15, 10), zone))
         assertEquals(grid.rows[2].top + 40f, afternoonItem.bottomDp)
         assertTrue(afternoonItem.overlapsInGrid(third))
         assertEquals(2, afternoonItem.laneCount)
@@ -68,6 +71,88 @@ class WeekOccurrenceLayoutTest {
         assertTrue(grid.rows[1].gapAfter >= 18f)
         assertTrue(checkNotNull(crossesBreak.topDp) < grid.rows[1].bottom)
         assertEquals(grid.rows[2].top, crossesBreak.bottomDp)
+    }
+
+    @Test
+    fun currentTimeInterpolatesThroughSectionsAndVisibleBreaks() {
+        val grid = layoutWeekOccurrences(listOf(monday), emptyList(), emptyList(), CourseCalendarPolicy(), times, zone, 3, 60f)
+
+        assertNull(grid.currentTimePosition(at(monday, 7, 59), zone))
+        assertEquals(0f, grid.currentTimePosition(at(monday, 8), zone))
+        assertEquals(30f, grid.currentTimePosition(at(monday, 8, 30), zone))
+        assertEquals(60f, grid.currentTimePosition(at(monday, 9, 5), zone))
+        assertEquals(129f, grid.currentTimePosition(at(monday, 12), zone))
+        assertEquals(138f, grid.currentTimePosition(at(monday, 14), zone))
+        assertNull(grid.currentTimePosition(at(monday, 16), zone))
+    }
+
+    @Test
+    fun currentTimeRequiresVisibleDateWithValidClock() {
+        val weekdays = List(5) { monday.plusDays(it.toLong()) }
+        val friday = weekdays.last()
+        val saturday = friday.plusDays(1)
+        val policy = CourseCalendarPolicy(datedSectionTimes = listOf(DatedSectionTimes(friday, friday, emptyList())))
+        val grid = layoutWeekOccurrences(weekdays, emptyList(), emptyList(), policy, times, zone, 3, 60f)
+
+        assertNull(grid.currentTimePosition(at(friday, 8, 30), zone))
+        assertNull(grid.currentTimePosition(at(saturday, 8, 30), zone))
+        assertNull(grid.currentTimePosition(at(monday.plusWeeks(1), 8, 30), zone))
+    }
+
+    @Test
+    fun currentTimeUsesOnlyExtensionsWithMatchingBoundaryAnchors() {
+        val tuesday = monday.plusDays(1)
+        val template = course(21, 1, 1)
+        val partialTimes = listOf(SectionTime("", ""), times[1], SectionTime("", ""))
+        val policy = CourseCalendarPolicy(
+            datedSectionTimes = listOf(DatedSectionTimes(tuesday, tuesday, partialTimes)),
+            occurrenceOverrides = listOf(
+                CourseOccurrenceOverride("early", template.id, monday, additional = true, startTime = LocalTime.of(6, 0), endTime = LocalTime.of(7, 0)),
+                CourseOccurrenceOverride("late", template.id, monday, additional = true, startTime = LocalTime.of(17, 0), endTime = LocalTime.of(18, 0)),
+            ),
+        )
+        val occurrences = resolve(semester, listOf(template), monday, tuesday, zone, times, policy)
+        val grid = layoutWeekOccurrences(listOf(monday, tuesday), occurrences, emptyList(), policy, times, zone, 3, 60f)
+
+        assertEquals(24f, grid.rows.first().top)
+        assertEquals(24f, grid.height - grid.rows.last().bottom)
+        assertEquals(12f, grid.currentTimePosition(at(monday, 4), zone))
+        assertEquals(grid.height - 12f, grid.currentTimePosition(at(monday, 20), zone))
+        assertNull(grid.currentTimePosition(at(tuesday, 8), zone))
+        assertEquals(grid.rows[1].top, grid.currentTimePosition(at(tuesday, 9, 10), zone))
+        assertNull(grid.currentTimePosition(at(tuesday, 20), zone))
+    }
+
+    @Test
+    fun currentTimeFollowsDrawnEarlyAndLateCoursesWithOnlyAMiddleWindow() {
+        val tuesday = monday.plusDays(1)
+        val template = course(21, 1, 1)
+        val partialTimes = listOf(SectionTime("", ""), times[1], SectionTime("", ""))
+        val policy = CourseCalendarPolicy(
+            datedSectionTimes = listOf(DatedSectionTimes(tuesday, tuesday, partialTimes)),
+            occurrenceOverrides = listOf(
+                CourseOccurrenceOverride(
+                    "early", template.id, tuesday, additional = true,
+                    startTime = LocalTime.of(6, 0), endTime = LocalTime.of(7, 0),
+                ),
+                CourseOccurrenceOverride(
+                    "late", template.id, tuesday, additional = true,
+                    startTime = LocalTime.of(17, 0), endTime = LocalTime.of(18, 0),
+                ),
+            ),
+        )
+        val occurrences = resolve(semester, listOf(template), tuesday, tuesday, zone, times, policy)
+        val grid = layoutWeekOccurrences(listOf(tuesday), occurrences, emptyList(), policy, times, zone, 3, 60f)
+        val early = grid.items.single { it.occurrence?.id?.variant == "extra-early" }
+        val late = grid.items.single { it.occurrence?.id?.variant == "extra-late" }
+
+        assertEquals(0f, grid.rows.first().top)
+        assertEquals(grid.rows.last().bottom, grid.height)
+        assertNull(grid.currentTimePosition(at(tuesday, 5, 59), zone))
+        assertEquals(early.topDp, grid.currentTimePosition(at(tuesday, 6), zone))
+        assertEquals(late.topDp, grid.currentTimePosition(at(tuesday, 17), zone))
+        assertTrue(checkNotNull(grid.currentTimePosition(at(tuesday, 17, 30), zone)) < checkNotNull(late.bottomDp))
+        assertNull(grid.currentTimePosition(at(tuesday, 18), zone))
     }
 
     @Test
@@ -104,6 +189,9 @@ class WeekOccurrenceLayoutTest {
             actual.filter { it.id.variant?.startsWith("extra-") == true }.map { it.id.variant },
         )
     }
+
+    private fun at(date: LocalDate, hour: Int, minute: Int = 0): Instant =
+        date.atTime(hour, minute).atZone(zone).toInstant()
 
     private fun course(id: Long, day: Int, section: Int) = Course(
         id = id, semesterId = semester.id, name = "课程 $id", dayOfWeek = day,

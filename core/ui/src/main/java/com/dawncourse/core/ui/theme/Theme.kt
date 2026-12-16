@@ -140,10 +140,17 @@ fun DawnTheme(
     }
 
     val typography = getTypography(appSettings.fontStyle)
+    // 读取系统减弱动画偏好；Preview/EditMode 下默认为 false 避免预览工具异常
+    val reducedMotion = if (view.isInEditMode) {
+        false
+    } else {
+        rememberSystemReducedMotion()
+    }
 
     CompositionLocalProvider(
         LocalAppSettings provides appSettings,
-        LocalWallpaperContrastColor provides resolvedTopBarIconColor
+        LocalWallpaperContrastColor provides resolvedTopBarIconColor,
+        LocalReducedMotion provides reducedMotion,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

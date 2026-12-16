@@ -11,6 +11,7 @@ import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.Until
 import org.junit.Ignore
 import org.junit.Rule
@@ -156,11 +157,18 @@ class DawnCourseMacrobenchmark {
     }
 
     private fun MacrobenchmarkScope.selectWeek(week: Int) {
-        device.findObject(By.desc(WEEK_SWITCH_DESCRIPTION)).click()
-        check(device.wait(Until.hasObject(By.text(weekLabel(week))), UI_TIMEOUT_MS)) {
-            "Week $week was not available in the picker"
+        val weekSwitch = checkNotNull(device.wait(Until.findObject(By.res(WEEK_SWITCH_TEST_TAG)), UI_TIMEOUT_MS)) {
+            "Week switch was not available after ${UI_TIMEOUT_MS}ms"
         }
-        device.findObject(By.text(weekLabel(week))).click()
+        weekSwitch.click()
+        val weekOptions = checkNotNull(
+            device.wait(Until.findObject(By.res(WEEK_OPTIONS_TEST_TAG)), UI_TIMEOUT_MS)
+        ) { "Week options were not available in the picker after ${UI_TIMEOUT_MS}ms" }
+        val selector = By.res("$WEEK_OPTION_TEST_TAG_PREFIX$week")
+        val weekOption = checkNotNull(
+            weekOptions.findObject(selector) ?: weekOptions.scrollUntil(Direction.DOWN, Until.findObject(selector))
+        ) { "Week $week was not available in the picker after scrolling its options" }
+        weekOption.click()
         device.waitForIdle()
     }
 
@@ -173,7 +181,9 @@ class DawnCourseMacrobenchmark {
 
     private companion object {
         const val TARGET_PACKAGE = "com.dawncourse.app"
-        const val WEEK_SWITCH_DESCRIPTION = "切换周次"
+        const val WEEK_SWITCH_TEST_TAG = "timetable_week_switch"
+        const val WEEK_OPTIONS_TEST_TAG = "timetable_week_options"
+        const val WEEK_OPTION_TEST_TAG_PREFIX = "timetable_week_option_"
         const val TIMETABLE_READY_TEST_TAG = "timetable_content_ready"
         const val TRACE_WIDGET_DATA_BUILD = "DawnCourseBenchmark#widgetDataBuild"
         const val UI_TIMEOUT_MS = 10_000L
@@ -183,7 +193,5 @@ class DawnCourseMacrobenchmark {
         const val SWIPE_STEPS = 12
         const val WEEK_FOR_COLD_START = 3
         val WEEK_SEQUENCE = listOf(1, 2, 3, 4, 5)
-
-        fun weekLabel(week: Int): String = "第 $week 周"
     }
 }

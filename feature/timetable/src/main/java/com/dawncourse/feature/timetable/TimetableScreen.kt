@@ -15,40 +15,54 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.ReportDrawnWhen
+import androidx.activity.compose.BackHandler
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.ui.theme.LocalAppSettings
+import com.dawncourse.core.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 
 import androidx.compose.runtime.saveable.rememberSaveable
+import java.io.Serializable
 import java.time.LocalDate
-import java.time.DayOfWeek
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.time.temporal.TemporalAdjusters
+
+private val CurrentTimeFormat = DateTimeFormatter.ofPattern("HH:mm")
+
+/** 每次菜单选择都有独立请求，开始跳转后即使页面复挂也只消费一次。 */
+private class TimetableWeekRequest(private var week: Int?) : Serializable {
+    fun takeWeek(): Int? = week.also { week = null }
+}
 
 /**
  * 课表功能入口路由 (Composable Route)
@@ -161,7 +175,7 @@ internal fun TimetableScreen(
     var makeupSlot by remember(adjustmentScope) { mutableStateOf<TimetableQuickAdd?>(null) }
     var showAdjustmentRecords by remember(adjustmentScope) { mutableStateOf(false) }
     var showToday by rememberSaveable { mutableStateOf(false) }
-    var sundayFirst by rememberSaveable { mutableStateOf(false) }
+    var requestedWeek by rememberSaveable { mutableStateOf<TimetableWeekRequest?>(null) }
     // 选中的课程 ID，用于显示调课弹窗
     var rescheduleCourseId by remember { mutableStateOf<Long?>(null) }
     // 待删除的课程列表（用于显示确认弹窗）
@@ -207,75 +221,76 @@ internal fun TimetableScreen(
         }
     }
     
-    // 计算当前真实周次
+    // Pager 保留日历周标签；学期周数由 Room 对应的 UiState 提供。
     val semesterStartDate = readyState?.semesterStartDate
+    val zone = readyState?.zone
+    val now = rememberUpdatedState(readyState?.now)
     val todayDate = readyState?.let { it.now.atZone(it.zone).toLocalDate() } ?: LocalDate.now()
-    val isBeforeSemesterStart = semesterStartDate != null && todayDate.isBefore(semesterStartDate)
-    val firstDisplayedDate = semesterStartDate?.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        ?.let { monday -> if (settings.showWeekend && sundayFirst) monday.minusDays(1) else monday }
-    val realCurrentWeek = when {
-        isBeforeSemesterStart -> 0
-        firstDisplayedDate != null -> ChronoUnit.WEEKS.between(firstDisplayedDate, todayDate).toInt() + 1
-        else -> readyState?.currentWeek ?: 1
-    }
-    // 学期总周数由 Room 驱动的 UiState 提供，禁止回退到 AppSettings 的旧缓存。
-    val configuredWeeks = when (uiState) {
-        is TimetableUiState.Success -> uiState.totalWeeks
-        else -> 20
-    }
-    // 同时兜住“课程周数超过学期总周数”的异常/旧数据（issue #109）：
-    // 只上一周的课若落在第 N 周且 N > Room 中的学期总周数，不能被“假期页”挡住，
-    // 周次选择器也选不到。取当前学期总周数与所有课程最大结束周的较大值。
-    // coerceAtMost(53)：即使某条脏数据带了异常大的 endWeek，也不会把 Pager /
-    // 周次菜单（TimetableComponents.kt 里的 for i in 1..totalWeeks）撑爆。
-    val maxCourseWeek = ((uiState as? TimetableUiState.Success)?.courses?.maxOfOrNull { it.endWeek } ?: 0)
-        .coerceAtMost(53)
-    val lastActualWeek = readyState?.occurrences?.lastOrNull()?.actualDate?.let { last ->
-        firstDisplayedDate?.let { (ChronoUnit.WEEKS.between(it, last).toInt() + 1).coerceAtMost(53) }
-    } ?: 0
-    val maxWeeks = maxOf(configuredWeeks, maxCourseWeek, lastActualWeek)
-    // 允许 Pager 扩展到当前真实周次（如果超过总周数）
-    val basePageCount = maxOf(maxWeeks, realCurrentWeek.coerceAtLeast(1))
-    val hasHolidayPage = isBeforeSemesterStart
-    val pageCount = basePageCount + if (hasHolidayPage) 1 else 0
+    val courses = readyState?.courses.orEmpty()
+    val maxCourseWeek = remember(courses) { courses.maxOfOrNull { it.endWeek } ?: 0 }
+    val weekPages = timetableWeekPages(
+        semesterStart = semesterStartDate,
+        today = todayDate,
+        sundayFirst = false,
+        configuredWeeks = readyState?.totalWeeks ?: 20,
+        maxCourseWeek = maxCourseWeek,
+        lastActualDate = readyState?.occurrences?.lastOrNull()?.actualDate,
+        fallbackWeek = readyState?.currentWeek ?: 1,
+    )
+    val firstDisplayedDate = weekPages.firstDisplayedDate
+    val realCurrentWeek = weekPages.currentWeek
 
-    // Pager 状态管理
     val pagerState = rememberPagerState(
-        initialPage = if (hasHolidayPage) {
-            val targetPage = if (realCurrentWeek <= 0) 0 else realCurrentWeek
-            targetPage.coerceIn(0, pageCount - 1)
-        } else {
-            (realCurrentWeek - 1).coerceIn(0, pageCount - 1)
-        },
-        pageCount = { pageCount }
+        initialPage = weekPages.currentPage,
+        pageCount = { weekPages.pageCount },
     )
     
-    // 根据 Pager 计算当前展示的周次
-    val displayedWeek by remember(hasHolidayPage) {
+    val displayedWeek by remember(weekPages, pagerState) {
         derivedStateOf {
-            if (hasHolidayPage) pagerState.currentPage else pagerState.currentPage + 1
+            weekPages.weekAt(pagerState.currentPage.coerceIn(0, weekPages.pageCount - 1))
         }
     }
     
-    val scope = rememberCoroutineScope()
-
-    // 首次加载时自动滚动到当前周
-    LaunchedEffect(uiState) {
-        if (!hasScrolledToCurrentWeek && uiState is TimetableUiState.Success) {
-            // 仅当学期数据已加载（semesterStartDate != null）时才执行自动滚动，
-            // 避免在数据加载初期（Success 但无 semesterStartDate）错误消耗滚动标记。
-            if (uiState.semesterStartDate != null) {
-                val targetPage = (if (hasHolidayPage) realCurrentWeek else realCurrentWeek - 1)
-                    .coerceIn(0, pageCount - 1)
-                if (targetPage != pagerState.currentPage) {
-                    pagerState.scrollToPage(targetPage)
-                }
-                hasScrolledToCurrentWeek = true
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 840.dp
+        val semesterId = readyState?.semester?.id
+        val profileUuid = readyState?.activeProfileUuid
+        val touchSequence = remember(wide, semesterId, profileUuid, semesterStartDate, readyState != null) {
+            TimetableTouchSequence()
+        }
+        val reducedMotion = LocalReducedMotion.current
+        val slideDistance = with(LocalDensity.current) { 96.dp.toPx() }
+        val pageMotion = if (!wide && readyState != null) {
+            val scope = rememberCoroutineScope()
+            val motion = remember(semesterId, profileUuid, semesterStartDate, slideDistance, reducedMotion) {
+                TimetablePageMotion(scope, slideDistance, reducedMotion)
+            }
+            DisposableEffect(motion) { onDispose { motion.dispose() } }
+            motion
+        } else null
+        val todayListVisible = !wide && readyState != null && showToday
+        val switchPage: (Boolean) -> Unit = { today ->
+            if (today != showToday) {
+                pageMotion?.switchFrom(showToday)
+                showToday = today
             }
         }
-    }
+        val selectWeek: (Int) -> Unit = { week ->
+            if (weekPages.pageFor(week) != null) {
+                hasScrolledToCurrentWeek = true
+                requestedWeek = TimetableWeekRequest(week)
+                switchPage(false)
+            }
+        }
+        // 局部弹窗打开时停用课表手势和打开今日列表的无障碍动作。
+        val canSwipeBetweenViews = !wide && readyState != null && selectedCourse == null &&
+            adjustmentTarget == null && makeupSlot == null && !showAdjustmentRecords &&
+            rescheduleCourseId == null && coursesToDelete == null
+        val openToday: (() -> Unit)? = if (canSwipeBetweenViews && !todayListVisible) {
+            { switchPage(true) }
+        } else null
+        BackHandler(enabled = todayListVisible) { switchPage(false) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
         // 1. 背景图 (沉浸式) - 使用独立组件以优化性能
         TimetableBackground(
             wallpaperUri = settings.wallpaperUri,
@@ -289,6 +304,7 @@ internal fun TimetableScreen(
         // 2. 内容层 (Scaffold)
         // 关键：Scaffold 背景设为透明，否则会挡住下面的壁纸
         Scaffold(
+            modifier = if (wide) Modifier else Modifier.observeTimetableTouches(touchSequence),
             containerColor = Color.Transparent, // 透明背景
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
@@ -296,77 +312,106 @@ internal fun TimetableScreen(
                 TimetableTopBar(
                     displayedWeek = displayedWeek,
                     realCurrentWeek = realCurrentWeek,
-                    isHolidayMode = displayedWeek == 0 || displayedWeek > maxWeeks,
-                    totalWeeks = maxWeeks,
-                    onWeekSelected = { week ->
-                        scope.launch {
-                            hasScrolledToCurrentWeek = true
-                            val targetPage = if (hasHolidayPage) week else (week - 1)
-                            val safeTargetPage = targetPage.coerceIn(0, pageCount - 1)
-                            pagerState.animateScrollToPage(safeTargetPage)
-                        }
-                    },
+                    isHolidayMode = weekPages.isHoliday(displayedWeek),
+                    holidayWeek = weekPages.holidayMenuTarget(displayedWeek),
+                    totalWeeks = weekPages.lastGridWeek,
+                    onWeekSelected = selectWeek,
                     onSettingsClick = onSettingsClick,
                     onAddClick = onAddClick,
                     onImportClick = onImportClick,
-                    onSyncClick = onSyncClick
+                    onSyncClick = onSyncClick,
+                    onOpenTodayAccessibility = openToday,
+                    onReturnToCurrentWeek = if (readyState != null && displayedWeek != realCurrentWeek) {
+                        { selectWeek(realCurrentWeek) }
+                    } else null,
+                    onShowAdjustmentRecords = if (adjustmentScope != null && onUndoOccurrenceAdjustment != null) {
+                        { showAdjustmentRecords = true }
+                    } else null,
                 )
             },
             contentColor = MaterialTheme.colorScheme.onBackground
         ) { padding ->
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                val wide = maxWidth >= 840.dp
                 val selectOccurrence: (CourseOccurrence) -> Unit = {
                     selectedOccurrence = it
                     selectedCourse = it.course
                 }
-                Row(Modifier.fillMaxSize()) {
-                    Column(Modifier.weight(1f)) {
-                        if (!wide && readyState != null) TodayTimetable(
-                            state = readyState, expanded = showToday, onToggle = { showToday = !showToday },
-                            onOccurrenceClick = selectOccurrence,
-                            modifier = if (showToday) Modifier.weight(1f) else Modifier,
-                        )
-                        if (wide || !showToday || readyState == null) {
-                            if (readyState != null) Row {
-                                TextButton(
-                                    onClick = {
-                                        val page = (if (hasHolidayPage) realCurrentWeek else realCurrentWeek - 1)
-                                            .coerceIn(0, pageCount - 1)
-                                        scope.launch { pagerState.animateScrollToPage(page) }
-                                    },
-                                    enabled = displayedWeek != realCurrentWeek,
-                                ) { Text("回到本周") }
-                                if (settings.showWeekend) {
-                                    TextButton(onClick = { sundayFirst = !sundayFirst }) {
-                                        Text(if (sundayFirst) "周日开始" else "周一开始")
-                                    }
+                val weekActive = !todayListVisible
+                if (weekActive) {
+                    // Pager 成为目标页时才消费请求，退场绘制和分钟更新均不会重放。
+                    val weekRequest = requestedWeek
+                    LaunchedEffect(pagerState, weekRequest, semesterStartDate, weekPages) {
+                        if (weekRequest != null) {
+                            if (requestedWeek !== weekRequest) return@LaunchedEffect
+                            try {
+                                weekRequest.takeWeek()?.let(weekPages::pageFor)?.let { page ->
+                                    pagerState.animateScrollToPage(page)
                                 }
-                                if (adjustmentScope != null && onUndoOccurrenceAdjustment != null) {
-                                    TextButton(onClick = { showAdjustmentRecords = true }) { Text("调整记录") }
-                                }
+                            } finally {
+                                // 取消旧动画时只清理同一次请求，同目标的新选择也保留。
+                                if (requestedWeek === weekRequest) requestedWeek = null
                             }
+                        } else if (!hasScrolledToCurrentWeek && semesterStartDate != null) {
+                            val page = weekPages.currentPage
+                            if (page != pagerState.currentPage) pagerState.scrollToPage(page)
+                            hasScrolledToCurrentWeek = true
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).then(if (wide) Modifier else Modifier.clipToBounds())) {
+                        val outgoingToday = pageMotion?.outgoingToday
+                        if (readyState != null && (todayListVisible || outgoingToday == true)) {
+                            TimetableMotionPage(today = true, active = todayListVisible, motion = pageMotion) {
+                                TodayTimetable(
+                                    state = readyState,
+                                    touchSequence = touchSequence,
+                                    onReturnToWeek = { switchPage(false) },
+                                    allowReturnSwipe = canSwipeBetweenViews && todayListVisible,
+                                    onOccurrenceClick = selectOccurrence,
+                                    modifier = Modifier.fillMaxSize(),
+                                    pageMotion = pageMotion,
+                                    pageActive = todayListVisible,
+                                )
+                            }
+                        }
+                        if (weekActive || outgoingToday == false) TimetableMotionPage(
+                            today = false,
+                            active = weekActive,
+                            motion = pageMotion,
+                        ) {
+                            val pageFocus = if (weekActive) Modifier else Modifier.focusProperties { canFocus = false }
                             // 3. 可滚动的课表区域 (Pager)
                             HorizontalPager(
                                 state = pagerState,
-                                modifier = Modifier.weight(1f),
-                                beyondViewportPageCount = 1 // 预加载前后各1页，大幅提升滑动流畅度（Compose 1.7+ 由 beyondBoundsPageCount 更名）
+                                modifier = Modifier.fillMaxSize().then(pageFocus),
+                                userScrollEnabled = weekActive,
+                                beyondViewportPageCount = 1, // 预加载前后各 1 页
+                                key = weekPages::weekAt,
                             ) { page ->
-                                val week = if (hasHolidayPage) page else page + 1
+                                val week = weekPages.weekAt(page)
+                                // 翻周过程中，由 Pager 独占横向切换。
+                                val isSettledPage = { pagerState.settledPage == page && !pagerState.isScrollInProgress }
 
-                                if (week > maxWeeks || (hasHolidayPage && week == 0)) {
-                                    val daysUntilSemesterStart = if (hasHolidayPage && week == 0) {
+                                if (weekPages.isHoliday(week)) {
+                                    val daysUntilSemesterStart = if (week == 0) {
                                         semesterStartDate?.let { ChronoUnit.DAYS.between(todayDate, it).coerceAtLeast(0) }
                                     } else {
                                         null
                                     }
                                     HolidayView(
-                                        modifier = Modifier.fillMaxSize(),
-                                        isBeforeSemesterStart = hasHolidayPage && week == 0,
+                                        modifier = Modifier.fillMaxSize().timetableEdgeSwipe(
+                                            direction = TimetableSwipeDirection.Down,
+                                            touchSequence = touchSequence,
+                                            canSwipe = isSettledPage,
+                                            motion = pageMotion,
+                                            onSwipe = openToday,
+                                        ),
+                                        isBeforeSemesterStart = week == 0,
                                         daysUntilSemesterStart = daysUntilSemesterStart
                                     )
                                 } else {
@@ -395,11 +440,32 @@ internal fun TimetableScreen(
                                             )
                                         }
                                     } else null
+                                    // 分钟信号由轴标记的组合和网格绘制阶段分别读取。
+                                    val timeMarker = if (weekLayout != null && zone != null) {
+                                        remember(weekLayout, zone) {
+                                            derivedStateOf(structuralEqualityPolicy()) {
+                                                val time = now.value ?: return@derivedStateOf null
+                                                val position = weekLayout.currentTimePosition(time, zone)
+                                                    ?: return@derivedStateOf null
+                                                WeekTimeMarker(position, CurrentTimeFormat.format(time.atZone(zone)))
+                                            }
+                                        }
+                                    } else null
                                     val allowMakeup = adjustmentScope != null && onApplyOccurrenceAdjustment != null
                                     fun teachingWeek(date: LocalDate): Int? = semesterStartDate?.let {
                                         Math.floorDiv(ChronoUnit.DAYS.between(it, date), 7L).toInt() + 1
                                     }
-                                    Column(modifier = Modifier.fillMaxSize()) {
+                                    val scrollState = rememberScrollState()
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().timetableEdgeSwipe(
+                                            direction = TimetableSwipeDirection.Down,
+                                            touchSequence = touchSequence,
+                                            canSwipe = isSettledPage,
+                                            atEdge = { !scrollState.canScrollBackward },
+                                            motion = pageMotion,
+                                            onSwipe = openToday,
+                                        ),
+                                    ) {
                                         // 3.1 星期栏头部 (跟随页面滑动)
                                         WeekHeader(
                                             isCurrentWeek = week == realCurrentWeek,
@@ -411,52 +477,64 @@ internal fun TimetableScreen(
                                         )
 
                                         // 3.2 垂直滚动区域 (时间轴 + 课程网格)
-                                        val scrollState = rememberScrollState()
                                         Row(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .verticalScroll(scrollState)
+                                                .then(pageFocus)
+                                                .verticalScroll(scrollState, enabled = weekActive)
                                         ) {
                                             // 左侧时间轴 (固定宽度)
-                                            TimeColumnIndicator(textColor = timetableTextColor, weekLayout = weekLayout)
+                                            Box {
+                                                TimeColumnIndicator(textColor = timetableTextColor, weekLayout = weekLayout)
+                                                if (timeMarker != null) {
+                                                    CurrentTimeAxisMarker(timeMarker, Modifier.matchParentSize())
+                                                }
+                                            }
 
                                             // 右侧课程网格
                                             if (uiState is TimetableUiState.Success) {
+                                                val resources = LocalResources.current
+                                                val calendar = uiState.calendar
+                                                val teachingWeeks = uiState.totalWeeks
                                                 TimetableGrid(
-                                                    courses = uiState.courses,
+                                                    courses = courses,
                                                     currentWeek = week,
+                                                    interactive = weekActive,
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         // 仅导出 resource-id 供 UiAutomator 等待，不写入无障碍文案。
-                                                        .semantics { testTagsAsResourceId = true }
-                                                        .testTag(TimetableBenchmarkContract.READY_TEST_TAG),
+                                                        .then(if (weekActive) Modifier
+                                                            .semantics { testTagsAsResourceId = true }
+                                                            .testTag(TimetableBenchmarkContract.READY_TEST_TAG)
+                                                        else Modifier),
                                                     onCourseClick = { course ->
                                                         selectedOccurrence = null
-                                                        selectedCourse = uiState.courses.firstOrNull { it.id == course.id } ?: course
+                                                        selectedCourse = courses.firstOrNull { it.id == course.id } ?: course
                                                     },
                                                     weekDates = weekDates,
                                                     weekLayout = weekLayout,
+                                                    timeMarker = timeMarker,
                                                     onOccurrenceClick = selectOccurrence,
                                                     onEmptySlotClick = if (allowMakeup || onQuickAdd != null) { date, section ->
                                                         val dateWeek = teachingWeek(date)
-                                                        if (allowMakeup && uiState.calendar.isTeachingDayException(date)) {
+                                                        val isException = calendar.isTeachingDayException(date)
+                                                        if (allowMakeup && isException) {
                                                             makeupSlot = TimetableQuickAdd(date, dateWeek ?: 0, section)
-                                                        } else if (!uiState.calendar.isTeachingDayException(date) &&
-                                                            dateWeek != null && dateWeek in 1..uiState.totalWeeks
+                                                        } else if (!isException && dateWeek != null && dateWeek in 1..teachingWeeks
                                                         ) {
                                                             onQuickAdd?.invoke(TimetableQuickAdd(date, dateWeek, section))
                                                         }
                                                     } else null,
                                                     emptySlotLabel = { date, section ->
-                                                        val dateLabel = "${date.monthValue}月${date.dayOfMonth}日第${section}节"
                                                         val dateWeek = teachingWeek(date)
-                                                        when {
-                                                            uiState.calendar.isTeachingDayException(date) ->
-                                                                if (allowMakeup) "${dateLabel}安排单次补课" else null
-                                                            onQuickAdd != null && dateWeek != null && dateWeek in 1..uiState.totalWeeks ->
-                                                                "${dateLabel}添加课程"
+                                                        val label = when {
+                                                            calendar.isTeachingDayException(date) ->
+                                                                if (allowMakeup) R.string.timetable_schedule_makeup_slot else null
+                                                            onQuickAdd != null && dateWeek != null && dateWeek in 1..teachingWeeks ->
+                                                                R.string.timetable_add_course_slot
                                                             else -> null
                                                         }
+                                                        label?.let { resources.getString(it, date.monthValue, date.dayOfMonth, section) }
                                                     },
                                                 )
                                             } else {
@@ -480,8 +558,16 @@ internal fun TimetableScreen(
                         }
                     }
                     if (wide && readyState != null) TodayTimetable(
-                        state = readyState, expanded = true, onToggle = null,
+                        state = readyState,
+                        touchSequence = touchSequence,
                         onOccurrenceClick = selectOccurrence, modifier = Modifier.weight(0.48f),
+                    )
+                }
+                if (openToday != null && pageMotion != null && !reducedMotion) {
+                    TimetableWeekPullHint(
+                        motion = pageMotion,
+                        hasWallpaper = !settings.wallpaperUri.isNullOrBlank(),
+                        modifier = Modifier.matchParentSize(),
                     )
                 }
             }

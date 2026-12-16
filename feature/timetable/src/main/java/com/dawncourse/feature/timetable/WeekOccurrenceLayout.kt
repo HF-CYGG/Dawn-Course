@@ -19,9 +19,23 @@ internal data class WeekOccurrenceLayout(
     val height: Float,
     val commonTimes: List<SectionTime>,
     val items: List<TimetableLayoutItem>,
-)
+    private val clocksByDate: Map<LocalDate, WeekGridClock>,
+) {
+    /** 只对当前页真实日期内已有可绘制作息或课次的时段返回坐标。 */
+    fun currentTimePosition(now: Instant, zone: ZoneId): Float? {
+        val clock = clocksByDate[now.atZone(zone).toLocalDate()] ?: return null
+        if (now < clock.visibleStart || now >= clock.visibleEnd) return null
+        return positionAt(now, clock.anchors, endBoundary = false)
+    }
+}
 
 internal data class WeekSectionRow(val top: Float, val bottom: Float, val gapAfter: Float)
+
+internal data class WeekGridClock(
+    val anchors: List<Pair<Instant, Float>>,
+    val visibleStart: Instant,
+    val visibleEnd: Instant,
+)
 
 internal fun resolveSemesterOccurrences(
     resolve: ResolveCourseOccurrencesUseCase,
@@ -106,6 +120,7 @@ internal fun layoutWeekOccurrences(
         WeekSectionRow(height, height + sectionHeight, gap).also { height = it.bottom + gap }
     }
     height += trailing
+    val clocksByDate = mutableMapOf<LocalDate, WeekGridClock>()
     val items = days.flatMapIndexed { dayIndex, day ->
         val anchors = buildList {
             add(day.start to 0f)
@@ -115,11 +130,20 @@ internal fun layoutWeekOccurrences(
             }
             add(day.end to height)
         }
+        val firstWindow = day.windows.firstOrNull()
+        val lastWindow = day.windows.lastOrNull()
+        // 24dp 扩展沿原来的首尾锚点。若中间只有部分合法作息，仍可沿已有的空行绘出真实早晚课。
+        var visibleStart = if (leading > 0f && firstWindow?.index == 0) day.start else firstWindow?.start
+        var visibleEnd = if (trailing > 0f && lastWindow?.index == rows.lastIndex) day.end else lastWindow?.end
         val actual = day.courses.map { entry ->
             val course = entry.occurrence.course.copy(location = entry.occurrence.location)
             val (first, last) = course.boundSections(sectionCount)
             val top = entry.start?.let { positionAt(it, anchors, endBoundary = false) } ?: rows[first - 1].top
             val bottom = entry.end?.let { positionAt(it, anchors, endBoundary = true) } ?: rows[last - 1].bottom
+            if (entry.start != null && entry.end != null && top < bottom) {
+                visibleStart = minOf(visibleStart ?: entry.start, entry.start)
+                visibleEnd = maxOf(visibleEnd ?: entry.end, entry.end)
+            }
             val firstRow = rows.indexOfFirst { it.bottom > top }.takeIf { it >= 0 } ?: rows.lastIndex
             val lastRow = rows.indexOfLast { it.top < bottom }.coerceAtLeast(firstRow)
             TimetableLayoutItem(
@@ -128,6 +152,11 @@ internal fun layoutWeekOccurrences(
                 laneIndex = 0, laneCount = 1, occurrence = entry.occurrence,
                 topDp = top, bottomDp = bottom, intervalStart = entry.start, intervalEnd = entry.end,
             )
+        }
+        val start = visibleStart
+        val end = visibleEnd
+        if (start != null && end != null && start < end) {
+            clocksByDate[dates[dayIndex]] = WeekGridClock(anchors, start, end)
         }
         val dayPreviews = if (calendar.isTeachingDayException(dates[dayIndex])) emptyList()
             else previews.filter { it.dayOfWeek == dayIndex + 1 }
@@ -140,7 +169,7 @@ internal fun layoutWeekOccurrences(
         }
         assignActualLanes(actual + historical)
     }
-    return WeekOccurrenceLayout(rows, height, timesByDate.distinct().singleOrNull().orEmpty(), items)
+    return WeekOccurrenceLayout(rows, height, timesByDate.distinct().singleOrNull().orEmpty(), items, clocksByDate)
 }
 
 /** 已配置的两个课次始终按真实的半开区间判断冲突。缺失时间的卡片仍可按画面相交打开。 */

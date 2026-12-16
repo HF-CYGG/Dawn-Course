@@ -1,0 +1,190 @@
+package com.dawncourse.core.ui.theme
+
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+
+/**
+ * 全局减弱动画状态上下文
+ *
+ * 当系统关闭动画缩放（Settings.Global.ANIMATOR_DURATION_SCALE == 0f）时为 true。
+ * 所有自定义过渡应据此关闭位移与缩放，仅保留短时透明淡入淡出。
+ */
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
+/**
+ * Dawn Course 统一动效设计令牌（Motion Tokens）
+ *
+ * 汇总跨模块复用的缓动曲线、时长阶梯与弹簧参数，避免各界面散落硬编码动画值。
+ */
+object DawnMotionTokens {
+    /** 强减速曲线：适用于控件反馈、下拉菜单与元素入场，起手利落无拖沓 */
+    val EaseOutStrong = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+
+    /** 抽屉与面板展开曲线：快启长落，适用于二级页切换、面板与卡片展开 */
+    val EaseDrawer = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+
+    /** 屏内平滑移动曲线：适用于分段指示器与同屏元素位移动画 */
+    val EaseInOutStrong = CubicBezierEasing(0.77f, 0f, 0.175f, 1f)
+
+    /** 按压微缩反馈时长（毫秒） */
+    const val DURATION_PRESS_MS = 120
+
+    /** 轻状态切换与微控件时长（毫秒） */
+    const val DURATION_QUICK_MS = 180
+
+    /** 下拉菜单与浮层展开时长（毫秒） */
+    const val DURATION_MENU_MS = 220
+
+    /** 菜单退场时长：退场略快于入场以保持利落感（毫秒） */
+    const val DURATION_MENU_EXIT_MS = 150
+
+    /** 页内二级页面与步骤切换时长（毫秒） */
+    const val DURATION_PAGE_MS = 320
+
+    /** 面板展开与容器变换时长（毫秒） */
+    const val DURATION_PANEL_MS = 380
+
+    /** 减弱动画模式下的统一步进淡入淡出时长（毫秒） */
+    const val DURATION_REDUCED_MS = 150
+
+    /** 默认临界阻尼弹簧：无多余回弹，适合常规位置与尺寸补间 */
+    fun <T> snappySpring(): FiniteAnimationSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMedium,
+    )
+
+    /** 柔和临界阻尼弹簧：适合面板高度变化与列表重排 */
+    fun <T> smoothSpring(): FiniteAnimationSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow,
+    )
+
+    /** 带轻微物理弹性的弹簧：仅用于有明显手势或切换势能的指示胶囊 */
+    fun <T> playfulSpring(): FiniteAnimationSpec<T> = spring(
+        dampingRatio = 0.85f,
+        stiffness = 380f,
+    )
+
+    /** 水平方向页内切换规格：前进右侧滑入、返回左侧滑回；减弱动画时退化为短淡入淡出 */
+    fun horizontalStepTransform(
+        forward: Boolean,
+        reducedMotion: Boolean,
+    ): ContentTransform {
+        if (reducedMotion) {
+            return fadeIn(tween(DURATION_REDUCED_MS)) togetherWith fadeOut(tween(DURATION_REDUCED_MS))
+        }
+        val enterOffset: (Int) -> Int = { fullWidth -> if (forward) fullWidth / 5 else -fullWidth / 5 }
+        val exitOffset: (Int) -> Int = { fullWidth -> if (forward) -fullWidth / 8 else fullWidth / 8 }
+        val slideSpec: FiniteAnimationSpec<IntOffset> = tween(
+            durationMillis = DURATION_PAGE_MS,
+            easing = EaseDrawer,
+        )
+        return (
+            slideInHorizontally(animationSpec = slideSpec, initialOffsetX = enterOffset) +
+                fadeIn(animationSpec = tween(durationMillis = 220, delayMillis = 50, easing = EaseOutStrong))
+            ) togetherWith (
+            slideOutHorizontally(animationSpec = slideSpec, targetOffsetX = exitOffset) +
+                fadeOut(animationSpec = tween(durationMillis = 130, easing = EaseOutStrong))
+            )
+    }
+}
+
+/**
+ * 读取系统动画缩放比例，判断是否启用了减弱动画
+ *
+ * 异常或非正常 Context 下安全回退为 false，不阻塞首帧组合。
+ */
+fun Context.isSystemReducedMotionEnabled(): Boolean = runCatching {
+    Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+}.getOrDefault(false)
+
+/** 观察系统动画时长缩放，并在宿主恢复时重新读取设置。 */
+@Composable
+internal fun rememberSystemReducedMotion(): Boolean {
+    val context = LocalContext.current
+    var reducedMotion by remember(context) { mutableStateOf(context.isSystemReducedMotionEnabled()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        reducedMotion = context.isSystemReducedMotionEnabled()
+    }
+
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        val durationScaleUri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reducedMotion = context.isSystemReducedMotionEnabled()
+            }
+        }
+        // 设备拒绝订阅时仍可在宿主恢复时刷新。注册后补读一次，覆盖首读与注册之间的变化。
+        val registered = runCatching {
+            resolver.registerContentObserver(durationScaleUri, false, observer)
+        }.isSuccess
+        reducedMotion = context.isSystemReducedMotionEnabled()
+        onDispose {
+            if (registered) resolver.unregisterContentObserver(observer)
+        }
+    }
+    return reducedMotion
+}
+
+/**
+ * 为可点击元素提供按下瞬间的微缩触觉反馈
+ *
+ * 仅在 GPU 图层阶段执行缩放，不触发布局重组；当系统启用减弱动画或组件禁用时自动跳过。
+ *
+ * @param interactionSource 绑定到 clickable/Card 的交互源
+ * @param enabled 是否启用按压缩放
+ * @param pressedScale 按下时的目标缩放比例，默认 0.97f
+ */
+fun Modifier.pressScale(
+    interactionSource: InteractionSource,
+    enabled: Boolean = true,
+    pressedScale: Float = 0.97f,
+): Modifier = composed {
+    val reducedMotion = LocalReducedMotion.current
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val targetScale = if (enabled && !reducedMotion && isPressed) pressedScale else 1f
+    val scale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = tween(
+            durationMillis = DawnMotionTokens.DURATION_PRESS_MS,
+            easing = DawnMotionTokens.EaseOutStrong,
+        ),
+        label = "pressScale",
+    )
+    graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}

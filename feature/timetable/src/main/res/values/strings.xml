@@ -1,5 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="timetable_switch_week">切换周次</string>
+    <string name="timetable_auto_update">自动更新</string>
+    <string name="timetable_import_courses">导入课程</string>
+    <string name="timetable_add_course">添加课程</string>
+    <string name="timetable_settings">设置</string>
+    <string name="timetable_today_courses">今日课程</string>
+    <string name="timetable_pull_for_today">下拉查看今日课程</string>
+    <string name="timetable_release_for_today">松开查看今日课程</string>
+    <string name="timetable_return_to_this_week">回到本周</string>
+    <string name="timetable_adjustment_records">调整记录</string>
+    <string name="timetable_return_to_week_grid">返回周课表</string>
+    <string name="timetable_today_heading">%1$d月%2$d日 · 今日课程</string>
+    <string name="timetable_next_day_heading">%1$d月%2$d日 · 下一教学日</string>
+    <string name="timetable_week_number">第 %1$d 周</string>
+    <string name="timetable_holiday">假期中</string>
+    <string name="timetable_showing_holiday">当前展示：假期中</string>
+    <string name="timetable_showing_week">当前展示：第 %1$d 周</string>
+    <string name="timetable_this_week">本周</string>
+    <string name="timetable_current">当前</string>
+    <string name="timetable_current_time">当前时间 %1$s</string>
+    <string name="timetable_break">休息</string>
+    <string name="timetable_add_course_slot">%1$d月%2$d日第%3$d节添加课程</string>
+    <string name="timetable_schedule_makeup_slot">%1$d月%2$d日第%3$d节安排单次补课</string>
+    <string name="timetable_grid_empty">好好享受假期吧</string>
+    <string name="timetable_holiday_before_title">还未开学哦</string>
+    <string name="timetable_holiday_before_detail">开学后将自动显示课程表，请耐心等待。</string>
+    <string name="timetable_holiday_starts_tomorrow">明天就要接受知识的洗礼了</string>
+    <string name="timetable_holiday_after_title">好好享受假期吧！</string>
+    <string name="timetable_holiday_after_detail">本学期课程已全部结束，下学期也要加油哦。</string>
+    <plurals name="timetable_holiday_starts_in_days">
+        <item quantity="other">距开学还有 %1$d 天</item>
+    </plurals>
+    <string-array name="timetable_weekdays">
+        <item>周一</item>
+        <item>周二</item>
+        <item>周三</item>
+        <item>周四</item>
+        <item>周五</item>
+        <item>周六</item>
+        <item>周日</item>
+    </string-array>
+
     <string name="course_reminder_channel_name">课程提醒</string>
     <string name="course_reminder_channel_description">在上课前发送通知</string>
     <string name="course_reminder_title">上课提醒：%1$s</string>
@@ -26,4 +68,10 @@
     <string name="mute_recovery_channel_description">自动恢复铃声失败时提示需要用户处理</string>
     <string name="mute_recovery_notification_title">自动静音恢复需要处理</string>
     <string name="mute_recovery_notification_content">请打开 Dawn Course 重试恢复，或确认已手动处理</string>
+    <string name="timetable_today_count">今日 %1$d 节</string>
+    <string name="timetable_overnight_heading">跨夜进行中</string>
+    <string name="timetable_period_short">第 %1$d 节</string>
+    <string name="timetable_time_short_pending">待配</string>
+    <string name="timetable_in_class">上课中</string>
+    <string name="timetable_today_empty">今日无课</string>
 </resources>

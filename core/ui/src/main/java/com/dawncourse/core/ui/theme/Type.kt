@@ -10,6 +10,13 @@ import androidx.compose.ui.unit.sp
 import com.dawncourse.core.domain.model.AppFontStyle
 
 /**
+ * 为文本样式启用等宽数字（Tabular Figures）
+ *
+ * 用于周次、日期、课节时间与滑杆数值，避免数字变动时产生横向跳动。
+ */
+fun TextStyle.tabularNumbers(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+/**
  * 字体排版样式定义
  *
  * 定义 Material Design 3 的排版系统 (Typography)。
