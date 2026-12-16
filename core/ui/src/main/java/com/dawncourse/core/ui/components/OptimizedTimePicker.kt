@@ -1,15 +1,17 @@
 package com.dawncourse.core.ui.components
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.outlined.Schedule
@@ -17,129 +19,220 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerColors
 import androidx.compose.material3.TimePickerDefaults
+import androidx.compose.material3.TimePickerLayoutType
+import androidx.compose.material3.TimePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.dawncourse.core.ui.R
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.tabularNumbers
 import java.time.LocalTime
 
-/**
- * 完全符合 Material 3 规范的时间选择器对话框
- *
- * 包含表盘模式 (TimePicker) 和输入模式 (TimeInput) 切换。
- * 遵循 M3 的布局、间距、圆角 (28.dp) 和交互规范。
- *
- * @param initialTime 初始时间
- * @param onDismiss 取消回调
- * @param onConfirm 确认回调，返回选择的 [LocalTime]
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 保留原有三个位置参数、命名参数及尾随确认回调的调用形式。 */
 @Composable
 fun OptimizedTimePickerDialog(
     initialTime: LocalTime,
     onDismiss: () -> Unit,
-    onConfirm: (LocalTime) -> Unit
+    onConfirm: (LocalTime) -> Unit,
 ) {
-    val state = rememberTimePickerState(
-        initialHour = initialTime.hour,
-        initialMinute = initialTime.minute,
-        is24Hour = false // 必须为 false 才能显示 AM/PM 垂直切换栏
-    )
+    OptimizedTimePickerDialog(initialTime, onDismiss, is24Hour = true, onConfirm = onConfirm)
+}
 
-    var showInputMode by remember { mutableStateOf(false) }
-
-    // 使用 Dialog 自定义容器以符合 M3 间距和圆角
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp), // M3 标准大圆角
-            tonalElevation = 6.dp,
-            modifier = Modifier
-                .width(IntrinsicSize.Min)
-                .height(IntrinsicSize.Min),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                // 顶部标题
-                Text(
-                    text = if (showInputMode) "输入时间" else "选择时间",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 20.dp)
-                )
-
-                // 核心组件：根据模式切换显示
-                if (showInputMode) {
-                    TimeInput(
-                        state = state,
-                        colors = TimePickerDefaults.colors(
-                            timeSelectorSelectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            timeSelectorSelectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            timeSelectorUnselectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        )
-                    )
-                } else {
-                    TimePicker(
-                        state = state,
-                        colors = TimePickerDefaults.colors(
-                            clockDialColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                            selectorColor = MaterialTheme.colorScheme.primary,
-                            timeSelectorSelectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            timeSelectorSelectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            timeSelectorUnselectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        )
-                    )
+/** Material3 表盘与键盘共享同一份时分状态。12 小时仅改变呈现，确认仍返回 [LocalTime]。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun OptimizedTimePickerDialog(
+    initialTime: LocalTime,
+    onDismiss: () -> Unit,
+    is24Hour: Boolean = true,
+    onConfirm: (LocalTime) -> Unit,
+) {
+    // 输入模式切换保留草稿；外部更换初值或呈现制式时创建新的选择会话。
+    key(initialTime, is24Hour) {
+        val state = rememberTimePickerState(initialTime.hour, initialTime.minute, is24Hour)
+        var showInputMode by rememberSaveable { mutableStateOf(false) }
+        DawnActionDialog(
+            onDismissRequest = onDismiss,
+            title = stringResource(
+                if (showInputMode) R.string.dawn_time_input else R.string.dawn_time_select,
+            ),
+            maxWidth = 440.dp,
+            actions = { enabled ->
+                DawnTimePickerModeButton(showInputMode, enabled = enabled) { showInputMode = it }
+                TextButton(onClick = onDismiss, enabled = enabled) {
+                    Text(stringResource(R.string.dawn_cancel))
                 }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // 底部动作条
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                TextButton(
+                    enabled = enabled,
+                    onClick = { onConfirm(LocalTime.of(state.hour, state.minute)) },
                 ) {
-                    // 左侧：切换输入模式图标
-                    IconButton(onClick = { showInputMode = !showInputMode }) {
-                        Icon(
-                            imageVector = if (showInputMode) Icons.Outlined.Schedule else Icons.Filled.Keyboard,
-                            contentDescription = if (showInputMode) "切换至表盘模式" else "切换至输入模式",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(stringResource(R.string.dawn_confirm))
+                }
+            },
+        ) {
+            DawnTimePickerContent(state, showInputMode)
+        }
+    }
+}
 
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // 右侧：M3 规范要求使用文本按钮 (TextButton)
-                    TextButton(onClick = onDismiss) {
-                        Text("取消")
-                    }
-                    TextButton(onClick = {
+/** 在当前窗口使用共享表盘和时间输入，取消和确认均由当前容器承接。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun DawnInlineTimePicker(
+    initialTime: LocalTime,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    is24Hour: Boolean = true,
+    onConfirm: (LocalTime) -> Unit,
+) {
+    key(initialTime, is24Hour) {
+        val state = rememberTimePickerState(initialTime.hour, initialTime.minute, is24Hour)
+        var showInputMode by rememberSaveable { mutableStateOf(false) }
+        val mode: @Composable () -> Unit = {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(if (showInputMode) R.string.dawn_time_input else R.string.dawn_time_select),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                DawnTimePickerModeButton(showInputMode) { showInputMode = it }
+            }
+        }
+        val actions: @Composable () -> Unit = {
+            DawnDialogActions(
+                actions = listOf(
+                    DawnDialogAction(stringResource(R.string.dawn_cancel), onDismiss, DawnDialogActionKind.Cancel),
+                    DawnDialogAction(stringResource(R.string.dawn_confirm), {
                         onConfirm(LocalTime.of(state.hour, state.minute))
-                    }) {
-                        Text("确定")
-                    }
+                    }),
+                ),
+            )
+        }
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            if (constraints.hasBoundedHeight) {
+                DawnDialogLayout(
+                    header = mode,
+                    actions = null,
+                    horizontalInset = 0.dp,
+                    footer = { actions() },
+                ) { DawnTimePickerContent(state, showInputMode) }
+            } else {
+                // 上层已经负责纵向滚动时，时间控件和操作使用同一个滚动容器。
+                Column {
+                    mode()
+                    DawnTimePickerContent(state, showInputMode)
+                    actions()
                 }
             }
         }
     }
+}
+
+/** 模式切换和无障碍文案由独立弹窗及页内选择器共用。 */
+@Composable
+private fun DawnTimePickerModeButton(
+    showInputMode: Boolean,
+    enabled: Boolean = true,
+    onModeChange: (Boolean) -> Unit,
+) {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    IconButton(
+        enabled = enabled,
+        onClick = {
+            if (showInputMode) {
+                // 移除退出中的输入框焦点，防止表盘出现后 IME 仍遮挡正文。
+                focusManager.clearFocus(force = true)
+                keyboard?.hide()
+            }
+            onModeChange(!showInputMode)
+        },
+    ) {
+        Icon(
+            imageVector = if (showInputMode) Icons.Outlined.Schedule else Icons.Filled.Keyboard,
+            contentDescription = stringResource(
+                if (showInputMode) R.string.dawn_time_switch_dial else R.string.dawn_time_switch_input,
+            ),
+        )
+    }
+}
+
+/** 两种模式共用时分状态；键盘可以填写表盘刻度之间的任意有效分钟。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DawnTimePickerContent(state: TimePickerState, showInputMode: Boolean) {
+    val reducedMotion = LocalReducedMotion.current
+    val colors = dawnTimePickerColors()
+    val typography = MaterialTheme.typography
+    val pickerTypography = typography.copy(
+        bodyLarge = typography.bodyLarge.tabularNumbers(),
+        displayLarge = typography.displayLarge.tabularNumbers(),
+    )
+    // AnimatedContent 仅负责错峰透明度，尺寸变化交给一个补间来源。
+    val sizeMotion = if (reducedMotion) Modifier else {
+        Modifier.animateContentSize(
+            animationSpec = DawnMotionTokens.smoothSpring(),
+            alignment = Alignment.TopCenter,
+        )
+    }
+    AnimatedContent(
+        targetState = showInputMode,
+        modifier = Modifier.fillMaxWidth().then(sizeMotion),
+        contentAlignment = Alignment.TopCenter,
+        transitionSpec = {
+            val duration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 220
+            val delay = if (reducedMotion) 0 else 50
+            val exitDuration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 130
+            (
+                fadeIn(tween(duration, delay, DawnMotionTokens.EaseOutStrong)) togetherWith
+                    fadeOut(tween(exitDuration, easing = DawnMotionTokens.EaseOutStrong))
+            ).using(null)
+        },
+        label = "DawnTimePickerMode",
+    ) { inputMode ->
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            // 固定纵向表盘，窄弹窗和横屏通过正文滚动保留完整操作。
+            MaterialTheme(typography = pickerTypography) {
+                if (inputMode) {
+                    TimeInput(state = state, colors = colors)
+                } else {
+                    TimePicker(state = state, colors = colors, layoutType = TimePickerLayoutType.Vertical)
+                }
+            }
+        }
+    }
+}
+
+/** 表盘与输入模式共享主题颜色。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun dawnTimePickerColors(): TimePickerColors {
+    val scheme = MaterialTheme.colorScheme
+    return TimePickerDefaults.colors(
+        clockDialColor = scheme.surfaceContainerLow,
+        timeSelectorSelectedContainerColor = scheme.primaryContainer,
+        timeSelectorSelectedContentColor = scheme.onPrimaryContainer,
+        timeSelectorUnselectedContainerColor = scheme.surfaceContainerHighest,
+    )
 }

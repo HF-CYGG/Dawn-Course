@@ -5,4 +5,8 @@
     <string name="dawn_confirm">OK</string>
     <string name="dawn_date_select">Select date</string>
     <string name="dawn_date_empty">No date selected</string>
+    <string name="dawn_time_select">Select time</string>
+    <string name="dawn_time_input">Enter time</string>
+    <string name="dawn_time_switch_dial">Switch to clock dial</string>
+    <string name="dawn_time_switch_input">Switch to keyboard input</string>
 </resources>
