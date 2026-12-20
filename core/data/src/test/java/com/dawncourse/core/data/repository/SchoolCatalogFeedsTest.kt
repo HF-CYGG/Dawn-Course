@@ -24,8 +24,10 @@ import org.junit.Test
 import java.net.InetSocketAddress
 import java.net.InetAddress
 import java.net.Proxy
+import java.io.Closeable
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -308,7 +310,10 @@ class SchoolCatalogFeedsTest {
                     UpstreamCatalogStore(cachePath.toFile(), CATALOG_CACHE_BYTES),
                     UpstreamCatalogStore(proofPath.toFile(), SCHOOL_CATALOG_MAX_BYTES),
                 ) { preview() }
-                try {
+                Closeable {
+                    check(fixture.dir.toRealPath() == fixture.dir) { "HTTPS 夹具目录已重定向" }
+                    listOf(cachePath, proofPath, cacheSide, proofSide).forEach { Files.deleteIfExists(it) }
+                }.use {
                     val eleven = signed(full(3, 11, adapter(3) + "," + fileAdapter()))
                     fixture.reply(upstreamPath, eleven)
                     assertNotNull(open().getCatalog(refresh = true).getOrThrow().adapters.first().captureRecipe)
@@ -345,8 +350,6 @@ class SchoolCatalogFeedsTest {
                     assertEquals(recovered, open().getCatalog().getOrThrow())
                     assertFalse(Files.exists(proofSide))
                     assertFalse(Files.exists(cacheSide))
-                } finally {
-                    listOf(cachePath, proofPath, cacheSide, proofSide).forEach { Files.deleteIfExists(it) }
                 }
             }
         }
@@ -438,7 +441,10 @@ class SchoolCatalogFeedsTest {
                 DiskStore(proofPath), Clock.systemUTC())
             val feeds = open()
             val source = fixture.scripts(feeds, rsa)
-            try {
+            Closeable {
+                check(fixture.dir.toRealPath() == fixture.dir) { "HTTPS 夹具目录已重定向" }
+                listOf(v2Path, cachePath, proofPath).forEach { Files.deleteIfExists(it) }
+            }.use {
                 val firstPath = staticBundlePath("mku-test-1")
                 val secondPath = staticBundlePath("mku-test-2")
                 val firstBundle = Files.readAllBytes(stage.resolve(firstPath.removePrefix("/")))
@@ -507,8 +513,6 @@ class SchoolCatalogFeedsTest {
                 assertEquals(4L, cold.getCatalog(refresh = true).getOrThrow().revision)
                 assertEquals(oldBundleReads, fixture.requestsTo(firstPath))
                 assertEquals(0, fixture.registryRequests())
-            } finally {
-                listOf(v2Path, cachePath, proofPath).forEach { Files.deleteIfExists(it) }
             }
 
             // 实际上游合并稿也用同一 TLS、RSA 和 Android 目录解析链验收。
@@ -617,15 +621,20 @@ class SchoolCatalogFeedsTest {
 
     /** JDK keytool 产生一次性 localhost 证书，无需 Android 库或系统信任修改。 */
     private suspend fun withHttpsFixture(block: suspend (Fixture) -> Unit) {
-        val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-            .first { Files.isRegularFile(it.resolve("settings.gradle.kts")) }.resolve(".codex_tmp")
-        Files.createDirectories(root)
+        val workspace = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .first { Files.isRegularFile(it.resolve("settings.gradle.kts")) }.toRealPath()
+        val root = workspace.resolve(".codex_tmp")
+        check(Files.createDirectories(root).toRealPath() == root) { "HTTPS 夹具的临时根已重定向" }
         val temp = Files.createTempDirectory(root, "school-upstream-b-tls-")
-        val pkcs = temp.resolve("localhost.p12")
-        val password = "dawn-test-only"
-        val executable = if (System.getProperty("os.name").orEmpty().startsWith("Windows")) "keytool.exe" else "keytool"
-        val keytool = Path.of(System.getProperty("java.home"), "bin", executable)
-        try {
+        // use 将清理错误附在主体异常上，保留断言失败和协程取消的原始证据。
+        Closeable {
+            check(temp.parent == root && temp.toRealPath() == temp) { "HTTPS 夹具目录已离开临时根" }
+            deleteFixtureTree(temp)
+        }.use {
+            val pkcs = temp.resolve("localhost.p12")
+            val password = "dawn-test-only"
+            val executable = if (System.getProperty("os.name").orEmpty().startsWith("Windows")) "keytool.exe" else "keytool"
+            val keytool = Path.of(System.getProperty("java.home"), "bin", executable)
             val process = ProcessBuilder(keytool.toString(), "-genkeypair", "-keyalg", "RSA", "-keysize", "2048",
                 "-alias", "localhost", "-dname", "CN=localhost", "-ext",
                 "SAN=dns:localhost,dns:$productionFixtureHost,ip:127.0.0.1", "-validity", "2",
@@ -652,16 +661,22 @@ class SchoolCatalogFeedsTest {
                     }
                 })
                 .followRedirects(false).followSslRedirects(false).build()
-            try {
-                block(Fixture(server, client, temp))
-            } finally {
+            Closeable {
                 server.stop(0)
                 client.connectionPool.evictAll()
+            }.use {
+                block(Fixture(server, client, temp))
             }
-        } finally {
-            Files.deleteIfExists(pkcs)
-            Files.deleteIfExists(temp)
         }
+    }
+
+    /** 只遍历已确认的夹具子目录。符号链接作为单个条目移除，重定向目录保留以便排查。 */
+    private fun deleteFixtureTree(path: Path) {
+        if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
+            check(path.toRealPath() == path) { "HTTPS 夹具的子目录已重定向：$path" }
+            Files.newDirectoryStream(path).use { entries -> entries.forEach(::deleteFixtureTree) }
+        }
+        Files.deleteIfExists(path)
     }
 
     private companion object {
