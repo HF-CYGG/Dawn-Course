@@ -88,6 +88,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dawncourse.core.domain.model.ProfileDeletionImpact
 import com.dawncourse.core.ui.components.AnimatedDropdownMenu
 import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.components.DawnDialogAction
@@ -183,7 +184,7 @@ fun ProfileManagementContent(
     onConfirmRename: (Long, String) -> Unit,
     onSetActiveSemester: (Long, Long) -> Unit,
     onCreateSemester: (Long, String, String, String) -> Unit,
-    onConfirmDeletion: () -> Unit,
+    onConfirmDeletion: (ProfileDeletionImpact) -> Unit,
     onRequestSemesterDeletion: (Long, Long) -> Unit,
     onConfirmSemesterDeletion: (SemesterDeletion.Confirmation) -> Unit,
 ) {
@@ -502,7 +503,7 @@ private fun ProfileManagementDialogs(
     onOpenCreateSemester: (Long) -> Unit,
     onSetActiveSemester: (Long, Long) -> Unit,
     onCreateSemester: (Long, String, String, String) -> Unit,
-    onConfirmDeletion: () -> Unit,
+    onConfirmDeletion: (ProfileDeletionImpact) -> Unit,
     onRequestSemesterDeletion: (Long, Long) -> Unit,
     onConfirmSemesterDeletion: (SemesterDeletion.Confirmation) -> Unit,
 ) {
@@ -539,19 +540,8 @@ private fun ProfileManagementDialogs(
             onDismiss = onDismiss,
             onConfirm = onCreateSemester,
         )
-        is ProfileManagementDialog.DeletePreviewLoading -> DawnActionDialog(
-            onDismissRequest = onDismiss,
-            title = stringResource(R.string.profile_management_delete_title),
-            actions = { enabled ->
-                TextButton(onClick = onDismiss, enabled = enabled) {
-                    Text(stringResource(R.string.profile_management_cancel))
-                }
-            },
-        ) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        }
-        is ProfileManagementDialog.DeleteConfirmation -> DeleteConfirmationDialog(
-            impact = dialog.impact,
+        is ProfileManagementDialog.DeletePreviewLoading, is ProfileManagementDialog.DeleteConfirmation -> DeleteConfirmationDialog(
+            dialog = dialog,
             canConfirmDeletion = uiState.canConfirmDeletion,
             isMutating = uiState.isMutating,
             onDismiss = onDismiss,
@@ -981,56 +971,49 @@ private fun SemesterFields(
 /** 永久删除二次确认，完整展示真实影响计数。 */
 @Composable
 private fun DeleteConfirmationDialog(
-    impact: ProfileDeletionImpactUiModel,
+    dialog: ProfileManagementDialog,
     canConfirmDeletion: Boolean,
     isMutating: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (ProfileDeletionImpact) -> Unit,
 ) {
     val surfaces = rememberDawnSurfacePalette()
-    DawnActionDialog(
-        modifier = Modifier.testTag(ProfileManagementTestTags.DELETE_DIALOG),
+    val confirmed = dialog as? ProfileManagementDialog.DeleteConfirmation
+    val impact = confirmed?.impact
+    DawnHoldConfirmSheet(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.profile_management_delete_title),
-        isSaving = isMutating,
-        footer = { enabled ->
-            DawnDialogActions(
-                actions = listOf(
-                    DawnDialogAction(
-                        stringResource(R.string.profile_management_cancel), onDismiss, DawnDialogActionKind.Cancel,
-                    ),
-                    DawnDialogAction(
-                        label = stringResource(R.string.profile_management_delete_confirm),
-                        onClick = onConfirm,
-                        kind = DawnDialogActionKind.Destructive,
-                        enabled = canConfirmDeletion,
-                    ),
-                ),
-                actionsEnabled = enabled,
-            )
-        },
+        message = stringResource(R.string.profile_management_delete_warning),
+        holdLabel = stringResource(R.string.sheets_v2_delete_hold),
+        targetKey = dialog,
+        isBusy = isMutating,
+        confirmEnabled = impact != null && canConfirmDeletion,
+        onConfirm = { impact?.let(onConfirm) },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.profile_management_delete_warning))
-            Column(
-                modifier = Modifier.fillMaxWidth()
-                    .background(surfaces.cardMutedBackground, RoundedCornerShape(DawnDesignTokens.RadiusMedium))
-                    .padding(12.dp),
-            ) {
-                val rows = listOf(
-                    stringResource(R.string.profile_management_delete_profile, impact.profileName),
-                    stringResource(R.string.profile_management_delete_semesters, impact.semesterCount),
-                    stringResource(R.string.profile_management_delete_courses, impact.courseCount),
-                    stringResource(R.string.profile_management_delete_bindings, impact.sourceBindingCount),
-                    stringResource(R.string.profile_management_delete_accounts, impact.credentialCount),
-                )
-                rows.forEachIndexed { index, row ->
-                    if (index > 0) HorizontalDivider(color = surfaces.divider)
-                    Text(
-                        row,
-                        modifier = Modifier.padding(vertical = 6.dp),
-                        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+        Column(Modifier.testTag(ProfileManagementTestTags.DELETE_DIALOG), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (impact == null) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(surfaces.cardMutedBackground, RoundedCornerShape(DawnDesignTokens.RadiusMedium))
+                        .padding(12.dp),
+                ) {
+                    val rows = listOf(
+                        stringResource(R.string.profile_management_delete_profile, impact.profileName),
+                        stringResource(R.string.profile_management_delete_semesters, impact.semesterCount),
+                        stringResource(R.string.profile_management_delete_courses, impact.courseCount),
+                        stringResource(R.string.profile_management_delete_bindings, impact.sourceBindingCount),
+                        stringResource(R.string.profile_management_delete_accounts, impact.credentialCount),
                     )
+                    rows.forEachIndexed { index, row ->
+                        if (index > 0) HorizontalDivider(color = surfaces.divider)
+                        Text(
+                            row,
+                            modifier = Modifier.padding(vertical = 6.dp),
+                            style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                        )
+                    }
                 }
             }
         }

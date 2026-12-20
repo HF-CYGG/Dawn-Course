@@ -3,6 +3,7 @@ package com.dawncourse.feature.settings
 import androidx.compose.runtime.Immutable
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.ProfileCreationRequest
+import com.dawncourse.core.domain.model.ProfileDeletionImpact
 import com.dawncourse.core.domain.model.SemesterDeletionImpact
 import java.time.DateTimeException
 import java.time.LocalDate
@@ -157,17 +158,6 @@ data class ProfileRowUiModel(
     val isEmptyProfile: Boolean get() = semesterCount == 0
 }
 
-/** 删除确认对话框只接收真实预览结果。 */
-@Immutable
-data class ProfileDeletionImpactUiModel(
-    val profileId: Long,
-    val profileName: String,
-    val semesterCount: Int,
-    val courseCount: Int,
-    val sourceBindingCount: Int,
-    val credentialCount: Int,
-)
-
 /** 管理页面的互斥对话框状态。 */
 sealed interface ProfileManagementDialog {
     data object None : ProfileManagementDialog
@@ -181,7 +171,8 @@ sealed interface ProfileManagementDialog {
     ) : ProfileManagementDialog
     data class CreateSemester(val profileId: Long) : ProfileManagementDialog
     data class DeletePreviewLoading(val profileId: Long) : ProfileManagementDialog
-    data class DeleteConfirmation(val impact: ProfileDeletionImpactUiModel) : ProfileManagementDialog
+    /** 确认窗口与提交共用同一份删除预览。 */
+    data class DeleteConfirmation(val impact: ProfileDeletionImpact) : ProfileManagementDialog
 }
 
 /** 同一学期列表内的删除流程。 */

@@ -37,5 +37,5 @@ class TimetableProfileRepositoryImpl @Inject constructor(
     override suspend fun rename(profileId: Long, name: String): ProfileMutationResult =
         coordinator.rename(profileId, name)
     override suspend fun previewDeletion(profileId: Long): ProfileDeletionImpact? = coordinator.previewDeletion(profileId)
-    override suspend fun delete(profileId: Long): ProfileMutationResult = coordinator.delete(profileId)
+    override suspend fun delete(confirmed: ProfileDeletionImpact): ProfileMutationResult = coordinator.delete(confirmed)
 }

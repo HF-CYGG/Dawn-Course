@@ -3,6 +3,7 @@ package com.dawncourse.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dawncourse.core.domain.model.ActiveTimetableContext
+import com.dawncourse.core.domain.model.ProfileDeletionImpact
 import com.dawncourse.core.domain.model.ProfileMutationResult
 import com.dawncourse.core.domain.model.TimetableProfileSummary
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
@@ -315,25 +316,17 @@ class ProfileManagementViewModel private constructor(
             }
             interactionState.update {
                 if (it.dialog !== loading) it else it.copy(
-                    dialog = ProfileManagementDialog.DeleteConfirmation(
-                        ProfileDeletionImpactUiModel(
-                            profileId = impact.profileId,
-                            profileName = impact.profileName,
-                            semesterCount = impact.semesterCount,
-                            courseCount = impact.courseCount,
-                            sourceBindingCount = impact.sourceBindingCount,
-                            credentialCount = impact.credentialCount,
-                        ),
-                    ),
+                    dialog = ProfileManagementDialog.DeleteConfirmation(impact),
                 )
             }
         }
     }
 
     /** 只删除当前已展示真实预览的 Profile。 */
-    fun confirmDeletion() {
+    fun confirmDeletion(expected: ProfileDeletionImpact? = null) {
         val impact = (interactionState.value.dialog as? ProfileManagementDialog.DeleteConfirmation)?.impact
             ?: return
+        if (expected != null && impact !== expected) return
         if (uiState.value.profiles.size <= 1) {
             emit(ProfileManagementEvent.MutationRejected(ProfileMutationOperation.DELETE_PROFILE))
             return
@@ -342,10 +335,10 @@ class ProfileManagementViewModel private constructor(
             operation = ProfileMutationOperation.DELETE_PROFILE,
             profileId = impact.profileId,
             label = impact.profileName,
-        ) { profileRepository.delete(impact.profileId) }
+        ) { profileRepository.delete(impact) }
     }
 
-    /** 关闭当前弹窗。学期选择实际写入时拦截重组前到达的关闭事件。 */
+    /** 关闭当前弹窗，或从学期删除返回其管理列表。 */
     fun dismissDialog() {
         interactionState.update {
             val picker = it.dialog as? ProfileManagementDialog.SemesterPicker
@@ -406,6 +399,7 @@ class ProfileManagementViewModel private constructor(
                     dialog = when {
                         operation == ProfileMutationOperation.DELETE_SEMESTER && picker != null ->
                             picker.copy(deletion = null, deletionFailed = result !is ProfileMutationResult.Success)
+                        operation == ProfileMutationOperation.DELETE_PROFILE ||
                             result is ProfileMutationResult.Success || result is ProfileMutationResult.Inconsistent ->
                             ProfileManagementDialog.None
                         else -> it.dialog

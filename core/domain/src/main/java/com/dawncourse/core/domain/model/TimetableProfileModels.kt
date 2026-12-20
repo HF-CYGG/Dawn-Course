@@ -55,6 +55,8 @@ sealed interface ProfileCreationRequest {
 /** 删除前展示的影响面；最后一个课表始终不可删除。 */
 data class ProfileDeletionImpact(
     val profileId: Long,
+    /** 删除确认绑定的持久课表标识，备份恢复可在同一数字 ID 下写入另一 UUID。 */
+    val profileUuid: String,
     val profileName: String,
     val semesterCount: Int,
     val courseCount: Int,
@@ -63,6 +65,8 @@ data class ProfileDeletionImpact(
     val credentialCount: Int,
     val isActive: Boolean,
     val remainingProfileCount: Int,
+    /** 预览时受影响学期的世代与修订。没有学期时为空映射。 */
+    val semesterRevisions: Map<ScheduleScope, ScopeRevision>,
 ) {
     /** 至少保留一个课表，避免运行时选择无可回退的聚合。 */
     val canDelete: Boolean get() = remainingProfileCount >= 1

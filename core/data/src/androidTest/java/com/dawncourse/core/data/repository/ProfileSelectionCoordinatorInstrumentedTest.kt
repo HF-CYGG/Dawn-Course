@@ -147,7 +147,10 @@ class ProfileSelectionCoordinatorInstrumentedTest {
 
         assertEquals(first, coordinator.observeActiveContext().firstValue()?.profile?.id)
         coordinator.switch(second)
-        val result = coordinator.delete(second)
+        val impact = requireNotNull(coordinator.previewDeletion(second))
+        assertEquals(0, impact.semesterCount)
+        assertTrue(impact.semesterRevisions.isEmpty())
+        val result = coordinator.delete(impact)
 
         assertTrue(result is ProfileMutationResult.Success)
         assertEquals(third, (result as ProfileMutationResult.Success).activeContext.profile.id)
@@ -415,8 +418,9 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         assertTrue(coordinator.switch(second) is ProfileMutationResult.Rejected)
         assertEquals(first, activeStore.rawActiveProfileId.first())
 
+        val impact = requireNotNull(coordinator.previewDeletion(first))
         failingDataStore.failNextWrite = IOException("after write")
-        assertTrue(coordinator.delete(first) is ProfileMutationResult.Rejected)
+        assertTrue(coordinator.delete(impact) is ProfileMutationResult.Rejected)
         assertEquals(first, activeStore.rawActiveProfileId.first())
         assertEquals(2, database.timetableProfileDao().countProfiles())
     }
@@ -835,6 +839,39 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         assertEquals(CourseCalendarPolicy(defaultSectionTimes = defaults, occurrenceOverrides = listOf(retained, stopped)),
             calendar.observePolicy(semester).first())
         assertTrue(repository.restoreCoursesIfScopeActive(profile, semester, deleted) is CourseRepository.AtomicSaveResult.Rejected)
+    }
+
+    @Test
+    fun courseCountChangesRejectProfileDeletionWithoutChangingSelectionOrData() = runBlocking {
+        val profileId = insertProfile("拟删除课表", 0)
+        val fallbackId = insertProfile("备用课表", 1)
+        val semesterId = insertSemester(profileId)
+        val active = activateTestSemester(profileId, semesterId)
+        val courses = courseRepository()
+        val first = courses.insertCourse(course(semesterId, 0L, false).toDomain())
+        val profiles = TimetableProfileRepositoryImpl(coordinator)
+        val beforeAdd = requireNotNull(profiles.previewDeletion(profileId))
+        assertEquals(1, beforeAdd.courseCount)
+        assertEquals(active.profile.uuid, beforeAdd.profileUuid)
+
+        val second = courses.insertCourse(course(semesterId, 0L, false).toDomain().copy(name = "预览后新增加的课"))
+        val beforeRemove = requireNotNull(profiles.previewDeletion(profileId))
+        assertEquals(beforeAdd.copy(courseCount = 2, semesterRevisions = beforeRemove.semesterRevisions), beforeRemove)
+        assertTrue(beforeAdd.semesterRevisions != beforeRemove.semesterRevisions)
+        assertTrue(profiles.delete(beforeAdd) is ProfileMutationResult.Rejected)
+        assertEquals(setOf(first, second), database.courseDao().getCoursesBySemesterOnce(semesterId).map { it.id }.toSet())
+        assertEquals(profileId, activeStore.rawActiveProfileId.first())
+
+        courses.deleteCourseById(second)
+        assertTrue(profiles.delete(beforeRemove) is ProfileMutationResult.Rejected)
+        assertEquals(listOf(first), database.courseDao().getCoursesBySemesterOnce(semesterId).map { it.id })
+        assertEquals(profileId, activeStore.rawActiveProfileId.first())
+        assertEquals(active.profile, database.timetableProfileDao().getProfileById(profileId)?.toDomain())
+        assertEquals(listOf(semesterId), database.semesterDao().getSemestersByProfileOnce(profileId).map { it.id })
+        assertTrue(database.timetableProfileDao().getProfileById(fallbackId) != null)
+        val refreshed = requireNotNull(profiles.previewDeletion(profileId))
+        assertEquals(beforeAdd.copy(semesterRevisions = refreshed.semesterRevisions), refreshed)
+        assertTrue(beforeRemove.semesterRevisions != refreshed.semesterRevisions)
     }
 
     @Test

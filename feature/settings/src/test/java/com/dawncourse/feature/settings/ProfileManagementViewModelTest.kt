@@ -236,8 +236,10 @@ class ProfileManagementViewModelTest {
             name = "备用",
             activeSemesterId = null,
         )
+        val previewUuid = "00000000-0000-0000-0000-000000000003"
         val impact = ProfileDeletionImpact(
             profileId = profile.id,
+            profileUuid = previewUuid,
             profileName = profile.name,
             semesterCount = 2,
             courseCount = 12,
@@ -245,6 +247,10 @@ class ProfileManagementViewModelTest {
             credentialCount = 1,
             isActive = true,
             remainingProfileCount = 2,
+            semesterRevisions = mapOf(
+                ScheduleScope(previewUuid, semester.id) to ScopeRevision("first-term", 3L),
+                ScheduleScope(previewUuid, semester.id + 1) to ScopeRevision("second-term", 6L),
+            ),
         )
         val repository = FakeProfileRepository(
             initialSummaries = summary() + TimetableProfileSummary(second, null, 0, 0, false),
@@ -259,12 +265,14 @@ class ProfileManagementViewModelTest {
             .first { it.dialog is ProfileManagementDialog.DeleteConfirmation }
             .dialog as ProfileManagementDialog.DeleteConfirmation
         assertEquals(impact.profileName, dialog.impact.profileName)
+        assertEquals(impact.profileUuid, dialog.impact.profileUuid)
         assertEquals(impact.sourceBindingCount, dialog.impact.sourceBindingCount)
         assertEquals(impact.credentialCount, dialog.impact.credentialCount)
+        assertEquals(impact.semesterRevisions, dialog.impact.semesterRevisions)
         assertTrue(viewModel.uiState.first { it.canConfirmDeletion }.canConfirmDeletion)
 
-        viewModel.confirmDeletion()
-        assertEquals(listOf(profile.id), repository.deleted)
+        viewModel.confirmDeletion(dialog.impact)
+        assertEquals(listOf(impact), repository.deleted)
     }
 
     @Test
@@ -272,6 +280,7 @@ class ProfileManagementViewModelTest {
         val second = profile.copy(id = 2L, name = "备用", activeSemesterId = null)
         val impact = ProfileDeletionImpact(
             profileId = profile.id,
+            profileUuid = profile.uuid,
             profileName = profile.name,
             semesterCount = 2,
             courseCount = 12,
@@ -279,6 +288,10 @@ class ProfileManagementViewModelTest {
             credentialCount = 1,
             isActive = true,
             remainingProfileCount = 2,
+            semesterRevisions = mapOf(
+                ScheduleScope(profile.uuid, semester.id) to ScopeRevision("first-term", 3L),
+                ScheduleScope(profile.uuid, semester.id + 1) to ScopeRevision("second-term", 6L),
+            ),
         )
         val previews = List(4) { CompletableDeferred<ProfileDeletionImpact?>() }
         val repository = FakeProfileRepository(
@@ -306,11 +319,15 @@ class ProfileManagementViewModelTest {
         previews[2].complete(impact)
         assertTrue(viewModel.uiState.value.dialog is ProfileManagementDialog.DeletePreviewLoading)
 
-        previews[3].complete(impact.copy(courseCount = 13))
+        val refreshed = impact.copy(
+            courseCount = 13,
+            semesterRevisions = impact.semesterRevisions.mapValues { (_, version) -> version.copy(revision = version.revision + 1) },
+        )
+        previews[3].complete(refreshed)
         val confirmation = viewModel.uiState.value.dialog as ProfileManagementDialog.DeleteConfirmation
         assertEquals(13, confirmation.impact.courseCount)
         viewModel.confirmDeletion()
-        assertEquals(listOf(profile.id), repository.deleted)
+        assertEquals(listOf(refreshed), repository.deleted)
         assertTrue(withTimeout(1_000L) { viewModel.events.first() } is ProfileManagementEvent.MutationSucceeded)
     }
 
@@ -362,7 +379,7 @@ class ProfileManagementViewModelTest {
         val renamed = mutableListOf<Pair<Long, String>>()
         val activeSemesters = mutableListOf<Pair<Long, Long?>>()
         val previewed = mutableListOf<Long>()
-        val deleted = mutableListOf<Long>()
+        val deleted = mutableListOf<ProfileDeletionImpact>()
         val previewedSemesters = mutableListOf<Pair<Long, Long>>()
         val deletedSemesters = mutableListOf<SemesterDeletionImpact>()
 
@@ -415,8 +432,8 @@ class ProfileManagementViewModelTest {
             if (pendingPreviews != null) return pendingPreviews.next().await()
             return deletionImpact
         }
-        override suspend fun delete(profileId: Long): ProfileMutationResult {
-            deleted += profileId
+        override suspend fun delete(confirmed: ProfileDeletionImpact): ProfileMutationResult {
+            deleted += confirmed
             return ProfileMutationResult.Success(contextFlow.value ?: error("missing context"))
         }
     }

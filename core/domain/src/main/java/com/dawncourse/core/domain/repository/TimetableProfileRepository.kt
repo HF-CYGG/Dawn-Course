@@ -59,9 +59,14 @@ interface TimetableProfileRepository {
     /** 重命名课表。 */
     suspend fun rename(profileId: Long, name: String): ProfileMutationResult
 
-    /** 删除前计算课程、绑定与选择回退影响。 */
+    /** 删除前读取目标 UUID 及课程、绑定与选择回退影响。 */
     suspend fun previewDeletion(profileId: Long): ProfileDeletionImpact?
 
-    /** 删除课表；删除当前课表时必须原子回退至其他课表。 */
-    suspend fun delete(profileId: Long): ProfileMutationResult
+    /**
+     * 在课表写入锁内重新读取并复核 [confirmed] 的目标及删除影响。
+     * 删除当前课表时回退到其他课表。
+     *
+     * @return 预览已失效或是最后一套课表时返回 [ProfileMutationResult.Rejected]，不改变选择和课表数据。
+     */
+    suspend fun delete(confirmed: ProfileDeletionImpact): ProfileMutationResult
 }

@@ -49,6 +49,17 @@ class ProfileManagementSourceContractTest {
     }
 
     @Test
+    fun profileDeletionUsesOneHoldSheetForPreviewAndConfirmation() {
+        val source = screenSource.readText()
+        assertTrue(source.contains("is ProfileManagementDialog.DeletePreviewLoading, is ProfileManagementDialog.DeleteConfirmation -> DeleteConfirmationDialog("))
+        val deletionDialog = source.substringAfter("private fun DeleteConfirmationDialog(")
+            .substringBefore("private fun ProfileCreationMode.stringResourceId()")
+        assertEquals(1, Regex("DawnHoldConfirmSheet\\(").findAll(deletionDialog).count())
+        assertTrue(deletionDialog.contains("confirmEnabled = impact != null && canConfirmDeletion"))
+        assertTrue(deletionDialog.contains("onConfirm = { impact?.let(onConfirm) }"))
+    }
+
+    @Test
     fun viewModelUsesImmutableStateAndOneShotEventWithoutAndroidContext() {
         val source = viewModelSource.readText()
 

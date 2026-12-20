@@ -31,6 +31,9 @@ interface CredentialsRepository {
     /**
      * 清除已绑定凭据
      */
+    /** 调用方已持业务门禁；删除档案前按现有归属收敛旧凭据。 */
+    suspend fun prepareCredentialStorageForProfileDeletion(profileId: Long) {}
+
     suspend fun clearCredentials(profileId: Long)
 
     /**

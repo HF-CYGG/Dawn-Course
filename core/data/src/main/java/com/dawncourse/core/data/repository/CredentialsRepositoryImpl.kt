@@ -180,6 +180,25 @@ class CredentialsRepositoryImpl @Inject constructor(
     }
 
     /** 旧文件先复制、回读等值验证，任一步失败都保留旧密文。 */
+    internal suspend fun needsCredentialMaintenance(profileId: Long): Boolean = withContext(Dispatchers.IO) {
+        if (File(context.filesDir, LEGACY_FILE_NAME).exists()) return@withContext true
+        val uuid = profileDao.getProfileById(profileId)?.uuid ?: return@withContext false
+        val file = profileFile(uuid)
+        File(file.parentFile, file.name + BACKUP_SUFFIX).exists() ||
+            File(file.parentFile, file.name + RESTORE_STAGING_SUFFIX).exists()
+    }
+
+    override suspend fun prepareCredentialStorageForProfileDeletion(profileId: Long) {
+        if (needsCredentialMaintenance(profileId)) {
+            withContext(Dispatchers.IO) { mutex.withLock { prepareProfileReplacementLocked() } }
+        }
+    }
+
+    private suspend fun prepareProfileReplacementLocked() {
+        prepareStorageLocked()
+        check(!File(context.filesDir, LEGACY_FILE_NAME).exists()) { "无法确认旧教务凭据的档案归属" }
+    }
+
     private suspend fun migrateLegacyLocked() {
         val legacy = File(context.filesDir, LEGACY_FILE_NAME)
         if (!legacy.exists()) return
