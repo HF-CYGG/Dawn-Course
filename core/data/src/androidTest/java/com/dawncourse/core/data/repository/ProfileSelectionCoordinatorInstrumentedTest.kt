@@ -1,5 +1,7 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.domain.edusync.EduSyncRun
+import org.junit.Assert.assertNull
 import androidx.security.crypto.EncryptedFile
 import androidx.security.crypto.MasterKey
 import com.dawncourse.core.domain.usecase.DetectConflictUseCase
@@ -1554,6 +1556,127 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             assertNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
         } finally {
             legacyFile.delete()
+            vault.clearCredentials(profile)
+        }
+    }
+
+    @Test
+    fun backupCompensationRestoresEduBaselineAndCurrentReviewWithoutRevivingExpiredLeases() = runBlocking {
+        val profile = insertProfile("教务恢复课表", 0)
+        val activeSemester = insertSemester(profile)
+        val staleSemester = insertSemester(profile)
+        val active = activateTestSemester(profile, activeSemester)
+        val vault = backupCredentialVault()
+        val dao = database.eduSyncDao()
+        val sync = EduSyncRepositoryImpl(database, mutationGate, vault, startupSnapshotRuntime, activeStore)
+        val credential = SyncCredentials(SyncProviderType.ZF, SyncCredentialType.PASSWORD, "synthetic-restore", "fixture")
+        val strong = EduSyncRemoteCourse(EduSyncRemoteKey("course", "schedule"), course(0, 0, false).toDomain())
+        val weak = EduSyncRemoteCourse(null, strong.course.copy(name = "合成待审阅课"))
+
+        suspend fun stageReview(semester: Long): Pair<EduSyncRun, EduSyncRun> {
+            val binding = SyncSourceBindingEntity(UUID.randomUUID().toString(), profile, semester, SyncProviderType.ZF.name, 1, 1)
+            database.syncSourceBindingDao().insert(binding)
+            val target = EduSyncTarget(ScheduleScope(active.profile.uuid, semester), binding.sourceBindingId)
+            sync.pinRemoteTerm(target, "synthetic-term").getOrThrow()
+            val initial = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+            sync.reportStage(initial.id, EduSyncState.FETCHING).getOrThrow()
+            sync.acceptSnapshot(initial.id, verifiedEduSnapshot(target, listOf(strong))).getOrThrow()
+            val completed = sync.acknowledgeEffects(initial.id).getOrThrow()
+            val pending = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+            sync.reportStage(pending.id, EduSyncState.FETCHING).getOrThrow()
+            return completed to sync.acceptSnapshot(pending.id, verifiedEduSnapshot(target, listOf(strong, weak))).getOrThrow()
+        }
+
+        try {
+            vault.saveCredentials(profile, credential)
+            val (completed, pending) = stageReview(activeSemester)
+            val (expiredCompleted, stale) = stageReview(staleSemester)
+            assertEquals(EduSyncState.CONFLICT_PENDING, pending.state)
+            assertEquals(EduSyncState.CONFLICT_PENDING, stale.state)
+            val target = pending.lease.target
+            val oldSource = requireNotNull(dao.source(target.sourceBindingId))
+            val originalBinding = requireNotNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
+            val oldReview = sync.readReview(pending.id).getOrThrow()
+            val staleCourse = database.courseDao().getCoursesBySemesterOnce(staleSemester).single()
+            database.courseDao().updateCourse(staleCourse.copy(location = "原审阅后已手改"))
+            val revokedId = UUID.randomUUID().toString()
+            dao.insertRun(requireNotNull(dao.run(pending.id)).copy(id = revokedId, credentialGeneration = "expired-authorization"))
+            val validNotifyingId = UUID.randomUUID().toString()
+            val staleNotifyingId = UUID.randomUUID().toString()
+            dao.insertRun(requireNotNull(dao.run(completed.id)).copy(id = validNotifyingId, state = EduSyncState.NOTIFYING.name))
+            dao.insertRun(requireNotNull(dao.run(expiredCompleted.id)).copy(id = staleNotifyingId, state = EduSyncState.NOTIFYING.name))
+
+            val preferences = persistedSettings.settings.first()
+            val replacementUuid = UUID.randomUUID().toString()
+            val replacement = BackupPayloadValidator.validate(BackupRestorePayload(
+                version = 5, timestamp = 1L, settings = preferences.copy(sectionTimes = listOf(SectionTime("10:00", "11:00"))),
+                semesters = database.semesterDao().getAllSemestersOnce().map { it.toDomain() },
+                courses = database.courseDao().getAllCoursesOnce().map { it.toDomain() },
+                selectedSemesterId = null, profiles = listOf(active.profile.copy(uuid = replacementUuid)),
+                sourceBindings = database.syncSourceBindingDao().getAllOnce().map { it.toDomain() },
+                activeProfileId = profile, calendarPolicies = emptyList(),
+            ))
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val marker = BackupRecoveryRequiredStore(AndroidBackupRecoveryRequiredMarker(File(context.cacheDir, "backup-${UUID.randomUUID()}")))
+            val runtime = DatabaseStartupRuntime(context, persistedSettings, activeStore, marker, mutationGate)
+            val restore = BackupRestoreCoordinator(database, persistedSettings, activeStore, coordinator, runtime, marker,
+                mutationGate, startupSnapshotRuntime, importCommitRepository(), vault)
+            val preferenceFailure = IOException("写入偏好后未收到回执")
+            val operational = OperationalCredentialsRepository(vault, database, mutationGate)
+            failingDataStore.failNextWrite = preferenceFailure
+            failingDataStore.onNextCommittedFailure = {
+                assertEquals(replacementUuid, database.timetableProfileDao().getProfileById(profile)?.uuid)
+                assertNull(dao.source(target.sourceBindingId))
+                assertNull(dao.run(pending.id)?.reviewJson)
+                assertNull(dao.run(pending.id)?.remoteTermKey)
+                assertNull(sync.readRun(completed.id)?.committedRevision)
+                withTimeout(4_000) {
+                    assertNull(vault.getCredentials(profile))
+                    assertNull(operational.observeBoundProvider(profile).first())
+                    assertNull(operational.observeCredentialBindingRevision(replacementUuid).first())
+                    assertEquals(originalBinding, operational.observeCredentialBindingRevision(active.profile.uuid).first())
+                }
+            }
+
+            val failure = restore.restore(replacement).exceptionOrNull()
+            assertTrue(failure is BackupRestoreRolledBackException && failure.cause === preferenceFailure)
+            assertFalse(marker.isRequired())
+            assertEquals(preferences, persistedSettings.settings.first())
+            assertEquals(credential, vault.getCredentials(profile))
+            assertEquals(target, sync.observeActiveTarget(target.scope, SyncProviderType.ZF).first())
+            val rebased = requireNotNull(sync.readRun(pending.id))
+            assertEquals(EduSyncState.CONFLICT_PENDING, rebased.state)
+            assertTrue(pending.lease.revision.generation != rebased.lease.revision.generation)
+            assertEquals(oldSource.copy(restoreEpoch = rebased.lease.restoreEpoch), dao.source(target.sourceBindingId))
+            assertEquals(oldReview, sync.readReview(pending.id).getOrThrow())
+            assertNull(sync.observeHistory(target).first().single { it.id == pending.id }.invalidation)
+            val completedAfter = requireNotNull(sync.readRun(completed.id))
+            assertEquals(EduSyncState.SUCCESS, completedAfter.state)
+            assertEquals(rebased.lease.revision, completedAfter.committedRevision)
+            assertEquals(rebased.lease.revision, sync.verifyEffectLease(validNotifyingId).getOrThrow().committedRevision)
+            val expiredAfter = requireNotNull(sync.readRun(expiredCompleted.id))
+            assertEquals(EduSyncState.SUCCESS, expiredAfter.state)
+            assertEquals(expiredCompleted.appliedCount, expiredAfter.appliedCount)
+            assertNull(expiredAfter.committedRevision)
+            assertEquals(EduSyncInvalidation.TARGET_CHANGED, expiredAfter.invalidation)
+            assertNull(sync.readRun(staleNotifyingId)?.committedRevision)
+            assertTrue(sync.verifyEffectLease(staleNotifyingId).isFailure)
+            for (id in listOf(stale.id, revokedId)) {
+                val invalidated = requireNotNull(dao.run(id))
+                assertEquals(EduSyncState.VALIDATION_FAILED.name, invalidated.state)
+                assertNull(invalidated.credentialGeneration)
+                assertNull(invalidated.reviewJson)
+                assertNull(invalidated.remoteTermKey)
+                assertTrue(sync.readReview(id).isFailure)
+            }
+
+            restore.restore(replacement).getOrThrow()
+            assertNull(dao.source(target.sourceBindingId))
+            assertNull(dao.run(pending.id)?.reviewJson)
+            assertNull(dao.run(pending.id)?.remoteTermKey)
+            assertNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
+            assertNull(sync.readRun(completed.id)?.committedRevision)
+        } finally {
             vault.clearCredentials(profile)
         }
     }

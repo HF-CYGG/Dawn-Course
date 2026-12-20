@@ -2,24 +2,30 @@ package com.dawncourse.core.data.repository
 
 import androidx.room.withTransaction
 import com.dawncourse.core.data.local.AppDatabase
+import com.dawncourse.core.data.local.dao.EduSyncRestoreSource
 import com.dawncourse.core.data.local.startup.BackupRecoveryActivation
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
+import com.dawncourse.core.data.local.entity.EduSyncRunEntity
+import com.dawncourse.core.data.local.entity.ScheduleChangeEntity
 import com.dawncourse.core.data.local.entity.SharedImportReceiptEntity
 import com.dawncourse.core.data.local.entity.toDomain
 import com.dawncourse.core.data.local.entity.toEntity
+import com.dawncourse.core.domain.edusync.EduSyncState
+import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.SemesterCalendarPolicy
 import com.dawncourse.core.domain.model.SyncSourceBinding
+import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.model.TimetableProfile
-import com.dawncourse.core.domain.model.AppSettings
-import com.dawncourse.core.domain.model.BackupRestoreMode
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 /** 采集 pre-image、应用新状态并在必要时执行补偿恢复。 */
 @Singleton
@@ -64,6 +70,8 @@ internal class BackupRestoreCoordinator @Inject constructor(
                         importBatches = database.importBatchDao().getAll(),
                         sharedImportReceipts = receipts,
                         currentSharedReceiptBatchIds = currentReceiptBatchIds,
+                        eduSources = database.eduSyncDao().sourcesForBackupRollback(),
+                        eduRuns = database.eduSyncDao().runsForBackupRollback(),
                     )
                 }
                 val preImage = BackupRestorePreImage(
@@ -79,6 +87,7 @@ internal class BackupRestoreCoordinator @Inject constructor(
                     sharedImportReceipts = roomData.sharedImportReceipts,
                     currentSharedReceiptBatchIds = roomData.currentSharedReceiptBatchIds,
                 )
+                val eduPreImage = readEduPreImage(roomData.eduSources, roomData.eduRuns)
                 startupSnapshotRuntime.withScheduleMutation {
                     BackupRestoreSafetyProtocol.execute(
                         // marker 写入或可见性验证失败时，协议不会调用 runRestore，因此不会触达
@@ -94,9 +103,15 @@ internal class BackupRestoreCoordinator @Inject constructor(
                                 preImage = preImage,
                                 replacement = replacement,
                                 replaceRoom = { profiles, semesters, courses, bindings ->
-                                    replaceRoom(profiles, semesters, courses, bindings, replacement.calendarPolicies)
+                                    replaceRoom(
+                                        profiles, semesters, courses, bindings, replacement.calendarPolicies,
+                                        eduPreImage.committedRunIds,
+                                    )
                                 },
-                                restorePreImageRoom = ::restorePreImageRoom,
+                                restorePreImageRoom = { before ->
+                                    restorePreImageRoom(before)
+                                    restoreEduPreImage(eduPreImage)
+                                },
                                 replaceSettingsAndSelection = { settings, selectedSemesterId, activeProfileId ->
                                     restoreSettingsAndSelection(
                                         settings,
@@ -185,9 +200,12 @@ internal class BackupRestoreCoordinator @Inject constructor(
         courses: List<Course>,
         sourceBindings: List<SyncSourceBinding>,
         calendarPolicies: List<SemesterCalendarPolicy>,
+        committedRunIds: List<String>,
     ) {
         database.withTransaction {
             database.syncSourceBindingDao().deleteAll()
+            // 替换使已有凭证过期。失败补偿仅重建可证明与原课表当前修订一致的凭证。
+            committedRunIds.chunked(500).forEach { database.eduSyncDao().expireBackupRollbackCommitEvidence(it) }
             database.courseDao().deleteAllCourses()
             database.semesterDao().deleteAllSemesters()
             database.timetableProfileDao().deleteAll()
@@ -226,6 +244,102 @@ internal class BackupRestoreCoordinator @Inject constructor(
         }
     }
 
+    /** 校验源预像时以真实凭据代际为准。已经失效的来源由既有隐私触发器清理。 */
+    private suspend fun readEduPreImage(
+        sources: List<EduSyncRestoreSource>,
+        runs: List<EduSyncRunEntity>,
+    ): EduRestoreSnapshot {
+        val identities = sources.map { it.source.profileUuid }.distinct().associateWith { profileUuid ->
+            checkNotNull(credentials.observeCredentialGeneration(profileUuid).first()) { "无法确认备份恢复前的教务授权" }
+        }
+        val validSources = sources.filter { entry ->
+            entry.matchesCredential(identities.getValue(entry.source.profileUuid))
+        }
+        val bindingIds = validSources.mapTo(hashSetOf()) { it.source.sourceBindingId }
+        val committedRunIds = runs.mapNotNull { run ->
+            run.id.takeIf { run.committedRevision != null &&
+                (run.state == EduSyncState.SUCCESS.name || run.state == EduSyncState.NOTIFYING.name)
+            }
+        }
+        return EduRestoreSnapshot(
+            validSources,
+            runs.filter { it.sourceBindingId in bindingIds }.groupBy { it.sourceBindingId },
+            committedRunIds,
+        )
+    }
+
+    private suspend fun restoreEduPreImage(preImage: EduRestoreSnapshot) {
+        if (preImage.sources.isEmpty()) return
+
+        // 先恢复课表档案再读取凭据，避免基于替换期间的档案列表误判凭据归属。
+        // 读取凭据在 Room 事务外，保持凭据锁先于 Room 的顺序。业务写入门禁仍由恢复调用方持有。
+        val identities = preImage.sources.map { it.source.profileUuid }.distinct().associateWith { profileUuid ->
+            credentials.observeCredentialGeneration(profileUuid).first()
+        }
+        check(preImage.sources.all { it.matchesCredential(identities[it.source.profileUuid]) }) {
+            "原教务授权已变化或无法确认，备份恢复不能完整补偿"
+        }
+
+        database.withTransaction {
+            val dao = database.eduSyncDao()
+            for (entry in preImage.sources) {
+                val source = entry.source
+                val binding = database.syncSourceBindingDao().getBySemesterOnce(source.semesterId)
+                val semester = database.semesterDao().getSemesterById(source.semesterId)
+                check(binding != null && semester != null && binding.sourceBindingId == source.sourceBindingId &&
+                    binding.provider == entry.provider && binding.profileId == semester.profileId &&
+                    database.timetableProfileDao().getProfileById(semester.profileId)?.uuid == source.profileUuid
+                ) { "教务来源未能关联回原课表和学期" }
+                val stamp = database.scheduleChangeDao().read(source.profileUuid, source.semesterId)
+                check(stamp != null && !stamp.deleted) { "恢复后的教务学期缺少有效修订" }
+                dao.saveSource(source.copy(restoreEpoch = stamp.generation))
+                for (run in preImage.runsByBinding[source.sourceBindingId].orEmpty()) {
+                    val restored = restoreEduRun(run, entry, stamp) ?: continue
+                    check(dao.updateRun(restored) == 1) { "教务运行记录未能补偿" }
+                }
+            }
+        }
+    }
+
+    private fun EduSyncRestoreSource.matchesCredential(identity: Pair<SyncProviderType?, String?>?): Boolean =
+        identity != null && source.credentialGeneration == identity.second &&
+            (identity.first == null || identity.first?.name == provider)
+
+    private fun restoreEduRun(
+        run: EduSyncRunEntity,
+        entry: EduSyncRestoreSource,
+        stamp: ScheduleChangeEntity,
+    ): EduSyncRunEntity? {
+        val source = entry.source
+        // 已提前失效的运行保持触发器清理后的状态，旧审阅内容不会重新落库。
+        if (run.invalidation != null || run.profileUuid != source.profileUuid || run.semesterId != source.semesterId ||
+            run.provider != entry.provider || run.credentialGeneration != source.credentialGeneration ||
+            run.restoreEpoch != source.restoreEpoch || run.remoteTermKey != source.remoteTermKey
+        ) return null
+
+        val state = EduSyncState.entries.firstOrNull { it.name == run.state } ?: return null
+        return when (state) {
+            EduSyncState.NO_CHANGES, EduSyncState.PARSE_FAILED,
+            EduSyncState.VALIDATION_FAILED, EduSyncState.CANCELED, EduSyncState.IDLE -> run
+            EduSyncState.SUCCESS, EduSyncState.NOTIFYING -> {
+                val committed = run.committedRevision ?: return null
+                if (committed != entry.revision || run.revision > committed) return null
+                run.copy(restoreEpoch = stamp.generation, revision = stamp.revision, committedRevision = stamp.revision)
+            }
+            EduSyncState.QUEUED, EduSyncState.FETCHING, EduSyncState.PARSING, EduSyncState.VALIDATING,
+            EduSyncState.DIFFING, EduSyncState.NEEDS_AUTHENTICATION, EduSyncState.NEEDS_CAMPUS_NETWORK,
+            EduSyncState.NETWORK_FAILED, EduSyncState.RETRY_SCHEDULED, EduSyncState.CONFLICT_PENDING,
+            EduSyncState.COMMITTING -> {
+                if (run.revision != entry.revision) return null
+                if ((state == EduSyncState.CONFLICT_PENDING || state == EduSyncState.COMMITTING) &&
+                    run.reviewJson == null
+                ) return null
+                // 补偿恢复了原课表内容，但触发器已经产生新的课表代际。
+                run.copy(restoreEpoch = stamp.generation, revision = stamp.revision)
+            }
+        }
+    }
+
     private fun idExists(
         id: Long,
         semesters: List<Semester>
@@ -240,5 +354,13 @@ internal class BackupRestoreCoordinator @Inject constructor(
         val importBatches: List<com.dawncourse.core.data.local.entity.ImportBatchEntity>,
         val sharedImportReceipts: List<SharedImportReceiptEntity>,
         val currentSharedReceiptBatchIds: Set<String>,
+        val eduSources: List<EduSyncRestoreSource>,
+        val eduRuns: List<EduSyncRunEntity>,
+    )
+
+    private data class EduRestoreSnapshot(
+        val sources: List<EduSyncRestoreSource>,
+        val runsByBinding: Map<String, List<EduSyncRunEntity>>,
+        val committedRunIds: List<String>,
     )
 }
