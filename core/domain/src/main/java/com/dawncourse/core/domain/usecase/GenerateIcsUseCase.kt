@@ -48,7 +48,7 @@ class GenerateIcsUseCase @Inject constructor() {
         courses: List<Course>, semester: Semester, sectionTimes: List<SectionTime>,
         policy: CourseCalendarPolicy, zoneId: ZoneId,
     ): List<CourseOccurrence> {
-        val start = Instant.ofEpochMilli(semester.startDate).atZone(zoneId).toLocalDate()
+        val start = Instant.ofEpochMilli(semester.startDate).atZone(policy.resolveZone(zoneId)).toLocalDate()
         val end = start.plusDays(semester.effectiveTeachingWeekCount(courses) * 7L - 1)
         val dates = policy.teachingDayOverrides.filter { it.teachingDate != null }.map { it.firstDate } +
             policy.occurrenceOverrides.map { it.actualDate }

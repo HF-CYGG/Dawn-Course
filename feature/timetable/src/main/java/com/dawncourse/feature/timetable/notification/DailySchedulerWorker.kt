@@ -316,13 +316,15 @@ class DailySchedulerWorker @AssistedInject constructor(
     private suspend fun readSchedule(active: ActiveTimetableContext?): SchedulingSnapshot {
         val settings = settingsRepository.get().settings.first()
         val now = Instant.now()
-        val zoneId = ZoneId.systemDefault()
+        val deviceZone = ZoneId.systemDefault()
         val semester = active?.semester
-        val today = now.atZone(zoneId).toLocalDate()
+        val calendar = semester?.let { calendarRepository.get().observePolicy(it.id).first() }
+        val zone = calendar?.resolveZone(deviceZone) ?: deviceZone
+        val today = now.atZone(zone).toLocalDate()
         val occurrences = semester?.let {
             calendarRepository.get().readOccurrences(
                 it.id, today.minusDays(1), today.plusDays(ScheduleHorizonPolicy.DAY_COUNT - 1L),
-                zoneId, settings.sectionTimes,
+                deviceZone, settings.sectionTimes,
             ).getOrThrow()
         }.orEmpty()
         return SchedulingSnapshot(

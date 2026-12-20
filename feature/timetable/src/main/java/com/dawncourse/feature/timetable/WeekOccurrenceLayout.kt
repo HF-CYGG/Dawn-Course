@@ -50,16 +50,17 @@ suspend fun projectTimetable(
     zone: ZoneId,
     protectedCourseIds: Set<Long> = emptySet(),
 ): TimetableUiState = recoverTimetableUiFlow(flow {
+    val effectiveZone = policy.resolveZone(zone)
     val occurrences = if (semester == null) emptyList() else {
-        resolveSemesterOccurrences(resolve, semester, courses, zone, sectionTimes, policy, protectedCourseIds)
+        resolveSemesterOccurrences(resolve, semester, courses, effectiveZone, sectionTimes, policy, protectedCourseIds)
     }
     emit(TimetableUiState.Success(
         courses = courses,
         currentWeek = 0,
         totalWeeks = semester?.weekCount ?: 20,
-        semesterStartDate = semester?.let { Instant.ofEpochMilli(it.startDate).atZone(zone).toLocalDate() },
+        semesterStartDate = semester?.let { Instant.ofEpochMilli(it.startDate).atZone(effectiveZone).toLocalDate() },
         occurrences = occurrences,
-        zone = zone,
+        zone = effectiveZone,
         calendar = policy,
         fallbackSectionTimes = sectionTimes,
         semester = semester,
@@ -76,15 +77,16 @@ internal fun resolveSemesterOccurrences(
     policy: CourseCalendarPolicy,
     protectedCourseIds: Set<Long> = emptySet(),
 ): List<CourseOccurrence> {
-    val first = Instant.ofEpochMilli(semester.startDate).atZone(zone).toLocalDate()
+    val effectiveZone = policy.resolveZone(zone)
+    val first = Instant.ofEpochMilli(semester.startDate).atZone(effectiveZone).toLocalDate()
     val last = first.plusWeeks(semester.effectiveTeachingWeekCount(courses).toLong()).minusDays(1)
     // 稀疏的跨学期调整单独按日查询，避免将某个很远的日期扩成连续查询。
-    val inSemester = resolve(semester, courses, first, last, zone, sectionTimes, policy, protectedCourseIds)
+    val inSemester = resolve(semester, courses, first, last, effectiveZone, sectionTimes, policy, protectedCourseIds)
     val outside = (policy.occurrenceOverrides.asSequence().map { it.actualDate } +
         policy.teachingDayOverrides.asSequence().map { it.firstDate })
         .filterNot { it in first..last }.toSet()
     if (outside.isEmpty()) return inSemester // 解析器已按日期、时间、节次和 stableKey 排序。
-    return (inSemester + outside.flatMap { date -> resolve(semester, courses, date, date, zone, sectionTimes, policy, protectedCourseIds) })
+    return (inSemester + outside.flatMap { date -> resolve(semester, courses, date, date, effectiveZone, sectionTimes, policy, protectedCourseIds) })
         .sortedWith(compareBy({ it.actualDate }, { it.startAt }, { it.course.startSection }))
 }
 

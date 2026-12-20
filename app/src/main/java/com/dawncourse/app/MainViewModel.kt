@@ -383,7 +383,7 @@ class MainViewModel @Inject constructor(
                     state.activeCourses,
                     calendar,
                     state.settings.sectionTimes,
-                    zone,
+                    calendar.resolveZone(zone),
                     mutationRevision,
                     protectedCourseIds = state.settings.courseIdsWithShortNames(),
                 )
@@ -449,7 +449,8 @@ class MainViewModel @Inject constructor(
                     val calendar = successState.calendarPolicy
                     when {
                         calendar == null || successState.timetable !is TimetableUiState.Success -> StartupSnapshotRefresh.Skip
-                        !calendar.supportsRecurringStartupSnapshot() -> StartupSnapshotRefresh.Discard
+                        // 旧首帧协议只验证设备时区，固定学期读取真实投影，避免回放错误日期。
+                        calendar.timeZoneId != null || !calendar.supportsRecurringStartupSnapshot() -> StartupSnapshotRefresh.Discard
                         else -> StartupSnapshotRefresh.Replace(
                             createStartupSnapshot(
                                 activeContext = expected,
@@ -475,7 +476,8 @@ class MainViewModel @Inject constructor(
                     activeTimetableActionGate.executeIfActive(current.profile.id, semester.id) currentScope@{ active ->
                         if (active.profile.uuid != current.profile.uuid) return@currentScope null
                         val supportsSnapshot = runSuspendCatching {
-                            calendarRepository.observePolicy(semester.id).first().supportsRecurringStartupSnapshot()
+                            val currentPolicy = calendarRepository.observePolicy(semester.id).first()
+                            currentPolicy.timeZoneId == null && currentPolicy.supportsRecurringStartupSnapshot()
                         }.getOrDefault(false)
                         val courses = if (supportsSnapshot && successState.timetable is TimetableUiState.Success) {
                             courseRepository.getCoursesBySemester(semester.id).first()

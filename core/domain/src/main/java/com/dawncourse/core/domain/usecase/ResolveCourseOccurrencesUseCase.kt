@@ -28,7 +28,8 @@ class ResolveCourseOccurrencesUseCase @Inject constructor() {
         policy: CourseCalendarPolicy = CourseCalendarPolicy(),
         protectedCourseIds: Set<Long> = emptySet(),
     ): List<CourseOccurrence> {
-        val semesterStart = Instant.ofEpochMilli(semester.startDate).atZone(zoneId).toLocalDate()
+        val effectiveZone = policy.resolveZone(zoneId)
+        val semesterStart = semester.teachingStartDate(effectiveZone)
         val semesterCourses = courses.filter { it.semesterId == semester.id }
         val teachingWeeks = teachingWeekLimit(semester.weekCount, semesterCourses.maxOfOrNull(Course::endWeek))
         val projectionProtectedIds = policy.occurrenceOverrides.mapTo(protectedCourseIds.toHashSet()) { it.courseId }
@@ -60,7 +61,7 @@ class ResolveCourseOccurrencesUseCase @Inject constructor() {
                             .filter { it.occursInWeek(teachingWeek) }
                             .forEach { course ->
                                 if (CourseOccurrenceId(course.id, teachingDate, variant) !in overrides) {
-                                    add(occurrence(course, date, teachingDate, teachingWeek, variant, null, zoneId, sectionTimes, policy))
+                                    add(occurrence(course, date, teachingDate, teachingWeek, variant, null, effectiveZone, sectionTimes, policy))
                                 }
                             }
                     }
@@ -80,7 +81,7 @@ class ResolveCourseOccurrencesUseCase @Inject constructor() {
                 // 移走的副本仍依赖产生它的整日规则，源规则消失时保留调整记录供撤销。
                 if (sourceVariant != null && copiedTeachingDates[sourceVariant] != original) return@forEach
                 val variant = if (adjustment.additional) "extra-${adjustment.id}" else sourceVariant
-                add(occurrence(course, adjustment.actualDate, original, week, variant, adjustment, zoneId, sectionTimes, policy))
+                add(occurrence(course, adjustment.actualDate, original, week, variant, adjustment, effectiveZone, sectionTimes, policy))
             }
         }
         return occurrences.sortedWith(compareBy({ it.actualDate }, { it.startAt }, { it.course.startSection }, { it.id.stableKey }))
@@ -120,6 +121,9 @@ fun Semester.effectiveTeachingWeekCount(courses: Iterable<Course>): Int = teachi
 
 internal fun teachingWeekLimit(configuredWeeks: Int, maxCourseWeek: Int?): Int =
     maxOf(configuredWeeks, (maxCourseWeek ?: 0).coerceAtMost(MAX_WEEKS))
+
+private fun Semester.teachingStartDate(zoneId: ZoneId): LocalDate =
+    Instant.ofEpochMilli(startDate).atZone(zoneId).toLocalDate()
 
 /** 判断课程基表是否涵盖某个原教学日，与停课、整日映射和实际开课日期无关。 */
 fun Semester.hasTeachingOccurrence(course: Course, date: LocalDate, zoneId: ZoneId): Boolean {

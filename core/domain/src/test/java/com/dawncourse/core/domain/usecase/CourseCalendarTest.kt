@@ -3,6 +3,7 @@ package com.dawncourse.core.domain.usecase
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
+import com.dawncourse.core.domain.model.CourseOccurrenceId
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.CourseOccurrenceTimeStatus
 import com.dawncourse.core.domain.model.DatedSectionTimes
@@ -31,6 +32,20 @@ class CourseCalendarTest {
     private val resolve = ResolveCourseOccurrencesUseCase()
 
     @Test
+    fun pinnedZoneResolvesTimesAcrossDstEvenWhenDeviceIsInAnotherZone() {
+        val schoolZone = ZoneId.of("America/New_York")
+        val first = LocalDate.parse("2026-03-02")
+        val second = first.plusWeeks(1)
+        val semester = semester.copy(startDate = first.atStartOfDay(schoolZone).toInstant().toEpochMilli())
+        val weeklyCourse = course.copy(weekType = Course.WEEK_TYPE_ALL)
+        val policy = CourseCalendarPolicy(timeZoneId = schoolZone.id)
+
+        val occurrences = resolve(semester, listOf(weeklyCourse), first, second, zone, times, policy)
+        assertEquals(listOf(1, 2), occurrences.map { it.teachingWeek })
+        assertEquals(listOf(Instant.parse("2026-03-02T13:00:00Z"), Instant.parse("2026-03-09T12:00:00Z")),
+            occurrences.map { it.startAt })
+        assertEquals(occurrences, resolve(semester, listOf(weeklyCourse), first, second, schoolZone, times, policy))
+    }
     fun crossWeekMoveUsesTeachingParityAndActualDatedSchedule() {
         val saturday = monday.plusDays(12)
         val policy = CourseCalendarPolicy(

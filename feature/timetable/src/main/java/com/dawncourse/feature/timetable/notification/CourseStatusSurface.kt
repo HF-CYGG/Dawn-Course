@@ -19,6 +19,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
@@ -83,20 +84,28 @@ class CourseStatusSurface @Inject constructor(
         if (!settings.enablePersistentNotification || !NotificationHelper.canPostNotifications(context)) {
             return clearLocked()
         }
-        val zone = ZoneId.systemDefault()
-        val today = Instant.now().atZone(zone).toLocalDate()
+        val deviceZone = ZoneId.systemDefault()
         val semester = active?.semester
+        val policy = semester?.let { calendar.get().observePolicy(it.id).first() }
+        val zone = policy?.resolveZone(deviceZone) ?: deviceZone
+        val today = Instant.now().atZone(zone).toLocalDate()
         val occurrences = semester?.let {
-            calendar.get().readOccurrences(it.id, today.minusDays(1), today, zone, settings.sectionTimes)
+            calendar.get().readOccurrences(it.id, today.minusDays(1), today, deviceZone, settings.sectionTimes)
                 .getOrThrow()
         }.orEmpty()
         if (confirmSelection && profiles.get().getActiveContext() != active) return null
         val now = Instant.now()
         // 查询跨过午夜或时区切换时，交给新一轮真实课次读取。
-        if (now.atZone(zone).toLocalDate() != today || ZoneId.systemDefault() != zone) return null
+        if (now.atZone(zone).toLocalDate() != today || ZoneId.systemDefault() != deviceZone) return null
         // Recovery 可能在活跃课表事务期间关闭数据门。
         if (operationalDataGate.readiness() != OperationalDataReadiness.READY) return null
-        val week = semester?.let { calculateWeek(it.startDate, now.toEpochMilli()) } ?: 0
+        val week = semester?.let {
+            if (policy?.timeZoneId == null) calculateWeek(it.startDate, now.toEpochMilli())
+            else {
+                val start = Instant.ofEpochMilli(it.startDate).atZone(zone).toLocalDate()
+                Math.floorDiv(ChronoUnit.DAYS.between(start, today), 7).toInt() + 1
+            }
+        } ?: 0
         val plan = PersistentNotificationPlanResolver.resolveActual(now, zone, occurrences)
         val (title, content) = text(semester, week, plan, zone)
         val version = Publication(active?.profile?.id, semester?.id, title, content)
