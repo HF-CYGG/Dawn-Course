@@ -1,3 +1,14 @@
 <resources>
     <string name="sync_sheet_wifi">Sync over Wi-Fi only</string>
+    <string name="sync_sheet_local_export">Export locally</string>
+    <string name="sync_sheet_restore">Restore</string>
+    <string name="sync_sheet_backup_file">Backup file</string>
+    <string name="sync_sheet_confirm_restore">Confirm restore</string>
+    <string name="sync_sheet_restore_summary">%1$s · %2$d terms · %3$d courses</string>
+    <string name="sync_sheet_courses_only">Restore course data only</string>
+    <string name="sync_sheet_courses_help">Keep current appearance and app preferences</string>
+    <string name="sync_sheet_all_data">Restore all data</string>
+    <string name="sync_sheet_all_help">Replace timetables, term schedules and app settings</string>
+    <string name="sync_sheet_courses_warning">This backup replaces local timetables, terms, rescheduled lessons and term rules. App settings are kept. This cannot be undone.</string>
+    <string name="sync_sheet_all_warning">This backup replaces local timetables, terms, rescheduled lessons, term rules and app settings. This cannot be undone.</string>
 </resources>

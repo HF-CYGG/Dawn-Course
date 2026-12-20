@@ -1,6 +1,22 @@
 package com.dawncourse.feature.settings
 
 import android.content.ClipData
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.semantics.selected
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.sp
+import com.dawncourse.core.domain.model.BackupRestoreMode
+import com.dawncourse.core.ui.components.DawnSyncConnectionIndicator
+import com.dawncourse.core.ui.components.DawnSyncConnectionState
+import com.dawncourse.core.ui.components.DawnSyncListItem
+import com.dawncourse.core.ui.components.DawnSyncNeutralButton
+import com.dawncourse.core.ui.components.DawnSyncSection
+import com.dawncourse.core.ui.components.DawnSyncSheet
+import com.dawncourse.core.ui.components.DawnSyncTonalButton
+import com.dawncourse.core.ui.feedback.rememberDawnFeedbackFocusReturn
+import com.dawncourse.core.ui.theme.rememberDawnSyncBackupPalette
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -198,124 +214,243 @@ private fun SettingsConfirmation(
 }
 
 /** 数据页内联备份入口；只处理预览和确认，SAF 与恢复状态由设置壳负责。 */
+/** SAF、恢复权限及访问生命周期由设置壳持有。抽屉只提交当前已展示的预览与模式。 */
 @Composable
 internal fun LocalBackupSection(
     state: LocalBackupUiState,
     previewState: LocalBackupPreviewUiState,
     onExport: () -> Unit,
     onImport: () -> Unit,
-    onConfirmImport: () -> Unit,
+    onConfirmImport: (BackupRestoreMode) -> Unit,
 ) {
-    val isProcessing = state.isProcessing || previewState.isLoading
-    val canOperate = !isProcessing && !state.recoveryRequired
     val ownsPage = LocalSettingsPageInteraction.current
     val active = ownsPage()
-    var confirmation by remember { mutableStateOf<LocalBackupPreviewUiState?>(null) }
+    val canOperate = !state.isProcessing && !previewState.isLoading && !state.recoveryRequired
     val latestPreview by rememberUpdatedState(previewState)
     val latestCanOperate by rememberUpdatedState(canOperate)
-    val formatter = rememberBackupDateFormatter()
-
-    LaunchedEffect(active) {
-        if (!active) confirmation = null
+    val importFocus = remember { FocusRequester() }
+    var displayed by remember { mutableStateOf<LocalBackupPreviewUiState?>(null) }
+    LaunchedEffect(active, previewState) {
+        displayed = previewState.takeIf {
+            active && it.success == true && it.pendingUri != null && it.preview != null
+        }
     }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // 还原失败且补偿也失败：数据库内容已不一致，必须立刻重启进入 Recovery。
-        // 启动流程已持久化恢复标记，下次冷启动会强制进入恢复引导；这里明确告知
-        // 用户不要继续使用当前会话，避免在不一致数据上继续写入。
+    Column {
+        // 补偿失败后启动流程会进入 Recovery；当前会话必须停止继续操作数据。
         if (state.recoveryRequired) {
-            val scheme = MaterialTheme.colorScheme
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(12.dp).semantics { liveRegion = LiveRegionMode.Assertive },
-                shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
-                color = scheme.errorContainer,
-                contentColor = scheme.onErrorContainer,
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.sheets_v2_recovery_title), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.sheets_v2_recovery_help), style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+            BackupRecoveryBanner()
         }
-        if (isProcessing) LinearProgressIndicator(Modifier.fillMaxWidth())
-        SettingRow(
-            title = stringResource(R.string.sheets_v2_export_title),
-            description = stringResource(R.string.sheets_v2_export_help),
-            icon = { Icon(Icons.Default.Save, contentDescription = null) },
-            onClick = if (canOperate) ({ if (ownsPage() && latestCanOperate) onExport() }) else null,
-            showDivider = true,
+        DawnSyncListItem(
+            stringResource(R.string.sync_sheet_local_export), stringResource(R.string.sheets_v2_export_help),
+            onClick = { if (ownsPage() && latestCanOperate) onExport() },
+            showChevron = true, enabled = active && canOperate,
+            trailing = if (state.isProcessing) {
+                { DawnSyncConnectionIndicator(DawnSyncConnectionState.Checking) }
+            } else null,
         )
-        SettingRow(
-            title = stringResource(R.string.sheets_v2_import_title),
-            description = stringResource(R.string.sheets_v2_import_help),
-            icon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
-            onClick = if (canOperate) ({ if (ownsPage() && latestCanOperate) onImport() }) else null,
-            showDivider = true,
+        DawnSyncListItem(
+            stringResource(R.string.sheets_v2_import_title), stringResource(R.string.sheets_v2_import_help),
+            onClick = { if (ownsPage() && latestCanOperate) onImport() },
+            showChevron = true, showDivider = true, enabled = active && canOperate,
+            modifier = Modifier.focusRequester(importFocus),
+            trailing = if (previewState.isLoading) {
+                { DawnSyncConnectionIndicator(DawnSyncConnectionState.Checking) }
+            } else null,
         )
-        if (previewState.message.isNotBlank() || state.message.isNotBlank() || previewState.preview != null) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (previewState.message.isNotBlank()) SettingsNote(previewState.message, error = previewState.success == false)
-                if (state.message.isNotBlank()) SettingsNote(state.message, error = state.success == false)
-                previewState.preview?.let { preview ->
-                    Text(stringResource(R.string.sheets_v2_preview_title), style = MaterialTheme.typography.titleMedium)
-                    BackupPreviewDetails(preview, formatter, cloud = false, fullNames = false)
-                    Button(
-                        onClick = {
-                            if (ownsPage() && latestCanOperate && latestPreview === previewState &&
-                                previewState.success == true && previewState.pendingUri != null
-                            ) {
-                                confirmation = previewState
-                            }
-                        },
-                        enabled = canOperate && previewState.success == true && previewState.pendingUri != null,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text(stringResource(R.string.sheets_v2_start_restore)) }
-                }
-            }
-            HorizontalDivider(
-                thickness = DawnDesignTokens.ListHairline,
-                color = rememberDawnSettingsSurfacePalette().divider,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+        if (previewState.success == false && previewState.message.isNotBlank()) {
+            SyncSheetNote(previewState.message, Modifier.padding(16.dp), error = true)
+        }
+        if (state.message.isNotBlank()) {
+            SyncSheetNote(state.message, Modifier.padding(16.dp), error = state.success == false)
         }
     }
+    displayed?.takeIf { active && canOperate && it === previewState }?.let { snapshot ->
+        val preview = snapshot.preview ?: return@let
+        RestoreOptionsSheet(
+            preview = preview,
+            fileName = preview.fileName,
+            returnFocusRequester = importFocus,
+            onDismiss = { displayed = null },
+            canRestore = { ownsPage() && latestCanOperate && latestPreview === snapshot },
+            onRestore = { mode ->
+                displayed = null
+                onConfirmImport(mode)
+            },
+        )
+    }
+}
 
-    // 还原操作需要二次确认，并且只能提交用户打开确认时核对的 SAF 预览。
-    confirmation?.takeIf { active }?.let { snapshot ->
-        val preview = snapshot.preview
-        if (preview != null) {
-            val canConfirm = canOperate && snapshot === previewState && snapshot.pendingUri != null
-            val dismiss = { confirmation = null }
-            DawnActionDialog(
-                title = stringResource(R.string.sheets_v2_local_confirm),
-                icon = Icons.Default.Warning,
-                onDismissRequest = dismiss,
-                onClose = dismiss,
-                isSaving = isProcessing,
-                footer = { enabled ->
-                    SettingsConfirmationActions(
-                        confirmLabel = R.string.sheets_v2_continue_restore,
-                        onDismiss = dismiss,
-                        actionsEnabled = enabled,
-                        confirmEnabled = canConfirm,
-                        destructive = true,
-                    ) {
-                        if (ownsPage() && confirmation === snapshot && snapshot === latestPreview && latestCanOperate) {
-                            confirmation = null
-                            onConfirmImport()
-                        }
-                    }
-                },
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SettingsNote(stringResource(R.string.sheets_v2_local_confirm_warning), error = true)
-                    BackupPreviewDetails(preview, formatter, cloud = false, fullNames = true)
-                    if (snapshot !== previewState) SettingsNote(stringResource(R.string.sheets_v2_preview_changed), error = true)
+/** 数据库进入恢复保护后，将必须重启的提示保留在入口处。 */
+@Composable
+private fun BackupRecoveryBanner() {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        Modifier.fillMaxWidth().padding(12.dp).semantics { liveRegion = LiveRegionMode.Assertive },
+        shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
+        color = scheme.errorContainer,
+        contentColor = scheme.onErrorContainer,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.sheets_v2_recovery_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.sheets_v2_recovery_help), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/** 选模式后仍需单独确认；确认前继续显示触发恢复的同一份备份摘要。 */
+@Composable
+private fun RestoreOptionsSheet(
+    preview: LocalBackupPreview,
+    fileName: String?,
+    onDismiss: () -> Unit,
+    canRestore: () -> Boolean,
+    onRestore: (BackupRestoreMode) -> Unit,
+    returnFocusRequester: FocusRequester? = null,
+) {
+    var mode by remember(preview) { mutableStateOf<BackupRestoreMode?>(null) }
+    val selected = mode
+    val returnFocus = rememberDawnFeedbackFocusReturn(returnFocusRequester)
+    val displayName = fileName?.takeIf {
+        it.isNotBlank() && !it.startsWith("content:", ignoreCase = true) && '/' !in it && '\\' !in it
+    }
+        ?: stringResource(R.string.sync_sheet_backup_file)
+    DawnSyncSheet(
+        title = stringResource(if (selected == null) R.string.sync_sheet_restore else R.string.sync_sheet_confirm_restore),
+        onDismissRequest = onDismiss,
+        returnFocusRequester = returnFocusRequester,
+    ) { enabled, _ ->
+        RestoreOptionsContent(
+            preview = preview,
+            displayName = displayName,
+            selected = selected,
+            enabled = enabled,
+            canRestore = canRestore,
+            onSelectMode = { mode = it },
+            onRestore = { chosen ->
+                returnFocus()
+                onRestore(chosen)
+            },
+        )
+    }
+}
+
+/** 恢复模式选择与确认视图共用同一容器，切换时保持摘要可见并平滑过渡。 */
+@Composable
+private fun RestoreOptionsContent(
+    preview: LocalBackupPreview,
+    displayName: String,
+    selected: BackupRestoreMode?,
+    enabled: Boolean,
+    canRestore: () -> Boolean,
+    onSelectMode: (BackupRestoreMode?) -> Unit,
+    onRestore: (BackupRestoreMode) -> Unit,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    SyncSheetNote(
+        stringResource(R.string.sync_sheet_restore_summary, displayName, preview.semesterCount, preview.courseCount),
+        Modifier.padding(horizontal = 6.dp),
+    )
+    AnimatedContent(
+        targetState = selected,
+        transitionSpec = { DawnMotionTokens.cardTabTransform(reducedMotion) },
+        label = "RestoreOptionsMode",
+    ) { currentMode ->
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (currentMode == null) {
+                DawnSyncSection("") {
+                    DawnSyncListItem(
+                        stringResource(R.string.sync_sheet_courses_only),
+                        stringResource(R.string.sync_sheet_courses_help),
+                        onClick = { if (canRestore()) onSelectMode(BackupRestoreMode.CoursesOnly) },
+                        enabled = enabled && canRestore(),
+                    )
+                    DawnSyncListItem(
+                        stringResource(R.string.sync_sheet_all_data),
+                        stringResource(R.string.sync_sheet_all_help),
+                        onClick = { if (canRestore()) onSelectMode(BackupRestoreMode.AllData) },
+                        showDivider = true, enabled = enabled && canRestore(),
+                    )
                 }
+            } else {
+                val formatter = rememberBackupDateFormatter()
+                SyncSheetNote(
+                    stringResource(R.string.sheets_v2_exported_at, formatter.format(Date(preview.exportTime))) +
+                        " · " + stringResource(R.string.sheets_v2_format_version, preview.version),
+                    Modifier.padding(horizontal = 6.dp),
+                )
+                SyncSheetNote(
+                    stringResource(R.string.sheets_v2_profile_count, preview.profileCount) + " · " +
+                        stringResource(R.string.sheets_v2_rule_count, preview.calendarPolicyCount, preview.dateExceptionCount),
+                    Modifier.padding(horizontal = 6.dp),
+                )
+                if (preview.semesterNames.isNotEmpty()) {
+                    SyncSheetNote(preview.semesterNames.joinToString(" · "), Modifier.padding(horizontal = 6.dp))
+                }
+                SyncSheetNote(
+                    stringResource(
+                        if (currentMode == BackupRestoreMode.CoursesOnly) R.string.sync_sheet_courses_warning
+                        else R.string.sync_sheet_all_warning,
+                    ),
+                    Modifier.padding(horizontal = 6.dp),
+                    error = true,
+                )
+                SyncSheetConfirmation(
+                    enabled = enabled && canRestore(),
+                    confirmLabel = stringResource(R.string.sheets_v2_continue_restore),
+                    onCancel = { onSelectMode(null) },
+                    onConfirm = {
+                        if (canRestore()) onRestore(currentMode)
+                    },
+                )
             }
         }
+    }
+}
+
+/** 记录点击时所见的预览，防止目录切换后复用先前的恢复凭证。 */
+private data class CloudPreviewRequest(
+    val source: WebDavBackupSource,
+    val fileName: String?,
+    val previous: WebDavSyncResult?,
+)
+
+
+@Composable
+private fun SyncSheetNote(
+    message: String,
+    modifier: Modifier = Modifier,
+    error: Boolean = false,
+    accent: Boolean = false,
+) {
+    val palette = rememberDawnSyncBackupPalette()
+    Text(
+        message,
+        if (error) modifier.semantics { liveRegion = LiveRegionMode.Polite } else modifier,
+        color = when {
+            error -> palette.danger
+            accent -> palette.accent
+            else -> palette.textSecondary
+        },
+        fontSize = 12.5.sp, lineHeight = 18.sp,
+    )
+}
+
+@Composable
+private fun SyncSheetConfirmation(
+    enabled: Boolean,
+    confirmLabel: String,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DawnSyncNeutralButton(
+            stringResource(CoreUiR.string.dawn_cancel), onCancel, Modifier.weight(1f), actionRow = true,
+        )
+        DawnSyncTonalButton(confirmLabel, onConfirm, Modifier.weight(1f), enabled = enabled, danger = true)
     }
 }
 

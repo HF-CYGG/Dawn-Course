@@ -1,5 +1,14 @@
 package com.dawncourse.core.domain.model
 
+/** 备份恢复时用户确认的覆盖范围。 */
+enum class BackupRestoreMode {
+    /** 恢复课表档案、学期、课程及其依赖，保留应用设置。 */
+    CoursesOnly,
+
+    /** 沿用完整备份的覆盖范围，包含应用设置。 */
+    AllData,
+}
+
 /**
  * 本地备份数据结构
  *
@@ -80,6 +89,8 @@ data class LocalBackupPreview(
     val dateExceptionCount: Int = 0,
     /** 恢复时会剔除的悬空课次规则数。 */
     val droppedOccurrenceOverrideCount: Int = 0,
+    /** 文件来源提供的显示名，缺失时由界面使用通用名称。 */
+    val fileName: String? = null,
 )
 
 /**
@@ -93,5 +104,7 @@ data class LocalBackupPreviewResult(
     /** 提示文案 */
     val message: String,
     /** 预览数据，失败时为空 */
-    val preview: LocalBackupPreview? = null
+    val preview: LocalBackupPreview? = null,
+    /** 实际预览的文件摘要，用于确认时拒绝已被替换的文件。 */
+    val digest: String? = null,
 )

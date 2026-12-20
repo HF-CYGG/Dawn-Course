@@ -1,6 +1,7 @@
 package com.dawncourse.core.data.repository
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -66,9 +67,15 @@ class ActiveProfileSelectionStore @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
+        /** 课表恢复在同一次偏好提交中写入活动档案、学期和课程简称。 */
+        fun writeRestoredSelection(preferences: MutablePreferences, profileId: Long?) {
+            require(profileId == null || profileId > NO_SELECTION_ID) { "活动课表 ID 无效" }
+            preferences[ACTIVE_PROFILE_ID_KEY] = profileId ?: NO_SELECTION_ID
+        }
+
         /** 新运行时唯一选择键。 */
-        val ACTIVE_PROFILE_ID_KEY = longPreferencesKey("active_profile_id")
-        const val NO_SELECTION_ID = 0L
+        private val ACTIVE_PROFILE_ID_KEY = longPreferencesKey("active_profile_id")
+        private const val NO_SELECTION_ID = 0L
     }
 }

@@ -11,7 +11,8 @@ import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.SemesterCalendarPolicy
 import com.dawncourse.core.domain.model.SyncSourceBinding
 import com.dawncourse.core.domain.model.TimetableProfile
-import com.dawncourse.core.domain.repository.SettingsRepository
+import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.BackupRestoreMode
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -21,7 +22,7 @@ import kotlinx.coroutines.flow.first
 @Singleton
 internal class BackupRestoreCoordinator @Inject constructor(
     private val database: AppDatabase,
-    private val settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepositoryImpl,
     private val activeProfileSelectionStore: ActiveProfileSelectionStore,
     private val profileSelectionCoordinator: ProfileSelectionCoordinator,
     private val databaseStartupRuntime: DatabaseStartupRuntime,
@@ -29,7 +30,10 @@ internal class BackupRestoreCoordinator @Inject constructor(
     private val mutationGate: OperationalDataMutationGate,
     private val startupSnapshotRuntime: StartupSnapshotRuntime,
 ) {
-    suspend fun restore(replacement: ValidatedBackupRestore): Result<Unit> {
+    suspend fun restore(
+        replacement: ValidatedBackupRestore,
+        mode: BackupRestoreMode = BackupRestoreMode.AllData,
+    ): Result<Unit> {
         // 从预置 marker 到补偿完成（或永久阻断）的整个窗口必须独占业务写入，不能让其它
         // Repository 在 Room 与 DataStore 的跨存储协议中间插入事务。
         val lease = mutationGate.acquireLease()
@@ -77,7 +81,15 @@ internal class BackupRestoreCoordinator @Inject constructor(
                                     replaceRoom(profiles, semesters, courses, bindings, replacement.calendarPolicies)
                                 },
                                 restorePreImageRoom = ::restorePreImageRoom,
-                                replaceSettingsAndSelection = ::restoreSettingsAndSelection,
+                                replaceSettingsAndSelection = { settings, selectedSemesterId, activeProfileId ->
+                                    restoreSettingsAndSelection(
+                                        settings,
+                                        selectedSemesterId,
+                                        activeProfileId,
+                                        lease,
+                                        mode,
+                                    )
+                                },
                                 enterRecoveryRequired = {
                                     // 补偿不完整时，在释放独占 lease 前先永久阻断业务写入；随后
                                     // 才发布要求重启的 Runtime 状态，避免任何旧 Repository 继续写库。
@@ -124,15 +136,22 @@ internal class BackupRestoreCoordinator @Inject constructor(
     }
 
     /**
-     * v1/v2 继续保留 legacy selectedSemesterId，v3/v4 则必须额外恢复 active_profile_id。
+     * 恢复解析后的活动课表和学期指针，包括由 v1/v2 旧学期桥接的课表。
      * 两个键共用同一 DataStore；失败时由补偿协议恢复前一快照。
      */
     private suspend fun restoreSettingsAndSelection(
-        settings: com.dawncourse.core.domain.model.AppSettings,
+        settings: AppSettings,
         selectedSemesterId: Long?,
         activeProfileId: Long?,
+        lease: OperationalDataMutationGate.Lease,
+        mode: BackupRestoreMode,
     ) {
-        settingsRepository.restoreAllSettingsAndSelection(settings, selectedSemesterId)
+        if (mode == BackupRestoreMode.CoursesOnly) {
+            // 正向写入使用校验后的备份简称，补偿则使用原课表的简称和指针。
+            settingsRepository.restoreCourseBackupSelection(settings.courseShortNames, selectedSemesterId, activeProfileId, lease)
+            return
+        }
+        settingsRepository.restoreBackupSelection(settings, selectedSemesterId, lease)
         if (activeProfileId == null) {
             activeProfileSelectionStore.clearSelection()
         } else {

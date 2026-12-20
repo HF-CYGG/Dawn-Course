@@ -659,16 +659,52 @@ class SettingsRepositoryImpl @Inject constructor(
     /** 单次 edit 同时写入设置与选择；DataStore 在 transform 成功前不会提交部分状态。 */
     override suspend fun restoreAllSettingsAndSelection(
         settings: AppSettings,
-        selectedSemesterId: Long?
+        selectedSemesterId: Long?,
     ) {
+        mutationGate.withSettingsCommit { writeSettingsAndSelection(settings, selectedSemesterId) }
+    }
+
+    /** 完整在线恢复与补偿已持有写入门禁。 */
+    internal suspend fun restoreBackupSelection(
+        settings: AppSettings,
+        selectedSemesterId: Long?,
+        lease: OperationalDataMutationGate.Lease,
+    ) {
+        lease.requireHeldBy(mutationGate)
+        writeSettingsAndSelection(settings, selectedSemesterId)
+    }
+
+    /** 课程简称按课程主键归属，与新活动指针一起提交，避免旧简称落到复用 ID 的课程。 */
+    internal suspend fun restoreCourseBackupSelection(
+        courseShortNames: Map<Long, String>,
+        selectedSemesterId: Long?,
+        activeProfileId: Long?,
+        lease: OperationalDataMutationGate.Lease,
+    ) {
+        lease.requireHeldBy(mutationGate)
+        commitSettings { preferences ->
+            preferences.writeCourseShortNames(courseShortNames)
+            preferences.writeRestoredSemesterSelection(selectedSemesterId)
+            ActiveProfileSelectionStore.writeRestoredSelection(preferences, activeProfileId)
+        }
+    }
+
+    private suspend fun writeSettingsAndSelection(
+        settings: AppSettings,
+        selectedSemesterId: Long?,
+    ) {
+        commitSettings { preferences ->
+            preferences.writeAllSettings(settings)
+            preferences.writeRestoredSemesterSelection(selectedSemesterId)
+        }
+    }
+
+    private fun MutablePreferences.writeRestoredSemesterSelection(selectedSemesterId: Long?) {
         require(selectedSemesterId == null || selectedSemesterId > 0L) {
             "selected semester id must be positive or null"
         }
-        dataStore.edit { preferences ->
-            preferences.writeAllSettings(settings)
-            preferences[SemesterSelectionStore.SELECTED_SEMESTER_ID_KEY] =
-                selectedSemesterId ?: SemesterSelectionStore.NO_SELECTION_ID
-        }
+        this[SemesterSelectionStore.SELECTED_SEMESTER_ID_KEY] =
+            selectedSemesterId ?: SemesterSelectionStore.NO_SELECTION_ID
     }
 
     /** 写入一旦交给 DataStore，等待其提交回执后才允许释放门禁。 */

@@ -70,7 +70,7 @@ class WebDavSyncRepositoryImpl internal constructor(
         stateRepository: SyncStateRepository,
     ) : this(
         snapshotBuilder::build,
-        restoreCoordinator::restore,
+        { replacement -> restoreCoordinator.restore(replacement) },
         credentialsRepository,
         stateRepository,
         OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build(),

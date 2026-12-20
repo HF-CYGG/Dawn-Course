@@ -1,3 +1,14 @@
 <resources>
     <string name="sync_sheet_wifi">仅 Wi-Fi 下同步</string>
+    <string name="sync_sheet_local_export">导出到本地</string>
+    <string name="sync_sheet_restore">恢复</string>
+    <string name="sync_sheet_backup_file">备份文件</string>
+    <string name="sync_sheet_confirm_restore">确认恢复</string>
+    <string name="sync_sheet_restore_summary">%1$s · %2$d 学期 · %3$d 门课</string>
+    <string name="sync_sheet_courses_only">仅恢复课程数据</string>
+    <string name="sync_sheet_courses_help">保留当前应用外观与偏好设置</string>
+    <string name="sync_sheet_all_data">恢复全部数据</string>
+    <string name="sync_sheet_all_help">覆盖课程表、学期作息与应用设置</string>
+    <string name="sync_sheet_courses_warning">将以这份备份替换本机的课表、学期、调课记录及学期规则。当前应用设置会保留。恢复后无法撤销。</string>
+    <string name="sync_sheet_all_warning">将以这份备份替换本机的课表、学期、调课记录、学期规则和应用设置。恢复后无法撤销。</string>
 </resources>

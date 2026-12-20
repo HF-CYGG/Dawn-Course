@@ -768,10 +768,14 @@ fun SettingsScreen(
                                                     previewState = visiblePreview,
                                                     onExport = guard(::exportBackup),
                                                     onImport = guard(::importBackup),
-                                                    onConfirmImport = guard {
-                                                        if (canOperateLocalBackup() &&
-                                                            viewModel.localBackupPreviewState.value === visiblePreview
-                                                        ) {
+                                                    onConfirmImport = { mode ->
+                                                    if (ownsPage() && canOperateLocalBackup() &&
+                                                        viewModel.localBackupPreviewState.value === visiblePreview
+                                                    ) {
+                                                        viewModel.confirmImportFromPreview(mode)
+                                                    }
+                                                },
+                                            ) {
                                                             viewModel.confirmImportFromPreview()
                                                         }
                                                     },

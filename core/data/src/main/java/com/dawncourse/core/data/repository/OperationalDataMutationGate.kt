@@ -63,6 +63,10 @@ class OperationalDataMutationGate @Inject constructor() {
     ) {
         private var released = false
 
+        internal fun requireHeldBy(owner: OperationalDataMutationGate) {
+            check(gate === owner && !released) { "设置恢复需要当前写入门禁的有效 lease" }
+        }
+
         /**
          * 将门切换为永久阻断。调用方必须在数据库状态不可再被信任时、释放 lease 前调用。
          */

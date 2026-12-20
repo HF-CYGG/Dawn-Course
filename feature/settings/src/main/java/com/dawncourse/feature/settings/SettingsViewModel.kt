@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.core.domain.model.AppFontStyle
 import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.domain.model.DividerType
 import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
@@ -518,11 +519,18 @@ class SettingsViewModel @Inject constructor(
      *
      * @param uri SAF 返回的文件 URI 字符串
      */
-    fun importLocalBackup(uri: String) {
+    fun importLocalBackup(uri: String, mode: BackupRestoreMode = BackupRestoreMode.AllData) {
+        if (_localBackupState.value.isProcessing) return
+        val confirmed = _localBackupPreviewState.value
+        val digest = confirmed.digest?.takeIf { confirmed.success == true && confirmed.pendingUri == uri }
+        if (digest == null) {
+            _localBackupState.value = LocalBackupUiState(success = false, message = "请先预览要还原的备份文件")
+            return
+        }
+        _localBackupState.value = LocalBackupUiState(isProcessing = true)
         viewModelScope.launch {
-            _localBackupState.value = LocalBackupUiState(isProcessing = true)
             _localBackupState.value = runSuspendCatching {
-                importLocalBackupUseCase(uri).toUiState()
+                importLocalBackupUseCase(uri, mode, digest).toUiState()
             }.getOrElse {
                 LocalBackupUiState(success = false, message = "备份还原未完成，请稍后重试")
             }
@@ -578,12 +586,11 @@ class SettingsViewModel @Inject constructor(
      * @param uri SAF 返回的文件 URI 字符串
      */
     fun loadLocalBackupPreview(uri: String) {
+        val loading = LocalBackupPreviewUiState(isLoading = true, pendingUri = uri)
+        if (_localBackupPreviewState.value == loading) return
+        _localBackupPreviewState.value = loading
         viewModelScope.launch {
-            _localBackupPreviewState.value = LocalBackupPreviewUiState(
-                isLoading = true,
-                pendingUri = uri
-            )
-            _localBackupPreviewState.value = runSuspendCatching {
+            val result = runSuspendCatching {
                 readLocalBackupPreviewUseCase(uri).toUiState(uri)
             }.getOrElse {
                 LocalBackupPreviewUiState(
@@ -592,6 +599,7 @@ class SettingsViewModel @Inject constructor(
                     pendingUri = uri,
                 )
             }
+            if (_localBackupPreviewState.value === loading) _localBackupPreviewState.value = result
         }
     }
 
@@ -600,7 +608,7 @@ class SettingsViewModel @Inject constructor(
      *
      * 依赖之前的预览结果保存的 URI。
      */
-    fun confirmImportFromPreview() {
+    fun confirmImportFromPreview(mode: BackupRestoreMode = BackupRestoreMode.AllData) {
         val pendingUri = _localBackupPreviewState.value.pendingUri
         if (pendingUri.isNullOrBlank()) {
             _localBackupState.value = LocalBackupUiState(
@@ -610,7 +618,7 @@ class SettingsViewModel @Inject constructor(
             )
             return
         }
-        importLocalBackup(pendingUri)
+        importLocalBackup(pendingUri, mode)
     }
 
     /**
@@ -1177,7 +1185,8 @@ data class LocalBackupPreviewUiState(
     val success: Boolean? = null,
     val message: String = "",
     val preview: LocalBackupPreview? = null,
-    val pendingUri: String? = null
+    val pendingUri: String? = null,
+    internal val digest: String? = null,
 )
 
 /**
@@ -1212,6 +1221,7 @@ private fun LocalBackupPreviewResult.toUiState(pendingUri: String): LocalBackupP
         success = success,
         message = message,
         preview = preview,
-        pendingUri = pendingUri
+        pendingUri = pendingUri,
+        digest = digest,
     )
 }
