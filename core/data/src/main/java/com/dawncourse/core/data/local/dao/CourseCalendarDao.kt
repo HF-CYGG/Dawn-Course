@@ -40,4 +40,7 @@ interface CourseCalendarDao {
 
     @Upsert
     suspend fun save(policy: CourseCalendarEntity)
+
+    @Query("DELETE FROM course_calendar_policies WHERE semesterId = :semesterId")
+    suspend fun delete(semesterId: Long)
 }
