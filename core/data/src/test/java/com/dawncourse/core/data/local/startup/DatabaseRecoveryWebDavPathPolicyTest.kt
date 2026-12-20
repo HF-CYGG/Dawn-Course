@@ -1,5 +1,6 @@
 package com.dawncourse.core.data.local.startup
 
+import okhttp3.Request
 import org.junit.Assert.assertNotSame
 import java.util.concurrent.atomic.AtomicReference
 import com.dawncourse.core.domain.model.BackupRestoreMode
@@ -123,6 +124,18 @@ class DatabaseRecoveryWebDavPathPolicyTest {
     }
 
     @Test
+    fun automaticUploadRechecksReadinessBeforeAnyWebDavRequest() = runBlocking {
+        val fixture = FakeWebDav()
+        val repository = fixture.repository()
+
+        val deferred = repository.uploadBackup(WebDavUploadRequest.Automatic) { false }
+        assertFalse(deferred.success)
+        assertEquals(SyncErrorCode.NETWORK_ERROR, deferred.code)
+        assertTrue(fixture.requests.isEmpty())
+        assertTrue(repository.uploadBackup(WebDavUploadRequest.Manual) { error("手动上传不检查自动备份约束") }.success)
+    }
+
+    @Test
     fun archiveBodyMustMatchItsIdBeforePreviewAndAgainBeforeRestore() = runBlocking {
         val fixture = FakeWebDav()
         val repository = fixture.repository()
@@ -181,6 +194,7 @@ class DatabaseRecoveryWebDavPathPolicyTest {
         val state = MutableStateFlow(LastSyncInfo())
         val restoredProfiles = mutableListOf<String>()
         val restoreModes = mutableListOf<BackupRestoreMode>()
+        val requests = mutableListOf<Request>()
         var currentWrites = 0
             private set
         private val profile = TimetableProfile(1, "00000000-0000-0000-0000-000000000001", "合成课表")
@@ -201,6 +215,7 @@ class DatabaseRecoveryWebDavPathPolicyTest {
             )
             val client = OkHttpClient.Builder().apply(configureClient).addInterceptor { chain ->
                 val request = chain.request()
+                requests += request
                 val name = request.url.pathSegments.last()
                 val previous = files[name]
                 val code = when (request.method) {
