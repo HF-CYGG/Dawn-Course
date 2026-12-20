@@ -155,8 +155,8 @@ private fun TimetableFeedbackEffect(viewModel: TimetableViewModel) {
                     when (event) {
                         is TimetableFeedbackEvent.Notice -> {
                             val kind = when (event.notice) {
-                                TimetableNotice.UNDO_COMPLETED -> FeedbackKind.SUCCESS
-                                TimetableNotice.UNDO_REJECTED -> FeedbackKind.ERROR
+                                TimetableNotice.FOLLOWED, TimetableNotice.UNDO_COMPLETED -> FeedbackKind.SUCCESS
+                                TimetableNotice.OPERATION_FAILED, TimetableNotice.UNDO_REJECTED, TimetableNotice.FOLLOW_FAILED -> FeedbackKind.ERROR
                                 TimetableNotice.SCOPE_CHANGED, TimetableNotice.DELETE_TARGET_CHANGED -> FeedbackKind.WARNING
                             }
                             feedback.showToast(resources.getString(event.notice.messageRes), kind)

@@ -96,10 +96,13 @@ internal sealed interface TimetableFeedbackEvent {
 
 /** 课表操作反馈使用本地化资源，仓库异常不直接进入轻提示。 */
 internal enum class TimetableNotice(val messageRes: Int) {
+    OPERATION_FAILED(R.string.timetable_feedback_operation_failed),
     SCOPE_CHANGED(R.string.timetable_feedback_scope_changed),
     DELETE_TARGET_CHANGED(R.string.timetable_feedback_delete_target_changed),
     UNDO_REJECTED(R.string.timetable_feedback_undo_rejected),
     UNDO_COMPLETED(R.string.timetable_feedback_undo_completed),
+    FOLLOWED(R.string.timetable_feedback_followed),
+    FOLLOW_FAILED(R.string.timetable_feedback_follow_failed),
 }
 
 /**
@@ -135,7 +138,7 @@ class TimetableViewModel @Inject constructor(
 
     /** 用户操作异常的固定文案，不携带数据库或凭据详情。 */
     private fun reportOperationFailure() {
-        _userMessage.value = "操作未完成，请稍后重试"
+        showNotice(TimetableNotice.OPERATION_FAILED)
     }
 
     private val activeProfileId = MutableStateFlow<Long?>(null)
@@ -186,7 +189,7 @@ class TimetableViewModel @Inject constructor(
         }
     }
 
-    private fun showNotice(notice: TimetableNotice) {
+    internal fun showNotice(notice: TimetableNotice) {
         feedback.trySend(TimetableFeedbackEvent.Notice(notice))
     }
 
@@ -234,7 +237,7 @@ class TimetableViewModel @Inject constructor(
                     current != null && followedCourseNotification.post(active.profile.uuid, current)
                 } == true
             }.getOrDefault(false)
-            _userMessage.value = if (followed) "已关注本节课" else "无法关注这节课，请检查该课是否正在进行及通知权限"
+            showNotice(if (followed) TimetableNotice.FOLLOWED else TimetableNotice.FOLLOW_FAILED)
         }
     }
 
