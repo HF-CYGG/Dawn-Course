@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="timetable_feedback_scope_changed">活动课表已变化，请刷新后重试</string>
+    <string name="timetable_feedback_delete_target_changed">待删除的课程已变化，请刷新后重试</string>
+    <string name="timetable_feedback_undo_rejected">无法撤销此次删除，请刷新课表查看当前课程</string>
+    <string name="timetable_feedback_undo_completed">已撤销删除</string>
+    <plurals name="timetable_feedback_deleted">
+        <item quantity="other">已删除 %1$d 个课程时段</item>
+    </plurals>
+</resources>

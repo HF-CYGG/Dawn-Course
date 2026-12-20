@@ -27,7 +27,9 @@ import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.usecase.RunTimetableSyncUseCase
 import com.dawncourse.core.domain.model.TimetableSyncResult
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
@@ -86,6 +88,20 @@ internal fun recoverTimetableUiFlow(upstream: Flow<TimetableUiState>): Flow<Time
         if (failure is Exception) emit(timetableFlowFailureState()) else throw failure
     }
 
+/** 删除事件携带一次性批次，普通提示与可撤销动作分别消费。 */
+internal sealed interface TimetableFeedbackEvent {
+    data class Notice(val notice: TimetableNotice) : TimetableFeedbackEvent
+    data class Deleted(val batch: TimetableDeleteUndo.Batch) : TimetableFeedbackEvent
+}
+
+/** 课表操作反馈使用本地化资源，仓库异常不直接进入轻提示。 */
+internal enum class TimetableNotice(val messageRes: Int) {
+    SCOPE_CHANGED(R.string.timetable_feedback_scope_changed),
+    DELETE_TARGET_CHANGED(R.string.timetable_feedback_delete_target_changed),
+    UNDO_REJECTED(R.string.timetable_feedback_undo_rejected),
+    UNDO_COMPLETED(R.string.timetable_feedback_undo_completed),
+}
+
 /**
  * 课表功能 ViewModel
  *
@@ -109,7 +125,10 @@ class TimetableViewModel @Inject constructor(
     private val singleOccurrenceAdjustments: SingleOccurrenceAdjustments,
 ) : ViewModel() {
 
-    private var lastActiveScope: CourseAdjustmentScope? = null
+    private val deleteUndo = TimetableDeleteUndo()
+    internal val pendingDeleteBatches = deleteUndo.batches
+    private val feedback = Channel<TimetableFeedbackEvent>(Channel.UNLIMITED)
+    internal val feedbackEvents = feedback.receiveAsFlow()
 
     private val _userMessage = MutableStateFlow<String?>(null)
     val userMessage: StateFlow<String?> = _userMessage
@@ -124,10 +143,7 @@ class TimetableViewModel @Inject constructor(
     /** 根界面已经读取活动课表；沿用相同身份查询账号并清理上一个课表的撤销状态。 */
     fun updateActiveTimetable(context: ActiveTimetableContext?) {
         val scope = context?.semester?.let { CourseAdjustmentScope(it.profileId, it.id, context.profile.uuid) }
-        if (scope != lastActiveScope) {
-            lastActiveScope = scope
-            invalidatePendingUndo()
-        }
+        deleteUndo.updateScope(scope)
         activeProfileId.value = context?.profile?.id
     }
 
@@ -170,25 +186,11 @@ class TimetableViewModel @Inject constructor(
         }
     }
 
-    private data class DeletedCoursesUndo(
-        val scope: CourseAdjustmentScope,
-        val snapshot: CourseRepository.DeletedCoursesSnapshot,
-    )
-
-    // 删除操作的撤销栈，连同触发时的 Profile/学期作用域最多保存 5 步。
-    private val deletedCoursesStack = ArrayDeque<DeletedCoursesUndo>()
-
-    /**
-     * 作用域切换时失效待处理的删除撤销：清空撤销栈并撤下仍在显示的删除提示。
-     *
-     * 仅在确实存在待撤销记录时才清理提示，避免误清其他无关的用户消息。
-     * 根投影的作用域更新与课程操作同在主调度器执行，无需额外同步。
-     */
-    private fun invalidatePendingUndo() {
-        if (deletedCoursesStack.isEmpty()) return
-        deletedCoursesStack.clear()
-        _userMessage.value = null
+    private fun showNotice(notice: TimetableNotice) {
+        feedback.trySend(TimetableFeedbackEvent.Notice(notice))
     }
+
+    internal fun discardDeleteUndo(batch: TimetableDeleteUndo.Batch) = deleteUndo.discard(batch)
 
     /**
      * 标记用户消息已显示
@@ -292,15 +294,22 @@ class TimetableViewModel @Inject constructor(
     /**
      * 删除课程（支持撤销）
      *
-     * 将待删除的课程存入撤销栈，然后从数据库中删除。
+     * 事务成功后才发布具体删除批次，并绑定事务返回的原始快照。
      *
      * @param courses 要删除的课程列表
      */
-    fun deleteCoursesWithUndo(courses: List<Course>) {
+    fun deleteCoursesWithUndo(courses: List<Course>) = deleteCoursesWithUndo(courses, expectedScope = null)
+
+    /** 确认窗口传回展示该课程时的作用域，防止备份恢复后同一数值 ID 误指新课表。 */
+    internal fun deleteCoursesWithUndo(courses: List<Course>, expectedScope: CourseAdjustmentScope?) {
+        val origin = captureActiveScope(courses)
+        if (origin == null || (expectedScope != null && expectedScope != origin.scope)) {
+            showNotice(TimetableNotice.SCOPE_CHANGED)
+            return
+        }
         viewModelScope.launch {
-            val scope = captureActiveScope(courses)
-                ?: return@launch showUserMessage("活动课表已变化，请刷新后重试")
-            val (profileId, semesterId, profileUuid) = scope
+            if (origin !== deleteUndo.activeScope) return@launch showNotice(TimetableNotice.SCOPE_CHANGED)
+            val (profileId, semesterId, profileUuid) = origin.scope
             val snapshot = runSuspendCatching {
                 repository.deleteCoursesIfScopeActive(
                     profileId = profileId,
@@ -315,49 +324,32 @@ class TimetableViewModel @Inject constructor(
                 }.getOrDefault(false)
                 when {
                     active?.profile?.id != profileId || active.profile.uuid != profileUuid || active.semester?.id != semesterId ->
-                        showUserMessage("活动课表已变化，请刷新后重试")
-                    disappeared -> showUserMessage("待删除的课程已变化，请刷新后重试")
+                        showNotice(TimetableNotice.SCOPE_CHANGED)
+                    disappeared -> showNotice(TimetableNotice.DELETE_TARGET_CHANGED)
                     else -> reportOperationFailure()
                 }
                 return@launch
             }
-            if (lastActiveScope == scope) {
-                deletedCoursesStack.addFirst(DeletedCoursesUndo(scope, snapshot))
-                if (deletedCoursesStack.size > 5) deletedCoursesStack.removeLast()
-                _userMessage.value = if (snapshot.courses.size == 1) {
-                    "课程已删除"
-                } else {
-                    "已删除 ${snapshot.courses.size} 个课程时段"
-                }
+            deleteUndo.record(origin, snapshot)?.let { batch ->
+                feedback.trySend(TimetableFeedbackEvent.Deleted(batch))
             }
         }
     }
 
-    /**
-     * 撤销上一次删除操作
-     *
-     * 使用原子删除返回的课程和课次规则快照恢复同一次删除。
-     */
-    fun undoDelete() {
-        val undo = deletedCoursesStack.firstOrNull() ?: return
+    /** 只恢复提示所属的这一批课程和课次规则。 */
+    internal fun undoDelete(batch: TimetableDeleteUndo.Batch) {
+        val snapshot = deleteUndo.take(batch) ?: return
+        val scope = batch.activeScope.scope
         viewModelScope.launch {
-            if (lastActiveScope != undo.scope) return@launch
-            val result = runSuspendCatching { repository.restoreCoursesIfScopeActive(
-                profileId = undo.scope.profileId,
-                semesterId = undo.scope.semesterId,
-                snapshot = undo.snapshot,
-            ) }.getOrElse {
-                reportOperationFailure()
-                return@launch
+            if (deleteUndo.activeScope !== batch.activeScope) return@launch
+            val result = runSuspendCatching {
+                repository.restoreCoursesIfScopeActive(scope.profileId, scope.semesterId, snapshot)
             }
-            when (result) {
-                CourseRepository.AtomicSaveResult.Success -> {
-                    deletedCoursesStack.remove(undo)
-                    if (lastActiveScope == undo.scope) {
-                        _userMessage.value = "已撤销删除"
-                    }
-                }
-                is CourseRepository.AtomicSaveResult.Rejected -> _userMessage.value = result.message
+            if (deleteUndo.activeScope !== batch.activeScope) return@launch
+            when (result.getOrNull()) {
+                CourseRepository.AtomicSaveResult.Success -> showNotice(TimetableNotice.UNDO_COMPLETED)
+                is CourseRepository.AtomicSaveResult.Rejected -> showNotice(TimetableNotice.UNDO_REJECTED)
+                null -> reportOperationFailure()
             }
         }
     }
@@ -422,7 +414,7 @@ class TimetableViewModel @Inject constructor(
         val targetOriginId = if (course.originId == 0L) course.id else course.originId
         
         viewModelScope.launch {
-            val (profileId, semesterId) = captureActiveScope(listOf(course))
+            val (profileId, semesterId) = captureActiveScope(listOf(course))?.scope
                 ?: return@launch showUserMessage("活动课表已变化，请刷新后重试")
             val result = runSuspendCatching { repository.undoRescheduleIfScopeActive(
                 profileId = profileId,
@@ -439,10 +431,10 @@ class TimetableViewModel @Inject constructor(
         }
     }
 
-    private fun captureActiveScope(courses: List<Course>): CourseAdjustmentScope? {
+    private fun captureActiveScope(courses: List<Course>): TimetableDeleteUndo.ActiveScope? {
         if (courses.isEmpty()) return null
-        val scope = lastActiveScope ?: return null
-        if (courses.any { course -> course.semesterId != scope.semesterId || course.id <= 0L }) return null
-        return scope
+        val origin = deleteUndo.activeScope ?: return null
+        if (courses.any { course -> course.semesterId != origin.scope.semesterId || course.id <= 0L }) return null
+        return origin
     }
 }

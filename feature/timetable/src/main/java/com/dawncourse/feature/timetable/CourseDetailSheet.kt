@@ -1,5 +1,6 @@
 package com.dawncourse.feature.timetable
 
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -329,7 +330,17 @@ fun DeleteConfirmationDialog(
     val distinctTimeSlots = remember(coursesToDelete) {
         coursesToDelete.distinctBy { Triple(it.dayOfWeek, it.startSection, it.duration) }
     }
-    val isMultiple = distinctTimeSlots.size > 1
+    if (distinctTimeSlots.size <= 1) {
+        DawnConfirmDialog(
+            onDismissRequest = onDismiss,
+            title = stringResource(R.string.course_v2_delete_title),
+            message = stringResource(R.string.course_v2_delete_single, targetCourse.name),
+            onConfirm = { onConfirmDelete(coursesToDelete) },
+            confirmText = stringResource(R.string.course_v2_delete),
+            destructive = true,
+        )
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val destructive = ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
 
@@ -339,40 +350,32 @@ fun DeleteConfirmationDialog(
         onClose = onDismiss,
         actions = { available ->
             TextButton(onClick = onDismiss, enabled = available) { Text(stringResource(CoreUiR.string.dawn_cancel)) }
-            if (!isMultiple) {
-                Button(onClick = { onConfirmDelete(coursesToDelete) }, enabled = available, colors = destructive) {
-                    Text(stringResource(R.string.course_v2_delete))
-                }
-            }
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                if (isMultiple) stringResource(R.string.course_v2_delete_choice, distinctTimeSlots.size)
-                else stringResource(R.string.course_v2_delete_single, targetCourse.name),
+                stringResource(R.string.course_v2_delete_choice, distinctTimeSlots.size),
                 style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
             )
-            if (isMultiple) {
-                FilledTonalButton(
-                    onClick = {
-                        val duplicates = coursesToDelete.filter {
-                            it.dayOfWeek == targetCourse.dayOfWeek &&
-                                it.startSection == targetCourse.startSection && it.duration == targetCourse.duration
-                        }
-                        onConfirmDelete(duplicates)
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) { Text(stringResource(R.string.course_v2_delete_slot)) }
-                Button(
-                    onClick = { onConfirmDelete(coursesToDelete) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    colors = destructive,
-                ) {
-                    Text(
-                        stringResource(R.string.course_v2_delete_all, distinctTimeSlots.size),
-                        style = MaterialTheme.typography.labelLarge.tabularNumbers(),
-                    )
-                }
+            FilledTonalButton(
+                onClick = {
+                    val duplicates = coursesToDelete.filter {
+                        it.dayOfWeek == targetCourse.dayOfWeek &&
+                            it.startSection == targetCourse.startSection && it.duration == targetCourse.duration
+                    }
+                    onConfirmDelete(duplicates)
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text(stringResource(R.string.course_v2_delete_slot)) }
+            Button(
+                onClick = { onConfirmDelete(coursesToDelete) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = destructive,
+            ) {
+                Text(
+                    stringResource(R.string.course_v2_delete_all, distinctTimeSlots.size),
+                    style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                )
             }
         }
     }

@@ -1,5 +1,12 @@
 package com.dawncourse.feature.timetable
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.dawncourse.core.ui.feedback.DawnToastHandle
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
+import kotlinx.coroutines.launch
 import android.os.Trace
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -99,6 +105,7 @@ fun TimetableRoute(
     val now = clock.collectAsStateWithLifecycle()
     val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
     val boundProvider by viewModel.boundProvider.collectAsStateWithLifecycle()
+    TimetableFeedbackEffect(viewModel)
     
     TimetableScreen(
         uiState = uiState,
@@ -120,14 +127,68 @@ fun TimetableRoute(
         onSettingsClick = onSettingsClick,
         onCourseClick = onCourseClick,
         onUndoReschedule = { viewModel.undoReschedule(it) },
-        onConfirmDelete = { viewModel.deleteCoursesWithUndo(it) },
-        onUndoDelete = { viewModel.undoDelete() },
+        onConfirmDelete = { scope, courses -> viewModel.deleteCoursesWithUndo(courses, scope) },
         onQuickAdd = onQuickAdd,
         onSaveShortName = viewModel::saveShortName,
         onFollowCourse = viewModel::followCourse,
         onApplyOccurrenceAdjustment = viewModel::applyCourseAdjustment,
         onUndoOccurrenceAdjustment = viewModel::undoCourseAdjustment,
     )
+}
+
+/** 收集一次性反馈，并跟随已撤销、过期或切换课表的批次关闭对应提示。 */
+@Composable
+private fun TimetableFeedbackEffect(viewModel: TimetableViewModel) {
+    val feedback = LocalDawnFeedback.current ?: return
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val resources = LocalResources.current
+    LaunchedEffect(viewModel, feedback, lifecycleOwner, resources) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val handles = mutableMapOf<TimetableDeleteUndo.Batch, DawnToastHandle>()
+            try {
+                launch {
+                    viewModel.pendingDeleteBatches.collect { pending ->
+                        handles.keys.filterNot { it in pending }.forEach { handles.remove(it)?.dismiss() }
+                    }
+                }
+                viewModel.feedbackEvents.collect { event ->
+                    when (event) {
+                        is TimetableFeedbackEvent.Notice -> {
+                            val kind = when (event.notice) {
+                                TimetableNotice.UNDO_COMPLETED -> FeedbackKind.SUCCESS
+                                TimetableNotice.UNDO_REJECTED -> FeedbackKind.ERROR
+                                TimetableNotice.SCOPE_CHANGED, TimetableNotice.DELETE_TARGET_CHANGED -> FeedbackKind.WARNING
+                            }
+                            feedback.showToast(resources.getString(event.notice.messageRes), kind)
+                        }
+                        is TimetableFeedbackEvent.Deleted -> {
+                            val batch = event.batch
+                            if (batch !in viewModel.pendingDeleteBatches.value) return@collect
+                            val count = batch.snapshot.courses.size
+                            val handle = feedback.showToast(
+                                message = resources.getQuantityString(R.plurals.timetable_feedback_deleted, count, count),
+                                kind = FeedbackKind.SUCCESS,
+                                actionLabel = resources.getString(R.string.course_v2_undo),
+                                onAction = { viewModel.undoDelete(batch) },
+                                actionKey = batch,
+                            )
+                            handles[batch] = handle
+                            launch {
+                                handle.awaitDismissed()
+                                handles.remove(batch)
+                                viewModel.discardDeleteUndo(batch)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                handles.toList().forEach { (batch, handle) ->
+                    handle.dismiss()
+                    viewModel.discardDeleteUndo(batch)
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -149,7 +210,6 @@ fun TimetableRoute(
  * @param onCourseClick 课程点击回调
  * @param onUndoReschedule 撤销调课回调
  * @param onConfirmDelete 确认删除回调
- * @param onUndoDelete 撤销删除回调
  */
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -168,8 +228,7 @@ internal fun TimetableScreen(
     onSettingsClick: () -> Unit,
     onCourseClick: (Long) -> Unit,
     onUndoReschedule: (Course) -> Unit,
-    onConfirmDelete: (List<Course>) -> Unit,
-    onUndoDelete: () -> Unit,
+    onConfirmDelete: (CourseAdjustmentScope, List<Course>) -> Unit,
     onQuickAdd: ((TimetableQuickAdd) -> Unit)? = null,
     onSaveShortName: ((Course, String) -> Unit)? = null,
     onFollowCourse: ((CourseOccurrence) -> Unit)? = null,
@@ -192,9 +251,10 @@ internal fun TimetableScreen(
     // 调课入口持有用户实际选中的课程快照。
     var rescheduleCourse by remember(adjustmentScope) { mutableStateOf<Course?>(null) }
     // 待删除的课程列表（用于显示确认弹窗）
-    var coursesToDelete by remember { mutableStateOf<List<Course>?>(null) }
+    var coursesToDelete by remember(adjustmentScope) { mutableStateOf<List<Course>?>(null) }
     // 待删除的目标课程（用于区分“仅删除本时段”）
-    var targetCourseForDelete by remember { mutableStateOf<Course?>(null) }
+    var targetCourseForDelete by remember(adjustmentScope) { mutableStateOf<Course?>(null) }
+    val currentAdjustmentScope by rememberUpdatedState(adjustmentScope)
     
     // 标记是否已自动滚动到当前周 (使用 rememberSaveable 在配置变更/导航返回时保持状态，冷启动时重置)
     var hasScrolledToCurrentWeek by rememberSaveable { mutableStateOf(false) }
@@ -229,19 +289,7 @@ internal fun TimetableScreen(
     // 显示 Snackbar
     LaunchedEffect(userMessage) {
         if (userMessage != null) {
-            val showUndo = userMessage.startsWith("课程已删除") || userMessage.startsWith("已删除")
-            val result = if (showUndo) {
-                snackbarHostState.showSnackbar(
-                    message = userMessage,
-                    actionLabel = "撤销",
-                    withDismissAction = true
-                )
-            } else {
-                snackbarHostState.showSnackbar(message = userMessage)
-            }
-            if (showUndo && result == SnackbarResult.ActionPerformed) {
-                onUndoDelete()
-            }
+            snackbarHostState.showSnackbar(message = userMessage)
             onUserMessageShown()
         }
     }
@@ -749,7 +797,9 @@ internal fun TimetableScreen(
             coursesToDelete = currentCoursesToDelete,
             targetCourse = currentTargetCourseForDelete,
             onConfirmDelete = { courses ->
-                onConfirmDelete(courses)
+                if (adjustmentScope != null && adjustmentScope == currentAdjustmentScope) {
+                    onConfirmDelete(adjustmentScope, courses)
+                }
                 coursesToDelete = null
                 targetCourseForDelete = null
             },
