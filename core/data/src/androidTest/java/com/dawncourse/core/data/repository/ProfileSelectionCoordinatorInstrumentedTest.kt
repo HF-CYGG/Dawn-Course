@@ -2,6 +2,7 @@ package com.dawncourse.core.data.repository
 
 import com.dawncourse.core.domain.repository.CredentialBindingMutationResult
 import com.dawncourse.core.domain.model.SyncCredentialType
+import com.dawncourse.core.domain.edusync.EduSyncReviewDecision
 import com.dawncourse.core.domain.edusync.EduSyncTarget
 import com.dawncourse.core.domain.edusync.EduSyncState
 import com.dawncourse.core.domain.edusync.EduSyncRemoteSnapshot
@@ -1391,6 +1392,70 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         val refreshed = requireNotNull(profiles.previewDeletion(profileId))
         assertEquals(beforeAdd.copy(semesterRevisions = refreshed.semesterRevisions), refreshed)
         assertTrue(beforeRemove.semesterRevisions != refreshed.semesterRevisions)
+    }
+
+    @Test
+    fun equalCountEduSyncReplacementRejectsOldProfileDeletionAndPreservesTheCommittedTarget() = runBlocking {
+        val profileId = insertProfile("教务测试课表", 0)
+        val fallbackId = insertProfile("备用课表", 1)
+        val activeSemesterId = insertSemester(profileId)
+        val syncedSemesterId = insertSemester(profileId)
+        val active = activateTestSemester(profileId, activeSemesterId)
+        val activeScope = ScheduleScope(active.profile.uuid, activeSemesterId)
+        val syncedScope = ScheduleScope(active.profile.uuid, syncedSemesterId)
+        val binding = SyncSourceBindingEntity(
+            UUID.randomUUID().toString(), profileId, syncedSemesterId, SyncProviderType.ZF.name, 1, 1,
+        )
+        database.syncSourceBindingDao().insert(binding)
+        val target = EduSyncTarget(syncedScope, binding.sourceBindingId)
+        val vault = CredentialsRepositoryImpl(ApplicationProvider.getApplicationContext(), database.timetableProfileDao(),
+            database.semesterDao(), SemesterSelectionStore(failingDataStore))
+        val sync = EduSyncRepositoryImpl(database, mutationGate, vault, startupSnapshotRuntime, activeStore)
+        sync.pinRemoteTerm(target, "synthetic-term").getOrThrow()
+        val oldRow = EduSyncRemoteCourse(EduSyncRemoteKey("first-course", "first-slot"),
+            course(0, 0, false).copy(name = "替换前的合成课程").toDomain())
+        val originalRun = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+        sync.reportStage(originalRun.id, EduSyncState.FETCHING).getOrThrow()
+        val initial = sync.acceptSnapshot(originalRun.id, verifiedEduSnapshot(target, listOf(oldRow))).getOrThrow()
+        assertEquals(1, initial.appliedCount)
+        assertEquals(EduSyncState.SUCCESS, sync.acknowledgeEffects(originalRun.id).getOrThrow().state)
+        val oldCourse = database.courseDao().getCoursesBySemesterOnce(syncedSemesterId).single()
+
+        val profiles = TimetableProfileRepositoryImpl(coordinator)
+        val confirmed = requireNotNull(profiles.previewDeletion(profileId))
+        assertTrue(confirmed.canDelete)
+        assertEquals(1, confirmed.courseCount)
+        assertEquals(setOf(activeScope, syncedScope), confirmed.semesterRevisions.keys)
+
+        val newRow = EduSyncRemoteCourse(
+            EduSyncRemoteKey("second-course", "second-slot"), oldRow.course.copy(name = "替换后的合成课程"),
+        )
+        val replacementRun = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+        sync.reportStage(replacementRun.id, EduSyncState.FETCHING).getOrThrow()
+        val staged = sync.acceptSnapshot(replacementRun.id, verifiedEduSnapshot(target, listOf(newRow))).getOrThrow()
+        assertEquals(EduSyncState.CONFLICT_PENDING, staged.state)
+        val removal = sync.readReview(replacementRun.id).getOrThrow().changes.single { it.after == null }
+        val applied = sync.applyReview(replacementRun.id, mapOf(removal.id to EduSyncReviewDecision.ADOPT_REMOTE)).getOrThrow()
+        assertEquals(2, applied.appliedCount)
+        val newCourse = database.courseDao().getCoursesBySemesterOnce(syncedSemesterId).single()
+        assertEquals(newRow.course.name, newCourse.name)
+        assertTrue(oldCourse.id != newCourse.id)
+
+        val refreshed = requireNotNull(profiles.previewDeletion(profileId))
+        assertEquals(confirmed.copy(semesterRevisions = refreshed.semesterRevisions), refreshed)
+        assertEquals(confirmed.semesterRevisions.getValue(activeScope), refreshed.semesterRevisions.getValue(activeScope))
+        val beforeRevision = confirmed.semesterRevisions.getValue(syncedScope)
+        val afterRevision = refreshed.semesterRevisions.getValue(syncedScope)
+        assertEquals(beforeRevision.generation, afterRevision.generation)
+        assertTrue(afterRevision.revision > beforeRevision.revision)
+
+        assertEquals(ProfileMutationResult.Rejected("删除影响已变化，请重新打开删除预览"), profiles.delete(confirmed))
+        assertEquals(refreshed, profiles.previewDeletion(profileId))
+        assertEquals(active, profiles.getActiveContext())
+        assertEquals(profileId, activeStore.rawActiveProfileId.first())
+        assertEquals(listOf(newCourse), database.courseDao().getCoursesBySemesterOnce(syncedSemesterId))
+        assertEquals(binding, database.syncSourceBindingDao().getBySemesterOnce(syncedSemesterId))
+        assertTrue(database.timetableProfileDao().getProfileById(fallbackId) != null)
     }
 
     @Test
