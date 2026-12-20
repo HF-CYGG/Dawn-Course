@@ -16,8 +16,15 @@ interface WebDavSyncRepository {
      */
     suspend fun fetchRemoteInfo(source: WebDavBackupSource = WebDavBackupSource.Latest): WebDavSyncResult
 
-    /** 上传本地备份。只有手动操作可取得覆盖确认。 */
-    suspend fun uploadBackup(request: WebDavUploadRequest): WebDavSyncResult
+    /**
+     * 上传本地备份。只有手动操作可取得覆盖确认。
+     *
+     * @param canStart 自动任务取得同步操作锁后复核当前执行条件
+     */
+    suspend fun uploadBackup(
+        request: WebDavUploadRequest,
+        canStart: suspend () -> Boolean = { true },
+    ): WebDavSyncResult
 
     /** 下载并恢复已预览的版本。旧调用未提供预览时，仓库会拒绝恢复。 */
     suspend fun downloadBackup(revision: WebDavRestoreRevision? = null): WebDavSyncResult

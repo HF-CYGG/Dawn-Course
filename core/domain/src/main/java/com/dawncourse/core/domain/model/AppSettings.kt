@@ -117,6 +117,8 @@ data class AppSettings(
     val backgroundBrightness: Float = 1.0f,
     /** 已保存的课程显示简称，以课程主键为索引。缺项时显示课程原名。 */
     val courseShortNames: Map<Long, String> = emptyMap(),
+    /** 自动备份的网络限制，旧设置继续允许移动网络。 */
+    val webDavAutoSyncWifiOnly: Boolean = false,
 ) {
     /** 可见的自定义简称所引用的课程 ID，用于保护只读课表投影。 */
     fun courseIdsWithShortNames(): Set<Long> = courseShortNames.filterValues(String::isNotBlank).keys

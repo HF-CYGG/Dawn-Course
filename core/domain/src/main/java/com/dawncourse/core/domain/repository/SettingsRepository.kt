@@ -286,6 +286,9 @@ interface SettingsRepository {
      */
     suspend fun setWebDavAutoSyncIntervalUnit(unit: WebDavAutoSyncIntervalUnit)
 
+    /** 设置自动备份是否仅在 Wi-Fi 下运行。 */
+    suspend fun setWebDavAutoSyncWifiOnly(wifiOnly: Boolean)
+
     /**
      * 设置忽略的更新版本号
      *

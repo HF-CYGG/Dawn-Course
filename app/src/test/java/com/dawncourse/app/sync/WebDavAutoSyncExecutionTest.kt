@@ -16,8 +16,7 @@ class WebDavAutoSyncExecutionTest {
     fun `准备态异常被转换为 retry`() = runBlocking {
         val outcome = WebDavAutoSyncExecution.execute(
             readiness = { error("database unavailable") },
-            isEnabled = { error("settings must not run") },
-            upload = { error("upload must not run") },
+            availability = { error("settings must not run") },
         )
 
         assertEquals(WebDavAutoSyncOutcome.RETRY, outcome)
@@ -27,8 +26,7 @@ class WebDavAutoSyncExecutionTest {
     fun `设置读取异常被转换为 retry`() = runBlocking {
         val outcome = WebDavAutoSyncExecution.execute(
             readiness = { OperationalDataReadiness.READY },
-            isEnabled = { error("settings unavailable") },
-            upload = { error("upload must not run") },
+            availability = { error("settings unavailable") },
         )
 
         assertEquals(WebDavAutoSyncOutcome.RETRY, outcome)
@@ -38,8 +36,7 @@ class WebDavAutoSyncExecutionTest {
     fun `上传临时异常被转换为 retry`() = runBlocking {
         val outcome = WebDavAutoSyncExecution.execute(
             readiness = { OperationalDataReadiness.READY },
-            isEnabled = { true },
-            upload = { error("temporary network failure") },
+            availability = { WebDavAutoSyncAvailability.Ready { error("temporary network failure") } },
         )
 
         assertEquals(WebDavAutoSyncOutcome.RETRY, outcome)
@@ -51,22 +48,21 @@ class WebDavAutoSyncExecutionTest {
             {
                 WebDavAutoSyncExecution.execute(
                     readiness = { throw CancellationException("readiness cancelled") },
-                    isEnabled = { true },
-                    upload = { successfulUpload() },
+                    availability = { WebDavAutoSyncAvailability.Ready { successfulUpload() } },
                 )
             },
             {
                 WebDavAutoSyncExecution.execute(
                     readiness = { OperationalDataReadiness.READY },
-                    isEnabled = { throw CancellationException("settings cancelled") },
-                    upload = { successfulUpload() },
+                    availability = { throw CancellationException("settings cancelled") },
                 )
             },
             {
                 WebDavAutoSyncExecution.execute(
                     readiness = { OperationalDataReadiness.READY },
-                    isEnabled = { true },
-                    upload = { throw CancellationException("upload cancelled") },
+                    availability = {
+                        WebDavAutoSyncAvailability.Ready { throw CancellationException("upload cancelled") }
+                    },
                 )
             },
         ).forEach { execution ->
@@ -81,8 +77,7 @@ class WebDavAutoSyncExecutionTest {
         listOf(SyncErrorCode.NO_CREDENTIALS, SyncErrorCode.AUTH_FAILED).forEach { code ->
             val outcome = WebDavAutoSyncExecution.execute(
                 readiness = { OperationalDataReadiness.READY },
-                isEnabled = { true },
-                upload = { failedUpload(code) },
+                availability = { WebDavAutoSyncAvailability.Ready { failedUpload(code) } },
             )
 
             assertEquals(WebDavAutoSyncOutcome.FAILURE, outcome)
@@ -95,13 +90,15 @@ class WebDavAutoSyncExecutionTest {
             WebDavAutoSyncOutcome.FAILURE,
             WebDavAutoSyncExecution.execute(
                 readiness = { OperationalDataReadiness.RECOVERY_REQUIRED },
-                isEnabled = { error("settings must not be read") },
-                upload = { error("upload must not run") },
+                availability = { error("settings must not be read") },
             ),
         )
         assertEquals(
             WebDavAutoSyncOutcome.SUCCESS,
-            executeWith(OperationalDataReadiness.READY, enabled = false),
+            WebDavAutoSyncExecution.execute(
+                readiness = { OperationalDataReadiness.READY },
+                availability = { WebDavAutoSyncAvailability.Disabled },
+            ),
         )
     }
 
@@ -112,13 +109,12 @@ class WebDavAutoSyncExecutionTest {
         var uploads = 0
         suspend fun executeAttempt() = WebDavAutoSyncExecution.execute(
             readiness = { readiness },
-            isEnabled = {
+            availability = {
                 settingsReads++
-                true
-            },
-            upload = {
-                uploads++
-                successfulUpload()
+                WebDavAutoSyncAvailability.Ready {
+                    uploads++
+                    successfulUpload()
+                }
             },
         )
 
@@ -133,34 +129,41 @@ class WebDavAutoSyncExecutionTest {
     }
 
     @Test
+    fun `未处于 Wi-Fi 时重试且不上传，网络恢复后上传一次`() = runBlocking {
+        var availability: WebDavAutoSyncAvailability = WebDavAutoSyncAvailability.AwaitingWifi
+        var uploads = 0
+        suspend fun attempt() = WebDavAutoSyncExecution.execute(
+            readiness = { OperationalDataReadiness.READY },
+            availability = { availability },
+        )
+
+        assertEquals(WebDavAutoSyncOutcome.RETRY, attempt())
+        assertEquals(0, uploads)
+        availability = WebDavAutoSyncAvailability.Ready {
+            uploads++
+            successfulUpload()
+        }
+        assertEquals(WebDavAutoSyncOutcome.SUCCESS, attempt())
+        assertEquals(1, uploads)
+    }
+
+    @Test
     fun `成功上传为 success 而非认证失败结果为 retry`() = runBlocking {
         assertEquals(
             WebDavAutoSyncOutcome.SUCCESS,
             WebDavAutoSyncExecution.execute(
                 readiness = { OperationalDataReadiness.READY },
-                isEnabled = { true },
-                upload = { successfulUpload() },
+                availability = { WebDavAutoSyncAvailability.Ready { successfulUpload() } },
             ),
         )
         assertEquals(
             WebDavAutoSyncOutcome.RETRY,
             WebDavAutoSyncExecution.execute(
                 readiness = { OperationalDataReadiness.READY },
-                isEnabled = { true },
-                upload = { failedUpload(SyncErrorCode.NETWORK_ERROR) },
+                availability = { WebDavAutoSyncAvailability.Ready { failedUpload(SyncErrorCode.NETWORK_ERROR) } },
             ),
         )
     }
-
-    /** 执行无需上传的 readiness/开关组合。 */
-    private suspend fun executeWith(
-        readiness: OperationalDataReadiness,
-        enabled: Boolean,
-    ): WebDavAutoSyncOutcome = WebDavAutoSyncExecution.execute(
-        readiness = { readiness },
-        isEnabled = { enabled },
-        upload = { error("upload must not run") },
-    )
 
     /** 构造成功上传结果。 */
     private fun successfulUpload(): WebDavSyncResult = WebDavSyncResult(

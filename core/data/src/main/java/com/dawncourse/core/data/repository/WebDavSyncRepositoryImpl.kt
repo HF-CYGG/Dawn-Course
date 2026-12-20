@@ -33,6 +33,25 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import android.net.ConnectivityManager
+import android.net.Network
+import java.io.IOException
+import java.net.InetAddress
+import java.net.Proxy
+import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.Dns
+import okhttp3.Response
 
 /** WebDAV 当前版本、只读旧版本与不可变历史的同步入口。 */
 @Singleton
@@ -88,7 +107,70 @@ class WebDavSyncRepositoryImpl internal constructor(
         )
     }
 
-    override suspend fun uploadBackup(request: WebDavUploadRequest): WebDavSyncResult = operation { credentials, directory ->
+    override suspend fun uploadBackup(
+        request: WebDavUploadRequest,
+        canStart: suspend () -> Boolean,
+    ): WebDavSyncResult = client.upload(request, canStart)
+
+    /**
+     * 使用 Worker 开始时选定的 Wi-Fi 完成一次自动上传。
+     * 丢网由本次任务重试，WorkManager 取消仍向调用者传播。
+     */
+    suspend fun uploadAutomaticBackupOnWifi(
+        connectivity: ConnectivityManager,
+        network: Network,
+        canStart: suspend () -> Boolean,
+    ): WebDavSyncResult = uploadAutomaticBackupOnWifi(
+        socketFactory = network.socketFactory,
+        dns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> = network.getAllByName(hostname).toList()
+        },
+        watchLoss = { onLost -> connectivity.watchWebDavWifiLoss(network, onLost) },
+        // 回调注册后再检查，覆盖选中网络至注册之间已断开的情况。
+        canStart = { canStart() && connectivity.isWebDavWifi(network) },
+    )
+
+    /** 在整个仓库上传流程中持有同一客户端和丢网监听。 */
+    internal suspend fun uploadAutomaticBackupOnWifi(
+        socketFactory: SocketFactory,
+        dns: Dns,
+        watchLoss: (onLost: () -> Unit) -> (() -> Unit),
+        canStart: suspend () -> Boolean,
+    ): WebDavSyncResult {
+        // 本次连接不能与默认网络共用。取消时仍在退出的 Call 也不保留空闲连接。
+        val pool = ConnectionPool(0, 1, TimeUnit.SECONDS)
+        val wifiClient = client.newBuilder()
+            .connectionPool(pool)
+            .socketFactory(socketFactory)
+            .dns(dns)
+            // SOCKS 会自行建 socket，无法保证经由本次指定的网络。
+            .proxy(Proxy.NO_PROXY)
+            .build()
+        return try {
+            coroutineScope {
+                val uploadJob = coroutineContext.job
+                val stopWatching = watchLoss { uploadJob.cancel(WebDavWifiLost()) }
+                try {
+                    wifiClient.upload(WebDavUploadRequest.Automatic, canStart)
+                } finally {
+                    stopWatching()
+                }
+            }
+        } catch (_: WebDavWifiLost) {
+            currentCoroutineContext().ensureActive()
+            failure(-1)
+        } finally {
+            pool.evictAll()
+        }
+    }
+
+    private suspend fun OkHttpClient.upload(
+        request: WebDavUploadRequest,
+        canStart: suspend () -> Boolean,
+    ): WebDavSyncResult = operation { credentials, directory ->
+        if (request == WebDavUploadRequest.Automatic && !canStart()) {
+            return@operation WebDavSyncResult(false, "自动备份条件已变化，等待重试", SyncErrorCode.NETWORK_ERROR)
+        }
         // 只有提交同一个手动确认值时才消费它。后台与普通预览不会改变它。
         val approval = if (request is WebDavUploadRequest.Confirm) {
             val confirmation = pendingUpload?.takeIf { it.token == request.revision }
@@ -185,7 +267,7 @@ class WebDavSyncRepositoryImpl internal constructor(
             return WebDavSyncResult(false, "请先检查并预览云端备份", SyncErrorCode.SERVER_ERROR)
         }
         return operation { credentials, directory ->
-            val remote = at(credentials, directory, revision.source)
+            val remote = client.at(credentials, directory, revision.source)
             if (remote.response.code != 200) return@operation failure(remote.response.code)
             if (!remote.matchesHistory()) return@operation alteredHistory()
             if (restoreRevision(credentials, remote) != revision) return@operation changedBackup()
@@ -215,29 +297,42 @@ class WebDavSyncRepositoryImpl internal constructor(
         }.isSuccess
 
     private suspend fun operation(block: suspend (WebDavCredentials, HttpUrl) -> WebDavSyncResult): WebDavSyncResult =
+        configuredOperation(
+            WebDavSyncResult(false, "未配置 WebDAV 账号", SyncErrorCode.NO_CREDENTIALS),
+            WebDavSyncResult(false, "WebDAV 操作失败，请重新检查云端备份", SyncErrorCode.SERVER_ERROR),
+        ) { credentials, _, directory -> block(credentials, directory) }
+
+    private suspend fun <T> configuredOperation(
+        unconfigured: T,
+        failure: T,
+        block: suspend (WebDavCredentials, HttpUrl, HttpUrl) -> T,
+    ): T =
         operations.withLock {
-            runSuspendCatching {
-                val credentials = webDavCredentialsRepository.getCredentials()
-                    ?: return@runSuspendCatching WebDavSyncResult(false, "未配置 WebDAV 账号", SyncErrorCode.NO_CREDENTIALS)
-                val base = requireWebDavBaseUrl(credentials.serverUrl)
-                val directory = DatabaseRecoveryWebDavPathPolicy.directory(base)
-                block(credentials, directory)
-            }.getOrElse { WebDavSyncResult(false, "WebDAV 操作失败，请重新检查云端备份", SyncErrorCode.SERVER_ERROR) }
+            // 备份编解码和校验不占用 Main，HTTP 和流读取由 OkHttp 调度。
+            withContext(Dispatchers.Default) {
+                runSuspendCatching {
+                    val credentials = webDavCredentialsRepository.getCredentials()
+                        ?: return@runSuspendCatching unconfigured
+                    val base = requireWebDavBaseUrl(credentials.serverUrl)
+                    val directory = DatabaseRecoveryWebDavPathPolicy.directory(base)
+                    block(credentials, base, directory)
+                }.getOrElse { failure }
+            }
         }
 
     private suspend fun findBackup(
         credentials: WebDavCredentials, directory: HttpUrl, source: WebDavBackupSource,
     ): RemoteObject {
-        if (source != WebDavBackupSource.Latest) return at(credentials, directory, source)
-        var remote = at(credentials, directory, currentSource)
+        if (source != WebDavBackupSource.Latest) return client.at(credentials, directory, source)
+        var remote = client.at(credentials, directory, currentSource)
         for (version in DatabaseRecoveryWebDavPathPolicy.VERSIONS.drop(1)) {
             if (remote.response.code != 404) break
-            remote = at(credentials, directory, WebDavBackupSource.Version(version))
+            remote = client.at(credentials, directory, WebDavBackupSource.Version(version))
         }
         return remote
     }
 
-    private suspend fun at(
+    private suspend fun OkHttpClient.at(
         credentials: WebDavCredentials, directory: HttpUrl, source: WebDavBackupSource,
     ): RemoteObject {
         val url = backupUrl(directory, source)
@@ -256,26 +351,56 @@ class WebDavSyncRepositoryImpl internal constructor(
         return directory.newBuilder().addPathSegment(file).build()
     }
 
-    private suspend fun send(
+    private suspend fun OkHttpClient.send(
         credentials: WebDavCredentials, url: HttpUrl, method: String,
         body: RequestBody? = null, condition: Pair<String, String>? = null,
-    ): RemoteResponse = withContext(Dispatchers.IO) {
+    ): RemoteResponse =
         runSuspendCatching {
             val request = Request.Builder().url(url)
                 .header("Authorization", Credentials.basic(credentials.username, credentials.password))
                 .method(method, body)
                 .apply { condition?.let { header(it.first, it.second) } }
                 .build()
-            client.newCall(request).execute().use { response ->
-                val digest = MessageDigest.getInstance("SHA-256")
-                val contents = if (method == "GET" && response.code == 200) {
-                    response.body?.byteStream()?.use { BoundedBackupInput.readUtf8(DigestInputStream(it, digest)) }
-                } else {
-                    null
-                }
-                RemoteResponse(response.code, contents, response.header("ETag"), contents?.let { digest.digest().hex() })
-            }
+            currentCoroutineContext().ensureActive()
+            newCall(request).readResponse(method)
         }.getOrElse { RemoteResponse(-1, null, null, null) }
+
+    private suspend fun Call.readResponse(method: String): RemoteResponse =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { cancel() }
+            if (!continuation.isActive) return@suspendCancellableCoroutine
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    // 在 OkHttp 回调中消费并关闭响应。读取正文期间仍由协程取消关闭 Call。
+                    val result = runCatching {
+                        response.use {
+                            if (!continuation.isActive) return
+                            parseResponse(it, method)
+                        }
+                    }
+                    continuation.resumeWith(result)
+                }
+            })
+        }
+
+    private fun parseResponse(response: Response, method: String): RemoteResponse {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val contents = when {
+            method == "GET" && response.code == 200 -> response.body?.byteStream()?.let {
+                BoundedBackupInput.readUtf8(DigestInputStream(it, digest))
+            }
+            else -> null
+        }
+        return RemoteResponse(
+            response.code,
+            contents,
+            response.header("ETag"),
+            if (method == "GET" && contents != null) digest.digest().hex() else null,
+        )
     }
 
     private fun RemoteObject.matchesHistory(): Boolean =

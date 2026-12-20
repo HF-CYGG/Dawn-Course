@@ -93,13 +93,23 @@ class DawnAppHiltWorkerContractTest {
     @Test
     fun `WebDAV Worker 使用 HiltWorker 构造注入而非 EntryPoint`() {
         val source = projectFile("src/main/java/com/dawncourse/app/sync/WebDavAutoSyncWorker.kt").readText()
+        val repositorySource = "../core/data/src/main/java/com/dawncourse/core/data"
+        val implementation = projectFile("$repositorySource/repository/WebDavSyncRepositoryImpl.kt").readText()
+        val bindings = projectFile("$repositorySource/di/DataModule.kt").readText()
 
         assertTrue(source.contains("@HiltWorker"))
         assertTrue(source.contains("@AssistedInject constructor"))
         assertTrue(source.contains("@Assisted appContext: Context"))
         assertTrue(source.contains("private val operationalDataGate: OperationalDataGate"))
         assertTrue(source.contains("private val settingsRepository: Lazy<SettingsRepository>"))
-        assertTrue(source.contains("private val webDavSyncRepository: Lazy<WebDavSyncRepository>"))
+        assertTrue(source.contains("private val webDavSyncRepository: Lazy<WebDavSyncRepositoryImpl>"))
+        assertTrue(Regex("""@Singleton\s+class WebDavSyncRepositoryImpl\b""").containsMatchIn(implementation))
+        assertTrue(
+            Regex(
+                """@Binds\s+@Singleton\s+abstract fun bindWebDavSyncRepository\(""" +
+                    """\s*impl: WebDavSyncRepositoryImpl\s*\): WebDavSyncRepository\b""",
+            ).containsMatchIn(bindings),
+        )
         assertTrue(source.contains("operationalDataGate.awaitReadiness("))
         assertFalse(source.contains("EntryPointAccessors"))
         assertFalse(source.contains("WorkerEntryPoint"))

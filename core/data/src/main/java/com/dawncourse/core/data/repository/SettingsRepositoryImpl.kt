@@ -130,6 +130,8 @@ class SettingsRepositoryImpl @Inject constructor(
         val WEBDAV_AUTO_SYNC_INTERVAL_VALUE = intPreferencesKey("webdav_auto_sync_interval_value")
         /** WebDAV 间隔同步单位 */
         val WEBDAV_AUTO_SYNC_INTERVAL_UNIT = stringPreferencesKey("webdav_auto_sync_interval_unit")
+        /** 自动备份是否限制为 Wi-Fi。 */
+        val WEBDAV_AUTO_SYNC_WIFI_ONLY = booleanPreferencesKey("webdav_auto_sync_wifi_only")
         /** 忽略的更新版本号 */
         val IGNORED_UPDATE_VERSION = intPreferencesKey("ignored_update_version")
         /** 上次导入地址 */
@@ -264,6 +266,7 @@ class SettingsRepositoryImpl @Inject constructor(
             webDavAutoSyncFixedAt = webDavAutoSyncFixedAt,
             webDavAutoSyncIntervalValue = webDavAutoSyncIntervalValue,
             webDavAutoSyncIntervalUnit = webDavAutoSyncIntervalUnit,
+            webDavAutoSyncWifiOnly = preferences[PreferencesKeys.WEBDAV_AUTO_SYNC_WIFI_ONLY] ?: false,
             lastImportUrl = lastImportUrl,
             ignoredUpdateVersion = ignoredUpdateVersion,
             blurredWallpaperUri = blurredWallpaperUri,
@@ -550,6 +553,10 @@ class SettingsRepositoryImpl @Inject constructor(
         dataStore.edit { it[PreferencesKeys.WEBDAV_AUTO_SYNC_INTERVAL_UNIT] = unit.name }
     }
 
+    override suspend fun setWebDavAutoSyncWifiOnly(wifiOnly: Boolean) {
+        dataStore.edit { it[PreferencesKeys.WEBDAV_AUTO_SYNC_WIFI_ONLY] = wifiOnly }
+    }
+
     /**
      * 设置忽略的更新版本号
      */
@@ -709,6 +716,7 @@ class SettingsRepositoryImpl @Inject constructor(
         else this[PreferencesKeys.WEBDAV_AUTO_SYNC_FIXED_AT] = settings.webDavAutoSyncFixedAt
         this[PreferencesKeys.WEBDAV_AUTO_SYNC_INTERVAL_VALUE] = settings.webDavAutoSyncIntervalValue
         this[PreferencesKeys.WEBDAV_AUTO_SYNC_INTERVAL_UNIT] = settings.webDavAutoSyncIntervalUnit.name
+        this[PreferencesKeys.WEBDAV_AUTO_SYNC_WIFI_ONLY] = settings.webDavAutoSyncWifiOnly
         this[PreferencesKeys.IGNORED_UPDATE_VERSION] = settings.ignoredUpdateVersion
         settings.lastImportUrl?.takeIf { it.isNotBlank() }
             ?.let { this[PreferencesKeys.LAST_IMPORT_URL] = it }

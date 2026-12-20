@@ -910,6 +910,11 @@ class SettingsViewModel @Inject constructor(
         launchSettingsOperation { settingsRepository.setWebDavAutoSyncIntervalUnit(unit) }
     }
 
+    /** 将网络限制写入自动备份设置，供调度和 Worker 同时读取。 */
+    fun setWebDavAutoSyncWifiOnly(wifiOnly: Boolean) {
+        launchSettingsOperation { settingsRepository.setWebDavAutoSyncWifiOnly(wifiOnly) }
+    }
+
     /**
      * 保存 WebDAV 账号信息
      *

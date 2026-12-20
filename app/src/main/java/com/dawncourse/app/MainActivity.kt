@@ -593,7 +593,8 @@ class MainActivity : ComponentActivity() {
                         settings.webDavAutoSyncMode,
                         settings.webDavAutoSyncFixedAt,
                         settings.webDavAutoSyncIntervalValue,
-                        settings.webDavAutoSyncIntervalUnit
+                        settings.webDavAutoSyncIntervalUnit,
+                        settings.webDavAutoSyncWifiOnly,
                     ) {
                         runSuspendCatching {
                             runStartupBackgroundWork {

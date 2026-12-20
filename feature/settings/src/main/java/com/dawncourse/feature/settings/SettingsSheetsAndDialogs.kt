@@ -387,6 +387,7 @@ internal fun WebDavSyncSettingsPage(
     onSetAutoSyncFixedAt: (Long) -> Unit,
     onSetAutoSyncIntervalValue: (Int) -> Unit,
     onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
+    onSetAutoSyncWifiOnly: (Boolean) -> Unit,
     onRefreshRemote: () -> Unit,
     onUpload: (WebDavUploadRequest) -> Unit,
     onDismissUpload: (WebDavUploadRevision) -> Unit,
@@ -474,6 +475,7 @@ internal fun WebDavSyncSettingsPage(
                 onSetAutoSyncFixedAt = { if (ownsPage() && !isBusy()) onSetAutoSyncFixedAt(it) },
                 onSetAutoSyncIntervalValue = { if (ownsPage() && !isBusy()) onSetAutoSyncIntervalValue(it) },
                 onSetAutoSyncIntervalUnit = { if (ownsPage() && !isBusy()) onSetAutoSyncIntervalUnit(it) },
+            onSetAutoSyncWifiOnly = { if (ownsPage() && !isBusy()) onSetAutoSyncWifiOnly(it) },
             )
         }
     }
@@ -883,6 +885,7 @@ private fun WebDavScheduleCard(
     onSetAutoSyncFixedAt: (Long) -> Unit,
     onSetAutoSyncIntervalValue: (Int) -> Unit,
     onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
+    onSetAutoSyncWifiOnly: (Boolean) -> Unit,
 ) {
     val reduced = LocalReducedMotion.current
     val pageActive = LocalSettingsPageInteraction.current()
@@ -931,6 +934,19 @@ private fun WebDavScheduleCard(
         ) {
             val enabled = autoSync && !busy
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val wifiLabel = stringResource(R.string.sync_sheet_wifi)
+                Row(
+                    Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(wifiLabel, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = settings.webDavAutoSyncWifiOnly,
+                        onCheckedChange = { if (pageActive && !latestBusy) onSetAutoSyncWifiOnly(it) },
+                        enabled = enabled && pageActive,
+                        modifier = Modifier.semantics { contentDescription = wifiLabel },
+                    )
+                }
                 DawnSegmentedControl(
                     options = modes,
                     selectedIndex = modes.indexOf(mode),
