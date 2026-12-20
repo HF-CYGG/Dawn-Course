@@ -134,6 +134,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.LifecycleEventObserver
 import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.feedback.DawnFeedbackController
+import com.dawncourse.core.ui.feedback.DawnFeedbackHost
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
@@ -324,10 +325,12 @@ class MainActivity : ComponentActivity() {
                         AppThemeMode.DARK -> true
                     }
                     DawnTheme(appSettings = snapshotSettings, darkTheme = snapshotDarkTheme) {
-                        StartupTimetableContent(
-                            presentation = presentation,
-                            modifier = Modifier.onFirstStartupDraw("Dawn#FirstSnapshotTimetableDraw"),
-                        )
+                        DawnFeedbackHost(feedback) {
+                            StartupTimetableContent(
+                                presentation = presentation,
+                                modifier = Modifier.onFirstStartupDraw("Dawn#FirstSnapshotTimetableDraw"),
+                            )
+                        }
                     }
                 }
                 DatabaseStartupUiDecision.LiveRoot -> {
@@ -616,11 +619,7 @@ class MainActivity : ComponentActivity() {
                     AppThemeMode.DARK -> true
                 }
 
-                // 应用全局主题
-                DawnTheme(
-                    appSettings = settings,
-                    darkTheme = darkTheme
-                ) {
+                val liveContent: @Composable () -> Unit = {
                     Box(
                         modifier = Modifier.fillMaxSize().onFirstStartupDraw("Dawn#FirstLiveRootDraw") {
                             liveRootDrawn = true
@@ -1086,6 +1085,9 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
+                DawnTheme(appSettings = settings, darkTheme = darkTheme) {
+                    DawnFeedbackHost(feedback, liveContent)
                 }
                 }
                 else -> {
