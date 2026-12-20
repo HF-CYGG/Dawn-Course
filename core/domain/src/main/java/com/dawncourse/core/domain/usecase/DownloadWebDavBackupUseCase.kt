@@ -1,5 +1,7 @@
 package com.dawncourse.core.domain.usecase
 
+import com.dawncourse.core.domain.model.BackupRestoreMode
+import com.dawncourse.core.domain.model.WebDavRestoreRevision
 import com.dawncourse.core.domain.model.WebDavSyncResult
 import com.dawncourse.core.domain.repository.WebDavSyncRepository
 import javax.inject.Inject
@@ -15,7 +17,10 @@ class DownloadWebDavBackupUseCase @Inject constructor(
     /**
      * 执行下载并恢复
      */
-    suspend operator fun invoke(): WebDavSyncResult {
-        return repository.downloadBackup()
+    suspend operator fun invoke(
+        revision: WebDavRestoreRevision? = null,
+        mode: BackupRestoreMode = BackupRestoreMode.AllData,
+    ): WebDavSyncResult {
+        return repository.downloadBackup(revision, mode)
     }
 }

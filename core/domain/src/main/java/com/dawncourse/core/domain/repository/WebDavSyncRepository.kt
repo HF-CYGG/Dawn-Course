@@ -1,5 +1,7 @@
 package com.dawncourse.core.domain.repository
 
+import com.dawncourse.core.domain.model.BackupRestoreMode
+import com.dawncourse.core.domain.model.WebDavBackupCatalog
 import com.dawncourse.core.domain.model.WebDavBackupSource
 import com.dawncourse.core.domain.model.WebDavRestoreRevision
 import com.dawncourse.core.domain.model.WebDavSyncResult
@@ -11,6 +13,9 @@ import com.dawncourse.core.domain.model.WebDavUploadRequest
  * 负责云端备份的查询、上传与下载恢复。
  */
 interface WebDavSyncRepository {
+    /** 列出当前 WebDAV 配置下可供选择的快照。 */
+    suspend fun loadBackupCatalog(): WebDavBackupCatalog
+
     /**
      * 获取云端备份信息
      */
@@ -27,5 +32,8 @@ interface WebDavSyncRepository {
     ): WebDavSyncResult
 
     /** 下载并恢复已预览的版本。旧调用未提供预览时，仓库会拒绝恢复。 */
-    suspend fun downloadBackup(revision: WebDavRestoreRevision? = null): WebDavSyncResult
+    suspend fun downloadBackup(
+        revision: WebDavRestoreRevision? = null,
+        mode: BackupRestoreMode = BackupRestoreMode.AllData,
+    ): WebDavSyncResult
 }

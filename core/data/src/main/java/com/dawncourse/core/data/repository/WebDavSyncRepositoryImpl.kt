@@ -1,11 +1,16 @@
 package com.dawncourse.core.data.repository
 
+import android.net.ConnectivityManager
+import android.net.Network
 import com.dawncourse.core.data.local.startup.DatabaseRecoveryWebDavPathPolicy
+import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.domain.model.LastSyncInfo
 import com.dawncourse.core.domain.model.LocalBackupPreview
 import com.dawncourse.core.domain.model.SyncErrorCode
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.model.WebDavBackup
+import com.dawncourse.core.domain.model.WebDavBackupCatalog
+import com.dawncourse.core.domain.model.WebDavBackupEntry
 import com.dawncourse.core.domain.model.WebDavBackupSource
 import com.dawncourse.core.domain.model.WebDavCredentials
 import com.dawncourse.core.domain.model.WebDavRestoreRevision
@@ -16,48 +21,46 @@ import com.dawncourse.core.domain.repository.SyncStateRepository
 import com.dawncourse.core.domain.repository.WebDavCredentialsRepository
 import com.dawncourse.core.domain.repository.WebDavSyncRepository
 import com.dawncourse.core.domain.util.runSuspendCatching
+import java.io.IOException
+import java.net.InetAddress
+import java.net.Proxy
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.Credentials
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import android.net.ConnectivityManager
-import android.net.Network
-import java.io.IOException
-import java.net.InetAddress
-import java.net.Proxy
-import java.util.concurrent.TimeUnit
-import javax.net.SocketFactory
-import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.job
-import kotlinx.coroutines.suspendCancellableCoroutine
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.ConnectionPool
-import okhttp3.Dns
 import okhttp3.Response
 
 /** WebDAV 当前版本、只读旧版本与不可变历史的同步入口。 */
 @Singleton
 class WebDavSyncRepositoryImpl internal constructor(
     private val buildSnapshot: suspend () -> BackupSnapshot,
-    private val restoreSnapshot: suspend (ValidatedBackupRestore) -> Result<Unit>,
+    private val restoreSnapshot: suspend (ValidatedBackupRestore, BackupRestoreMode) -> Result<Unit>,
     private val webDavCredentialsRepository: WebDavCredentialsRepository,
     private val syncStateRepository: SyncStateRepository,
     private val client: OkHttpClient,
@@ -70,7 +73,7 @@ class WebDavSyncRepositoryImpl internal constructor(
         stateRepository: SyncStateRepository,
     ) : this(
         snapshotBuilder::build,
-        { replacement -> restoreCoordinator.restore(replacement) },
+        restoreCoordinator::restore,
         credentialsRepository,
         stateRepository,
         OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build(),
@@ -78,6 +81,37 @@ class WebDavSyncRepositoryImpl internal constructor(
 
     private val operations = Mutex()
     private var pendingUpload: UploadConfirmation? = null
+
+    override suspend fun loadBackupCatalog(): WebDavBackupCatalog = configuredOperation(
+        WebDavBackupCatalog(false, emptyList(), "未配置 WebDAV 账号"),
+        WebDavBackupCatalog(false, emptyList(), "无法读取云端备份列表"),
+    ) { credentials, _, directory ->
+        val listing = propfind(credentials, directory, depth = 1)
+        val entries = listing.body?.let { xml ->
+            runCatching { WebDavDirectoryListing.entries(xml, directory) }.getOrNull()
+        }
+        if (entries != null) return@configuredOperation WebDavBackupCatalog(true, entries)
+        if (listing.code == 401 || listing.code == -1) {
+            return@configuredOperation WebDavBackupCatalog(false, emptyList(), failure(listing.code).message)
+        }
+
+        // 列表权限、方法或 XML 不可用时，逐个探测固定版本；绝不推测历史 ID。
+        val known = DatabaseRecoveryWebDavPathPolicy.VERSIONS.map { version ->
+            val source = WebDavBackupSource.Version(version)
+            val url = backupUrl(directory, source)
+            val response = client.send(credentials, url, "HEAD")
+            if (response.code == 401 || response.code == -1) {
+                return@configuredOperation WebDavBackupCatalog(false, emptyList(), failure(response.code).message)
+            }
+            val entry = WebDavBackupEntry(source, url.pathSegments.last(), response.lastModifiedMillis)
+            response.code to entry
+        }
+        WebDavBackupCatalog(
+            success = known.all { (code, _) -> code == 200 || code == 404 } || known.any { (code, _) -> code == 200 },
+            entries = known.mapNotNull { (code, entry) -> entry.takeIf { code == 200 } },
+            message = "云端目录不可读，可尝试预览已知版本或输入历史备份 ID",
+        )
+    }
 
     override suspend fun fetchRemoteInfo(source: WebDavBackupSource): WebDavSyncResult = operation { credentials, directory ->
         val remote = findBackup(credentials, directory, source)
@@ -102,6 +136,8 @@ class WebDavSyncRepositoryImpl internal constructor(
                 validated.semesters.size, validated.courses.size, validated.profiles.size,
                 validated.calendarPolicies.size,
                 validated.calendarPolicies.sumOf { it.policy.teachingDayOverrides.size + it.policy.occurrenceOverrides.size },
+                validated.droppedOccurrenceOverrideCount,
+                remote.url.pathSegments.last(),
             ),
             restoreRevision = restoreRevision(credentials, remote),
         )
@@ -262,7 +298,10 @@ class WebDavSyncRepositoryImpl internal constructor(
         )
     }
 
-    override suspend fun downloadBackup(revision: WebDavRestoreRevision?): WebDavSyncResult {
+    override suspend fun downloadBackup(
+        revision: WebDavRestoreRevision?,
+        mode: BackupRestoreMode,
+    ): WebDavSyncResult {
         if (revision == null || revision.source == WebDavBackupSource.Latest) {
             return WebDavSyncResult(false, "请先检查并预览云端备份", SyncErrorCode.SERVER_ERROR)
         }
@@ -272,8 +311,9 @@ class WebDavSyncRepositoryImpl internal constructor(
             if (!remote.matchesHistory()) return@operation alteredHistory()
             if (restoreRevision(credentials, remote) != revision) return@operation changedBackup()
             val backup = parse(remote.response.body) ?: return@operation invalidBackup()
+            if (webDavCredentialsRepository.getCredentials() != credentials) return@operation changedBackup()
             BackupRestoreGate.validateThenCommit(backup.toRestorePayload()) { snapshot ->
-                restoreSnapshot(snapshot).getOrThrow()
+                restoreSnapshot(snapshot, mode).getOrThrow()
             }.getOrElse { error ->
                 if (error is BackupRecoveryRequiredException) {
                     return@operation WebDavSyncResult(false, "数据补偿恢复失败，需要进入恢复流程", SyncErrorCode.RECOVERY_REQUIRED)
@@ -343,13 +383,16 @@ class WebDavSyncRepositoryImpl internal constructor(
         val file = when (source) {
             is WebDavBackupSource.Version -> DatabaseRecoveryWebDavPathPolicy.fileName(source.version)
             is WebDavBackupSource.History -> {
-                require(source.id.matches(HISTORY_ID)) { "历史备份 ID 无效" }
+                require(source.id.matches(WebDavDirectoryListing.historyId)) { "历史备份 ID 无效" }
                 "history_${source.id}.json"
             }
             WebDavBackupSource.Latest -> error("须先解析备份对象")
         }
         return directory.newBuilder().addPathSegment(file).build()
     }
+
+    private suspend fun propfind(credentials: WebDavCredentials, url: HttpUrl, depth: Int): RemoteResponse =
+        client.send(credentials, url, "PROPFIND", catalogProperties, "Depth" to depth.toString())
 
     private suspend fun OkHttpClient.send(
         credentials: WebDavCredentials, url: HttpUrl, method: String,
@@ -393,6 +436,16 @@ class WebDavSyncRepositoryImpl internal constructor(
             method == "GET" && response.code == 200 -> response.body?.byteStream()?.let {
                 BoundedBackupInput.readUtf8(DigestInputStream(it, digest))
             }
+            method == "PROPFIND" && response.code == 207 -> response.body?.byteStream()?.let {
+                // 目录正文不可读时仍保留 207，允许调用方尝试固定文件。
+                try {
+                    BoundedBackupInput.readUtf8(it, WebDavDirectoryListing.MAX_XML_BYTES)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    null
+                }
+            }
             else -> null
         }
         return RemoteResponse(
@@ -400,6 +453,7 @@ class WebDavSyncRepositoryImpl internal constructor(
             contents,
             response.header("ETag"),
             if (method == "GET" && contents != null) digest.digest().hex() else null,
+            if (method == "HEAD") WebDavDirectoryListing.lastModified(response.header("Last-Modified")) else null,
         )
     }
 
@@ -439,12 +493,20 @@ class WebDavSyncRepositoryImpl internal constructor(
     private fun String.jsonBody(): RequestBody = toRequestBody("application/json".toMediaType())
 
     private data class RemoteObject(val source: WebDavBackupSource, val url: HttpUrl, val response: RemoteResponse)
-    private data class RemoteResponse(val code: Int, val body: String?, val etag: String?, val bodyDigest: String?)
+    private data class RemoteResponse(
+        val code: Int,
+        val body: String?,
+        val etag: String?,
+        val bodyDigest: String?,
+        val lastModifiedMillis: Long? = null,
+    )
     private data class UploadConfirmation(val token: WebDavUploadRevision, val revision: String)
 
     private companion object {
         val currentSource = WebDavBackupSource.Version(WebDavBackup.CURRENT_VERSION)
-        val HISTORY_ID = Regex("[0-9a-f]{64}")
+        val catalogProperties = """
+            <propfind xmlns="DAV:"><prop><resourcetype/><getlastmodified/></prop></propfind>
+        """.trimIndent().toRequestBody("application/xml; charset=utf-8".toMediaType())
     }
 }
 

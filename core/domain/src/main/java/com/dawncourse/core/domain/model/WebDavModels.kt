@@ -49,6 +49,26 @@ sealed interface WebDavBackupSource {
     data class History(val id: String) : WebDavBackupSource
 }
 
+/** 目录中可选的快照。选定后仍需读取并验证备份正文。 */
+data class WebDavBackupEntry(
+    /** 由受支持的文件名派生的恢复来源。 */
+    val source: WebDavBackupSource,
+    /** 远端快照的文件名。 */
+    val fileName: String,
+    /** 服务端可选的最后修改时间。 */
+    val lastModifiedMillis: Long? = null,
+)
+
+/** 当前 WebDAV 配置下可读取的目录查询结果。 */
+data class WebDavBackupCatalog(
+    /** 是否成功读取目录或已知版本的索引。 */
+    val success: Boolean,
+    /** 可供选择的云端快照。 */
+    val entries: List<WebDavBackupEntry>,
+    /** 查询不可用时的安全提示。 */
+    val message: String? = null,
+)
+
 /** 只用于确认同一次手动上传冲突。 */
 @JvmInline
 value class WebDavUploadRevision(val value: String)
