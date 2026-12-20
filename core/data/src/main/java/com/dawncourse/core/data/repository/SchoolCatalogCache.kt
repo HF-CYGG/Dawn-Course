@@ -143,7 +143,7 @@ internal fun SchoolCatalogSnapshot.withInactiveCugFixtures() = copy(adapters = a
     }
 })
 
-private fun SchoolCatalogAdapter.displayOnly(status: SchoolCatalogStatus) = copy(
+internal fun SchoolCatalogAdapter.displayOnly(status: SchoolCatalogStatus) = copy(
     status = status, loginUrl = null, loginOrigins = emptyList(), captureOrigins = emptyList(),
     capturePathPrefixes = emptyList(), scriptPin = null, scriptSchoolId = null, captureRecipe = null,
     parserCheckedOn = null, parserScope = null, supports = emptyList(),

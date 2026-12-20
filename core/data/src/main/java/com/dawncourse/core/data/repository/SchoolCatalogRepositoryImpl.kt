@@ -1,10 +1,5 @@
 package com.dawncourse.core.data.repository
 
-import android.content.Context
-import android.util.AtomicFile
-import com.dawncourse.core.data.BuildConfig
-import com.dawncourse.core.data.local.startup.AtomicFileArtifactProtocol
-import com.dawncourse.core.data.network.CloudBackendEndpoints
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 import com.dawncourse.core.domain.model.SchoolCatalogRecipeKind
 import com.dawncourse.core.domain.model.SchoolCatalogRefreshIssue
@@ -12,7 +7,6 @@ import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
 import com.dawncourse.core.domain.repository.SchoolCatalogRepository
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -20,7 +14,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
@@ -30,43 +23,23 @@ import java.nio.file.StandardCopyOption
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private const val CATALOG_ASSET = "school-directory/directory.json"
-private const val CATALOG_PREVIEW_ASSET = "school-directory/upstream-preview.json"
 private const val LEGACY_FEED = "directory.json"
 private const val UPSTREAM_FEED = "upstream-v1.json"
 private val MAX_RECIPE_VALIDITY = Duration.ofDays(7)
 
-/** 网络面只接受固定 HTTPS 目录路径。已验签更新按原信封持久化供冷启动重验。 */
+/** 学校目录优先提供 APK 入口，签名静态快照只能补充非活跃展示项。 */
 @Singleton
 class SchoolCatalogRepositoryImpl @Inject constructor(
-    @ApplicationContext context: Context,
+    private val releases: StaticAndroidReleaseRepository,
 ) : SchoolCatalogRepository {
-    private val feeds by lazy {
-        val codec = SchoolCatalogCodec(BuildConfig.SCRIPT_VERIFY_PUBLIC_KEY)
-        val root = (CloudBackendEndpoints.sensitiveApiBaseUrls.first().baseUrl + SCHOOL_CATALOG_STATIC_PATH).toHttpUrl()
-        val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-            .callTimeout(6, TimeUnit.SECONDS).build()
-        val bundled = context.assets.open(CATALOG_ASSET).use { codec.decodeBundled(it.readCatalogBytes()) }
-        // noBackupFilesDir 防止 Android 恢复备份时把目录换回已退役的修订。
-        SchoolCatalogFeeds(
-            codec, root, client, bundled,
-            AtomicCatalogStore(context.noBackupFilesDir, "school-catalog-v2.json"),
-            UpstreamCatalogStore(File(context.noBackupFilesDir, "school-catalog-v3.json"), CATALOG_CACHE_BYTES),
-            UpstreamCatalogStore(File(context.noBackupFilesDir, "school-catalog-v3-head.json"), SCHOOL_CATALOG_MAX_BYTES),
-        ) {
-            runCatching {
-                context.assets.open(CATALOG_PREVIEW_ASSET).use { codec.decodeBundled(it.readCatalogBytes()) }
-            }.getOrNull()
-        }
-    }
-
     override suspend fun getCatalog(refresh: Boolean): Result<SchoolCatalogSnapshot> = withContext(Dispatchers.IO) {
         try {
-            feeds.getCatalog(refresh)
+            val state = releases.read(refresh)
+            val visible = projectStaticDirectory(releases.bundledDirectory, state.release?.directory, releases.previewDirectory)
+            Result.success(visible.copy(refreshIssue = state.issue))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -339,27 +312,6 @@ private fun CatalogEnvelopeStore.recoveryFiles(): CatalogRecoveryFiles = try {
 private fun CatalogEnvelopeStore.writeAndConfirm(bytes: ByteArray) {
     write(bytes)
     if (read()?.contentEquals(bytes) != true) throw IOException("目录缓存未持久化")
-}
-
-private class AtomicCatalogStore(directory: File, filename: String) : CatalogEnvelopeStore {
-    private val cache = AtomicFile(File(directory, filename))
-
-    override fun read(): ByteArray? {
-        if (!AtomicFileArtifactProtocol.hasAnyArtifact(cache)) return null
-        return cache.openRead().use { it.readCatalogBytes(CATALOG_CACHE_BYTES) }
-    }
-
-    override fun write(bytes: ByteArray) {
-        val output = cache.startWrite()
-        try {
-            output.write(bytes)
-            output.fd.sync()
-            cache.finishWrite(output)
-        } catch (error: IOException) {
-            cache.failWrite(output)
-            throw error
-        }
-    }
 }
 
 /** V3 私有缓存同时读取旧 Android 的 .bak 和较新版本的 .new，不调用会先整理文件的 openRead。 */
