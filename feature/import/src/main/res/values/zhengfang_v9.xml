@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_zhengfang_v9_open_personal">打开电脑版个人课表</string>
+    <string name="import_zhengfang_v9_open_mobile_details">打开旧版课表</string>
+    <string name="import_zhengfang_v9_entry_unavailable">当前网页没有可确认的电脑版入口，请登录后从教务菜单打开个人课表。</string>
+    <string name="import_zhengfang_v9_mobile_details_unavailable">旧版课表未打开。可返回新版课表查询并提取，或登录后从教务菜单打开个人课表。</string>
+    <string name="import_zhengfang_v9_mobile_details_instructions">请在网页上选择「学期课表」和所需学期，查询后再提取。</string>
+    <string name="import_zhengfang_v9_mobile_details_required">当前网格未显示课程周次。请选择「学期课表」和所需学期，再点「查询并提取」。</string>
+    <string name="import_zhengfang_v9_mobile_query">查询并提取</string>
+    <string name="import_zhengfang_v9_mobile_query_instruction">按网页当前学期向本校教务系统查询个人课表。</string>
+    <string name="import_zhengfang_v9_mobile_query_failed">未能取得本校课表。请确认已登录且网页显示所需学期，再点「查询并提取」，也可使用文件导入。</string>
+    <string name="import_zhengfang_v9_mobile_grid_mismatch">查询结果与当前课表网格不一致。请核对学期并等网格更新后再查询，或使用文件导入。</string>
+    <string name="import_zhengfang_v9_mobile_details_blank">旧版学期明细未显示内容。可返回新版课表查询并提取。</string>
+    <string name="import_zhengfang_v9_mobile_return_modern">返回新版课表</string>
+    <string name="import_zhengfang_v9_other_schedule">请返回个人课表，再选择要导入的学期。</string>
+    <string name="import_zhengfang_v9_empty">所选学期没有可导入的课程，请核对学年和学期。</string>
+    <string name="import_zhengfang_v9_login">请先登录教务系统，再打开个人课表。</string>
+    <string name="import_zhengfang_v9_scope">请切换到网页上的「学期课表」再提取，也可尝试电脑版或文件导入。</string>
+    <string name="import_zhengfang_v9_filter">网页可能仍显示筛选后的课表。请刷新至无筛选的学期课表，或使用新版课表、文件导入。</string>
+    <string name="import_zhengfang_v9_incomplete">课表有隐藏、分页、省略或结构缺项。请打开无筛选的完整学期课表，或使用文件导入。</string>
+    <string name="import_zhengfang_v9_desktop_unverified">无法核实电脑版个人课表的正文。请使用无筛选的新版学期课表，或使用文件导入。</string>
+    <string name="import_zhengfang_v9_origin">请从你输入的 HTTPS 教务站点打开个人课表，或使用文件导入。</string>
+    <string name="import_zhengfang_v9_provider">请在通用网页导入中选择正方，或使用文件导入。</string>
+    <string name="import_zhengfang_v9_desktop_review_title">核对电脑版课表</string>
+    <string name="import_zhengfang_v9_desktop_review_body">仅提取 %1$s 学期课表网格中有星期和节次的课程。若表尾列有“其它课程”，请核对并手动补录。可新建学期或合并课程，已有课程会保留。</string>
+    <string name="import_zhengfang_v9_desktop_review_action">查看课程</string>
+    <string name="import_zhengfang_v9_mobile_review_title">核对手机版学期课表</string>
+    <string name="import_zhengfang_v9_mobile_review_body">点击确认即表示你已核对页面上显示的课程确实属于 %1$s。若查询失败、仍在加载或仍显示上次课表，请取消并重新查询。仅提取有星期、节次和周次的课程。</string>
+    <string name="import_zhengfang_v9_mobile_review_action">已核对课程属于该学期</string>
+    <string name="import_zhengfang_v9_merge_only">网页课表的完整性尚无法核实。可新建学期或合并课程，已有课程会保留。</string>
+    <string name="import_zhengfang_v9_changed">课表已变化，请重新提取。</string>
+    <string name="import_zhengfang_v9_pending">课表正文尚未确认，请等页面加载后重试，也可尝试电脑版或文件导入。</string>
+    <string name="import_zhengfang_v9_semester">无法核实课程正文与所选学期一致，请等学期课表刷新后重试，也可尝试电脑版或文件导入。</string>
+    <string name="import_zhengfang_v9_unavailable">无法读取完整个人课表，请切换到网页上的「学期课表」，也可尝试电脑版或文件导入。</string>
+</resources>

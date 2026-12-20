@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_zhengfang_v9_open_personal">Open desktop personal timetable</string>
+    <string name="import_zhengfang_v9_open_mobile_details">Open legacy timetable</string>
+    <string name="import_zhengfang_v9_entry_unavailable">Sign in and open the personal timetable from the school menu.</string>
+    <string name="import_zhengfang_v9_mobile_details_unavailable">The legacy timetable could not be opened. Return to the new timetable to query and extract it, or sign in and open your timetable from the school menu.</string>
+    <string name="import_zhengfang_v9_mobile_details_instructions">On the website, choose Term timetable (学期课表) and the desired term. Run the query, then extract the courses.</string>
+    <string name="import_zhengfang_v9_mobile_details_required">This grid does not show teaching weeks. Choose Term timetable (学期课表) and your term, then tap Query and extract.</string>
+    <string name="import_zhengfang_v9_mobile_query">Query and extract</string>
+    <string name="import_zhengfang_v9_mobile_query_instruction">Query your school for the personal timetable for the term selected on this page.</string>
+    <string name="import_zhengfang_v9_mobile_query_failed">Could not retrieve the timetable. Check that you are signed in and the correct term is visible, then tap Query and extract or import a file.</string>
+    <string name="import_zhengfang_v9_mobile_grid_mismatch">The result does not match the visible timetable. Check the term and wait for the grid to update before querying again, or import a file.</string>
+    <string name="import_zhengfang_v9_mobile_details_blank">The legacy timetable opened without visible content. Return to the new timetable to query and extract it.</string>
+    <string name="import_zhengfang_v9_mobile_return_modern">Return to new timetable</string>
+    <string name="import_zhengfang_v9_other_schedule">Return to your personal timetable and select a semester to import.</string>
+    <string name="import_zhengfang_v9_empty">This semester has no courses to import. Check the academic year and semester.</string>
+    <string name="import_zhengfang_v9_login">Sign in to your academic portal, then open your personal timetable.</string>
+    <string name="import_zhengfang_v9_scope">Switch to the term timetable (学期课表) on the website, or try the desktop site or file import.</string>
+    <string name="import_zhengfang_v9_filter">The timetable may still be filtered. Reload the unfiltered semester timetable, use the newer timetable page, or import a file.</string>
+    <string name="import_zhengfang_v9_incomplete">Some timetable entries are hidden, paginated, truncated, or missing fields. Open the full unfiltered semester timetable or import a file.</string>
+    <string name="import_zhengfang_v9_desktop_unverified">The desktop personal timetable could not be verified. Open the newer unfiltered semester timetable or import a file.</string>
+    <string name="import_zhengfang_v9_origin">Open the personal timetable on the HTTPS school site you entered, or import a file.</string>
+    <string name="import_zhengfang_v9_provider">Select Zhengfang in generic web import, or import a file.</string>
+    <string name="import_zhengfang_v9_desktop_review_title">Review desktop timetable</string>
+    <string name="import_zhengfang_v9_desktop_review_body">Only courses with a day of the week and class periods are extracted from the %1$s timetable grid. Check any “Other courses” at the bottom and add them manually. You can create a semester or merge courses while keeping existing courses.</string>
+    <string name="import_zhengfang_v9_desktop_review_action">View courses</string>
+    <string name="import_zhengfang_v9_mobile_review_title">Review mobile term timetable</string>
+    <string name="import_zhengfang_v9_mobile_review_body">By confirming, you affirm that you checked the courses shown on the page and that they belong to %1$s. If the query failed, is still loading, or the page still shows the previous timetable, cancel and run the query again. Only courses with a day, class periods, and teaching weeks will be extracted.</string>
+    <string name="import_zhengfang_v9_mobile_review_action">I verified the courses match this term</string>
+    <string name="import_zhengfang_v9_merge_only">This timetable may be incomplete. You can create a semester or merge courses while keeping existing courses.</string>
+    <string name="import_zhengfang_v9_changed">The timetable changed. Extract it again.</string>
+    <string name="import_zhengfang_v9_pending">The timetable data has yet to load or be verified. Wait and try again, or use the desktop site or file import.</string>
+    <string name="import_zhengfang_v9_semester">The timetable data could not be matched to the selected term. Wait for it to update and try again, or use the desktop site or file import.</string>
+    <string name="import_zhengfang_v9_unavailable">The complete personal timetable could not be read. Switch to the term timetable (学期课表), or try the desktop site or file import.</string>
+</resources>

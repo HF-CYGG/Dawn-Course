@@ -17,6 +17,7 @@ internal enum class WebImportPageHint(val message: Int) {
     GRADES(R.string.import_web_page_hint_grades),
     EXAMS(R.string.import_web_page_hint_exams),
     EMPTY(R.string.import_web_page_hint_empty),
+    ZHENGFANG_PENDING(R.string.import_zhengfang_v9_pending),
     UNKNOWN(R.string.import_web_page_hint_unknown),
 }
 
@@ -122,7 +123,8 @@ internal object WebImportHintProbe {
     private const val EXAMS = 16
     private const val EMPTY = 32
     private const val INCOMPLETE = 64
-    private val allEvidence = TIMETABLE or LOGIN or HOME or GRADES or EXAMS or EMPTY or INCOMPLETE
+    private const val ZHENGFANG_PENDING = 128
+    private val allEvidence = TIMETABLE or LOGIN or HOME or GRADES or EXAMS or EMPTY or INCOMPLETE or ZHENGFANG_PENDING
 
     // 只借用随包的路由和表格标志，分类结果不会参与系统指纹。
     private val gridIds = setOf("zf.kbgrid", "zf.table1", "zf.kblist", "qiangzhi.kbtable", "kingosoft.pagerept")
@@ -148,6 +150,7 @@ internal object WebImportHintProbe {
             ?.toIntOrNull()?.takeIf { it in 0..allEvidence } ?: return WebImportPageHint.UNKNOWN
         if (evidence and TIMETABLE != 0) return null
         if (evidence and LOGIN != 0) return WebImportPageHint.LOGIN
+        if (evidence and ZHENGFANG_PENDING != 0) return WebImportPageHint.ZHENGFANG_PENDING
         return when (evidence) {
             HOME -> WebImportPageHint.HOME
             GRADES -> WebImportPageHint.GRADES

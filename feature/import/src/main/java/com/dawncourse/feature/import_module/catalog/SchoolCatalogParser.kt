@@ -49,6 +49,9 @@ class SchoolCatalogParser @Inject constructor(
     ): Result<SchoolCatalogPreview> = withContext(Dispatchers.IO) {
         try {
             verifyCurrentAdapter(adapter, capture)
+            if (capture.kind == SchoolScheduleCapture.Kind.ZHENGFANG_V9 && !adapter.allowsTaishanZhengfangCapture()) {
+                throw schoolCaptureError("entry_mismatch")
+            }
             if (PilotCapturePolicy.requiresRecipe(adapter)) {
                 if (capture.kind != SchoolScheduleCapture.Kind.PILOT_JSON) throw schoolCaptureError("entry_mismatch")
                 val preview = parsePilot(adapter, capture)

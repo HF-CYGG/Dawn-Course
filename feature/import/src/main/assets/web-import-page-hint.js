@@ -1,6 +1,7 @@
 // 地址栏提示探针。只读活页，唯一回执为一组固定证据的位掩码。
 (function (inspectRoute, gridSelectors, scheduleRoutes, courseSelectors) {
   const TIMETABLE = 1, LOGIN = 2, HOME = 4, GRADES = 8, EXAMS = 16, EMPTY = 32, INCOMPLETE = 64;
+  const ZHENGFANG_PENDING = 128;
   const weekday = /^(?:星期|周)[一二三四五六日天]$|^(?:mon|tue|wed|thu|fri|sat|sun)(?:day)?$/i;
   const period = /^(?:第\s*)?\d{1,2}(?:\s*[-－–、]\s*\d{1,2})?\s*节$|^period\s+\d{1,2}$/i;
   const weeks = /(?:第\s*)?\d{1,2}(?:\s*[-－–~至、,，]\s*\d{1,2})*\s*周|(?:周次|weeks?)\s*[:：]?\s*\d{1,2}/i;
@@ -152,6 +153,13 @@
     const route = page && (!page.vpn || page.wrapped) ? page.route.filter(Boolean) : [];
     const endpoint = route[route.length - 1] || '';
     const eduRoute = route.some(part => ['jwglxt', 'jsxsd', 'jwweb', 'eams'].includes(part));
+    // 移动端外壳可先于课程正文载入。仅保留待确认的固定提示，勿把空骨架当成结果。
+    const mobileZhengfang = depth === 0 && location.protocol === 'https:' &&
+      (route[0] === 'kbcx' || route[0] === 'jwglxt' && route[1] === 'kbcx') &&
+      ((doc.getElementById('app') && doc.getElementById('coursesTable')) ||
+       (doc.getElementById('table1') && doc.getElementById('xnm')?.tagName === 'DIV' &&
+        doc.getElementById('xqm')?.tagName === 'DIV'));
+    if (mobileZhengfang) evidence |= ZHENGFANG_PENDING;
     const titles = [], tables = new Set(), loginFields = [];
     let hasEmptyMessage = false;
     for (const selector of gridSelectors) {
@@ -205,7 +213,7 @@
         evidence |= TIMETABLE;
         return;
       }
-      if (result.emptyLayout && (hasEmptyMessage || result.explicitEmpty)) evidence |= EMPTY;
+      if (!mobileZhengfang && result.emptyLayout && (hasEmptyMessage || result.explicitEmpty)) evidence |= EMPTY;
     }
     if (scheduleContext) return;
     const grades = (eduRoute || gradeEndpoint.test(endpoint)) &&
