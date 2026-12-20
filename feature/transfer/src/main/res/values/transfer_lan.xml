@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_lan_send">局域网发送</string>
+    <string name="transfer_lan_receive">局域网接收</string>
+    <string name="transfer_lan_connection">局域网连接</string>
+    <string name="transfer_lan_network_hint">请连接同一 Wi-Fi，或使用系统识别的 Wi-Fi 热点。</string>
+    <string name="transfer_lan_network_hint_legacy">请连接同一 Wi-Fi，或加入对方的热点。使用本机热点需要 Android 16 或更高版本。</string>
+    <string name="transfer_lan_send_hint">请让接收方扫描此码。配对码单次有效，请只交给接收方。</string>
+    <string name="transfer_lan_receive_hint">扫描发送方的二维码，或输入配对串。</string>
+    <string name="transfer_lan_code">配对串</string>
+    <string name="transfer_lan_show_code">显示配对串</string>
+    <string name="transfer_lan_hide_code">隐藏配对串</string>
+    <string name="transfer_lan_scan">扫描配对码</string>
+    <string name="transfer_lan_connect">连接</string>
+    <string name="transfer_lan_retry">生成新配对码</string>
+    <string name="transfer_lan_retry_link">重新检查网络</string>
+    <string name="transfer_lan_allow">允许访问局域网</string>
+    <string name="transfer_lan_starting">正在准备安全连接…</string>
+    <string name="transfer_lan_connecting">正在查找设备并建立安全连接…</string>
+    <string name="transfer_lan_transferring">正在传输课表包</string>
+    <string name="transfer_lan_wait_receipt">正在等待接收方回执…</string>
+    <string name="transfer_lan_received">对方已接收，正在校验</string>
+    <string name="transfer_lan_locked">对方需要输入分享密码</string>
+    <string name="transfer_lan_verified">对方已完成校验，等待导入</string>
+    <string name="transfer_lan_imported">对方已导入</string>
+    <string name="transfer_lan_rejected">对方未通过文件校验</string>
+    <string name="transfer_lan_unconfirmed">连接已结束，未收到对方回执</string>
+    <string name="transfer_lan_receipt_ended">回执连接已结束，仅显示对方最后确认的状态。</string>
+    <string name="transfer_lan_permission">无法访问局域网。请允许访问后重试，或返回选择其他方式。</string>
+    <string name="transfer_lan_no_link">没有可用的局域网连接。请让两台设备连接同一 Wi-Fi，或返回换通道。</string>
+    <string name="transfer_lan_invalid_code">无法识别配对串。请扫描或输入发送方显示的完整配对串。</string>
+    <string name="transfer_lan_wrong_network">配对地址与当前 Wi-Fi 或热点不在同一子网。请检查两台设备的连接。</string>
+    <string name="transfer_lan_unreachable">无法连接对方。如果当前网络隔离了设备，请换到可互通的同一 Wi-Fi，或返回换通道。</string>
+    <string name="transfer_lan_identity">无法确认发送端证书。请使用发送方屏幕上新生成的配对码。</string>
+    <string name="transfer_lan_expired">配对码已失效或连接名额已用完。请让发送方生成新配对码。</string>
+    <string name="transfer_lan_invalid_package">课表包未通过传输完整性检查，请重新配对。</string>
+    <string name="transfer_lan_busy">当前无法接收新课表包，请处理完已有任务后重试。</string>
+</resources>

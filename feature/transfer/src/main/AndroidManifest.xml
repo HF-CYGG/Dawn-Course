@@ -16,6 +16,10 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- 升到 target37 时再声明和申请 -->
+
     <application>
         <provider
             android:name="com.dawncourse.feature.transfer.DawnShareFileProvider"
