@@ -1,5 +1,7 @@
 package com.dawncourse.core.data.local.startup
 
+import org.junit.Assert.assertNotSame
+import java.util.concurrent.atomic.AtomicReference
 import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.data.repository.BackupSnapshot
 import com.dawncourse.core.data.repository.WebDavSyncRepositoryImpl
@@ -98,6 +100,29 @@ class DatabaseRecoveryWebDavPathPolicyTest {
     }
 
     @Test
+    fun manualUploadSerializesBackupOffTheCallingThread() = runBlocking {
+        val callerThread = Thread.currentThread()
+        val serializationThread = AtomicReference<Thread>()
+        val fixture = FakeWebDav()
+        val repository = fixture.repository { profiles ->
+            object : AbstractList<TimetableProfile>() {
+                override val size: Int get() = profiles.size
+
+                override fun get(index: Int): TimetableProfile {
+                    // 记录 Gson 遍历快照的线程，避免只观察本来就位于 IO 的 HTTP 拦截器。
+                    serializationThread.compareAndSet(null, Thread.currentThread())
+                    return profiles[index]
+                }
+            }
+        }
+
+        assertTrue(repository.uploadBackup(WebDavUploadRequest.Manual).success)
+        val observedThread = serializationThread.get()
+        assertNotNull(observedThread)
+        assertNotSame(callerThread, observedThread)
+    }
+
+    @Test
     fun archiveBodyMustMatchItsIdBeforePreviewAndAgainBeforeRestore() = runBlocking {
         val fixture = FakeWebDav()
         val repository = fixture.repository()
@@ -167,11 +192,14 @@ class DatabaseRecoveryWebDavPathPolicyTest {
             ),
         )
 
-        fun repository(): WebDavSyncRepositoryImpl {
+        fun repository(
+            configureClient: OkHttpClient.Builder.() -> Unit = {},
+            wrapExportProfiles: (List<TimetableProfile>) -> List<TimetableProfile> = { it },
+        ): WebDavSyncRepositoryImpl {
             val credentialsState = MutableStateFlow<WebDavCredentials?>(
                 WebDavCredentials("https://dav.example.invalid/dav", "synthetic", "synthetic"),
             )
-            val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val client = OkHttpClient.Builder().apply(configureClient).addInterceptor { chain ->
                 val request = chain.request()
                 val name = request.url.pathSegments.last()
                 val previous = files[name]
@@ -195,7 +223,8 @@ class DatabaseRecoveryWebDavPathPolicyTest {
                     .build()
             }.build()
             return WebDavSyncRepositoryImpl(
-                buildSnapshot = { BackupSnapshot(AppSettings(), emptyList(), emptyList(), 0, listOf(profile), emptyList(),
+                buildSnapshot = { BackupSnapshot(AppSettings(), emptyList(), emptyList(), 0,
+                    wrapExportProfiles(listOf(profile)), emptyList(),
                     profile.id, emptyList()) },
                 restoreSnapshot = { snapshot, mode ->
                     restoredProfiles += snapshot.profiles.map { it.name }
