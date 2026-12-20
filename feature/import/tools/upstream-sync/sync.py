@@ -11,7 +11,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.error import URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 from zipfile import BadZipFile
 
 import yaml
@@ -200,7 +200,7 @@ def project_url(value):
 
 
 def candidate_groups(warehouses, resolved):
-    """展示与可用入口相同的记录共用 V2 ID。原始出处按拾光和正式登记优先排列。"""
+    """以来源内容指纹切分适配变体，相同内容保留全部出处。"""
     groups = {}
     rows = {}
     evidence = {}
@@ -220,13 +220,12 @@ def candidate_groups(warehouses, resolved):
             campus = row["campus"] or scope["campus"]
             token = (scope["schoolId"], row["studentType"], identity_name(campus or "未注明"),
                      UPSTREAM_PROVIDER, identity_name(row["name"]), endpoint[0] if endpoint else None)
-            group = groups.setdefault(token, [])
-            primary = rows[group[0]] if group else row
-            row["candidateRole"] = "primary" if not group else (
-                "variant-review" if any(row[field] != primary[field] for field in
-                                        ("metadataSha256", "scriptSha256", "timeSchemesSha256")) else "co-provenance"
-            )
-            group.append(key)
+            group = groups.setdefault(token, {})
+            fingerprint = (row["scriptSha256"], row["timeSchemesSha256"])
+            content_group = group.setdefault(fingerprint, [])
+            row["candidateRole"] = ("co-provenance" if content_group else
+                                    "primary" if len(group) == 1 else "variant-review")
+            content_group.append(key)
             evidence[key] = (scope["schoolId"], school, campus, endpoint, warehouse.info)
     return groups, rows, evidence
 
@@ -240,7 +239,9 @@ def project_catalog(warehouses, baseline, overrides):
     claimed = set()
     for row in baseline["adapters"]:
         base_by_school[row["schoolId"]].append(row)
-    for token, group in groups.items():
+    grouped = ((token, index, group) for token, variants in groups.items()
+               for index, group in enumerate(variants.values()))
+    for token, variant, group in grouped:
         key = group[0]
         row = rows[key]
         school_id, school, campus, endpoint, upstream = evidence[key]
@@ -255,7 +256,8 @@ def project_catalog(warehouses, baseline, overrides):
                 rows[ref].update({"schoolId": school_id, "catalogAdapterIds": matched,
                                   "entryDisposition": "trusted-baseline"})
             continue
-        adapter_id = stable_id("upstream-entry", json_bytes(token))
+        # 保留已有主入口 ID。不同实现使用来源记录生成的稳定 ID，脚本更新不会额外创建入口。
+        adapter_id = stable_id("upstream-entry", json_bytes(token if variant == 0 else (*token, key)))
         require(adapter_id not in adapters, "生成适配器 ID 与已有目录碰撞")
         schools.setdefault(school_id, {"id": school_id, "name": school["name"],
                                        "aliases": [school["id"]]})
@@ -264,15 +266,19 @@ def project_catalog(warehouses, baseline, overrides):
             "studentType": "本科/专科" if student == "undergraduate" else student,
             "provider": UPSTREAM_PROVIDER, "mode": "web",
             "status": "pending" if endpoint else "unavailable",
-            "evidenceUrl": f"https://github.com/{upstream['repository']}/blob/{upstream['commit']}/"
-                           f"{quote(row['indexPath'], safe='/')}",
-            "entryCheckedOn": upstream["commitDate"], "loginOrigins": [], "captureOrigins": [],
-            "capturePathPrefixes": [], "supports": [],
-            "supportNote": "核对上游登记版本，入口与解析均待实测。",
+            # 公开证据由清单中的仓库、提交和 indexPath 精确定位。
+            "entryCheckedOn": upstream["commitDate"],
+            "sourceRepository": upstream["repository"], "sourceRevision": upstream["commit"],
         }
+        repositories = list(dict.fromkeys(evidence[ref][-1]["repository"] for ref in group))
+        if len(repositories) > 1:
+            adapter["sourceRepositories"] = repositories
+        maintainer = row["maintainer"].strip()
+        if maintainer and len(maintainer.encode("utf-16-le")) <= 320:
+            adapter["sourceMaintainer"] = maintainer
         if endpoint:
             adapter["loginUrl"], origin = endpoint
-            adapter["loginOrigins"].append(origin)
+            adapter["loginOrigins"] = [origin]
         adapters[adapter_id] = adapter
         for ref in group:
             rows[ref].update({"schoolId": school_id, "catalogAdapterIds": [adapter_id]})
@@ -352,9 +358,10 @@ def load_warehouses(locks, mirrors, cache, replay_locks=None):
     return warehouses
 
 
-def validate_draft(path):
+def validate_draft(path, *, candidate=False):
     validator = os.environ.get("DAWN_UPSTREAM_NODE", "node")
-    require(subprocess.run([validator, str(VALIDATOR), "validate", str(path)], check=False).returncode == 0,
+    command = "validate-candidate" if candidate else "validate"
+    require(subprocess.run([validator, str(VALIDATOR), command, str(path)], check=False).returncode == 0,
             "现有 V2 目录校验未通过")
 
 
@@ -362,7 +369,9 @@ def preview_bytes(draft, baseline):
     """仅导出新增学校。预览不附带任何用于解析、捕获或执行的许可。"""
     trusted = {row["id"] for row in baseline["schools"]}
     schools = [row for row in draft["schools"] if row["id"] not in trusted]
-    adapters = [{key: value for key, value in row.items() if key not in ("captureOrigins", "capturePathPrefixes")}
+    excluded = {"captureOrigins", "capturePathPrefixes", "sourceRepository", "sourceRevision", "sourceMaintainer",
+                "sourceRepositories"}
+    adapters = [{key: value for key, value in row.items() if key not in excluded}
                 for row in draft["adapters"] if row["schoolId"] not in trusted]
     require(schools and adapters and all(row["status"] in ("pending", "unavailable") and
             not {"scriptKey", "scriptSchoolId", "releaseId", "sha256"} & row.keys() for row in adapters),
@@ -407,7 +416,7 @@ def publish(options, warehouses, inventory, draft, changes, preview):
         (staged / "inventory.json").write_bytes(json_bytes(inventory))
         (staged / "catalog-draft.json").write_bytes(json_bytes(draft))
         (staged / "report.json").write_bytes(json_bytes(changes))
-        validate_draft(staged / "catalog-draft.json")
+        validate_draft(staged / "catalog-draft.json", candidate=True)
         if preview is not None:
             (staged / "upstream-preview.json").write_bytes(preview)
         require(not os.path.lexists(output), "候选输出已被其他运行使用")

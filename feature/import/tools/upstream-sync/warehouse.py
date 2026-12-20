@@ -246,6 +246,7 @@ class Warehouse:
         self.rows[row_id] = {
             "source": self.info["source"], "upstreamSchoolId": school["id"], "upstreamAdapterId": adapter_id,
             "name": row["adapter_name"], "studentType": row["category"], "campus": row.get("campus"),
+            "maintainer": row["maintainer"],
             "indexPath": index_path, "scriptPath": script_path, "scriptSha256": sha256(data),
             "timeSchemesPath": time_path, "timeSchemesSha256": self.assets[time_path]["sha256"] if time_path else None,
             "timeSchemeCampuses": campuses, "metadataSha256": sha256(json_bytes(row)),

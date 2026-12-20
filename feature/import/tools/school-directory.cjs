@@ -13,6 +13,8 @@ const directory = path.resolve(importRoot, '../../app/src/main/assets/school-dir
 const parsers = path.join(importRoot, 'src/main/assets/parsers');
 
 const MAX_DIRECTORY_BYTES = 256 * 1024;
+// 构建用 V2 候选仍受有限读大小约束。V2 正式签发和 V3 传输各有自己的上限。
+const MAX_CANDIDATE_BYTES = 512 * 1024;
 const MAX_HTML_BYTES = 3 * 1024 * 1024;
 const PARSER_FILES = new Map([
     ['zhengfang', 'zhengfang.js'], ['qiangzhi', 'qiangzhi.js'], ['kingosoft', 'kingosoft.js'],
@@ -132,8 +134,9 @@ function httpsOrigin(value) {
 }
 
 /** 校验可分发目录。Android 读取仍由应用自己的信任边界裁决。 */
-function validateDirectory(bytes) {
+function validateDirectory(bytes, { candidate = false } = {}) {
     const root = parseCatalogJson(bytes);
+    if (candidate) assert(root.version === 2 && !Object.hasOwn(root, 'baseRevision'), '候选须为完整 V2 草稿');
     if (root.version === 1) return { ...root, schools: validateLegacy(root.schools) };
     const { version, revision, schools, adapters } = root;
     assert(version === 2 && Number.isSafeInteger(revision) && revision > 0, '目录版本或修订号无效');
@@ -161,23 +164,27 @@ function validateDirectory(bytes) {
         assert([item.name, item.studentType, item.campus, item.provider].every(textField), '入口名称、身份、校区或系统无效');
         assert(['web', 'file'].includes(item.mode), '入口模式无效');
         assert(['pending', 'trial', 'verified', 'unavailable'].includes(item.status), '入口状态无效');
-        httpsEntry(item.evidenceUrl);
+        // 上游草稿的来源证据在提交锁清单，正式 V2 条目继续要求证据链接和显式列表。
+        const compact = candidate && typeof item.sourceRepository === 'string';
+        const { supports = compact ? [] : undefined, loginOrigins = compact ? [] : undefined,
+            captureOrigins = compact ? [] : undefined } = item;
+        if (!compact || Object.hasOwn(item, 'evidenceUrl')) httpsEntry(item.evidenceUrl);
         assert(validDate(item.entryCheckedOn), '需填写公开证据核对日期');
-        assert(validList(item.supports, textField, 24), '支持字段无效');
-        assert(validList(item.loginOrigins, httpsOrigin, 20) && validList(item.captureOrigins, httpsOrigin, 20),
+        assert(validList(supports, textField, 24), '支持字段无效');
+        assert(validList(loginOrigins, httpsOrigin, 20) && validList(captureOrigins, httpsOrigin, 20),
             '登录或采集源无效');
         if (item.loginUrl != null) {
             httpsEntry(item.loginUrl);
-            assert(item.loginOrigins.includes(new URL(item.loginUrl).origin), '登录 URL 不在登录源内');
+            assert(loginOrigins.includes(new URL(item.loginUrl).origin), '登录 URL 不在登录源内');
         }
         if (item.mode === 'web' && item.status !== 'unavailable') {
             assert(item.loginUrl, '网页入口需要登录地址');
             if (item.status !== 'pending' || item.scriptKey != null) {
-                assert(item.captureOrigins.length, '可解析网页入口需要采集源');
+                assert(captureOrigins.length, '可解析网页入口需要采集源');
             }
         }
         if (item.mode === 'file') {
-            assert(!item.loginUrl && !item.loginOrigins.length && !item.captureOrigins.length, '文件入口不能授权采集来源');
+            assert(!item.loginUrl && !loginOrigins.length && !captureOrigins.length, '文件入口不能授权采集来源');
         }
         assert(validList(item.capturePathPrefixes ?? [], prefix => typeof prefix === 'string' &&
             /^\/[A-Za-z0-9/_.-]*$/.test(prefix) && !prefix.includes('//') &&
@@ -307,9 +314,10 @@ function main([command, a, b, c, extra]) {
         fs.writeFileSync(c, previewDocument(a, sample), { flag: 'wx' });
         return;
     }
-    if (command === 'validate') {
-        assert(a && !b, '用法：validate <目录 JSON>');
-        const catalog = validateDirectory(readBounded(a, MAX_DIRECTORY_BYTES));
+    if (command === 'validate' || command === 'validate-candidate') {
+        assert(a && !b, `用法：${command} <目录 JSON>`);
+        const candidate = command === 'validate-candidate';
+        const catalog = validateDirectory(readBounded(a, candidate ? MAX_CANDIDATE_BYTES : MAX_DIRECTORY_BYTES), { candidate });
         console.log('学校目录通过，共 %d 所学校', catalog.schools.length);
         return;
     }

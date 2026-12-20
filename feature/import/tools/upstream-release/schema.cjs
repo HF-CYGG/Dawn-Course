@@ -132,6 +132,15 @@ function validateAdapter(row, version) {
     optionalText(row, 'parserScope', 512);
     optionalText(row, 'scriptSchoolId', 160);
     optionalText(row, 'supportNote', 512);
+    const repository = optionalText(row, 'sourceRepository', 120);
+    const sourceRevision = optionalText(row, 'sourceRevision', 40);
+    optionalText(row, 'sourceMaintainer', 160);
+    const repositories = strings(row, 'sourceRepositories', 2, 120);
+    const allowedRepositories = ['ShiGuangSchedule/shiguang_warehouse', 'Mutx163/qingyu_warehouse'];
+    assert((repository === null || allowedRepositories.includes(repository)) &&
+        (sourceRevision === null || repository !== null && /^[a-f0-9]{40}$/.test(sourceRevision)) &&
+        (!repositories.length || repositories.includes(repository) && new Set(repositories).size === repositories.length &&
+            repositories.every(value => allowedRepositories.includes(value))), '上游仓库身份无效');
     for (const field of ['entryCheckedOn', 'parserCheckedOn']) {
         const date = optionalText(row, field, 10);
         if (date !== null) validDate(date);
