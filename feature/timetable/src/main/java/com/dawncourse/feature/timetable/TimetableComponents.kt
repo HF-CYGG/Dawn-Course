@@ -21,9 +21,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -53,10 +61,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.toArgb
@@ -66,6 +76,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringArrayResource
@@ -88,10 +99,14 @@ import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.DividerType
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.ui.components.AnimatedDropdownMenuWithVisibleDraw
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.LocalWallpaperContrastColor
+import com.dawncourse.core.ui.theme.tabularNumbers
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.components.TimetableCourseCard
+import kotlin.math.roundToInt
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -157,6 +172,12 @@ private fun recurringSectionRows(maxNodes: Int, nodeHeight: Float, breaks: Set<I
  * @param onImportClick 导入按钮点击回调
  * @param holidayWeek 假期项代表的真实周次，没有对应页面时置空
  */
+/** 顶栏副标题显示内容与高亮语义。 */
+private data class TimetableTopBarSubtitle(
+    val text: String,
+    val isCurrentWeek: Boolean,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimetableTopBar(
@@ -215,14 +236,56 @@ fun TimetableTopBar(
                             if (weekMenuOpening == null) weekMenuOpening = AtomicBoolean(true)
                         }
                 ) {
-                    Text(
-                        text = if (isHolidayMode) stringResource(R.string.timetable_holiday)
-                        else stringResource(R.string.timetable_week_number, displayedWeek),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = topBarIconColor
-                    )
+                    val reducedMotion = LocalReducedMotion.current
+                    val weekTitleKey = if (isHolidayMode) Int.MIN_VALUE else displayedWeek
+                    val weekTitleText = if (isHolidayMode) stringResource(R.string.timetable_holiday)
+                    else stringResource(R.string.timetable_week_number, displayedWeek)
+                    val weekTitleStyle = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold
+                    ).tabularNumbers()
+                    // 因 core/ui 的 DawnRollingText 受内部 LocalDawnToolsAppearance 门控且不支持 maxLines/overflow，
+                    // 此处保留同款方向滚轮与等宽样式，确保主课表在非工具外观下同样平滑且不溢出。
+                    if (reducedMotion) {
+                        Text(
+                            text = weekTitleText,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = weekTitleStyle,
+                            color = topBarIconColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        AnimatedContent(
+                            targetState = weekTitleKey to weekTitleText,
+                            modifier = Modifier.weight(1f, fill = false).clipToBounds(),
+                            contentAlignment = Alignment.CenterStart,
+                            transitionSpec = {
+                                val fraction = if (targetState.first > initialState.first) 0.4f else -0.4f
+                                val duration = DawnMotionTokens.DURATION_QUICK_MS
+                                val easing = DawnMotionTokens.EaseOutStrong
+                                val enter = slideInVertically(tween(duration, easing = easing)) {
+                                    (it * fraction).roundToInt()
+                                } + fadeIn(tween(duration, easing = easing))
+                                val exit = slideOutVertically(tween(duration, easing = easing)) {
+                                    (-it * fraction).roundToInt()
+                                } + fadeOut(tween(duration, easing = easing))
+                                (enter togetherWith exit).using(SizeTransform(clip = false))
+                            },
+                            label = "timetableWeekTitle",
+                        ) { shown ->
+                            val isCurrent = shown.first == weekTitleKey
+                            val semantics = if (isCurrent) Modifier else
+                                Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                            Text(
+                                text = shown.second,
+                                modifier = semantics,
+                                style = weekTitleStyle,
+                                color = topBarIconColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     Icon(
                         imageVector = Icons.Default.ArrowDropDown,
                         contentDescription = stringResource(R.string.timetable_switch_week),
@@ -230,23 +293,48 @@ fun TimetableTopBar(
                         tint = topBarIconColor
                     )
                 }
-                if (isHolidayMode) {
-                    Text(
+                val subtitleLineHeight = MaterialTheme.typography.labelSmall.lineHeight
+                val subtitleSlotHeight = with(LocalDensity.current) {
+                    if (subtitleLineHeight.isSp) subtitleLineHeight.toDp() else 16.dp
+                }
+                val subtitleState = when {
+                    isHolidayMode -> TimetableTopBarSubtitle(
                         text = if (displayedWeek == 0) stringResource(R.string.timetable_showing_holiday)
                         else stringResource(R.string.timetable_showing_week, displayedWeek),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        isCurrentWeek = false,
                     )
-                } else if (displayedWeek == realCurrentWeek) {
-                    Text(
+                    displayedWeek == realCurrentWeek -> TimetableTopBarSubtitle(
                         text = stringResource(R.string.timetable_this_week),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        isCurrentWeek = true,
                     )
+                    else -> null
+                }
+                // 固定预留副标题行高，滑过“本周”与非本周边界时周次标题不会上下跳位。
+                val subtitleReducedMotion = LocalReducedMotion.current
+                Box(
+                    modifier = Modifier.heightIn(min = subtitleSlotHeight),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    AnimatedContent(
+                        targetState = subtitleState,
+                        transitionSpec = { DawnMotionTokens.cardMicroFadeTransform(subtitleReducedMotion) },
+                        label = "timetableWeekSubtitle",
+                    ) { shown ->
+                        if (shown != null) {
+                            Text(
+                                text = shown.text,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (shown.isCurrentWeek) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (shown.isCurrentWeek) MaterialTheme.colorScheme.primary
+                                    else topBarIconColor.copy(alpha = 0.85f),
+                                ).tabularNumbers(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            Spacer(Modifier.height(subtitleSlotHeight))
+                        }
+                    }
                 }
                 
                 AnimatedDropdownMenuWithVisibleDraw(
@@ -293,8 +381,8 @@ fun TimetableTopBar(
                                         contentDescription = null,
                                         tint = holidayTextColor,
                                         modifier = Modifier
-                                            .size(18.dp)
                                             .padding(end = 8.dp)
+                                            .size(18.dp)
                                     )
                                     Text(
                                         text = stringResource(R.string.timetable_holiday),
@@ -352,7 +440,7 @@ fun TimetableTopBar(
                                     ) {
                                         Text(
                                             text = stringResource(R.string.timetable_week_number, i),
-                                            style = MaterialTheme.typography.bodyLarge,
+                                            style = MaterialTheme.typography.bodyLarge.tabularNumbers(),
                                             fontWeight = if (isDisplayedWeek) FontWeight.Bold else FontWeight.Normal
                                         )
                                         Spacer(modifier = Modifier.weight(1f))
@@ -524,9 +612,11 @@ fun WeekHeader(
     todayDate: LocalDate = LocalDate.now(),
 ) {
     val settings = LocalAppSettings.current
+    val reducedMotion = LocalReducedMotion.current
     val labels = stringArrayResource(R.array.timetable_weekdays)
     val days = weekDates?.map { it.dayOfWeek.value } ?: (1..if (settings.showWeekend) 7 else 5).toList()
-    val today = todayDate.dayOfWeek.value // 1 (Mon) - 7 (Sun)
+    val today = todayDate.dayOfWeek.value // 从周一的 1 到周日的 7。
+    val maxDotSize = 4.dp
     
     Row(
         modifier = modifier
@@ -538,8 +628,8 @@ fun WeekHeader(
         days.forEachIndexed { index, dayValue ->
             val isToday = weekDates?.get(index)?.let { it == todayDate } ?: (isCurrentWeek && dayValue == today)
             val dotSize by animateDpAsState(
-                targetValue = if (isToday) 4.dp else 0.dp,
-                animationSpec = spring(stiffness = Spring.StiffnessLow),
+                targetValue = if (isToday) maxDotSize else 0.dp,
+                animationSpec = if (reducedMotion) snap() else DawnMotionTokens.snappySpring(),
                 label = "todayDot"
             )
 
@@ -565,6 +655,7 @@ fun WeekHeader(
 
                     Text(
                         text = dateText,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
                         color = if (isToday) textColor else textColor.copy(alpha = 0.5f),
                         fontSize = if (isToday) 11.sp else 10.sp,
                         fontWeight = if (isToday) FontWeight.Bold else FontWeight.Light
@@ -574,11 +665,15 @@ fun WeekHeader(
                     Spacer(modifier = Modifier.height(4.dp))
                 }
 
+                // 圆点有固定占位，切换日期时只在绘制层改变尺寸。
                 Box(
-                    modifier = Modifier
-                        .size(dotSize)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                    modifier = Modifier.size(maxDotSize)
+                        .graphicsLayer {
+                            val scale = (dotSize / maxDotSize).coerceIn(0f, 1f)
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .background(MaterialTheme.colorScheme.primary, CircleShape),
                 )
             }
         }
@@ -624,7 +719,7 @@ internal fun TimeColumnIndicator(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.SansSerif
-                    ),
+                    ).tabularNumbers(),
                     color = textColor
                 )
                 // Show configured time or default
