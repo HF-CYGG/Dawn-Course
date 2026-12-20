@@ -1,7 +1,7 @@
 package com.dawncourse.feature.settings
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.SizeTransform
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
@@ -19,6 +19,7 @@ import com.dawncourse.core.ui.components.DawnFormSheet
 import com.dawncourse.core.ui.components.DawnInlineTimePicker
 import com.dawncourse.core.ui.components.DawnSheetBackHandler
 import com.dawncourse.core.ui.components.OptimizedTimePickerDialog
+import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnSegmentedControl
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.tabularNumbers
@@ -128,12 +129,28 @@ fun SectionTimeSettingsDialog(
                 true
             }
         }
-        if (step == null) {
-            SectionTimeRows(times) { edit = it }
-        } else {
-            SectionTimesStepContent(step, times, onCancel = cancelEdit) {
-                onSaveTimes(it)
-                edit = null
+        val reducedMotion = LocalReducedMotion.current
+        AnimatedContent(
+            targetState = step,
+            transitionSpec = {
+                DawnMotionTokens.cardStepTransform(
+                    forward = targetState != null,
+                    reducedMotion = reducedMotion,
+                )
+            },
+            label = "SectionTimeSettingsStep",
+        ) { currentStep ->
+            if (currentStep == null) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTimeRows(times) { edit = it }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTimesStepContent(currentStep, times, onCancel = cancelEdit) {
+                        onSaveTimes(it)
+                        edit = null
+                    }
+                }
             }
         }
     }
@@ -227,43 +244,57 @@ private fun SectionTimeRangeForm(initial: SectionTime, onCancel: () -> Unit, onA
     val endLabel = stringResource(R.string.profile_v2_time_end)
     val startText = start.format(formatter)
     val endText = if (preserveNextMidnight) "24:00" else end.format(formatter)
+    val reducedMotion = LocalReducedMotion.current
     val activeEndpoint = editingStart
-    if (activeEndpoint != null) {
-        Text(if (activeEndpoint) startLabel else endLabel, style = MaterialTheme.typography.titleSmall)
-        DawnInlineTimePicker(
-            initialTime = if (activeEndpoint) start else end,
-            onDismiss = cancelEndpoint,
-            onConfirm = { time ->
-                if (activeEndpoint) {
-                    start = time
-                } else {
-                    if (end != time) preserveNextMidnight = false
-                    end = time
-                }
-                editingStart = null
-            },
-        )
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { editingStart = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.profile_v2_time_edit_value, startLabel, startText))
-            }
-            OutlinedButton(onClick = { editingStart = false }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.profile_v2_time_edit_value, endLabel, endText))
-            }
-            val notice = when {
-                preserveNextMidnight || end < start -> R.string.profile_v2_time_overnight
-                end == start -> R.string.profile_v2_time_unconfigured
-                else -> null
-            }
-            if (notice != null) {
-                Text(stringResource(notice), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            ScheduleFormActions(
-                onCancel = onCancel,
-                confirmLabel = stringResource(R.string.profile_v2_confirm),
-                onConfirm = { onApply(SectionTime(startText, endText)) },
+    AnimatedContent(
+        targetState = activeEndpoint,
+        transitionSpec = {
+            DawnMotionTokens.cardStepTransform(
+                forward = targetState != null,
+                reducedMotion = reducedMotion,
             )
+        },
+        label = "SectionTimeRangeEndpoint",
+    ) { endpoint ->
+        if (endpoint != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (endpoint) startLabel else endLabel, style = MaterialTheme.typography.titleSmall)
+                DawnInlineTimePicker(
+                    initialTime = if (endpoint) start else end,
+                    onDismiss = cancelEndpoint,
+                    onConfirm = { time ->
+                        if (endpoint) {
+                            start = time
+                        } else {
+                            if (end != time) preserveNextMidnight = false
+                            end = time
+                        }
+                        editingStart = null
+                    },
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { editingStart = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.profile_v2_time_edit_value, startLabel, startText))
+                }
+                OutlinedButton(onClick = { editingStart = false }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.profile_v2_time_edit_value, endLabel, endText))
+                }
+                val notice = when {
+                    preserveNextMidnight || end < start -> R.string.profile_v2_time_overnight
+                    end == start -> R.string.profile_v2_time_unconfigured
+                    else -> null
+                }
+                if (notice != null) {
+                    Text(stringResource(notice), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                ScheduleFormActions(
+                    onCancel = onCancel,
+                    confirmLabel = stringResource(R.string.profile_v2_confirm),
+                    onConfirm = { onApply(SectionTime(startText, endText)) },
+                )
+            }
         }
     }
 }
@@ -336,7 +367,9 @@ fun TimeRangeEditDialog(
             AnimatedContent(
                 targetState = notice,
                 transitionSpec = {
-                    (settingsExpand(reducedMotion) togetherWith settingsCollapse(reducedMotion)).using(null)
+                    DawnMotionTokens.cardMicroFadeTransform(reducedMotion).using(
+                        SizeTransform { _, _ -> DawnMotionTokens.cardSizeSpec(reducedMotion) },
+                    )
                 },
                 label = "SectionTimeNotice",
             ) { noticeResource ->
@@ -353,9 +386,13 @@ fun TimeRangeEditDialog(
                         displayLarge = type.displayLarge.tabularNumbers(),
                     )
                     MaterialTheme(typography = style) {
-                        key(selectedTab) {
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = { DawnMotionTokens.cardTabTransform(reducedMotion) },
+                            label = "TimeRangeEditPicker",
+                        ) { tab ->
                             TimePicker(
-                                state = if (selectedTab == 0) startState else endState,
+                                state = if (tab == 0) startState else endState,
                                 layoutType = TimePickerLayoutType.Vertical,
                             )
                         }
