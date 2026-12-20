@@ -1,5 +1,15 @@
 package com.dawncourse.app
 
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.animateFloatAsState
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.DawnToastHandle
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.catch
 import com.dawncourse.core.domain.repository.ScheduleRevisionClaim
@@ -384,12 +394,20 @@ class MainActivity : ComponentActivity() {
                 null -> null
             }
             var updateSheetClosing by remember { mutableStateOf(false) }
-            var updateFocusEntry by rememberSaveable { mutableStateOf<UpdateFocusEntry?>(null) }
             // 关闭对话框会清空 UI 状态，设置页仍可展示本会话已确认的新版本。
             var verifiedAvailableUpdate by remember(updateViewModel) { mutableStateOf<UpdateInfo?>(null) }
+            var installPermissionHint by remember(updateViewModel) {
+                mutableStateOf<Pair<UpdateUiState.Available, DawnToastHandle>?>(null)
+            }
             LaunchedEffect(updateViewModel) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     updateViewModel.uiState.collect { state ->
+                        installPermissionHint?.let { (target, handle) ->
+                            if (target !== state) {
+                                handle.dismiss()
+                                installPermissionHint = null
+                            }
+                        }
                         when (state) {
                             is UpdateUiState.Available -> verifiedAvailableUpdate = state.updateInfo
                             is UpdateUiState.Downloading -> verifiedAvailableUpdate = state.updateInfo
@@ -462,7 +480,6 @@ class MainActivity : ComponentActivity() {
                 val installAttemptId = pendingInstallAttemptId ?: return@rememberLauncherForActivityResult
                 val phase = InstallHandoffPhase.AWAITING_PERMISSION
                 if (!isCurrentInstallAttempt(installAttemptId, phase)) return@rememberLauncherForActivityResult
-                val expectedHandoff = updateViewModel.uiState.value
                 val updatePackage = pendingUpdateFilePath?.let { filePath ->
                     DownloadedUpdatePackage(
                         filePath = filePath,
@@ -478,10 +495,10 @@ class MainActivity : ComponentActivity() {
                                 UpdateInstaller.prepare(this@MainActivity, packageInfo)
                             }.getOrNull()
                         }
+                        // APK 校验会切到 IO，返回后重新确认 Activity 与交接仍有资格启动安装器。
                         lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
-                        if (!isCurrentInstallAttempt(installAttemptId, phase) ||
-                            updateViewModel.uiState.value !== expectedHandoff
-                        ) return@launch
+                        if (!isCurrentInstallAttempt(installAttemptId, phase)) return@launch
+                        val expectedHandoff = updateViewModel.uiState.value
                         val stillAuthorized = updatePackage == null ||
                             updateViewModel.hasCurrentInstallAuthorization(updatePackage)
                         if (!isCurrentInstallAttempt(installAttemptId, phase) ||
@@ -489,6 +506,7 @@ class MainActivity : ComponentActivity() {
                         ) return@launch
                         if (!stillAuthorized) {
                             clearPendingUpdate()
+                            verifiedAvailableUpdate = null
                             updateViewModel.requireInstallRecheck(expectedHandoff)
                             return@launch
                         }
@@ -516,30 +534,41 @@ class MainActivity : ComponentActivity() {
                                 runCatching { systemInstallerLauncher.launch(installAction.intent) }
                                     .onFailure {
                                         clearPendingUpdate()
-                                        Toast.makeText(
-                                            this@MainActivity,
+                                        feedback.showToast(
                                             getString(R.string.update_installer_unavailable),
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                            FeedbackKind.ERROR,
+                                        )
                                         updateViewModel.restoreAvailableUpdate(installAttemptId)
                                     }
                             }
                             is UpdateInstallAction.RequestPermission -> {
                                 clearPendingUpdate()
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    getString(R.string.update_install_permission_required),
-                                    Toast.LENGTH_LONG
-                                ).show()
                                 updateViewModel.restoreAvailableUpdate(installAttemptId)
+                                val target = updateViewModel.uiState.value as? UpdateUiState.Available
+                                if (target != null) {
+                                    // 重试仍走原下载入口和 APK 校验，不直接启动旧 Intent。
+                                    val handle = feedback.showToast(
+                                        getString(R.string.update_install_permission_required),
+                                        FeedbackKind.WARNING,
+                                        actionLabel = getString(com.dawncourse.feature.update.R.string.update_download_and_install),
+                                        onAction = {
+                                            if (canHandOffUpdate() && installPermissionHint?.first === target &&
+                                                updateViewModel.uiState.value === target
+                                            ) {
+                                                updateViewModel.downloadUpdate(target)
+                                            }
+                                        },
+                                        actionKey = installAttemptId,
+                                    )
+                                    installPermissionHint = target to handle
+                                }
                             }
                             UpdateInstallAction.InvalidPackage, null -> {
                                 clearPendingUpdate()
-                                Toast.makeText(
-                                    this@MainActivity,
+                                feedback.showToast(
                                     getString(R.string.update_package_unavailable),
-                                    Toast.LENGTH_LONG
-                                ).show()
+                                    FeedbackKind.ERROR,
+                                )
                                 updateViewModel.restoreAvailableUpdate(installAttemptId)
                             }
                         }
@@ -601,6 +630,7 @@ class MainActivity : ComponentActivity() {
                     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         if (!checked) {
                             delay(1200)
+                            checked = true
                             if (updateViewModel.checkUpdate(isManual = false, currentVersionCode = currentVersionCode)) {
                                 updateFocusEntry = null
                             }
@@ -752,6 +782,120 @@ class MainActivity : ComponentActivity() {
                             liveRootDrawn = true
                         },
                     ) {
+                        // 静音恢复要求立即决策时，更新抽屉和胶囊都让出显示位置。
+                        val canShowUpdates = !isBenchmarkMode && exhaustedMuteRecoveries.isEmpty() && crashReport == null
+                        val releaseState = updateUiState
+                        val pendingReleaseInfo = releaseState.foregroundReleaseInfo()
+                        val updateError = (releaseState as? UpdateUiState.Error).takeIf { canShowUpdates }
+                        val versionDetails = currentVersionDetails.takeIf {
+                            canShowUpdates && updateError == null && pendingReleaseInfo?.isForce != true &&
+                                releaseState !is UpdateUiState.InstallHandoff
+                        }
+                        val releaseInfo = if (canShowUpdates) versionDetails ?: pendingReleaseInfo else null
+                        val reducedMotion = LocalReducedMotion.current
+                        val pageDepth = animateFloatAsState(
+                            targetValue = if (!reducedMotion && !updateSheetClosing &&
+                                (releaseInfo != null || updateError != null)
+                            ) 0.965f else 1f,
+                            animationSpec = if (reducedMotion) snap() else tween(
+                                durationMillis = DawnMotionTokens.DURATION_UPDATE_SHEET_MS,
+                                easing = DawnMotionTokens.EaseDrawer,
+                            ),
+                            label = "updateBackdropDepth",
+                        )
+
+                        val installScope = rememberCoroutineScope()
+                        var preparingInstall by remember { mutableStateOf(false) }
+                        fun installReadyUpdate(state: UpdateUiState.ReadyToInstall) {
+                            if (preparingInstall || !canHandOffUpdate() || state.isBackgrounded ||
+                                updateViewModel.uiState.value !== state
+                            ) return
+                            preparingInstall = true
+                            installScope.launch {
+                                try {
+                                    val installAction = runSuspendCatching {
+                                        UpdateInstaller.prepare(
+                                            this@MainActivity,
+                                            state.updatePackage
+                                        )
+                                    }.getOrDefault(UpdateInstallAction.InvalidPackage)
+                                    lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                                    if (updateViewModel.uiState.value !== state) return@launch
+                                    val stillAuthorized = updateViewModel.hasCurrentInstallAuthorization(state.updatePackage)
+                                    if (updateViewModel.uiState.value !== state) return@launch
+                                    if (!stillAuthorized) {
+                                        clearPendingUpdate()
+                                        verifiedAvailableUpdate = null
+                                        updateViewModel.requireInstallRecheck(state)
+                                        return@launch
+                                    }
+                                    if (!canHandOffUpdate()) {
+                                        if (installAction == UpdateInstallAction.InvalidPackage) {
+                                            updateViewModel.restoreAvailableUpdate()
+                                        } else {
+                                            updateViewModel.deferReadyInstall(state)
+                                        }
+                                        return@launch
+                                    }
+                                    when (installAction) {
+                                        is UpdateInstallAction.RequestPermission -> {
+                                            val attemptId = updateViewModel.markInstallHandoffStarted(
+                                                state.updatePackage,
+                                                InstallHandoffPhase.AWAITING_PERMISSION
+                                            ) ?: return@launch
+                                            rememberPendingUpdate(state.updatePackage, attemptId)
+                                            if (!canLaunchPendingInstall(
+                                                    attemptId, InstallHandoffPhase.AWAITING_PERMISSION, state.updatePackage,
+                                                )
+                                            ) return@launch
+                                            runCatching {
+                                                unknownSourcePermissionLauncher.launch(installAction.intent)
+                                            }.onFailure {
+                                                clearPendingUpdate()
+                                                feedback.showToast(
+                                                    getString(R.string.update_install_permission_unavailable),
+                                                    FeedbackKind.ERROR,
+                                                )
+                                                updateViewModel.restoreAvailableUpdate(attemptId)
+                                            }
+                                        }
+                                        is UpdateInstallAction.LaunchInstaller -> {
+                                            val attemptId = updateViewModel.markInstallHandoffStarted(
+                                                state.updatePackage,
+                                                InstallHandoffPhase.INSTALLER_PROMPT_LAUNCHED
+                                            ) ?: return@launch
+                                            rememberPendingUpdate(state.updatePackage, attemptId)
+                                            if (!canLaunchPendingInstall(
+                                                    attemptId, InstallHandoffPhase.INSTALLER_PROMPT_LAUNCHED, state.updatePackage,
+                                                )
+                                            ) return@launch
+                                            runCatching {
+                                                systemInstallerLauncher.launch(installAction.intent)
+                                            }
+                                                .onFailure {
+                                                    clearPendingUpdate()
+                                                    feedback.showToast(
+                                                        getString(R.string.update_installer_unavailable),
+                                                        FeedbackKind.ERROR,
+                                                    )
+                                                    updateViewModel.restoreAvailableUpdate(attemptId)
+                                                }
+                                        }
+                                        UpdateInstallAction.InvalidPackage -> {
+                                            clearPendingUpdate()
+                                            feedback.showToast(
+                                                getString(R.string.update_package_unavailable),
+                                                FeedbackKind.ERROR,
+                                            )
+                                            updateViewModel.restoreAvailableUpdate()
+                                        }
+                                    }
+                                } finally {
+                                    preparingInstall = false
+                                }
+                            }
+                        }
+
                         // Navigation Host 导航主机
                         // 管理应用内的页面跳转
                         val navController = rememberNavController()
@@ -774,7 +918,7 @@ class MainActivity : ComponentActivity() {
                             pendingWidgetCourse = null
                         }
                         // 仅实时导航图过渡，启动决策与快照立即切换。
-                        DawnLiveNavHost(navController) {
+                        UpdateDepthNavHost(navController, pageDepth) {
                             // 课程表主页面
                             livePage("timetable") {
                                 val timetableViewModel = remember {
@@ -1121,104 +1265,6 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // 恢复责任需要用户立即决策时，不与普通版本更新弹窗叠加。
-                        val canShowUpdates = !isBenchmarkMode && exhaustedMuteRecoveries.isEmpty() && crashReport == null
-                        val releaseState = updateUiState
-                        val installScope = rememberCoroutineScope()
-                        var preparingInstall by remember { mutableStateOf(false) }
-                        fun installReadyUpdate(state: UpdateUiState.ReadyToInstall) {
-                            if (preparingInstall || !canHandOffUpdate() || state.isBackgrounded ||
-                                updateViewModel.uiState.value !== state
-                            ) return
-                            preparingInstall = true
-                            installScope.launch {
-                                try {
-                                    val installAction = runSuspendCatching {
-                                        UpdateInstaller.prepare(
-                                            this@MainActivity,
-                                            state.updatePackage
-                                        )
-                                    }.getOrDefault(UpdateInstallAction.InvalidPackage)
-                                    lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
-                                    if (updateViewModel.uiState.value !== state) return@launch
-                                    val stillAuthorized = updateViewModel.hasCurrentInstallAuthorization(state.updatePackage)
-                                    if (updateViewModel.uiState.value !== state) return@launch
-                                    if (!stillAuthorized) {
-                                        clearPendingUpdate()
-                                        verifiedAvailableUpdate = null
-                                        updateViewModel.requireInstallRecheck(state)
-                                        return@launch
-                                    }
-                                    if (!canHandOffUpdate()) {
-                                        if (installAction == UpdateInstallAction.InvalidPackage) {
-                                            updateViewModel.restoreAvailableUpdate()
-                                        } else {
-                                            updateViewModel.deferReadyInstall(state)
-                                        }
-                                        return@launch
-                                    }
-                                    when (installAction) {
-                                        is UpdateInstallAction.RequestPermission -> {
-                                            val attemptId = updateViewModel.markInstallHandoffStarted(
-                                                state.updatePackage,
-                                                InstallHandoffPhase.AWAITING_PERMISSION
-                                            ) ?: return@launch
-                                            rememberPendingUpdate(state.updatePackage, attemptId)
-                                            if (!canLaunchPendingInstall(
-                                                    attemptId, InstallHandoffPhase.AWAITING_PERMISSION, state.updatePackage,
-                                                )
-                                            ) return@launch
-                                            runCatching {
-                                                unknownSourcePermissionLauncher.launch(installAction.intent)
-                                            }.onFailure {
-                                                clearPendingUpdate()
-                                                feedback.showToast(
-                                                    getString(R.string.update_install_permission_unavailable),
-                                                    FeedbackKind.ERROR,
-                                                )
-                                                updateViewModel.restoreAvailableUpdate(attemptId)
-                                            }
-                                        }
-                                        is UpdateInstallAction.LaunchInstaller -> {
-                                            val attemptId = updateViewModel.markInstallHandoffStarted(
-                                                state.updatePackage,
-                                                InstallHandoffPhase.INSTALLER_PROMPT_LAUNCHED
-                                            ) ?: return@launch
-                                            rememberPendingUpdate(state.updatePackage, attemptId)
-                                            if (!canLaunchPendingInstall(
-                                                    attemptId, InstallHandoffPhase.INSTALLER_PROMPT_LAUNCHED, state.updatePackage,
-                                                )
-                                            ) return@launch
-                                            runCatching {
-                                                systemInstallerLauncher.launch(installAction.intent)
-                                            }
-                                                .onFailure {
-                                                    clearPendingUpdate()
-                                                    feedback.showToast(
-                                                        getString(R.string.update_installer_unavailable),
-                                                        FeedbackKind.ERROR,
-                                                    )
-                                                    updateViewModel.restoreAvailableUpdate(attemptId)
-                                                }
-                                        }
-                                        UpdateInstallAction.InvalidPackage -> {
-                                            clearPendingUpdate()
-                                            feedback.showToast(
-                                                getString(R.string.update_package_unavailable),
-                                                FeedbackKind.ERROR,
-                                            )
-                                            updateViewModel.restoreAvailableUpdate()
-                                        }
-                                    }
-                                } finally {
-                                    preparingInstall = false
-                                }
-                            }
-                        }
-
-                        // Navigation Host 导航主机
-                        // 管理应用内的页面跳转
-
                         val pillInfo = if (canShowUpdates) when (releaseState) {
                             is UpdateUiState.Downloading -> releaseState.updateInfo.takeIf { releaseState.isBackgrounded }
                             is UpdateUiState.Verifying -> releaseState.updateInfo.takeIf { releaseState.isBackgrounded }
@@ -1240,88 +1286,78 @@ class MainActivity : ComponentActivity() {
                             focusRequester = updatePillFocusRequester,
                         )
 
-                        val releaseInfo = releaseState.foregroundReleaseInfo()
-                        val versionDetails = currentVersionDetails.takeIf {
-                            canShowUpdates && releaseState !is UpdateUiState.Error &&
-                                releaseInfo?.isForce != true && releaseState !is UpdateUiState.InstallHandoff
-                        }
-                        if (versionDetails == null && canShowUpdates && releaseInfo != null) {
-                            val available = releaseState as? UpdateUiState.Available
-                            val download = releaseState as? UpdateUiState.Downloading
-                            val ready = releaseState as? UpdateUiState.ReadyToInstall
-                            val verifying = releaseState is UpdateUiState.Verifying
+                        if (releaseInfo != null) {
+                            val available = (releaseState as? UpdateUiState.Available).takeIf { versionDetails == null }
+                            val download = (releaseState as? UpdateUiState.Downloading).takeIf { versionDetails == null }
+                            val ready = (releaseState as? UpdateUiState.ReadyToInstall).takeIf { versionDetails == null }
+                            val verifying = versionDetails == null && releaseState is UpdateUiState.Verifying
                             val canBackground = !releaseInfo.isForce && (download != null || verifying)
-                            UpdateDialog(
-                                info = releaseInfo,
-                                onDismiss = { updateViewModel.dismissDialog(releaseState) },
-                                onUpdate = { available?.let(updateViewModel::downloadUpdate) },
-                                onIgnore = { available?.let(updateViewModel::ignoreVersion) },
-                                isUpdate = true,
-                                isDownloading = download != null,
-                                progressPercent = download?.progressPercent,
-                                onBackgroundDownload = if (canBackground) {
-                                    { updateViewModel.minimizeDownloadToBackground(releaseState) }
-                                } else null,
-                                isVerifying = verifying,
-                                isReadyToInstall = ready != null,
-                                downloadBytesPerSecond = download?.bytesPerSecond,
-                                onInstallNow = ready?.let { { installReadyUpdate(it) } },
-                                onCancelDownload = if (download != null && !releaseInfo.isForce) {
-                                    { updateViewModel.cancelDownload(download) }
-                                } else null,
-                                onClosingChanged = { updateSheetClosing = it },
-                                onCloseAction = { action ->
-                                    when (action) {
-                                        UpdateSheetCloseAction.Dismiss -> updateViewModel.dismissDialog(releaseState)
-                                        UpdateSheetCloseAction.Skip -> available?.let(updateViewModel::ignoreVersion) == true
-                                        UpdateSheetCloseAction.Background -> canBackground &&
-                                            updateViewModel.minimizeDownloadToBackground(releaseState)
-                                        UpdateSheetCloseAction.Retry -> false
-                                    }
-                                },
-                                returnFocusRequester = focusRequesterFor(updateFocusEntry),
-                            )
-                        }
-                        if (versionDetails != null) {
+                            fun dismissRelease(): Boolean = if (versionDetails != null) {
+                                updateViewModel.dismissCurrentVersionInfo(versionDetails)
+                            } else {
+                                updateViewModel.dismissDialog(releaseState)
+                            }
+                            // 业务阶段复用窗口；主动说明结束后，待展示的发布抽屉拥有新窗口。
                             key(versionDetails) {
                                 UpdateDialog(
-                                    info = versionDetails,
-                                    onDismiss = { updateViewModel.dismissCurrentVersionInfo(versionDetails) },
-                                    onUpdate = {},
-                                    onIgnore = {},
-                                    isUpdate = false,
+                                    info = releaseInfo,
+                                    onDismiss = { dismissRelease() },
+                                    onUpdate = { available?.let(updateViewModel::downloadUpdate) },
+                                    onIgnore = { available?.let(updateViewModel::ignoreVersion) },
+                                    isUpdate = versionDetails == null,
+                                    isDownloading = download != null,
+                                    progressPercent = download?.progressPercent,
+                                    onBackgroundDownload = if (canBackground) {
+                                        { updateViewModel.minimizeDownloadToBackground(releaseState) }
+                                    } else null,
+                                    isVerifying = verifying,
+                                    isReadyToInstall = ready != null,
+                                    downloadBytesPerSecond = download?.bytesPerSecond,
+                                    onInstallNow = ready?.let { { installReadyUpdate(it) } },
+                                    onCancelDownload = if (download != null && !releaseInfo.isForce) {
+                                        { updateViewModel.cancelDownload(download) }
+                                    } else null,
                                     onClosingChanged = { updateSheetClosing = it },
-                                    returnFocusRequester = focusRequesterFor(versionFocusEntry)
-                                        .takeIf { releaseInfo == null },
+                                    onCloseAction = { action ->
+                                        when (action) {
+                                            UpdateSheetCloseAction.Dismiss -> dismissRelease()
+                                            UpdateSheetCloseAction.Skip -> available?.let(updateViewModel::ignoreVersion) == true
+                                            UpdateSheetCloseAction.Background -> canBackground &&
+                                                updateViewModel.minimizeDownloadToBackground(releaseState)
+                                            UpdateSheetCloseAction.Retry -> false
+                                        }
+                                    },
+                                    returnFocusRequester = if (versionDetails == null) {
+                                        focusRequesterFor(updateFocusEntry)
+                                    } else {
+                                        focusRequesterFor(versionFocusEntry).takeIf { pendingReleaseInfo == null }
+                                    },
                                 )
                             }
                         }
-                        if (canShowUpdates) {
-                            when (val state = updateUiState) {
-                                is UpdateUiState.Error -> {
-                                    fun retryError() =
-                                        updateViewModel.retryError(state, currentVersionCode, BuildConfig.VERSION_NAME)
-                                    UpdateErrorDialog(
-                                        message = state.message,
-                                        onDismiss = { updateViewModel.dismissDialog(state) },
-                                        fallbackDownloadPageUrl = state.fallbackDownloadPageUrl,
-                                        onRetry = if (state.retry != null) ({ retryError() }) else null,
-                                        qqGroup = officialQqGroup,
-                                        onClosingChanged = { updateSheetClosing = it },
-                                        returnFocusRequester = focusRequesterFor(updateFocusEntry)
-                                            .takeUnless { state.failedUpdate?.isForce == true },
-                                        diagnosticLog = state.diagnosticLog,
-                                        isDownloadError = state.failedUpdate != null,
-                                        onCloseAction = { action ->
-                                            when (action) {
-                                                UpdateSheetCloseAction.Dismiss -> updateViewModel.dismissDialog(state)
-                                                UpdateSheetCloseAction.Retry -> retryError()
-                                                else -> false
-                                            }
-                                        },
-                                    )
-                                }
-                                else -> {}
+                        if (updateError != null) {
+                            fun retryError() =
+                                updateViewModel.retryError(updateError, currentVersionCode, BuildConfig.VERSION_NAME)
+                            key(updateError.presentationId) {
+                                UpdateErrorDialog(
+                                    qqGroup = officialQqGroup,
+                                    message = updateError.message,
+                                    onDismiss = { updateViewModel.dismissDialog(updateError) },
+                                    fallbackDownloadPageUrl = updateError.fallbackDownloadPageUrl,
+                                    onRetry = if (updateError.retry != null) ({ retryError() }) else null,
+                                    diagnosticLog = updateError.diagnosticLog,
+                                    isDownloadError = updateError.failedUpdate != null,
+                                    onClosingChanged = { updateSheetClosing = it },
+                                    onCloseAction = { action ->
+                                        when (action) {
+                                            UpdateSheetCloseAction.Dismiss -> updateViewModel.dismissDialog(updateError)
+                                            UpdateSheetCloseAction.Retry -> retryError()
+                                            else -> false
+                                        }
+                                    },
+                                    returnFocusRequester = focusRequesterFor(updateFocusEntry)
+                                        .takeUnless { updateError.failedUpdate?.isForce == true },
+                                )
                             }
                         }
 
@@ -1500,6 +1536,24 @@ private enum class UpdateFocusEntry {
     /** 根内容的后台更新胶囊。 */
     LivePill,
 }
+
+/** 更新抽屉只缩放导航页面，根级胶囊与其他窗口使用原有坐标。 */
+@Composable
+private fun UpdateDepthNavHost(
+    navController: NavHostController,
+    pageDepth: State<Float>,
+    builder: NavGraphBuilder.() -> Unit,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        val scale = if (reducedMotion) 1f else pageDepth.value
+        scaleX = scale
+        scaleY = scale
+    }) {
+        DawnLiveNavHost(navController, builder)
+    }
+}
+
 
 /** 记录真实绘制，后续启动工作从绘制回调返回主线程消息队列后再提交。 */
 @Composable
