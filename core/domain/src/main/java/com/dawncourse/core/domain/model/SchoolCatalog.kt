@@ -54,6 +54,14 @@ data class SchoolCatalogAdapter(
     val scriptSchoolId: String? = null,
     val supportNote: String? = null,
     val captureRecipe: SchoolCatalogCaptureRecipe? = null,
+    /** 上游仓库标识，仅用于展示。 */
+    val sourceRepository: String? = null,
+    /** 上游不可变修订，仅用于展示。 */
+    val sourceRevision: String? = null,
+    /** 上游维护者，仅用于展示。 */
+    val sourceMaintainer: String? = null,
+    /** 完全相同产物的其他受认可出处，仅用于展示。 */
+    val sourceRepositories: List<String> = emptyList(),
 )
 
 /** 最新可用目录。过期、离线及更新异常通过状态呈现，调用方可继续显示已有条目。 */

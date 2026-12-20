@@ -128,6 +128,21 @@ class SchoolCatalogCodecTest {
         assertTrue(entry.captureOrigins.isEmpty())
     }
 
+    @Test
+    fun `来源列表兼容旧目录且两个仓库可以对应同一个入口 pin`() {
+        val onlyPrimary = ""","sourceRepository":"Mutx163/qingyu_warehouse","sourceRevision":"${"a".repeat(40)}" """
+        val dualSources = ""","sourceRepositories":["Mutx163/qingyu_warehouse","ShiGuangSchedule/shiguang_warehouse"] """
+        val pin = ""","scriptKey":"parser/parsers/demo.js/school/sample","releaseId":"rel_123","sha256":"${"0".repeat(64)}" """
+        val old = codec.decodeSigned(signed(full(2, adapter(pin = pin)))).snapshot.adapters.single()
+        val single = codec.decodeSigned(signed(full(3, adapter(pin = pin + onlyPrimary)))).snapshot.adapters.single()
+        val dual = codec.decodeSigned(signed(full(4, adapter(pin = pin + onlyPrimary + dualSources)))).snapshot.adapters.single()
+        assertTrue(old.sourceRepositories.isEmpty())
+        assertEquals(listOf("Mutx163/qingyu_warehouse"), single.sourceRepositories)
+        assertEquals(listOf("Mutx163/qingyu_warehouse", "ShiGuangSchedule/shiguang_warehouse"), dual.sourceRepositories)
+        assertEquals(old.scriptPin, dual.scriptPin)
+        assertEquals(old.captureOrigins, dual.captureOrigins)
+    }
+
     private fun full(revision: Long, adapter: String = adapter()): String = """
         {
           "version": 2, "revision": $revision,
