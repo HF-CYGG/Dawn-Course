@@ -752,6 +752,9 @@ private fun QiangZhiApiImportDialog(
  * 2. 强智 API 导入：使用学号密码拉取课表
  * 3. 文件导入：调用系统文件选择器读取 .ics 文件
  */
+/** 记录等待前一个弹层销毁后再打开的目标弹层。 */
+private enum class SelectionSheetTarget { Directory, GenericWeb }
+
 @Composable
 private fun SelectionStep(
     viewModel: ImportViewModel,
@@ -765,9 +768,30 @@ private fun SelectionStep(
     var showImportSupport by remember { mutableStateOf(false) }
     var showDirectory by remember { mutableStateOf(false) }
     var showGenericWeb by remember { mutableStateOf(false) }
+    var pendingSheet by remember { mutableStateOf<SelectionSheetTarget?>(null) }
     var showWakeUp by remember { mutableStateOf(false) }
+    val reducedMotion = LocalReducedMotion.current
     val enabled = active && !uiState.isLoading
     val canSelect = { ownsStep() && !viewModel.uiState.value.isLoading }
+
+    // 两个原生 ModalBottomSheet 互切时延后挂载新弹层，避免同帧强拆旧窗口产生闪烁。
+    LaunchedEffect(active, showDirectory, showGenericWeb, pendingSheet, reducedMotion) {
+        if (!active) {
+            pendingSheet = null
+            return@LaunchedEffect
+        }
+        val target = pendingSheet ?: return@LaunchedEffect
+        if (!showDirectory && !showGenericWeb) {
+            if (!reducedMotion) delay(120L) else withFrameNanos {}
+            if (pendingSheet == target) {
+                pendingSheet = null
+                when (target) {
+                    SelectionSheetTarget.Directory -> showDirectory = true
+                    SelectionSheetTarget.GenericWeb -> showGenericWeb = true
+                }
+            }
+        }
+    }
 
     uiState.htmlFileTerm?.takeIf { active }?.let { term ->
         var provider by remember(term, uiState.htmlFileProvider) { mutableStateOf(uiState.htmlFileProvider) }
@@ -802,27 +826,33 @@ private fun SelectionStep(
             }
         }
     }
-    if (active && ownsStep() && showImportSupport) {
+    if (active && showImportSupport) {
         ImportSupportDialog(qqGroup, onDismiss = { showImportSupport = false })
     }
     if (active && showDirectory) {
         SchoolDirectoryDialog(
             state = uiState,
-            onDismiss = { showDirectory = false },
+            onDismiss = {
+                pendingSheet = null
+                showDirectory = false
+            },
             onGenericWeb = {
                 showDirectory = false
-                showGenericWeb = true
+                pendingSheet = SelectionSheetTarget.GenericWeb
             },
             onRefresh = { if (canSelect()) viewModel.loadSchoolDirectory(refresh = true) },
             onOpen = { id ->
+                pendingSheet = null
                 showDirectory = false
                 if (canSelect()) viewModel.openSchool(id)
             },
             onFile = { id ->
+                pendingSheet = null
                 showDirectory = false
                 onOpenFile(id)
             },
             onGenericFile = {
+                pendingSheet = null
                 showDirectory = false
                 onOpenFile(null)
             },
@@ -832,13 +862,15 @@ private fun SelectionStep(
         GenericTimetableDialog(
             onDismiss = {
                 showGenericWeb = false
-                showDirectory = true
+                pendingSheet = SelectionSheetTarget.Directory
             },
             onChoose = { provider ->
+                pendingSheet = null
                 showGenericWeb = false
                 if (canSelect()) viewModel.openGenericTimetable(provider)
             },
             onSmart = {
+                pendingSheet = null
                 showGenericWeb = false
                 if (canSelect()) viewModel.openSmartTimetable()
             },
