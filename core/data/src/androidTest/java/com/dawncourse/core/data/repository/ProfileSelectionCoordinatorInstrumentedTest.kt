@@ -56,6 +56,7 @@ import com.dawncourse.core.data.local.entity.SemesterEntity
 import com.dawncourse.core.data.local.entity.TimetableProfileEntity
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.domain.model.ActiveTimetableContext
+import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
@@ -1730,6 +1731,125 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         assertEquals(CourseCalendarPolicy(defaultSectionTimes = defaults, occurrenceOverrides = listOf(retained, stopped)),
             calendar.observePolicy(semester).first())
         assertTrue(repository.restoreCoursesIfScopeActive(profile, semester, deleted) is CourseRepository.AtomicSaveResult.Rejected)
+    }
+
+    @Test
+    fun coursesOnlyRestoresAliasesWithReusedCourseIdsAndCompensatesWithoutChangingPreferences() = runBlocking {
+        val oldProfile = insertProfile("本地课表", 0)
+        val oldSemester = insertSemester(oldProfile)
+        val oldContext = activateTestSemester(oldProfile, oldSemester)
+        val oldCourse = course(oldSemester, 0L, false).copy(id = 501L, name = "原课程")
+        database.courseDao().insertCourse(oldCourse)
+        val localTimes = listOf(SectionTime("07:45", "08:30"))
+        persistedSettings.setAllSettings(persistedSettings.settings.first().copy(
+            sectionTimes = localTimes,
+            webDavAutoSyncWifiOnly = true,
+            courseShortNames = mapOf(oldCourse.id to "原简称"),
+        ))
+        val before = persistedSettings.settings.first()
+
+        val restoredProfileId = oldProfile + 20L
+        val restoredSemesterId = oldSemester + 20L
+        val replacementProfile = oldContext.profile.copy(
+            id = restoredProfileId,
+            uuid = UUID.randomUUID().toString(),
+            activeSemesterId = restoredSemesterId,
+        )
+        val replacementSemester = requireNotNull(oldContext.semester).copy(
+            id = restoredSemesterId,
+            profileId = restoredProfileId,
+        )
+        val replacementCourse = course(restoredSemesterId, 0L, false).copy(id = oldCourse.id, name = "恢复的课程").toDomain()
+        val backupTimes = listOf(SectionTime("10:00", "11:00"))
+        val calendar = CourseCalendarPolicy(defaultSectionTimes = backupTimes)
+        val payload = BackupRestorePayload(
+            version = 5, timestamp = 1L,
+            settings = before.copy(
+                sectionTimes = backupTimes,
+                webDavAutoSyncWifiOnly = false,
+                courseShortNames = mapOf(replacementCourse.id to "恢复的简称", 999L to "悬空简称"),
+            ),
+            semesters = listOf(replacementSemester), courses = listOf(replacementCourse), selectedSemesterId = null,
+            profiles = listOf(replacementProfile), sourceBindings = emptyList(), activeProfileId = restoredProfileId,
+            calendarPolicies = listOf(SemesterCalendarPolicy(restoredSemesterId, calendar)),
+        )
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val marker = BackupRecoveryRequiredStore(AndroidBackupRecoveryRequiredMarker(File(context.cacheDir, "backup-${UUID.randomUUID()}")))
+        val runtime = DatabaseStartupRuntime(context, persistedSettings, activeStore, marker, mutationGate)
+        val restore = BackupRestoreCoordinator(database, persistedSettings, activeStore, coordinator, runtime, marker,
+            mutationGate, startupSnapshotRuntime, importCommitRepository(), backupCredentialVault())
+
+        val expected = before.copy(courseShortNames = mapOf(replacementCourse.id to "恢复的简称"))
+        val stagedFailure = IOException("合成的偏好提交回执失败")
+        failingDataStore.failNextWrite = stagedFailure
+        failingDataStore.onNextCommittedFailure = {
+            assertEquals(expected, persistedSettings.settings.first())
+            assertEquals(restoredProfileId, activeStore.activeProfileId.first())
+            assertEquals(restoredSemesterId, persistedSettings.selectedSemesterId.first())
+        }
+        val failed = restore.restore(BackupPayloadValidator.validate(payload), BackupRestoreMode.CoursesOnly).exceptionOrNull()
+        assertTrue(failed is BackupRestoreRolledBackException && failed.cause === stagedFailure)
+        assertFalse(marker.isRequired())
+        assertEquals(before, persistedSettings.settings.first())
+        assertEquals(oldProfile, activeStore.activeProfileId.first())
+        assertEquals(oldSemester, persistedSettings.selectedSemesterId.first())
+        assertEquals(oldCourse, database.courseDao().getCourseById(oldCourse.id))
+
+        BackupRestoreGate.validateThenCommit(payload) {
+            restore.restore(it, BackupRestoreMode.CoursesOnly).getOrThrow()
+        }.getOrThrow()
+
+        assertFalse(marker.isRequired())
+        assertEquals(expected, persistedSettings.settings.first())
+        assertEquals(restoredSemesterId, persistedSettings.selectedSemesterId.first())
+        assertEquals(restoredProfileId, activeStore.activeProfileId.first())
+        assertEquals(replacementProfile, coordinator.getActiveContext()?.profile)
+        assertEquals(replacementSemester.id, coordinator.getActiveContext()?.semester?.id)
+        assertEquals(listOf(replacementCourse), database.courseDao().getCoursesBySemesterOnce(restoredSemesterId).map { it.toDomain() })
+        assertEquals(calendar, calendarRepository().observePolicy(restoredSemesterId).first())
+        assertEquals(null, database.timetableProfileDao().getProfileById(oldProfile))
+    }
+
+    @Test
+    fun backupReplacingProfileUuidRejectsStaleDeletionBeforeChangingSelectionDataOrCredentials() = runBlocking {
+        val profileId = insertProfile("活动课表", 0)
+        val fallbackId = insertProfile("备用课表", 1)
+        val semesterId = insertSemester(profileId)
+        val active = activateTestSemester(profileId, semesterId)
+        val fallback = requireNotNull(database.timetableProfileDao().getProfileById(fallbackId)).toDomain()
+        val clearedCredentials = mutableListOf<Long>()
+        val credentials = object : CredentialsRepository by FakeCredentialsRepository() {
+            override suspend fun clearCredentials(profileId: Long) {
+                clearedCredentials.add(profileId)
+            }
+        }
+        val deletionCoordinator = createCoordinator(activeStore, failingDataStore, mutationGate, credentials)
+        val profiles = TimetableProfileRepositoryImpl(deletionCoordinator)
+        val preview = requireNotNull(profiles.previewDeletion(profileId))
+        assertTrue(preview.canDelete)
+        assertEquals(active.profile.uuid, preview.profileUuid)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val marker = BackupRecoveryRequiredStore(AndroidBackupRecoveryRequiredMarker(File(context.cacheDir, "backup-${UUID.randomUUID()}")))
+        val runtime = DatabaseStartupRuntime(context, persistedSettings, activeStore, marker, mutationGate)
+        val restore = BackupRestoreCoordinator(database, persistedSettings, activeStore, coordinator, runtime, marker,
+            mutationGate, startupSnapshotRuntime, importCommitRepository(), backupCredentialVault())
+        val replacement = active.profile.copy(uuid = UUID.randomUUID().toString())
+        val restoredCourse = course(semesterId, 0L, false).copy(id = 501L, name = "从备份恢复的课程")
+        val payload = BackupRestorePayload(
+            version = 5, timestamp = 1L, settings = persistedSettings.settings.first(),
+            semesters = listOf(requireNotNull(active.semester)), courses = listOf(restoredCourse.toDomain()),
+            selectedSemesterId = null, profiles = listOf(replacement, fallback), sourceBindings = emptyList(),
+            activeProfileId = profileId, calendarPolicies = emptyList(),
+        )
+        BackupRestoreGate.validateThenCommit(payload) { restore.restore(it).getOrThrow() }.getOrThrow()
+
+        assertTrue(profiles.delete(preview) is ProfileMutationResult.Rejected)
+        assertEquals(profileId, activeStore.rawActiveProfileId.first())
+        assertEquals(replacement, database.timetableProfileDao().getProfileById(profileId)?.toDomain())
+        assertEquals(fallback, database.timetableProfileDao().getProfileById(fallbackId)?.toDomain())
+        assertEquals(listOf(restoredCourse.toDomain()), database.courseDao().getCoursesBySemesterOnce(semesterId).map { it.toDomain() })
+        assertTrue(clearedCredentials.isEmpty())
     }
 
     @Test

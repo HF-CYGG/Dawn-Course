@@ -6,7 +6,9 @@ import com.dawncourse.core.domain.model.LocalBackupData
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.model.SyncSourceBinding
+import com.dawncourse.core.domain.model.TeachingDayOverride
 import com.dawncourse.core.domain.model.TimetableProfile
+import com.dawncourse.core.domain.model.WebDavBackup
 import com.google.gson.Gson
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -162,6 +164,10 @@ class BackupRestoreGateTest {
         val date = java.time.LocalDate.parse("2026-09-07")
         val profile = TimetableProfile(7L, "d8b80996-3127-4a4f-a348-ae9110805f56", "主课表", 11L)
         val policy = com.dawncourse.core.domain.model.CourseCalendarPolicy(
+            teachingDayOverrides = listOf(
+                TeachingDayOverride(date.plusDays(2), note = "运动会\n全日停课"),
+                TeachingDayOverride(date.plusDays(3)),
+            ),
             occurrenceOverrides = listOf(com.dawncourse.core.domain.model.CourseOccurrenceOverride(
                 id = "change-room", courseId = 22L, originalDate = date, actualDate = date.plusDays(1),
                 startTime = java.time.LocalTime.NOON, endTime = java.time.LocalTime.of(13, 0), location = "A101",
@@ -180,6 +186,13 @@ class BackupRestoreGateTest {
         val validated = BackupPayloadValidator.validate(decoded.toRestorePayload())
         assertEquals(mapOf(22L to "数学:甲"), validated.settings.courseShortNames)
         assertEquals(backup.calendarPolicies, validated.calendarPolicies)
+        val webDav = WebDavBackup(
+            lastModified = 1L, settings = backup.settings, semesters = backup.semesters, courses = backup.courses,
+            sourceBindings = backup.sourceBindings, profiles = backup.profiles, activeProfileId = backup.activeProfileId,
+            calendarPolicies = backup.calendarPolicies,
+        )
+        val decodedWebDav = calendarGson.fromJson(calendarGson.toJson(webDav), WebDavBackup::class.java)
+        assertEquals(backup.calendarPolicies, BackupPayloadValidator.validate(decodedWebDav.toRestorePayload()).calendarPolicies)
         assertEquals(listOf(21L, 22L), validated.courses.map { it.id })
         assertTrue(validated.courses.single { it.id == 22L }.locallyEdited)
         val wrongSemester = decoded.copy(

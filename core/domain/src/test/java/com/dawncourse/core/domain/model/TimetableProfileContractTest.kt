@@ -62,6 +62,7 @@ class TimetableProfileContractTest {
     fun deletionImpactExposesWhetherDeletionIsAllowed() {
         val protected = ProfileDeletionImpact(
             profileId = 1L,
+            profileUuid = "00000000-0000-0000-0000-000000000001",
             profileName = "主课表",
             semesterCount = 0,
             courseCount = 0,
@@ -69,6 +70,7 @@ class TimetableProfileContractTest {
             credentialCount = 0,
             isActive = true,
             remainingProfileCount = 0,
+            semesterRevisions = emptyMap(),
         )
         val removable = protected.copy(remainingProfileCount = 1)
 
