@@ -34,4 +34,6 @@
     <string name="next_stage_edu_changes">Academic timetable changes</string>
     <string name="next_stage_edu_changed_count">%1$d course records updated</string>
     <string name="next_stage_edu_run_missing">This change record is unavailable in the current timetable.</string>
+    <string name="next_stage_tools_edu_center">Academic sync center</string>
+    <string name="next_stage_tools_edu_detail">Check sync status, change history, and items to review</string>
 </resources>
