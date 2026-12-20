@@ -493,8 +493,20 @@ class SchoolCatalogFeedsTest {
                 assertEquals(3L, revision3.revision)
                 assertEquals("mku-test-1", fixture.scripts(open(), rsa).prepare(firstMku, 1, 1)?.releaseId)
 
-                fixture.reply(upstreamPath, Files.readAllBytes(stage.resolve(upstreamPath.removePrefix("/"))))
                 val revokingClient = open()
+                val storedParsers = ScriptReleaseCache(fixture.dir.resolve("catalog-parser-cache").toFile())
+                val cachedSource = fixture.scripts(revokingClient, rsa, cache = storedParsers)
+                val good = requireNotNull(cachedSource.prepare(firstMku, 1, 1))
+                cachedSource.finishTrial(firstMku, good, successful = true)
+                val beforeReuse = fixture.requestsTo(firstPath)
+                val fromCache = requireNotNull(cachedSource.prepare(firstMku, 1, 1, cachedOnly = true))
+                assertEquals(good.releaseId, fromCache.releaseId)
+                assertFalse(fromCache.pendingActivation)
+                assertTrue(cachedSource.stillAuthorized(firstMku, fromCache))
+                assertFalse(cachedSource.stillAuthorized(firstMku, fromCache.copy(sha256 = "0".repeat(64))))
+                assertEquals(beforeReuse, fixture.requestsTo(firstPath))
+
+                fixture.reply(upstreamPath, Files.readAllBytes(stage.resolve(upstreamPath.removePrefix("/"))))
                 val revision4 = revokingClient.getCatalog(refresh = true).getOrThrow()
                 assertEquals(4L, revision4.revision)
                 val retired = revision4.adapters.single { it.id == "mku-web" }
@@ -503,6 +515,8 @@ class SchoolCatalogFeedsTest {
                 assertTrue(retired.captureOrigins.isEmpty())
                 assertNull(retired.captureRecipe)
                 assertNull(retired.scriptPin)
+                assertFalse(cachedSource.stillAuthorized(firstMku, fromCache))
+                assertNull(cachedSource.prepare(firstMku, 1, 1, cachedOnly = true))
 
                 val oldBundleReads = fixture.requestsTo(firstPath)
                 val cold = open()
@@ -615,8 +629,12 @@ class SchoolCatalogFeedsTest {
             proof, clock, preview,
         )
 
-        fun scripts(feeds: SchoolCatalogFeeds, rsa: ScriptRsaSignature, backend: HttpUrl = base) =
-            StaticCatalogScriptSource(feeds, backend, client, rsa)
+        fun scripts(
+            feeds: SchoolCatalogFeeds,
+            rsa: ScriptRsaSignature,
+            backend: HttpUrl = base,
+            cache: ScriptReleaseCache? = null,
+        ) = StaticCatalogScriptSource(feeds, backend, client, rsa, cache)
     }
 
     /** JDK keytool 产生一次性 localhost 证书，无需 Android 库或系统信任修改。 */
