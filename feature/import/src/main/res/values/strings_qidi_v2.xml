@@ -15,7 +15,6 @@
     <string name="qidi_step_active">当前步骤</string>
     <string name="qidi_step_completed">已完成</string>
     <string name="qidi_log_title">运行日志</string>
-    <string name="qidi_log_copy">复制日志</string>
     <string name="qidi_log_empty">暂无运行日志</string>
     <string name="qidi_log_info">信息</string>
     <string name="qidi_log_success">成功</string>
@@ -79,7 +78,6 @@
     <string name="qidi_log_page_data_wait">等待页面返回数据：%1$d/%2$d</string>
     <string name="qidi_log_parse_wait">等待解析结果：%1$d/%2$d</string>
     <string name="qidi_log_parse_complete">解析完成，课程数：%1$d</string>
-    <string name="qidi_log_page_load_failed">页面加载失败：%1$s</string>
     <string name="qidi_log_parse_after_term_failure">未能正确读取学年学期选项，转入解析失败处理流程</string>
     <string name="qidi_log_unlinked_provider">未绑定%1$s凭据</string>
     <string name="qidi_log_provider_initialized">初始化同步页面：%1$s</string>
@@ -101,10 +99,6 @@
     <string name="qidi_later">稍后再说</string>
     <string name="qidi_error_title">自动更新出现错误</string>
     <string name="qidi_cloud_retry_title">云端课表结果尚未就绪</string>
-    <string name="qidi_error_copy">复制摘要</string>
-    <string name="qidi_error_copy_help">可以复制错误摘要，供排查问题。</string>
-    <string name="qidi_error_copy_limited">可以复制错误摘要。外部诊断原文只在此处显示。</string>
-    <string name="qidi_error_reason">原因：%1$s</string>
     <string name="qidi_error_stage">当前步骤：%1$s</string>
     <string name="qidi_error_unlinked_provider">未绑定%1$s账号</string>
     <string name="qidi_endpoint_title">设置入口地址</string>
@@ -121,7 +115,6 @@
     <string name="qidi_open_settings">去设置</string>
     <string name="qidi_initial_import_body">当前学期还没有课程。请先导入一次课表，再使用同步。</string>
     <string name="qidi_open_import">去导入</string>
-    <string name="qidi_login_fallback_error">账号或密码错误</string>
     <string name="qidi_login_check_binding">请检查绑定的账号和密码。如有错误，请在设置中重新绑定。</string>
     <string name="qidi_connect_title">连接教务系统</string>
     <string name="qidi_connect_help">点击开始连接，打开教务系统。</string>
@@ -182,4 +175,5 @@
     <string name="qidi_error_term_options">未能正确读取学年学期选项</string>
     <string name="qidi_error_page_content">页面内容读取失败，无法触发解析失败流程</string>
     <string name="qidi_error_page_state">页面状态解析失败</string>
+    <string name="qidi_local_parse_timeout">本地解析超时，请重试</string>
 </resources>

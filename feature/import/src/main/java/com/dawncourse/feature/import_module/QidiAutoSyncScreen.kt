@@ -6,12 +6,8 @@
 package com.dawncourse.feature.import_module
 
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipDescription
 import android.content.res.Resources
 import android.net.Uri
-import android.os.Build
-import android.os.PersistableBundle
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -69,9 +65,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ReceiptLong
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -104,9 +98,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.Clipboard
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -151,6 +142,9 @@ import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.components.DawnInlineBanner
+import com.dawncourse.core.ui.feedback.DawnErrorDetailSheet
+import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
@@ -212,13 +206,12 @@ private enum class SyncLogType(val labelRes: Int) {
     ACTION(R.string.qidi_log_action),
 }
 
-/** 日志在显示和复制时共用格式。liveOnly 保留外部诊断原有的可见性。 */
+/** 本次同步的界面记录，只保存应用提供的可展示文案。 */
 private data class SyncLog(
     val id: Int,
     val time: String,
     private val message: (Resources) -> String,
     val type: SyncLogType,
-    val liveOnly: Boolean,
 ) {
     fun displayText(resources: Resources) = "[$time] ${message(resources)}"
 }
@@ -236,9 +229,6 @@ private enum class StepState {
     COMPLETED
 }
 
-/** 同步提示保留诊断原文的显示边界，重试提示只使用应用资源。 */
-private enum class QidiNoticeKind { ERROR, CLOUD_DIAGNOSTIC, CLOUD_RETRY }
-
 /** 重试回到产生失败的入口及其原步骤。 */
 private enum class QidiRetryEntry(val step: SyncStep) {
     /** 学期已应用时手动提取。 */
@@ -250,7 +240,6 @@ private enum class QidiRetryEntry(val step: SyncStep) {
 
 private data class QidiSyncNotice(
     val step: String,
-    val kind: QidiNoticeKind,
     val reason: String = "",
     val document: QidiRetryDocument? = null,
     val retryEntry: QidiRetryEntry? = null,
@@ -272,13 +261,6 @@ private class QidiExtraction(val document: QidiRetryDocument, val retryEntry: Qi
 }
 
 private data class QidiScopedPreview(val extraction: QidiExtraction, val preview: ImportChangePreview)
-
-/** 启迪优先读取云端终态的机器码，兼容其他失败沿用的旧文案。 */
-internal fun ImportUiState.qidiCloudFailurePresentation(): CloudParseFailurePresentation? {
-    if (parsePipelineStage != ParsePipelineStage.CLOUD_FAILED) return null
-    val reason = if (parseFailureType == CLOUD_EMPTY_RESULT) CLOUD_EMPTY_RESULT else resultText.ifBlank { "云端解析失败" }
-    return buildCloudParseFailurePresentation(reason)
-}
 
 @Composable
 fun QidiAutoSyncScreen(
@@ -305,6 +287,7 @@ fun QidiAutoSyncScreen(
     var pageEpoch by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val resources by rememberUpdatedState(LocalResources.current)
     fun ownsDocument(view: WebView, epoch: Int, url: String?): Boolean =
         url != null && webView === view && pageEpoch == epoch && view.tag != null && view.url == url
 
@@ -386,13 +369,12 @@ fun QidiAutoSyncScreen(
     var pendingParsedCourses by remember { mutableStateOf<List<ParsedCourse>>(emptyList()) }
     var syncNotice by remember { mutableStateOf<QidiSyncNotice?>(null) }
     var undoFeedbackRes by remember { mutableStateOf<Int?>(null) }
-    val clipboard = LocalClipboard.current
     val autoUpdateSupported = provider == SyncProviderType.ZF
     var pageStatePollingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var selectableOptionsFetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     lateinit var triggerParseFailureFlow: () -> Unit
 
-    var loginErrorMessage by remember { mutableStateOf<String?>(null) }
+    var hasLoginError by remember { mutableStateOf(false) }
 
     fun captureExtractionDocument(): QidiRetryDocument? {
         val view = webView ?: return null
@@ -445,35 +427,17 @@ fun QidiAutoSyncScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         invalidateDocument()
     }
-    fun appendLog(type: SyncLogType, liveOnly: Boolean = false, message: (Resources) -> String) {
-        logItems.add(SyncLog(logItems.size, LocalTime.now().format(timeFormatter), message, type, liveOnly))
+    fun appendLog(type: SyncLogType, message: (Resources) -> String) {
+        logItems.add(SyncLog(logItems.size, LocalTime.now().format(timeFormatter), message, type))
     }
 
-    // 记录资源和参数，等到界面显示或复制时再按当前语言格式化。
+    // 记录资源和参数，等到界面显示时再按当前语言格式化。
     fun addLog(
         @StringRes messageRes: Int,
         type: SyncLogType = SyncLogType.INFO,
         vararg formatArgs: Any,
-        liveOnly: Boolean = false,
     ) {
-        appendLog(type, liveOnly) { resources -> resources.getString(messageRes, *formatArgs) }
-    }
-
-    fun presentCloudFailure(failure: CloudParseFailurePresentation) {
-        subTitle = failure.userMessage
-        loading = false
-        currentStep = failure.currentStep
-        val type = if (failure.shouldReportError) SyncLogType.ERROR else SyncLogType.WARNING
-        // 可重试分支使用固定提示，其余分支可能透传云端诊断。
-        if (failure.isRetryable) {
-            addLog(R.string.qidi_log_cloud_retry, type)
-            syncNotice = QidiSyncNotice(currentStep, QidiNoticeKind.CLOUD_RETRY)
-        } else {
-            appendLog(type, liveOnly = true) { failure.userMessage }
-            if (failure.shouldReportError) {
-                syncNotice = QidiSyncNotice(currentStep, QidiNoticeKind.CLOUD_DIAGNOSTIC, failure.userMessage)
-            }
-        }
+        appendLog(type) { resources -> resources.getString(messageRes, *formatArgs) }
     }
 
     fun reportError(
@@ -482,7 +446,7 @@ fun QidiAutoSyncScreen(
         retryEntry: QidiRetryEntry = QidiRetryEntry.ManualExtraction,
     ) {
         syncNotice = QidiSyncNotice(
-            currentStep, QidiNoticeKind.ERROR, reason, retryDocument,
+            currentStep, reason, retryDocument,
             retryEntry = retryEntry.takeIf { retryDocument != null },
         )
     }
@@ -796,7 +760,6 @@ fun QidiAutoSyncScreen(
                         var bootbox = document.querySelector('.bootbox-body');
                         if(bootbox && bootbox.innerText.length > 0) {
                             hasWrong = true;
-                            tipTxt = bootbox.innerText;
                         }
                         
                         var yzmDiv=document.querySelector('#yzmDiv');
@@ -836,7 +799,6 @@ fun QidiAutoSyncScreen(
                             hasSelect:hasSelect, 
                             hasTable:hasTable,
                             wrong:hasWrong,
-                            errorMsg:tipTxt,
                             yzm:yzmVis,
                             yzmSrc:yzmSrc,
                             hasMenu:hasMenu
@@ -860,10 +822,9 @@ fun QidiAutoSyncScreen(
                     if (yzm && yzmSrc.isNotBlank()) {
                         captchaUrl = yzmSrc
                     }
-                    val errorMsgMatch = Regex("\"errorMsg\":\"(.*?)\"").find(txt)
-                    val errorMsg = errorMsgMatch?.groups?.get(1)?.value.orEmpty()
-                    
-                    subTitle = "登录异常，请手动处理${if(errorMsg.isNotBlank()) " ($errorMsg)" else ""}"
+
+                    hasLoginError = wrong
+                    subTitle = resources.getString(R.string.qidi_progress_manual_login)
                     if (showProgressDialog) {
                         currentStep = "需要验证码或手动登录"
                         addLog(R.string.qidi_log_poll_sign_in_issue, SyncLogType.WARNING)
@@ -1231,78 +1192,28 @@ fun QidiAutoSyncScreen(
         }
     ) { paddingValues ->
         syncNotice?.takeIf { it.document?.let(::ownsExtractionDocument) != false }?.let { notice ->
+            fun ownsNotice() = syncNotice === notice && notice.document?.let(::ownsExtractionDocument) != false
             val dismiss = { if (syncNotice === notice) syncNotice = null }
+            val reason = qidiErrorReasonLabel(notice.reason, providerName, providerLabel)
+            val stepLine = stringResource(R.string.qidi_error_stage, qidiProgressLabel(notice.step))
             val retryEntry = notice.retryEntry
             val retryDocument = notice.document?.takeIf { retryEntry != null && canRetryExtraction(it, retryEntry) }
-            val copyLabel = stringResource(R.string.qidi_error_copy)
-            val retryable = notice.kind == QidiNoticeKind.CLOUD_RETRY
-            val diagnosticOnly = notice.kind == QidiNoticeKind.CLOUD_DIAGNOSTIC
-            val reason = when (notice.kind) {
-                QidiNoticeKind.CLOUD_RETRY -> stringResource(R.string.qidi_log_cloud_retry)
-                QidiNoticeKind.CLOUD_DIAGNOSTIC -> notice.reason
-                QidiNoticeKind.ERROR -> qidiErrorReasonLabel(notice.reason, providerName, providerLabel)
-            }
-            val stepLine = stringResource(R.string.qidi_error_stage, qidiProgressLabel(notice.step))
-            val shareableReason = if (diagnosticOnly) stringResource(R.string.qidi_progress_cloud_failed) else reason
-            val summary = stringResource(R.string.qidi_error_reason, shareableReason) + "\n" + stepLine
-            val scheme = MaterialTheme.colorScheme
-            DawnActionDialog(
+            DawnErrorDetailSheet(
                 onDismissRequest = dismiss,
-                title = stringResource(if (retryable) R.string.qidi_cloud_retry_title else R.string.qidi_error_title),
-                icon = if (retryable) null else Icons.Rounded.Warning,
-                iconTint = scheme.error,
-                actions = { enabled ->
-                    TextButton(onClick = dismiss, enabled = enabled) {
-                        Text(stringResource(R.string.qidi_panel_close))
-                    }
-                    if (retryDocument != null && retryEntry != null) {
-                        TextButton(
-                            enabled = enabled,
-                            onClick = {
-                                if (syncNotice === notice && canRetryExtraction(retryDocument, retryEntry)) {
-                                    dismiss()
-                                    when (retryEntry) {
-                                        QidiRetryEntry.ManualExtraction -> startExtractFlow(retryDocument)
-                                        QidiRetryEntry.TermOptionsFallback -> startTermOptionsFallback(retryDocument)
-                                    }
-                                }
-                            },
-                        ) { Text(stringResource(R.string.qidi_extract_start)) }
-                    }
-                    Button(
-                        enabled = enabled,
-                        onClick = {
-                            scope.launch { clipboard.copyQidiSummary(copyLabel, summary) }
+                title = stringResource(R.string.qidi_error_title),
+                summary = "$reason\n$stepLine",
+                onRetry = if (retryDocument != null && retryEntry != null) {
+                    {
+                        if (ownsNotice() && canRetryExtraction(retryDocument, retryEntry)) {
                             dismiss()
-                        },
-                    ) { Text(copyLabel) }
-                },
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        stringResource(if (diagnosticOnly) R.string.qidi_error_copy_limited else R.string.qidi_error_copy_help),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-                        color = surfaces.cardMutedBackground,
-                    ) {
-                        Column(
-                            Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.qidi_error_reason, reason),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = if (diagnosticOnly) FontFamily.Monospace else null,
-                            )
-                            Text(stepLine, style = MaterialTheme.typography.bodySmall)
+                            when (retryEntry) {
+                                QidiRetryEntry.ManualExtraction -> startExtractFlow(retryDocument)
+                                QidiRetryEntry.TermOptionsFallback -> startTermOptionsFallback(retryDocument)
+                            }
                         }
                     }
-                }
-            }
+                } else null,
+            )
         }
         if (showEndpointDialog) {
             var invalidEndpoint by remember { mutableStateOf(false) }
@@ -1522,7 +1433,6 @@ fun QidiAutoSyncScreen(
                 ) {
                     QidiLogPanel(
                         logs = logItems,
-                        includeLiveDetails = false,
                         modifier = Modifier.weight(1f, fill = false),
                         listModifier = Modifier.heightIn(max = 460.dp),
                     )
@@ -1592,17 +1502,11 @@ fun QidiAutoSyncScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.semantics { heading() },
                             )
-                            loginErrorMessage?.let { rawMessage ->
-                                Text(
-                                    text = rawMessage.ifBlank { stringResource(R.string.qidi_login_fallback_error) },
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = stringResource(R.string.qidi_login_check_binding),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodySmall,
+                            if (hasLoginError) {
+                                DawnInlineBanner(
+                                    kind = FeedbackKind.ERROR,
+                                    title = stringResource(R.string.qidi_progress_manual_login),
+                                    detail = stringResource(R.string.qidi_login_check_binding),
                                 )
                             }
                             if (captchaUrl.isNotBlank()) {
@@ -1697,7 +1601,7 @@ fun QidiAutoSyncScreen(
                             }
                         }
                     }
-                    QidiLogPanel(logs = logItems, includeLiveDetails = true)
+                    QidiLogPanel(logs = logItems)
                     OutlinedButton(
                         onClick = { showProgressDialog = false },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -1924,14 +1828,10 @@ fun QidiAutoSyncScreen(
                                 if (fallbackFlowActive) {
                                     return@launch
                                 }
-                                
-                                val errorMsgMatch = Regex("\"errorMsg\":\"(.*?)\"").find(txt)
-                                val errorMsg = errorMsgMatch?.groups?.get(1)?.value.orEmpty()
+
                                 
                                 needManualLogin = wrong || yzm
-                                if (wrong) {
-                                    loginErrorMessage = errorMsg
-                                }
+                                hasLoginError = wrong
                                 val yzmSrcMatch = Regex("\"yzmSrc\":\"(.*?)\"").find(txt)
                                 val yzmSrc = yzmSrcMatch?.groups?.get(1)?.value?.replace("\\/", "/").orEmpty()
                                 captchaUrl = if (yzm && yzmSrc.isNotBlank()) yzmSrc else ""
@@ -2003,7 +1903,7 @@ fun QidiAutoSyncScreen(
                                     }
                                 }
                                 if (needManualLogin) {
-                                    subTitle = "登录异常：请手动处理${loginErrorMessage?.ifBlank { "账号或密码错误" }?.let { " ($it)" }.orEmpty()}"
+                                subTitle = resources.getString(R.string.qidi_progress_manual_login)
                                     if (showProgressDialog) {
                                         currentStep = "需要验证码或手动登录"
                                         addLog(R.string.qidi_log_sign_in_issue, SyncLogType.WARNING)
@@ -2120,16 +2020,14 @@ fun QidiAutoSyncScreen(
                         }
                     }
                 },
-                onPageError = { desc ->
+                onPageError = {
                     loading = false
-                    if (desc.isNotBlank()) {
-                        subTitle = "页面加载失败：$desc"
-                        if (showProgressDialog) {
-                            currentStep = "页面加载失败"
-                            addLog(R.string.qidi_log_page_load_failed, SyncLogType.ERROR, desc, liveOnly = true)
-                        }
-                        reportError("页面加载失败")
+                    subTitle = resources.getString(R.string.qidi_progress_page_failed)
+                    if (showProgressDialog) {
+                        currentStep = "页面加载失败"
+                        addLog(R.string.qidi_progress_page_failed, SyncLogType.ERROR)
                     }
+                    reportError("页面加载失败")
                 }
             )
         }
@@ -2345,20 +2243,14 @@ private fun QidiTermSelector(
 @Composable
 private fun QidiLogPanel(
     logs: List<SyncLog>,
-    includeLiveDetails: Boolean,
     modifier: Modifier = Modifier,
     listModifier: Modifier = Modifier.height(200.dp),
 ) {
     val reducedMotion = LocalReducedMotion.current
     val surfaces = rememberDawnSurfacePalette()
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    val resources = LocalResources.current
-    val clipLabel = stringResource(R.string.qidi_log_title)
-    val copyInteraction = remember { MutableInteractionSource() }
     val listState = rememberLazyListState()
-    val visibleLogs by remember(logs, includeLiveDetails) {
-        derivedStateOf { if (includeLiveDetails) logs.toList() else logs.filterNot { it.liveOnly } }
+    val visibleLogs by remember(logs) {
+        derivedStateOf { logs.toList() }
     }
 
     LaunchedEffect(visibleLogs.size, reducedMotion) {
@@ -2376,32 +2268,12 @@ private fun QidiLogPanel(
         border = dawnCardBorder(),
     ) {
         Column {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.qidi_log_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
-                val canCopy = visibleLogs.any { !it.liveOnly }
-                TextButton(
-                    enabled = canCopy,
-                    interactionSource = copyInteraction,
-                    onClick = {
-                        // 只复制当前列表可见且允许回看的消息，排除外部诊断原文。
-                        val text = visibleLogs.filterNot { it.liveOnly }.joinToString("\n") { it.displayText(resources) }
-                        if (text.isNotEmpty()) scope.launch { clipboard.copyQidiSummary(clipLabel, text) }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp).pressScale(copyInteraction, enabled = canCopy),
-                ) {
-                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(stringResource(R.string.qidi_log_copy), modifier = Modifier.padding(start = 8.dp))
-                }
-            }
+            Text(
+                text = stringResource(R.string.qidi_log_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp).semantics { heading() },
+            )
             HorizontalDivider(color = surfaces.divider)
             if (visibleLogs.isEmpty()) {
                 Text(
@@ -2421,9 +2293,9 @@ private fun QidiLogPanel(
                         QidiLogEntry(
                             log = item,
                             modifier = if (reducedMotion) Modifier else Modifier.animateItem(
-                                fadeInSpec = tween(DawnMotionTokens.DURATION_QUICK_MS, easing = DawnMotionTokens.EaseOutStrong),
+                                fadeInSpec = DawnMotionTokens.quickFloatTween(reducedMotion),
                                 placementSpec = DawnMotionTokens.smoothSpring(),
-                                fadeOutSpec = tween(DawnMotionTokens.DURATION_PRESS_MS, easing = DawnMotionTokens.EaseOutStrong),
+                                fadeOutSpec = DawnMotionTokens.quickFloatTween(reducedMotion),
                             ),
                         )
                     }
@@ -2431,17 +2303,6 @@ private fun QidiLogPanel(
             }
         }
     }
-}
-
-/** 仅响应用户复制操作，用敏感标记隐藏 Android 的系统剪贴板预览。 */
-private suspend fun Clipboard.copyQidiSummary(label: String, text: String) {
-    val clip = ClipData.newPlainText(label, text)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        clip.description.extras = PersistableBundle().apply {
-            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-        }
-    }
-    setClipEntry(ClipEntry(clip))
 }
 
 /** 诊断仍使用原有步骤名称，界面在渲染时读取本地化资源。 */
@@ -2458,11 +2319,8 @@ private fun qidiProgressLabel(step: String): String {
         "注入脚本并提取课程" -> R.string.qidi_progress_extracting
         "WebView 未初始化" -> R.string.qidi_progress_web_unavailable
         "未提取到有效内容" -> R.string.qidi_progress_no_content
-        "等待用户确认云端解析" -> R.string.qidi_progress_cloud_consent
-        "云端解析中" -> R.string.qidi_progress_cloud_parsing
         "本地解析中" -> R.string.qidi_progress_local_parsing
         "解析中" -> R.string.qidi_progress_parsing
-        "云端解析超时" -> R.string.qidi_progress_cloud_timeout
         "解析失败" -> R.string.qidi_progress_parse_failed
         "对比课表" -> R.string.qidi_progress_compare
         "操作中止：未设置本地学期" -> R.string.qidi_progress_missing_term
@@ -2485,35 +2343,38 @@ private fun qidiProgressLabel(step: String): String {
         "尝试 /jwglxt 入口" -> R.string.qidi_progress_alternate_endpoint
         "入口地址可能不正确" -> R.string.qidi_progress_possible_invalid_endpoint
         "页面加载失败" -> R.string.qidi_progress_page_failed
-        "等待稍后重试" -> R.string.qidi_progress_cloud_retry
-        "云端解析失败" -> R.string.qidi_progress_cloud_failed
-        else -> return step
+        else -> R.string.qidi_progress_not_finished
     }
     return stringResource(label)
 }
 
-/** 本应用生成的错误使用本地化文案，门户和云端的原文由调用方直接显示。 */
 @Composable
 private fun qidiErrorReasonLabel(reason: String, providerName: String, providerLabel: String): String {
-    val label = when (reason) {
-        "未绑定${providerName}凭据" -> return stringResource(R.string.qidi_error_unlinked_provider, providerLabel)
+    val label = qidiErrorReasonResource(reason, providerName)
+    return if (label == R.string.qidi_error_unlinked_provider) stringResource(label, providerLabel)
+    else stringResource(label)
+}
+
+/** 限定失败原因的本地文案，防止门户或 WebView 的出错原文进入通知。 */
+@StringRes
+internal fun qidiErrorReasonResource(reason: String, providerName: String): Int =
+    when (reason) {
+        "未绑定${providerName}凭据" -> R.string.qidi_error_unlinked_provider
         "自动更新未完成" -> R.string.qidi_progress_not_finished
         "WebView 未初始化" -> R.string.qidi_progress_web_unavailable
         "入口地址无效" -> R.string.qidi_progress_invalid_endpoint
         "未提取到有效内容" -> R.string.qidi_progress_no_content
-        "云端解析等待超时" -> R.string.qidi_progress_cloud_timeout
         "提取失败" -> R.string.qidi_progress_extract_failed
         "解析失败流程异常" -> R.string.qidi_progress_parse_flow_failed
         "页面加载失败" -> R.string.qidi_progress_page_failed
         "入口地址为空，无法自动更新" -> R.string.qidi_error_empty_endpoint
+        "本地解析超时，请重试" -> R.string.qidi_local_parse_timeout
         "解析失败或未发现课程" -> R.string.qidi_error_parse_or_empty
         "未能正确读取学年学期选项" -> R.string.qidi_error_term_options
         "页面内容读取失败，无法触发解析失败流程" -> R.string.qidi_error_page_content
         "页面状态解析失败" -> R.string.qidi_error_page_state
-        else -> return reason
+        else -> R.string.qidi_progress_not_finished
     }
-    return stringResource(label)
-}
 
 /** 动画关闭时也展示并播报同步状态，常规进度条保留原生进度语义。 */
 @Composable
@@ -2781,7 +2642,7 @@ private fun WebViewBox(
     onPageStarted: (String) -> Unit = {},
     onPageTitle: (String) -> Unit,
     onPageFinished: (WebView, String) -> Unit = {_, _ -> },
-    onPageError: (String) -> Unit = {}
+    onPageError: () -> Unit = {}
 ) {
     var webViewGeneration by remember { mutableIntStateOf(0) }
     key(webViewGeneration) {
@@ -2791,7 +2652,7 @@ private fun WebViewBox(
             val wv = WebView(context)
             wv.tag = {
                 onWebViewReleased(wv)
-                onPageError("网页脚本进程已重建")
+                onPageError()
                 webViewGeneration++
             }
             val settings = wv.settings
@@ -2851,7 +2712,7 @@ private fun WebViewBox(
                     super.onReceivedError(view, request, error)
                     if (view.tag != null && request.isForMainFrame && request.url.toString() == view.url) {
                         onDocumentInvalidated(view)
-                        onPageError(error.description?.toString().orEmpty())
+                        onPageError()
                     }
                 }
 
@@ -2863,7 +2724,7 @@ private fun WebViewBox(
                     super.onReceivedHttpError(view, request, errorResponse)
                     if (view.tag != null && request.isForMainFrame && request.url.toString() == view.url) {
                         onDocumentInvalidated(view)
-                        onPageError("HTTP ${errorResponse.statusCode}")
+                        onPageError()
                     }
                 }
 

@@ -32,7 +32,7 @@ class CloudParseUiPolicyTest {
     }
 
     @Test
-    fun `启迪从已格式化的导入状态保留空结果的重试分类`() {
+    fun `云端导入状态保留空结果的重试分类`() {
         val parsing = ImportUiState(
             isLoading = true,
             parsePipelineStage = ParsePipelineStage.CLOUD_PARSING,
@@ -46,13 +46,11 @@ class CloudParseUiPolicyTest {
         assertEquals("cloud_empty_result", finished.parseFailureType)
         assertEquals("synthetic-task", finished.latestLlmTaskId)
         assertEquals(expected.userMessage, finished.resultText)
-        assertEquals(expected, finished.qidiCloudFailurePresentation())
 
         val diagnostic = "synthetic_external_failure"
         val rejected = finished.finishCloudParseFailure(diagnostic, "synthetic-next-task")
         val expectedFailure = buildCloudParseFailurePresentation(diagnostic)
         assertEquals(expectedFailure.userMessage, rejected.resultText)
-        assertEquals(expectedFailure, rejected.qidiCloudFailurePresentation())
     }
 
     @Test

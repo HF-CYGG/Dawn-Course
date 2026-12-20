@@ -108,6 +108,41 @@ class ImportDiagnosticPrivacyContractTest {
         assertTrue(cancellation.indexOf("it.owner === owner") in 0 until cancellation.indexOf("read.job?.cancel()"))
     }
 
+    @Test
+    fun qidiDiscardsWebViewErrorBodiesBeforeRenderingOrLogging() {
+        val source = sourceFile("QidiAutoSyncScreen.kt")
+        val callback = source.substringAfter("onPageError = {", "").substringBefore("private fun CaptchaImage(")
+        assertTrue(callback.contains("subTitle = resources.getString(R.string.qidi_progress_page_failed)"))
+        assertTrue(callback.contains("addLog(R.string.qidi_progress_page_failed, SyncLogType.ERROR)"))
+        assertTrue(source.contains("onPageError: () -> Unit"))
+        for (raw in listOf("error.description", "errorMsg:", "errorMsgMatch", "loginErrorMessage")) {
+            assertFalse(source.contains(raw))
+        }
+        val logs = source.substringAfter("private fun QidiLogPanel(", "").substringBefore("private fun qidiProgressLabel(")
+        assertTrue(logs.contains("QidiLogEntry("))
+        assertFalse(logs.contains("TextButton("))
+    }
+
+    @Test
+    fun qidiKnownFailuresKeepSpecificPublicMessages() {
+        assertEquals(R.string.qidi_progress_page_failed, qidiErrorReasonResource("页面加载失败", "正方"))
+        assertEquals(R.string.qidi_local_parse_timeout, qidiErrorReasonResource("本地解析超时，请重试", "正方"))
+        assertEquals(R.string.qidi_error_unlinked_provider, qidiErrorReasonResource("未绑定正方凭据", "正方"))
+    }
+
+    @Test
+    fun qidiUnknownFailureTextUsesGenericResource() {
+        val externalReasons = listOf(
+            "",
+            "页面加载失败 https://school.test/?session=synthetic",
+            "<span>合成账号</span>",
+            "Cookie: synthetic",
+        )
+        for (reason in externalReasons) {
+            assertEquals(R.string.qidi_progress_not_finished, qidiErrorReasonResource(reason, "正方"))
+        }
+    }
+
     private fun sourceFile(name: String): String {
         val candidates = listOf(
             File("src/main/java/com/dawncourse/feature/import_module/$name"),

@@ -15,7 +15,6 @@
     <string name="qidi_step_active">Current step</string>
     <string name="qidi_step_completed">Complete</string>
     <string name="qidi_log_title">Activity log</string>
-    <string name="qidi_log_copy">Copy logs</string>
     <string name="qidi_log_empty">No activity logged yet</string>
     <string name="qidi_log_info">Info</string>
     <string name="qidi_log_success">Success</string>
@@ -79,7 +78,6 @@
     <string name="qidi_log_page_data_wait">Waiting for data from the page: %1$d/%2$d</string>
     <string name="qidi_log_parse_wait">Waiting for the parsing result: %1$d/%2$d</string>
     <string name="qidi_log_parse_complete">Parsing complete. Courses: %1$d</string>
-    <string name="qidi_log_page_load_failed">Page failed to load: %1$s</string>
     <string name="qidi_log_parse_after_term_failure">Could not read the year and term options. Checking the parsing failure</string>
     <string name="qidi_log_unlinked_provider">No saved sign-in details linked for %1$s</string>
     <string name="qidi_log_provider_initialized">Sync screen initialized for %1$s</string>
@@ -101,10 +99,6 @@
     <string name="qidi_later">Later</string>
     <string name="qidi_error_title">Automatic sync failed</string>
     <string name="qidi_cloud_retry_title">Cloud timetable result is not ready</string>
-    <string name="qidi_error_copy">Copy summary</string>
-    <string name="qidi_error_copy_help">You can copy a summary to help troubleshoot.</string>
-    <string name="qidi_error_copy_limited">You can copy a summary. External diagnostic details are shown here only.</string>
-    <string name="qidi_error_reason">Reason: %1$s</string>
     <string name="qidi_error_stage">Current step: %1$s</string>
     <string name="qidi_error_unlinked_provider">No %1$s account linked</string>
     <string name="qidi_endpoint_title">Set the portal address</string>
@@ -121,7 +115,6 @@
     <string name="qidi_open_settings">Open Settings</string>
     <string name="qidi_initial_import_body">The current term has no courses. Import a timetable before syncing.</string>
     <string name="qidi_open_import">Open import</string>
-    <string name="qidi_login_fallback_error">Incorrect username or password</string>
     <string name="qidi_login_check_binding">Check your saved username and password. Link the account again in Settings if needed.</string>
     <string name="qidi_connect_title">Connect to the portal</string>
     <string name="qidi_connect_help">Start the connection to open the academic portal.</string>
@@ -182,4 +175,5 @@
     <string name="qidi_error_term_options">Could not read the available years and terms</string>
     <string name="qidi_error_page_content">Could not read the page or continue timetable parsing</string>
     <string name="qidi_error_page_state">Could not interpret the page state</string>
+    <string name="qidi_local_parse_timeout">Local parsing timed out. Try again.</string>
 </resources>
