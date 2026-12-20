@@ -111,4 +111,7 @@
     <string name="course_v2_ends_next_day">Ends the next day</string>
     <string name="course_v2_editor_load_failed">Could not load the course or its short name. Try again.</string>
     <string name="course_v2_editor_retry_load">Retry loading</string>
+    <string name="course_v2_short_name_optional">Short name (optional)</string>
+    <string name="course_v2_retry_short_name">Retry short name</string>
+    <string name="course_v2_short_name_partial_save">The course was saved. The short name is still pending. You can retry or return to the timetable.</string>
 </resources>

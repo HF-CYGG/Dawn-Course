@@ -8,6 +8,7 @@ import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.repository.SemesterRepository
+import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.repository.WidgetUpdateRepository
 import com.dawncourse.core.domain.util.runSuspendCatching
@@ -44,6 +45,7 @@ class CourseEditorViewModel @Inject constructor(
     private val detectConflictUseCase: DetectConflictUseCase,
     private val widgetUpdateRepository: WidgetUpdateRepository,
     private val calendarRepository: CourseCalendarRepository,
+    private val settingsRepository: SettingsRepository,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -60,6 +62,25 @@ class CourseEditorViewModel @Inject constructor(
 
     /** 编辑既有课程时捕获的课表身份，切换课表后不得继续写入旧学期。 */
     private val editingProfileId = MutableStateFlow<Long?>(null)
+    private var editingProfileUuid: String? = null
+    private val _initialShortName = MutableStateFlow("")
+    val initialShortName = _initialShortName.asStateFlow()
+    private val _saving = MutableStateFlow(false)
+    val saving = _saving.asStateFlow()
+    private val _shortNameRetryRequired = MutableStateFlow(false)
+    val shortNameRetryRequired = _shortNameRetryRequired.asStateFlow()
+    private val _loadFailed = MutableStateFlow(false)
+    val loadFailed = _loadFailed.asStateFlow()
+    private val _saveCompleted = MutableStateFlow(false)
+    val saveCompleted = _saveCompleted.asStateFlow()
+    private var pendingShortName: CommittedCourseShortName? = null
+    private var loading = false
+
+    fun onSaveCompleted() { _saveCompleted.value = true }
+
+    fun onSaveCompletionShown() { _saveCompleted.value = false }
+
+    fun showSaveError(message: String) { _operationError.value = message }
 
     /** 当前 Room 学期；null 表示用户尚未选择或选择已失效。 */
     val currentSemester: StateFlow<Semester?> = timetableProfileRepository.observeActiveContext()
@@ -121,6 +142,7 @@ class CourseEditorViewModel @Inject constructor(
         val profileId: Long,
         val onSaved: () -> Unit,
         val onConflict: (String) -> Unit,
+        val shortName: String?,
     )
 
     private var pendingConflict: PendingConflict? = null
@@ -134,18 +156,14 @@ class CourseEditorViewModel @Inject constructor(
     fun confirmConflict() {
         val confirmed = pendingConflict ?: return
         dismissConflict()
-        saveCoursesInternal(confirmed.courses, confirmed.onSaved, confirmed.onConflict, confirmed)
+        saveCoursesInternal(confirmed.courses, confirmed.onSaved, confirmed.onConflict, confirmed.shortName, confirmed)
     }
-
-    private val _loadFailed = MutableStateFlow(false)
-    val loadFailed = _loadFailed.asStateFlow()
-    private var loading = false
 
     init {
         loadExistingCourse()
     }
 
-    /** 读取课程失败后，保留编辑会话并允许重新加载。 */
+    /** 简称读取失败时保留旧映射，允许用户在当前页重新加载。 */
     fun loadExistingCourse() {
         if (courseId <= 0L || loading || _course.value != null) return
         loading = true
@@ -159,7 +177,11 @@ class CourseEditorViewModel @Inject constructor(
                     repository.getCourseById(courseId)
                 }.getOrElse { _loadFailed.value = true; return@launch }
                 if (loadedCourse != null && activeContext?.semester?.id == loadedCourse.semesterId) {
+                    _initialShortName.value = runSuspendCatching {
+                        settingsRepository.getCourseShortName(courseId).orEmpty()
+                    }.getOrElse { _loadFailed.value = true; return@launch }
                     editingProfileId.value = activeContext.profile.id
+                    editingProfileUuid = activeContext.profile.uuid
                     _course.value = loadedCourse
                 } else {
                     _loadFailed.value = true
@@ -206,125 +228,185 @@ class CourseEditorViewModel @Inject constructor(
         courses: List<Course>,
         onSaved: () -> Unit,
         onConflict: (String) -> Unit,
+        shortName: String? = null,
     ) {
+        if (_saving.value || pendingShortName != null) return
         dismissConflict()
-        saveCoursesInternal(courses.toList(), onSaved, onConflict)
+        saveCoursesInternal(courses.toList(), onSaved, onConflict, shortName)
+    }
+
+    /** Room 已完成时只重试简称，旧课程主键可能已经被拆分删除。 */
+    fun retryShortName(onSaved: () -> Unit) {
+        val pending = pendingShortName ?: return
+        if (_saving.value) return
+        _saving.value = true
+        viewModelScope.launch {
+            try {
+                completeShortName(pending, onSaved)
+            } finally {
+                _saving.value = false
+            }
+        }
+    }
+
+    private suspend fun completeShortName(
+        pending: CommittedCourseShortName,
+        onSaved: () -> Unit,
+        courseJustCommitted: Boolean = false,
+    ) {
+        if (pending.tryWrite(repository::saveCourseEditShortName)) {
+            pendingShortName = null
+            _shortNameRetryRequired.value = false
+            completeSuccessfulCourseSave(::sendWidgetUpdateBroadcast, onSaved)
+        } else {
+            if (courseJustCommitted) runSuspendCatching { sendWidgetUpdateBroadcast() }
+            _shortNameRetryRequired.value = true
+        }
     }
 
     private fun saveCoursesInternal(
         courses: List<Course>,
         onSaved: () -> Unit,
         onConflict: (String) -> Unit,
+        shortName: String?,
         confirmed: PendingConflict? = null,
     ) {
+        if (_saving.value || pendingShortName != null) return
         if (courses.isEmpty()) {
             onConflict("未选择任何周次，无法保存课程")
             return
         }
+        _saving.value = true
         viewModelScope.launch {
-            val semesterId = courses.first().semesterId
-            val capturedProfileId = confirmed?.profileId ?: editingProfileId.value
-                ?: runSuspendCatching {
-                    timetableProfileRepository.getActiveContext()?.profile?.id
-                }.getOrNull()
-                ?: run {
-                    onConflict(PROFILE_SCOPE_CHANGED_MESSAGE)
-                    return@launch
-                }
-            if (!isTargetStillActive(semesterId, capturedProfileId)) {
+            try {
+                saveCoursesOnce(courses, onSaved, onConflict, shortName, confirmed)
+            } finally {
+                _saving.value = false
+            }
+        }
+    }
+
+    private suspend fun saveCoursesOnce(
+        courses: List<Course>,
+        onSaved: () -> Unit,
+        onConflict: (String) -> Unit,
+        shortName: String?,
+        confirmed: PendingConflict?,
+    ) {
+        val semesterId = courses.first().semesterId
+        val capturedProfileId = confirmed?.profileId ?: editingProfileId.value
+            ?: runSuspendCatching {
+                timetableProfileRepository.getActiveContext()?.profile?.id
+            }.getOrNull()
+            ?: run {
                 onConflict(PROFILE_SCOPE_CHANGED_MESSAGE)
-                return@launch
+                return
             }
-            val semester = semesterId.takeIf { it > 0L }
-                ?.let { id -> runSuspendCatching { semesterRepository.getSemesterById(id) }.getOrNull() }
-            CourseSaveSemesterValidator.validate(courses, semester)?.let { message ->
-                onConflict(message)
-                return@launch
-            }
-            val existingCourses = runSuspendCatching {
-                repository.getCoursesBySemester(semesterId).first()
+        if (!isTargetStillActive(semesterId, capturedProfileId)) {
+            onConflict(PROFILE_SCOPE_CHANGED_MESSAGE)
+            return
+        }
+        val semester = semesterId.takeIf { it > 0L }
+            ?.let { id -> runSuspendCatching { semesterRepository.getSemesterById(id) }.getOrNull() }
+        CourseSaveSemesterValidator.validate(courses, semester)?.let { message ->
+            onConflict(message)
+            return
+        }
+        val existingCourses = runSuspendCatching {
+            repository.getCoursesBySemester(semesterId).first()
+        }.getOrElse {
+            onConflict(EDITOR_OPERATION_FAILURE_MESSAGE)
+            return
+        }
+        val editingId = courses.firstOrNull { it.id != 0L }?.id ?: 0L
+        val filteredExisting = existingCourses.filter { it.id != editingId }
+        val approved = confirmed?.collisions.orEmpty()
+        fun showConflicts(conflicts: List<Course>) {
+            val collisions = conflicts.toSet()
+            pendingConflict = PendingConflict(courses, collisions, capturedProfileId, onSaved, onConflict, shortName)
+            _conflictCourses.value = collisions.toList()
+            _conflictPrompt.value = buildConflictMessage(conflicts)
+        }
+        val conflicts = courses.flatMap { detectConflictUseCase(it, filteredExisting) }.distinct()
+        if (conflicts.any { it !in approved }) {
+            showConflicts(conflicts)
+            return
+        }
+
+        val originalCourse = if (editingId != 0L) {
+            runSuspendCatching { repository.getCourseById(editingId) }.getOrNull()
+        } else {
+            null
+        }
+
+        val toInsert = courses.map { course ->
+            val originId = originalCourse?.originId ?: course.originId
+            val isModified = originalCourse?.isModified ?: course.isModified
+            val note = originalCourse?.note ?: course.note
+            course.copy(originId = originId, isModified = isModified, note = note)
+        }
+
+        // 冲突检测与数据库提交之间也可能切换课表，提交前必须再次确认捕获的上下文。
+        if (!isTargetStillActive(semesterId, capturedProfileId)) {
+            onConflict(PROFILE_SCOPE_CHANGED_MESSAGE)
+            return
+        }
+
+        if (courseId == 0L && quickAddDate != null) {
+            val exception = runSuspendCatching {
+                calendarRepository.observePolicy(semesterId).first().isTeachingDayException(quickAddDate)
             }.getOrElse {
                 onConflict(EDITOR_OPERATION_FAILURE_MESSAGE)
-                return@launch
+                return
             }
-            val editingIds = courses.map { it.id }.filter { it != 0L }.toSet()
-            val filteredExisting = if (editingIds.isEmpty()) {
-                existingCourses
-            } else {
-                existingCourses.filter { it.id !in editingIds }
+            if (exception) {
+                onConflict("该日期的教学安排已变更，请回到课表，在当天安排单次补课")
+                return
             }
-
-            val conflictList = mutableListOf<Course>()
-            courses.forEach { target ->
-                val conflicts = detectConflictUseCase(target, filteredExisting)
-                if (conflicts.isNotEmpty()) {
-                    conflictList.addAll(conflicts)
-                }
-            }
-
-            val collisions = conflictList.toSet()
-            if (collisions.isNotEmpty() && confirmed?.collisions != collisions) {
-                val message = buildConflictMessage(conflictList)
-                pendingConflict = PendingConflict(courses, collisions, capturedProfileId, onSaved, onConflict)
-                _conflictCourses.value = collisions.toList()
-                _conflictPrompt.value = message
-                return@launch
-            }
-
-            val editingId = courses.firstOrNull { it.id != 0L }?.id ?: 0L
-            val originalCourse = if (editingId != 0L) {
-                runSuspendCatching { repository.getCourseById(editingId) }.getOrNull()
-            } else {
-                null
-            }
-
-            val toInsert = courses.map { course ->
-                val originId = originalCourse?.originId ?: course.originId
-                val isModified = originalCourse?.isModified ?: course.isModified
-                val note = originalCourse?.note ?: course.note
-                if (course.id == 0L) {
-                    course.copy(originId = originId, isModified = isModified, note = note)
-                } else {
-                    course.copy(originId = originId, isModified = isModified, note = note)
-                }
-            }
-
-            // 冲突检测与数据库提交之间也可能切换课表，提交前必须再次确认捕获的上下文。
-            if (!isTargetStillActive(semesterId, capturedProfileId)) {
+        }
+        if (courseId > 0L) {
+            val original = _course.value
+            val profileUuid = editingProfileUuid
+            if (original == null || profileUuid == null || editingId != original.id) {
                 onConflict(PROFILE_SCOPE_CHANGED_MESSAGE)
-                return@launch
+                return
             }
-
-            if (courseId == 0L && quickAddDate != null) {
-                val exception = runSuspendCatching {
-                    calendarRepository.observePolicy(semesterId).first().isTeachingDayException(quickAddDate)
-                }.getOrElse {
-                    onConflict(EDITOR_OPERATION_FAILURE_MESSAGE)
-                    return@launch
-                }
-                if (exception) {
-                    onConflict("该日期的教学安排已变更，请回到课表，在当天安排单次补课")
-                    return@launch
-                }
-            }
-            val result = runSuspendCatching { repository.saveCoursesIfScopeActive(
-                profileId = capturedProfileId,
-                semesterId = semesterId,
-                courses = toInsert,
-                editingCourseId = editingId,
-            ) }.getOrElse {
-                onConflict(EDITOR_OPERATION_FAILURE_MESSAGE)
-                return@launch
-            }
+            val result = runSuspendCatching {
+                repository.saveCourseEditIfScopeActive(capturedProfileId, profileUuid, original, toInsert, approved)
+            }.getOrElse { onConflict(EDITOR_OPERATION_FAILURE_MESSAGE); return }
             when (result) {
-                CourseRepository.AtomicSaveResult.Success -> {
-                    completeSuccessfulCourseSave(
-                        triggerWidgetUpdate = ::sendWidgetUpdateBroadcast,
-                        onSaved = onSaved,
-                    )
+                is CourseRepository.ScopedEditResult.Rejected -> onConflict(result.message)
+                is CourseRepository.ScopedEditResult.ConflictsChanged -> showConflicts(result.conflicts)
+                is CourseRepository.ScopedEditResult.Saved -> {
+                    if (shortName == null) {
+                        completeSuccessfulCourseSave(::sendWidgetUpdateBroadcast, onSaved)
+                    } else {
+                        val pending = CommittedCourseShortName(result.receipt, shortName)
+                        pendingShortName = pending
+                        completeShortName(pending, onSaved, courseJustCommitted = true)
+                    }
                 }
-                is CourseRepository.AtomicSaveResult.Rejected -> onConflict(result.message)
             }
+            return
+        }
+        val result = runSuspendCatching { repository.saveCoursesIfScopeActive(
+            profileId = capturedProfileId,
+            semesterId = semesterId,
+            courses = toInsert,
+            editingCourseId = editingId,
+            approvedConflicts = approved,
+        ) }.getOrElse {
+            onConflict(EDITOR_OPERATION_FAILURE_MESSAGE)
+            return
+        }
+        when (result) {
+            CourseRepository.AtomicSaveResult.Success -> {
+                completeSuccessfulCourseSave(
+                    triggerWidgetUpdate = ::sendWidgetUpdateBroadcast,
+                    onSaved = onSaved,
+                )
+            }
+            is CourseRepository.AtomicSaveResult.Rejected -> onConflict(result.message)
         }
     }
 
@@ -422,6 +504,15 @@ class CourseEditorViewModel @Inject constructor(
         /** 读取或保存课程失败时的安全反馈。 */
         private const val EDITOR_OPERATION_FAILURE_MESSAGE = "操作未完成，请稍后重试"
     }
+}
+
+/** 重试持有已提交的回执和原简称意图，永远无需再次写 Room。 */
+internal data class CommittedCourseShortName(
+    val receipt: CourseRepository.SavedCourseEdit,
+    val shortName: String,
+) {
+    suspend fun tryWrite(write: suspend (CourseRepository.SavedCourseEdit, String) -> Unit): Boolean =
+        runSuspendCatching { write(receipt, shortName) }.isSuccess
 }
 
 /** 编辑页导航回调仅能由原子提交成功触发。 */

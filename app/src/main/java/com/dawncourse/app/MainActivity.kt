@@ -1,6 +1,7 @@
 package com.dawncourse.app
 
 import android.annotation.SuppressLint
+import androidx.compose.runtime.State
 import android.content.Intent
 import android.content.ContentResolver
 import android.net.Uri
@@ -826,9 +827,22 @@ class MainActivity : ComponentActivity() {
                                 val hasValidTargetSemester by courseEditorViewModel.hasValidTargetSemester.collectAsStateWithLifecycle()
                                 val editorOperationError by courseEditorViewModel.operationError.collectAsStateWithLifecycle()
                                 val conflictPrompt by courseEditorViewModel.conflictPrompt.collectAsStateWithLifecycle()
+                                val initialShortName by courseEditorViewModel.initialShortName.collectAsStateWithLifecycle()
+                                val editorSaving by courseEditorViewModel.saving.collectAsStateWithLifecycle()
+                                val shortNameRetryRequired by courseEditorViewModel.shortNameRetryRequired.collectAsStateWithLifecycle()
+                                val editorCompleted by courseEditorViewModel.saveCompleted.collectAsStateWithLifecycle()
                                 val editorLoadFailed by courseEditorViewModel.loadFailed.collectAsStateWithLifecycle()
                                 val finishEditor: () -> Unit = {
                                     if (navController.currentBackStackEntry == backStackEntry) navController.popBackStack()
+                                }
+                                LaunchedEffect(backStackEntry, editorCompleted) {
+                                    if (!editorCompleted) return@LaunchedEffect
+                                    backStackEntry.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                                        if (navController.currentBackStackEntry == backStackEntry) {
+                                            courseEditorViewModel.onSaveCompletionShown()
+                                            navController.popBackStack()
+                                        }
+                                    }
                                 }
                                 val quickAdd = backStackEntry.arguments?.let { args ->
                                     val day = args.getLong("slotDay", Long.MIN_VALUE)
@@ -859,14 +873,17 @@ class MainActivity : ComponentActivity() {
                                         conflictPrompt = conflictPrompt,
                                         onConflictAccepted = courseEditorViewModel::confirmConflict,
                                         onConflictDismissed = courseEditorViewModel::dismissConflict,
-                                        onBackClick = { navController.popBackStack() },
-                                        onSaveClick = { newCourses ->
+                                        onBackClick = finishEditor,
+                                        initialShortName = initialShortName,
+                                        saving = editorSaving,
+                                        shortNameRetryRequired = shortNameRetryRequired,
+                                        onRetryShortName = { courseEditorViewModel.retryShortName(courseEditorViewModel::onSaveCompleted) },
+                                        onSaveClick = { newCourses, shortName ->
                                             courseEditorViewModel.saveCourses(
                                                 courses = newCourses,
-                                                onSaved = { navController.popBackStack() },
-                                                onConflict = { message ->
-                                                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-                                                }
+                                                shortName = shortName,
+                                                onSaved = courseEditorViewModel::onSaveCompleted,
+                                                onConflict = courseEditorViewModel::showSaveError,
                                             )
                                         }
                                     )

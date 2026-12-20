@@ -1,6 +1,10 @@
 package com.dawncourse.feature.timetable
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -116,7 +120,7 @@ import com.dawncourse.core.ui.theme.tabularNumbers
 import com.dawncourse.core.ui.util.CourseColorUtils
 import kotlin.math.floor
 
-/** 课程加载失败后，保留同一个编辑入口与同色顶栏供用户重试。 */
+/** 课程或简称加载失败后，保留同一个编辑入口与同色顶栏供用户重试。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CourseEditorLoading(loadFailed: Boolean, onRetry: () -> Unit, onBack: () -> Unit) {
@@ -177,12 +181,19 @@ fun CourseEditorScreen(
     currentSemesterWeekCount: Int = 20,
     hasValidSemester: Boolean = false,
     onBackClick: () -> Unit,
-    onSaveClick: (List<Course>) -> Unit,
+    onSaveClick: (List<Course>, String?) -> Unit,
     quickAdd: TimetableQuickAdd? = null,
     conflictPrompt: String? = null,
     onConflictAccepted: () -> Unit = {},
     onConflictDismissed: () -> Unit = {},
+    initialShortName: String = "",
+    saving: Boolean = false,
+    shortNameRetryRequired: Boolean = false,
+    onRetryShortName: () -> Unit = {},
 ) {
+    var shortName by rememberSaveable(course?.id, initialShortName) { mutableStateOf(initialShortName) }
+    BackHandler(enabled = saving) {}
+
     var name by remember(course) { mutableStateOf(course?.name ?: "") }
     var location by remember(course) { mutableStateOf(course?.location ?: "") }
     var teacher by remember(course) { mutableStateOf(course?.teacher ?: "") }
@@ -241,13 +252,17 @@ fun CourseEditorScreen(
             TopAppBar(
                 title = { Text(if (course == null) stringResource(R.string.timetable_add_course) else stringResource(R.string.course_editor_edit_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
+                    IconButton(onClick = onBackClick, enabled = !saving) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.timetable_back))
                     }
                 },
                 actions = {
                     Button(
                         onClick = {
+                            if (shortNameRetryRequired) {
+                                onRetryShortName()
+                                return@Button
+                            }
                             val coursesToSave = timeSlots.flatMapIndexed { slotIndex, slot ->
                                 val segments = convertWeeksToSegments(slot.selectedWeeks)
                                 segments.mapIndexed { segmentIndex, segment ->
@@ -268,14 +283,18 @@ fun CourseEditorScreen(
                                 }
                             }
                             if (coursesToSave.isEmpty()) return@Button
-                    onSaveClick(coursesToSave)
+                    onSaveClick(coursesToSave, shortName.takeIf { course != null })
                         },
-                        enabled = canSubmitCourseEditor(name, hasValidSemester, hasNonEmptyWeeks),
+                        enabled = canSubmitCourseEditor(name, hasValidSemester, saving, shortNameRetryRequired, hasNonEmptyWeeks),
                         modifier = Modifier.padding(end = 8.dp)
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.course_v2_save))
+                        if (saving) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(stringResource(
+                            if (shortNameRetryRequired) R.string.course_v2_retry_short_name else R.string.course_v2_save,
+                        ))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -297,6 +316,15 @@ fun CourseEditorScreen(
                     .padding(horizontal = DawnDesignTokens.ScreenHorizontalPadding, vertical = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
+                if (shortNameRetryRequired) {
+                    Text(
+                        text = stringResource(R.string.course_v2_short_name_partial_save),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    return@Column
+                }
                 if (!hasValidSemester) {
                     Text(
                         text = if (LocalConfiguration.current.locales[0]?.language == "zh") {
@@ -311,6 +339,9 @@ fun CourseEditorScreen(
 
                 BasicInfoSection(
                     name = name,
+                    shortName = shortName.takeIf { course != null },
+                    onShortNameChange = { shortName = it },
+                    shortNameEnabled = !saving,
                     onNameChange = { newName ->
                         name = newName
                         if (!isColorLocked) {
@@ -357,12 +388,14 @@ fun CourseEditorScreen(
     }
 }
 
-/** 课程保存需要名称、有效学期及每个时段都有周次。 */
+/** 普通课程提交需要有效学期及非空周次时段。简称重试由仓储按 Room 回执独立复核。 */
 internal fun canSubmitCourseEditor(
     name: String,
     hasValidSemester: Boolean,
-    hasNonEmptyWeeks: Boolean,
-): Boolean = name.isNotBlank() && hasValidSemester && hasNonEmptyWeeks
+    saving: Boolean,
+    shortNameRetryRequired: Boolean,
+    hasNonEmptyWeeks: Boolean = true,
+): Boolean = !saving && (shortNameRetryRequired || name.isNotBlank() && hasValidSemester && hasNonEmptyWeeks)
 
 /** ID 仅用于编辑草稿，在列表增删时跟随时段本身。 */
 private data class TimeSlotState(
@@ -435,6 +468,9 @@ private fun TimeSlotSection(
 private fun BasicInfoSection(
     name: String,
     onNameChange: (String) -> Unit,
+    shortName: String?,
+    onShortNameChange: (String) -> Unit,
+    shortNameEnabled: Boolean,
     location: String,
     onLocationChange: (String) -> Unit,
     teacher: String,
@@ -493,6 +529,19 @@ private fun BasicInfoSection(
                 }
             },
         )
+        if (shortName != null) {
+            OutlinedTextField(
+                value = shortName,
+                onValueChange = onShortNameChange,
+                label = { Text(stringResource(R.string.course_v2_short_name_optional)) },
+                supportingText = { Text(stringResource(R.string.course_v2_short_help)) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = shortNameEnabled,
+                singleLine = true,
+                shape = shape,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            )
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // 页面和卡片各有 16dp 内距，336dp 内容宽度对应 400dp 页面。
             if (maxWidth < 336.dp) {

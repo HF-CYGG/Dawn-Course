@@ -17,6 +17,7 @@ import com.dawncourse.core.domain.model.StartupSnapshot
 import com.dawncourse.core.domain.model.TeachingDayOverride
 import com.dawncourse.core.domain.repository.StartupSnapshotReadResult
 import com.dawncourse.core.domain.repository.StartupSnapshotRepository
+import com.dawncourse.core.domain.usecase.DetectConflictUseCase
 import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
 import java.time.LocalDate
 import java.time.ZoneId
@@ -56,7 +57,7 @@ class CourseCalendarRepositoryInstrumentedTest {
         calendar = CourseCalendarRepositoryImpl(database, mutationGate, ResolveCourseOccurrencesUseCase(),
             Provider { error("本组用例不读取活动范围") }, snapshotRuntime, Provider { error("本组用例不读取有效作息") })
         courses = CourseRepositoryImpl(database.courseDao(), database, Provider { error("本组用例不读取活动范围") },
-            mutationGate, snapshotRuntime)
+            mutationGate, snapshotRuntime, Provider { error("本组用例不写入课程简称") }, DetectConflictUseCase())
         runBlocking {
             database.timetableProfileDao().insert(
                 TimetableProfileEntity(id = 1L, uuid = "3fa85f64-5717-4562-b3fc-2c963f66afa6", name = "测试课表"),

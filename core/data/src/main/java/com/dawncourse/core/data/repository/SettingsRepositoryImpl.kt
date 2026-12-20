@@ -611,12 +611,21 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setCourseShortName(courseId: Long, shortName: String?) {
         require(courseId > 0L) { "课程 ID 必须是已保存的主键" }
-        val normalized = shortName?.trim()?.takeIf { it.isNotEmpty() }
-        dataStore.edit { preferences ->
-            val names = preferences.readCourseShortNames()
-            preferences.writeCourseShortNames(
-                if (normalized == null) names - courseId else names + (courseId to normalized),
-            )
+        mutationGate.withSettingsCommit {
+            writeCourseEditShortName(setOf(courseId), null, shortName)
+        }
+    }
+
+    /** 调用方已持有业务门禁。一次写入所有拆分主键并清除失效的旧主键。 */
+    internal suspend fun writeCourseEditShortName(ids: Set<Long>, obsoleteId: Long?, shortName: String?) {
+        val normalized = shortName.orEmpty().trim()
+        commitSettings { preferences ->
+            val names = preferences.readCourseShortNames().toMutableMap()
+            obsoleteId?.let(names::remove)
+            ids.forEach { id ->
+                if (normalized.isEmpty()) names.remove(id) else names[id] = normalized
+            }
+            preferences.writeCourseShortNames(names)
         }
     }
 

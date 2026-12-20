@@ -111,4 +111,7 @@
     <string name="course_v2_ends_next_day">次日下课</string>
     <string name="course_v2_editor_load_failed">无法读取课程或简称，请重试。</string>
     <string name="course_v2_editor_retry_load">重试加载</string>
+    <string name="course_v2_short_name_optional">简称（可选）</string>
+    <string name="course_v2_retry_short_name">重试保存简称</string>
+    <string name="course_v2_short_name_partial_save">课程已保存，简称未保存。可重试保存简称，或返回课表。</string>
 </resources>

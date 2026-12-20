@@ -9,6 +9,7 @@ import com.dawncourse.core.data.local.entity.SemesterEntity
 import com.dawncourse.core.data.local.entity.TimetableProfileEntity
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.repository.CourseRepository
+import com.dawncourse.core.domain.usecase.DetectConflictUseCase
 import java.util.concurrent.CountDownLatch
 import javax.inject.Provider
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,8 @@ class CourseAtomicSaveInstrumentationTest {
             Provider { error("scope coordinator is not used by these legacy atomic-save tests") },
             OperationalDataMutationGate(),
             scheduleMutationTestRuntime(ActiveProfileSelectionStore(context.settingsDataStore)),
+            Provider { error("本组用例不写入课程简称") },
+            DetectConflictUseCase(),
         )
     }
 
