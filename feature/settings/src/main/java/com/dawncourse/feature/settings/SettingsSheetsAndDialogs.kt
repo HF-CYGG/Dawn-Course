@@ -54,7 +54,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.webkit.URLUtil
-import android.widget.Toast
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -147,6 +146,7 @@ internal fun SettingsDialogManager(
     bindingFocus: FocusRequester,
     onDismiss: () -> Unit,
 ) {
+    val feedback = LocalDawnFeedback.current
     when (dialogState) {
         SettingsDialogState.None -> Unit
         SettingsDialogState.SectionTime -> SectionTimeSettingsDialog(
@@ -208,7 +208,7 @@ internal fun SettingsDialogManager(
                 try {
                     context.startActivity(intent)
                 } catch (_: Exception) {
-                    Toast.makeText(context, R.string.sheets_v2_open_settings_failed, Toast.LENGTH_SHORT).show()
+                    feedback?.showToast(context.getString(R.string.sheets_v2_open_settings_failed), FeedbackKind.ERROR)
                 }
             },
         )

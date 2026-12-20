@@ -25,7 +25,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
-import android.widget.Toast
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
@@ -306,7 +305,7 @@ fun SettingsScreen(
         if (target != viewModel.activeCalendar.value ||
             !target.matchesActiveScope(viewModel.activeTimetableContext.value, viewModel.currentSemester.value)
         ) {
-            Toast.makeText(context, R.string.settings_navigation_calendar_target_changed, Toast.LENGTH_SHORT).show()
+            showError(R.string.settings_navigation_calendar_target_changed)
             return
         }
         if (page == SettingsPage.SemesterCalendar) {
@@ -433,12 +432,13 @@ fun SettingsScreen(
     // 监听日历导出结果
     LaunchedEffect(calendarExportState) {
         if (calendarExportState.success != null) {
-            Toast.makeText(context, calendarExportState.message, Toast.LENGTH_SHORT).show()
+            feedback?.showToast(calendarExportState.message,
+                if (calendarExportState.success == true) FeedbackKind.SUCCESS else FeedbackKind.ERROR)
             viewModel.resetCalendarExportState()
         }
     }
 
-    LaunchedEffect(viewModel, resources) {
+    LaunchedEffect(viewModel, resources, feedback) {
         viewModel.credentialBindingEvents.collect { event ->
             val message = when (event) {
                 CredentialBindingUiEvent.Saved -> R.string.sync_credentials_saved
@@ -446,13 +446,17 @@ fun SettingsScreen(
                 CredentialBindingUiEvent.Rejected -> R.string.sync_credentials_rejected
                 CredentialBindingUiEvent.Inconsistent -> R.string.sync_credentials_inconsistent
             }
-            Toast.makeText(context, resources.getString(message), Toast.LENGTH_LONG).show()
+            val kind = when (event) {
+                CredentialBindingUiEvent.Saved, CredentialBindingUiEvent.Cleared -> FeedbackKind.SUCCESS
+                CredentialBindingUiEvent.Rejected, CredentialBindingUiEvent.Inconsistent -> FeedbackKind.ERROR
+            }
+            feedback?.showToast(resources.getString(message), kind)
         }
     }
 
-    LaunchedEffect(viewModel, resources) {
+    LaunchedEffect(viewModel, resources, feedback) {
         viewModel.uiEvents.collect {
-            Toast.makeText(context, resources.getString(R.string.settings_operation_failed), Toast.LENGTH_LONG).show()
+            showError(R.string.settings_operation_failed)
         }
     }
 
@@ -527,7 +531,7 @@ fun SettingsScreen(
             exportBackupLauncher.launch("DawnCourse_Backup_$timestamp.json")
         } catch (_: Exception) {
             backupExportVisit = null
-            Toast.makeText(context, R.string.settings_file_picker_failed, Toast.LENGTH_SHORT).show()
+            showError(R.string.settings_file_picker_failed)
         }
     }
 
@@ -538,7 +542,7 @@ fun SettingsScreen(
             importBackupLauncher.launch(arrayOf("application/json"))
         } catch (_: Exception) {
             backupImportVisit = null
-            Toast.makeText(context, R.string.settings_file_picker_failed, Toast.LENGTH_SHORT).show()
+            showError(R.string.settings_file_picker_failed)
         }
     }
 
@@ -637,7 +641,7 @@ fun SettingsScreen(
 
     fun openExternal(intent: Intent, failureMessage: Int) {
         runCatching { context.startActivity(intent) }
-            .onFailure { Toast.makeText(context, context.getString(failureMessage), Toast.LENGTH_SHORT).show() }
+            .onFailure { showError(failureMessage) }
     }
 
     fun openRepository() = openExternal(
@@ -673,23 +677,19 @@ fun SettingsScreen(
             wallpaperLauncher.launch(arrayOf("image/*"))
         } catch (e: Exception) {
             wallpaperPickerVisit = null
-            Toast.makeText(context, context.getString(R.string.settings_wallpaper_picker_failed), Toast.LENGTH_SHORT).show()
+            showError(R.string.settings_wallpaper_picker_failed)
         }
     }
 
     fun exportCalendar() {
         if (calendarPickerVisit != null) return
-        val semester = currentSemester
-        if (semester == null) {
-            Toast.makeText(context, context.getString(R.string.settings_export_calendar_no_semester), Toast.LENGTH_SHORT).show()
-        } else {
-            try {
-                calendarPickerVisit = pageVisit
-                calendarExportLauncher.launch("DawnCourse_${semester.name}.ics")
-            } catch (e: Exception) {
-                calendarPickerVisit = null
-                Toast.makeText(context, context.getString(R.string.settings_file_picker_failed), Toast.LENGTH_SHORT).show()
-            }
+        val semester = currentSemester ?: return
+        try {
+            calendarPickerVisit = pageVisit
+            calendarExportLauncher.launch("DawnCourse_${semester.name}.ics")
+        } catch (e: Exception) {
+            calendarPickerVisit = null
+            showError(R.string.settings_file_picker_failed)
         }
     }
 
