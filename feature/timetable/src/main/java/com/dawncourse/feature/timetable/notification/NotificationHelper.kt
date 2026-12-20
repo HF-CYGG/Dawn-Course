@@ -154,6 +154,9 @@ object NotificationHelper {
         return try {
             NotificationManagerCompat.from(context).notify(COURSE_STATUS_NOTIFICATION_ID, notification)
             true
+        } catch (_: SecurityException) {
+            // 通知权限可能在 canPostNotifications 检查后、提交前被撤销。
+            false
         } catch (_: RuntimeException) {
             false
         }

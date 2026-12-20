@@ -1,6 +1,9 @@
 package com.dawncourse.feature.timetable.notification
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Application
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,9 +15,19 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.util.Log
+import androidx.annotation.MainThread
 import com.dawncourse.core.domain.model.CourseOccurrence
+import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
+import com.dawncourse.core.domain.repository.OperationalDataGate
+import com.dawncourse.core.domain.repository.OperationalDataReadiness
+import com.dawncourse.core.domain.repository.SettingsRepository
+import com.dawncourse.core.domain.repository.TimetableProfileRepository
+import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.feature.timetable.R
+import dagger.Lazy
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -25,9 +38,16 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -86,12 +106,137 @@ enum class XiaomiIslandVisibility {
 
 /** 真实关注与短时测试独占同一通知槽，发布、刷新与取消按会话令牌串行化。 */
 @Singleton
-class FollowedCourseNotification @Inject constructor(@ApplicationContext private val context: Context) {
-    private val manager = context.getSystemService(NotificationManager::class.java)
-    private val preferences = context.getSharedPreferences("followed_course_notification", Context.MODE_PRIVATE)
+class FollowedCourseNotification @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val readiness: Lazy<OperationalDataGate>,
+    private val profiles: Lazy<TimetableProfileRepository>,
+    private val gate: Lazy<ActiveTimetableActionGate>,
+    private val settings: Lazy<SettingsRepository>,
+    private val calendar: Lazy<CourseCalendarRepository>,
+) {
+    private val manager by lazy { context.getSystemService(NotificationManager::class.java) }
+    private val powerManager by lazy { context.getSystemService(PowerManager::class.java) }
+    private val keyguardManager by lazy { context.getSystemService(KeyguardManager::class.java) }
+    private val preferences by lazy { context.getSharedPreferences("followed_course_notification", Context.MODE_PRIVATE) }
     private val probe = FollowedNotificationCapabilityProbe(context)
-    // 仅当前进程实际提交过的会话可等待系统记录。崩溃后只有持久令牌的半成品可立即对账。
-    private var lastSubmittedToken: String? = null
+    private var backgroundRefreshedToken: String? = null
+    private val pendingStops = ConcurrentHashMap.newKeySet<String>()
+    private val backgroundRefresh = FollowedBackgroundRefresh()
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * 在主进程的 Application 启动时调用一次。监听只读内存状态，
+     * 防抖结束后的通知及课表 I/O 均由后台协程执行。
+     */
+    @MainThread
+    fun observeActivityVisibility(application: Application) {
+        if (!probe.xiaomiDevice) return
+        application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            private val started = mutableSetOf<Activity>()
+            private var refreshJob: Job? = null
+
+            override fun onActivityStarted(activity: Activity) {
+                started.add(activity)
+                if (backgroundRefresh.cancelPending()) refreshJob?.cancel()
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                if (!started.remove(activity) || started.isNotEmpty() || activity.isChangingConfigurations) return
+                val ticket = backgroundRefresh.request()
+                refreshJob = refreshScope.launch {
+                    runSuspendCatching {
+                        if (!backgroundRefresh.isPending(ticket) || !isScreenInteractiveAndUnlocked()) return@runSuspendCatching
+                        delay(BACKGROUND_DEBOUNCE_MS)
+                        refreshInBackground(ticket)
+                    }.onFailure {
+                        Log.w(LOG_TAG, "后台关注刷新失败: ${it.javaClass.simpleName}")
+                    }
+                }
+            }
+
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
+
+    /** 锁屏也会触发 Activity 停止，读取系统状态以免把它当成回到桌面。 */
+    private fun isScreenInteractiveAndUnlocked(): Boolean =
+        powerManager?.isInteractive == true && keyguardManager?.isKeyguardLocked == false
+
+    private suspend fun refreshInBackground(ticket: FollowedBackgroundRefresh.Ticket) {
+        val session = synchronized(this) {
+            readSession()?.takeIf {
+                backgroundRefresh.isPending(ticket) && ticket.matches(it, Instant.now()) &&
+                    it.token !in pendingStops && backgroundRefreshedToken != it.token &&
+                    ownNotification(it.token)?.extras?.getBoolean(EXTRA_BACKGROUND_REFRESHED) == false
+            }
+        } ?: return
+        if (session.isTest) {
+            publishBackgroundRefresh(session, null, ticket)
+        } else if (readiness.get().readiness() == OperationalDataReadiness.READY) {
+            recheckReal(session) { occurrences, _ ->
+                if (readiness.get().readiness() == OperationalDataReadiness.READY) {
+                    session.match(session.target?.profileUuid, occurrences)?.let {
+                        publishBackgroundRefresh(session, it, ticket)
+                    }
+                }
+            }
+        }
+    }
+
+    /** 复用阶段任务的档案门和日期窗口，校验期间始终以 Profile 门先于通知锁。 */
+    internal suspend fun recheckReal(
+        session: FollowedCourseSession,
+        apply: (List<CourseOccurrence>, Instant) -> Unit,
+    ): Boolean {
+        val target = session.target ?: return false
+        val active = profiles.get().getActiveContext() ?: return false
+        if (active.profile.uuid != target.profileUuid || active.semester?.id != target.semesterId) return false
+        return gate.get().executeIfActive(active.profile.id, target.semesterId) {
+            if (it.profile.uuid != target.profileUuid) return@executeIfActive false
+            val observedAt = Instant.now()
+            val times = settings.get().settings.first().sectionTimes
+            val actual = calendar.get().readOccurrences(
+                target.semesterId, target.date, target.date, ZoneId.systemDefault(), times,
+            ).getOrThrow()
+            apply(actual, observedAt)
+            true
+        } == true
+    }
+
+    @Synchronized
+    private fun publishBackgroundRefresh(
+        session: FollowedCourseSession,
+        occurrence: CourseOccurrence?,
+        ticket: FollowedBackgroundRefresh.Ticket,
+    ) {
+        if (!backgroundRefresh.isPending(ticket) || backgroundRefreshedToken == session.token ||
+            !canRefreshCurrentSession(session) ||
+            !NotificationHelper.canPostNotifications(context)
+        ) return
+        val notifications = manager ?: return
+        val importance = notifications.getNotificationChannel(CHANNEL_ID)?.importance ?: return
+        if (importance == NotificationManager.IMPORTANCE_NONE) return
+        val capabilities = probe.read(notifications, importance)
+        if (capabilities.form(session.testMode).xiaomi != XiaomiFocusProtocol.OS3) return
+        val built = buildNotification(session, occurrence, capabilities, newSession = false) ?: return
+        if (built.form.xiaomi != XiaomiFocusProtocol.OS3 ||
+            ownNotification(session.token)?.extras?.getBoolean(EXTRA_BACKGROUND_REFRESHED) != false ||
+            !isScreenInteractiveAndUnlocked()
+        ) return
+        // 同一会话仅此次跳过去重；使用相同槽位，不请求 SystemUI 主动展开卡片。
+        built.notification.extras.putBoolean(EXTRA_BACKGROUND_REFRESHED, true)
+        // Binder 查询与构建均已完成。前台撤销和本次提交由同一票据裁决。
+        if (!canRefreshCurrentSession(session) || !backgroundRefresh.tryCommit(ticket)) return
+        try {
+            submitNotification(notifications, session, built.notification)
+        } finally {
+            backgroundRefreshedToken = session.token
+        }
+    }
 
     /** 调用方在活动课表门内重新读取真实课次，再发起这次关注。 */
     suspend fun post(profileUuid: String, occurrence: CourseOccurrence): Boolean = withContext(Dispatchers.IO) {
@@ -182,8 +327,27 @@ class FollowedCourseNotification @Inject constructor(@ApplicationContext private
         if (preferences.getString("token", null) != token) return
         manager?.cancel(TAG, NOTIFICATION_ID)
         preferences.edit().clear().apply()
-        lastSubmittedToken = null
+        backgroundRefresh.recordSubmission(null)
+        backgroundRefreshedToken = null
         FollowedCourseBoundaryWorker.cancel(context, token)
+    }
+
+    /** 广播线程只安排撤销，避免等待正在查询厂商能力的发布锁。 */
+    internal fun stopFromNotificationAction(token: String, finish: () -> Unit) {
+        if (!pendingStops.add(token)) {
+            finish()
+            return
+        }
+        refreshScope.launch {
+            try {
+                runSuspendCatching { stop(token) }.onFailure {
+                    Log.w(LOG_TAG, "关注课程撤销失败: ${it.javaClass.simpleName}")
+                }
+            } finally {
+                pendingStops.remove(token)
+                finish()
+            }
+        }
     }
 
     /** 读取设备、配置及系统返回的提升标记；提交后未观察到记录时留空。 */
@@ -215,7 +379,6 @@ class FollowedCourseNotification @Inject constructor(@ApplicationContext private
     }
 
     /** 复用原通知槽。先交给系统撤销旧卡片，再保存和发布新会话。 */
-    @SuppressLint("MissingPermission") // 已检查通知权限；系统撤销时以平台返回为准。
     private fun startSession(session: FollowedCourseSession, occurrence: CourseOccurrence?): FollowedTestResult {
         if (!NotificationHelper.canPostNotifications(context)) return FollowedTestResult.PERMISSION_DENIED
         val notifications = manager ?: return FollowedTestResult.FAILED
@@ -245,14 +408,13 @@ class FollowedCourseNotification @Inject constructor(@ApplicationContext private
                 persistReplacement = { store(session) },
                 publishReplacement = {
                     if (session.stage(Instant.now()) == null) false else {
-                        notifications.notify(TAG, NOTIFICATION_ID, built.notification)
+                        submitNotification(notifications, session, built.notification)
                         true
                     }
                 },
                 discardReplacement = { stop(session.token) },
             )
             if (!published) return FollowedTestResult.FAILED
-            lastSubmittedToken = session.token
             FollowedCourseBoundaryWorker.schedule(context, session)
             FollowedTestResult.SUBMITTED
         }.getOrElse {
@@ -262,8 +424,8 @@ class FollowedCourseNotification @Inject constructor(@ApplicationContext private
     }
 
     /** 只更新当前仍可见的同一会话。重启或滑除后不会从已有记录重新上岛。 */
-    @SuppressLint("MissingPermission") // 已检查通知权限；系统撤销时以平台返回为准。
     private fun refresh(session: FollowedCourseSession, occurrence: CourseOccurrence?) {
+        if (session.token in pendingStops) return
         val notifications = manager ?: return
         val previous = ownNotification(session.token)
         // 首次提交与 SystemUI 记录之间存在异步窗口。
@@ -281,9 +443,26 @@ class FollowedCourseNotification @Inject constructor(@ApplicationContext private
             stop(session.token)
             return
         }
-        if (!hasSamePresentation(previous, built.notification)) {
-            notifications.notify(TAG, NOTIFICATION_ID, built.notification)
+        if (hasSamePresentation(previous, built.notification)) return
+        val active = ownNotification(session.token) ?: return
+        if (active.extras.getBoolean(EXTRA_BACKGROUND_REFRESHED)) {
+            built.notification.extras.putBoolean(EXTRA_BACKGROUND_REFRESHED, true)
         }
+        // activeNotifications 是 Binder 快照，返回时可能已到期或收到停止动作。
+        if (!canRefreshCurrentSession(session)) return
+        submitNotification(notifications, session, built.notification)
+    }
+
+    private fun canRefreshCurrentSession(session: FollowedCourseSession): Boolean = session.canRefresh(
+        current = readSession(),
+        now = Instant.now(),
+        stopRequested = session.token in pendingStops,
+    )
+
+    @SuppressLint("MissingPermission") // 调用者在通知锁内检查权限；撤销权限期间仍由平台拦截。
+    private fun submitNotification(manager: NotificationManager, session: FollowedCourseSession, notification: Notification) {
+        manager.notify(TAG, NOTIFICATION_ID, notification)
+        backgroundRefresh.recordSubmission(session.token)
     }
 
     private fun hasSamePresentation(previous: Notification, next: Notification): Boolean {
@@ -398,7 +577,8 @@ class FollowedCourseNotification @Inject constructor(@ApplicationContext private
         ?.notification?.takeIf { it.extras.getString(EXTRA_TOKEN) == token }
 
     private fun isAwaitingNotification(session: FollowedCourseSession, now: Instant): Boolean =
-        lastSubmittedToken == session.token && now >= session.posted && now < session.end && now < session.posted.plusSeconds(2)
+        backgroundRefresh.submittedToken == session.token && now >= session.posted &&
+            now < session.end && now < session.posted.plusSeconds(2)
 
     private fun readSession(): FollowedCourseSession? {
         val token = preferences.getString("token", null) ?: return null
@@ -448,8 +628,10 @@ class FollowedCourseNotification @Inject constructor(@ApplicationContext private
         const val NOTIFICATION_ID = 1
         const val LOG_TAG = "FollowedCourse"
         const val EXTRA_TOKEN = "dawn.followed.token"
+        const val EXTRA_BACKGROUND_REFRESHED = "dawn.followed.backgroundRefreshed"
         // API 36.0 已识别此 extra，同名 Builder 方法及公开常量晚于首个 36.0 SDK。
         const val EXTRA_ANDROID_PROMOTION_REQUEST = "android.requestPromotedOngoing"
+        const val BACKGROUND_DEBOUNCE_MS = 400L
         val END_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     }
 }
@@ -464,7 +646,9 @@ class StopFollowingCourseReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val token = intent.data?.takeIf { it.scheme == "dawncourse-follow" }?.schemeSpecificPart ?: return
-        EntryPointAccessors.fromApplication(context.applicationContext, Dependencies::class.java)
-            .followedCourseNotification().stop(token)
+        val followed = EntryPointAccessors.fromApplication(context.applicationContext, Dependencies::class.java)
+            .followedCourseNotification()
+        val pending = goAsync()
+        followed.stopFromNotificationAction(token, pending::finish)
     }
 }

@@ -8,21 +8,14 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
-import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.OperationalDataGate
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
-import com.dawncourse.core.domain.repository.SettingsRepository
-import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.util.runSuspendCatching
-import dagger.Lazy
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.time.Duration
 import java.time.Instant
-import java.time.ZoneId
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.flow.first
 
 /** 每个关注只安排必要的阶段和结束边界。测试分支不接触真实课表或提醒闹钟。 */
 @HiltWorker
@@ -31,10 +24,6 @@ class FollowedCourseBoundaryWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val followed: FollowedCourseNotification,
     private val readiness: OperationalDataGate,
-    private val profiles: Lazy<TimetableProfileRepository>,
-    private val gate: Lazy<ActiveTimetableActionGate>,
-    private val settings: Lazy<SettingsRepository>,
-    private val calendar: Lazy<CourseCalendarRepository>,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val token = inputData.getString(TOKEN) ?: return Result.failure()
@@ -68,22 +57,10 @@ class FollowedCourseBoundaryWorker @AssistedInject constructor(
 
     /** 每次刷新重查目标日期和实际窗口。旧任务只持有自己的令牌。 */
     private suspend fun refreshReal(session: FollowedCourseSession, target: FollowedOccurrence) {
-        val active = profiles.get().getActiveContext()
-        if (active == null || active.profile.uuid != target.profileUuid || active.semester?.id != target.semesterId) {
-            followed.stop(session.token)
-            return
-        }
-        val applied = gate.get().executeIfActive(active.profile.id, target.semesterId) {
-            if (it.profile.uuid != target.profileUuid) return@executeIfActive false
-            val observedAt = Instant.now()
-            val times = settings.get().settings.first().sectionTimes
-            val actual = calendar.get().readOccurrences(
-                target.semesterId, target.date, target.date, ZoneId.systemDefault(), times,
-            ).getOrThrow()
+        val applied = followed.recheckReal(session) { actual, observedAt ->
             followed.reconcile(target.profileUuid, actual, observedAt, session.token)
-            true
         }
-        if (applied != true) followed.stop(session.token)
+        if (!applied) followed.stop(session.token)
     }
 
     internal companion object {

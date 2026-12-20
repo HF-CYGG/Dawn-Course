@@ -72,6 +72,60 @@ class FollowedCourseSessionTest {
     }
 
     @Test
+    fun `前台撤销与发送按原子顺序竞争 同一票据只能发送一次`() {
+        val refresh = FollowedBackgroundRefresh()
+        refresh.recordSubmission(real.token)
+        val firstExit = refresh.request()
+        assertTrue(refresh.isPending(firstExit))
+        assertTrue(refresh.cancelPending())
+        assertFalse(refresh.isPending(firstExit))
+        assertFalse(refresh.tryCommit(firstExit))
+        val secondExit = refresh.request()
+        assertTrue(refresh.isPending(secondExit))
+        assertFalse(refresh.tryCommit(firstExit))
+        assertTrue(refresh.tryCommit(secondExit))
+        assertFalse(refresh.cancelPending())
+        assertFalse(refresh.tryCommit(secondExit))
+    }
+
+    @Test
+    fun `同槽位实际提交及取消使早先后台票据失效`() {
+        val refresh = FollowedBackgroundRefresh()
+        refresh.recordSubmission(real.token)
+        val beforeStageChange = refresh.request()
+        // 即使阶段刷新沿用令牌，后来提交也已更新系统通知。
+        refresh.recordSubmission(real.token)
+        assertFalse(refresh.tryCommit(beforeStageChange))
+        val beforeStop = refresh.request()
+        refresh.recordSubmission(null)
+        assertFalse(refresh.tryCommit(beforeStop))
+    }
+
+    @Test
+    fun `后台刷新只接受仍在窗口内的原会话且须重新匹配活动档案`() {
+        val refresh = FollowedBackgroundRefresh()
+        val coldExit = refresh.request()
+        assertTrue(coldExit.matches(real, now))
+        assertFalse(coldExit.matches(real, real.end))
+        refresh.recordSubmission(real.token)
+        val ticket = refresh.request()
+        assertTrue(ticket.matches(real, now))
+        assertFalse(ticket.matches(real, real.end))
+        assertFalse(ticket.matches(test, now))
+        assertNull(real.match("profile-b", listOf(original)))
+        assertFalse(refresh.tryCommit(coldExit))
+    }
+
+    @Test
+    fun `发送边缘拒绝已结束 已请求停止或不再占槽的刷新`() {
+        assertTrue(real.canRefresh(real, real.end.minusMillis(1), stopRequested = false))
+        assertFalse(real.canRefresh(real, real.end, stopRequested = false))
+        assertFalse(real.canRefresh(real, now, stopRequested = true))
+        assertFalse(real.canRefresh(test, now, stopRequested = false))
+        assertFalse(real.canRefresh(null, now, stopRequested = false))
+    }
+
+    @Test
     fun `替换持久化后发布前进程死亡时旧卡片已撤下`() {
         class ProcessDeath : Error()
         val next = real.copy(token = "next")

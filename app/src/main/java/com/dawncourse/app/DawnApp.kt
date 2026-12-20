@@ -11,6 +11,7 @@ import com.dawncourse.core.data.local.startup.DatabaseRuntimeState
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
 import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.feature.timetable.notification.CourseStatusSurface
+import com.dawncourse.feature.timetable.notification.FollowedCourseNotification
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
@@ -48,6 +49,10 @@ class DawnApp : Application(), Configuration.Provider {
     @Inject
     lateinit var courseStatusSurface: Lazy<CourseStatusSurface>
 
+    /** 启动时仅安装 Activity 可见性回调，实况服务在后台按需读取系统与课表状态。 */
+    @Inject
+    lateinit var followedCourseNotification: Lazy<FollowedCourseNotification>
+
     /** 应用级根协程只记录异常类型，避免 collector 载荷或数据细节进入日志。 */
     private val startupRuntimeExceptionHandler = CoroutineExceptionHandler { _, failure ->
         Log.e(TAG, "startup runtime collector failed type=${failure.javaClass.simpleName}")
@@ -82,6 +87,7 @@ class DawnApp : Application(), Configuration.Provider {
             requireHiltWorkerFactoryInjected()
             val processName = ApplicationProcessNameResolver.resolve(this)
             if (ApplicationProcessPolicy.shouldInitializeSystemSurfaces(packageName, processName)) {
+                followedCourseNotification.get().observeActivityVisibility(this)
                 // 观察安全状态，覆盖首次由后台入口按需打开数据库的进程。
                 startupRuntimeScope.launch {
                     databaseStartupRuntime.get().state.collect { state ->
