@@ -10,25 +10,27 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import java.security.MessageDigest
+import java.util.Locale
 
 /** 仅读取官方公开的本包名能力，参数缺失和探测失败都关闭对应路线。 */
 internal class FollowedNotificationCapabilityProbe(private val context: Context) {
+    val xiaomiDevice = Build.MANUFACTURER.lowercase(Locale.ROOT) in BRANDS || Build.BRAND.lowercase(Locale.ROOT) in BRANDS
+
     fun read(manager: NotificationManager, channelImportance: Int?): FollowedNotificationCapabilities {
-        val xiaomi = Build.MANUFACTURER.lowercase() in BRANDS || Build.BRAND.lowercase() in BRANDS
-        val protocol = if (xiaomi) runCatching {
+        val protocol = if (xiaomiDevice) runCatching {
             Settings.System.getInt(context.contentResolver, "notification_focus_protocol", 0)
         }.getOrDefault(0) else 0
-        val app = if (xiaomi) runCatching {
+        val app = if (xiaomiDevice) runCatching {
             context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
         }.getOrNull() else null
         val meta = app?.metaData
         val os2 = approval(meta, "os2")
         val os3 = approval(meta, "os3")
         return FollowedNotificationCapabilities(
-            xiaomiDevice = xiaomi,
+            xiaomiDevice = xiaomiDevice,
             protocol = protocol,
-            islandSupported = protocol == 3 && supportsIsland(),
-            focusAllowed = protocol in 2..3 && focusAllowed(),
+            islandSupported = xiaomiDevice && supportsIsland(),
+            focusAllowed = if (protocol > 0) focusAllowed() else null,
             xiaomiIdentityMatches = app != null && (os2.configured || os3.configured) && matchesIdentity(app),
             os2 = os2,
             os3 = os3,
@@ -79,12 +81,12 @@ internal class FollowedNotificationCapabilityProbe(private val context: Context)
             .invoke(null, "persist.sys.feature.island", false) as? Boolean
     }.getOrNull() == true
 
-    private fun focusAllowed(): Boolean = runCatching {
+    private fun focusAllowed(): Boolean? = runCatching {
         val packageArgument = Bundle().apply { putString("package", context.packageName) }
         context.contentResolver.call(
             Uri.parse("content://miui.statusbar.notification.public"), "canShowFocus", null, packageArgument,
-        )?.getBoolean("canShowFocus", false)
-    }.getOrNull() == true
+        )?.takeIf { it.containsKey("canShowFocus") }?.getBoolean("canShowFocus")
+    }.getOrNull()
 
     private companion object {
         val BRANDS = setOf("xiaomi", "redmi", "poco")

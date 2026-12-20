@@ -31,9 +31,22 @@ class FollowedNotificationRouteTest {
     }
 
     @Test
-    fun `各路线需要对应协议授权与设备能力`() {
-        assertEquals(FollowedNotificationRoute.HYPER_OS_3, compatible.select())
-        assertEquals(FollowedNotificationRoute.HYPER_OS_2, compatible.copy(protocol = 2, islandSupported = false).select())
+    fun `原生 小米与双协议测试独立构建各自需要的形式`() {
+        val native = FollowedNotificationForm(true, null)
+        val xiaomi = FollowedNotificationForm(false, XiaomiFocusProtocol.OS3)
+        val both = FollowedNotificationForm(true, XiaomiFocusProtocol.OS3)
+        assertEquals(native, compatible.form(FollowedTestMode.ANDROID))
+        assertEquals(xiaomi, compatible.form(FollowedTestMode.XIAOMI))
+        assertEquals(both, compatible.form(FollowedTestMode.BOTH))
+        assertEquals(both, compatible.form(FollowedTestMode.AUTOMATIC))
+        assertNull(template(compatible, 61, true, FollowedTestMode.ANDROID))
+        assertNotNull(template(compatible, 61, true, FollowedTestMode.XIAOMI))
+        assertNotNull(template(compatible, 61, true, FollowedTestMode.BOTH))
+    }
+
+    @Test
+    fun `授权 用户开关及设备探测无效时仅降级小米路径`() {
+        assertEquals(XiaomiFocusProtocol.OS2, compatible.copy(protocol = 2, islandSupported = false).form(FollowedTestMode.BOTH).xiaomi)
 
         val blocks = listOf(
             compatible.copy(os3 = os3.copy(enabled = false)),
@@ -44,18 +57,50 @@ class FollowedNotificationRouteTest {
             compatible.copy(protocol = 4),
             compatible.copy(xiaomiIdentityMatches = false),
             compatible.copy(focusAllowed = false),
+            compatible.copy(focusAllowed = null),
             compatible.copy(islandSupported = false),
             compatible.copy(xiaomiDevice = false),
         )
         blocks.forEach { caps ->
-            assertEquals(FollowedNotificationRoute.ANDROID_LIVE_UPDATE, caps.select())
-            assertNull(XiaomiFocusTemplate.build(caps, "课程", "上课中", "10:00", "取消关注", 61, true))
+            assertEquals(FollowedNotificationForm(true, null), caps.form(FollowedTestMode.AUTOMATIC))
+            assertFalse(caps.form(FollowedTestMode.BOTH).satisfies(FollowedTestMode.BOTH))
+            assertFalse(caps.form(FollowedTestMode.XIAOMI).satisfies(FollowedTestMode.XIAOMI))
+            assertNull(template(caps, 61, true))
         }
-        assertEquals(FollowedNotificationRoute.STANDARD, FollowedNotificationCapabilities().select())
+        assertEquals(FollowedNotificationForm(false, null), FollowedNotificationCapabilities().form(FollowedTestMode.AUTOMATIC))
         assertEquals(
-            FollowedNotificationRoute.STANDARD,
-            FollowedNotificationCapabilities(canPostPromoted = true, channelPromotable = false).select(),
+            FollowedNotificationForm(false, XiaomiFocusProtocol.OS3),
+            compatible.copy(channelPromotable = false).form(FollowedTestMode.AUTOMATIC),
         )
+    }
+
+    @Test
+    fun `平台结构不满足时保留小米协议 小米负载超限时保留原生`() {
+        val planned = compatible.form(FollowedTestMode.BOTH)
+        val xiaomiOnly = planned.validated(nativeStructureOk = false, xiaomiPayloadOk = true)
+        assertEquals(FollowedNotificationForm(false, XiaomiFocusProtocol.OS3), xiaomiOnly)
+        assertFalse(xiaomiOnly.satisfies(FollowedTestMode.BOTH))
+
+        val maxUtf8 = "课".repeat(1024)
+        assertTrue(XiaomiFocusTemplate.fits(maxUtf8))
+        val nativeOnly = planned.validated(nativeStructureOk = true, xiaomiPayloadOk = XiaomiFocusTemplate.fits(maxUtf8 + "a"))
+        assertEquals(FollowedNotificationForm(true, null), nativeOnly)
+        assertFalse(nativeOnly.satisfies(FollowedTestMode.BOTH))
+    }
+
+    @Test
+    fun `仅基础 API 36 的无色结构失败时可复验着色结果`() {
+        assertTrue(validatesAndroidPromotion(isBaseAndroid16 = true, uncoloredPromotable = true) {
+            error("无色已满足 ROM 规则时不应尝试着色")
+        })
+        assertTrue(validatesAndroidPromotion(isBaseAndroid16 = false, uncoloredPromotable = true) {
+            error("新平台不应尝试着色")
+        })
+        assertFalse(validatesAndroidPromotion(isBaseAndroid16 = false, uncoloredPromotable = false) {
+            error("新平台不得以着色补救结构失败")
+        })
+        assertTrue(validatesAndroidPromotion(isBaseAndroid16 = true, uncoloredPromotable = false) { true })
+        assertFalse(validatesAndroidPromotion(isBaseAndroid16 = true, uncoloredPromotable = false) { false })
     }
 
     @Test
@@ -87,10 +132,18 @@ class FollowedNotificationRouteTest {
         assertEquals(mapOf("type" to 1, "pic" to XiaomiFocusTemplate.ICON), small["picInfo"])
         val hint = params["hintInfo"] as Map<*, *>
         assertEquals(mapOf("action" to XiaomiFocusTemplate.STOP), hint["actionInfo"])
-        assertNull(XiaomiFocusTemplate.build(compatible, "课程", "上课中", "10:00", "取消关注", 0, false))
+        assertNull(template(compatible, 0, false))
     }
 
     private fun parameters(caps: FollowedNotificationCapabilities, seconds: Int, newSession: Boolean): Map<*, *> =
-        XiaomiFocusTemplate.build(caps, "测试课程", "上课中", "10:00", "取消关注", seconds, newSession)
-            ?.get("param_v2") as Map<*, *>
+        template(caps, seconds, newSession)?.get("param_v2") as Map<*, *>
+
+    private fun template(
+        caps: FollowedNotificationCapabilities,
+        seconds: Int,
+        newSession: Boolean,
+        mode: FollowedTestMode = FollowedTestMode.AUTOMATIC,
+    ) = XiaomiFocusTemplate.build(
+        caps, mode, "测试课程", "上课中", "10:00", "上课中 · 10:00 下课", "取消关注", seconds, newSession,
+    )
 }

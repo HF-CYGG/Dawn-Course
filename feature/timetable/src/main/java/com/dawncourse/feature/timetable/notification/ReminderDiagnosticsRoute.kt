@@ -129,12 +129,18 @@ class ReminderDiagnosticsViewModel @Inject constructor(
         if (diagnostics.reconcile()) R.string.diagnostics_reconcile_requested else R.string.diagnostics_reconcile_failed
     }
 
-    fun startFollowedTest() = runAction {
-        when (diagnostics.startFollowedTest()) {
+    fun startFollowedTest(mode: FollowedTestMode = FollowedTestMode.AUTOMATIC) = runAction {
+        when (diagnostics.startFollowedTest(mode)) {
             FollowedTestResult.SUBMITTED -> R.string.diagnostics_live_test_submitted
             FollowedTestResult.REAL_SESSION_ACTIVE -> R.string.diagnostics_real_session_active
+            FollowedTestResult.OTHER_TEST_ACTIVE -> R.string.diagnostics_other_live_test_active
             FollowedTestResult.PERMISSION_DENIED -> R.string.diagnostics_allow_notifications
             FollowedTestResult.CHANNEL_DISABLED -> R.string.diagnostics_allow_follow_channel
+            FollowedTestResult.ANDROID_UNAVAILABLE -> R.string.diagnostics_native_test_unavailable
+            FollowedTestResult.XIAOMI_UNSUPPORTED -> R.string.diagnostics_xiaomi_test_unsupported
+            FollowedTestResult.XIAOMI_BUILD_UNVERIFIED -> R.string.diagnostics_xiaomi_test_build_unverified
+            FollowedTestResult.XIAOMI_PERMISSION_UNAVAILABLE -> R.string.diagnostics_xiaomi_test_permission_unavailable
+            FollowedTestResult.FORM_UNAVAILABLE -> R.string.diagnostics_live_test_form_unavailable
             FollowedTestResult.FAILED -> R.string.diagnostics_live_test_failed
         }
     }
@@ -306,48 +312,7 @@ fun ReminderDiagnosticsRoute(
                                 }
                             }
                         }
-                        val followed = snapshot.followedNotification
-                        val xiaomiBuild = listOfNotNull(
-                            "OS2".takeIf { followed.os2AuthorizedBuild },
-                            "OS3".takeIf { followed.os3AuthorizedBuild },
-                        ).joinToString(" / ").ifEmpty { stringResource(R.string.diagnostics_xiaomi_build_unavailable) }
-                        val supported = stringResource(if (followed.islandSupported) R.string.diagnostics_island_supported
-                            else R.string.diagnostics_island_unavailable)
-                        val focus = if (followed.focusAllowed) R.string.diagnostics_focus_enabled else R.string.diagnostics_focus_unavailable
-                        DawnSectionCard(title = stringResource(R.string.diagnostics_live_capabilities)) {
-                            DiagnosticsRow(
-                                stringResource(R.string.diagnostics_xiaomi_focus),
-                                stringResource(R.string.diagnostics_xiaomi_detail, followed.xiaomiProtocol, supported, xiaomiBuild),
-                                badge = stringResource(focus),
-                            )
-                            HorizontalDivider(color = surfaces.divider)
-                            val promotion = when {
-                                followed.sdk < 36 -> R.string.diagnostics_android_unavailable
-                                followed.canPostPromoted -> R.string.diagnostics_android_request_allowed
-                                else -> R.string.diagnostics_android_request_denied
-                            }
-                            DiagnosticsRow(
-                                stringResource(R.string.diagnostics_android_live),
-                                stringResource(R.string.diagnostics_android_requirement),
-                                badge = stringResource(promotion),
-                            )
-                            HorizontalDivider(color = surfaces.divider)
-                            val submitted = followed.submittedRoute
-                            val route = stringResource(followedRouteResource(submitted ?: followed.availableRoute))
-                            val status = when (followed.promoted) {
-                                true -> R.string.diagnostics_promoted
-                                false -> R.string.diagnostics_not_promoted
-                                null -> R.string.diagnostics_promotion_unknown
-                            }
-                            DiagnosticsRow(
-                                stringResource(R.string.diagnostics_live_route),
-                                stringResource(
-                                    if (submitted != null) R.string.diagnostics_submitted_route else R.string.diagnostics_available_route,
-                                    route,
-                                ),
-                                badge = stringResource(status),
-                            )
-                        }
+                        FollowedDiagnostics(snapshot.followedNotification)
                     }
                     DiagnosticsTools(viewModel, state.busy, testEndsAt != null)
                 }
@@ -356,13 +321,41 @@ fun ReminderDiagnosticsRoute(
     }
 }
 
-@StringRes
-private fun followedRouteResource(route: FollowedNotificationRoute): Int = when (route) {
-    FollowedNotificationRoute.HYPER_OS_2 -> R.string.diagnostics_hyper_os_2
-    FollowedNotificationRoute.HYPER_OS_3 -> R.string.diagnostics_hyper_os_3
-    FollowedNotificationRoute.ANDROID_LIVE_UPDATE -> R.string.diagnostics_android_live
-    FollowedNotificationRoute.STANDARD -> R.string.diagnostics_standard_notification
+@Composable
+private fun FollowedDiagnostics(followed: FollowedNotificationDiagnostics) {
+    DawnSectionCard(title = stringResource(R.string.diagnostics_xiaomi_focus)) {
+        DiagnosticsRow(
+            stringResource(R.string.diagnostics_xiaomi_focus_support),
+            stringResource(R.string.diagnostics_xiaomi_protocol, followed.xiaomiProtocol, diagnosticValue(followed.supportsXiaomiFocus)),
+        )
+        DiagnosticsRow(stringResource(R.string.diagnostics_xiaomi_island_support), diagnosticValue(followed.supportsXiaomiIsland))
+        DiagnosticsRow(stringResource(R.string.diagnostics_xiaomi_focus_permission), diagnosticValue(followed.canShowXiaomiFocus))
+        DiagnosticsRow(
+            stringResource(R.string.diagnostics_xiaomi_build_precheck),
+            stringResource(if (followed.xiaomiBuildAuthorized) R.string.diagnostics_xiaomi_build_precheck_matches
+                else R.string.diagnostics_xiaomi_build_unavailable),
+        )
+        DiagnosticsRow(stringResource(R.string.diagnostics_xiaomi_payload), diagnosticValue(followed.hasXiaomiFocusPayload))
+        DiagnosticsRow(
+            stringResource(R.string.diagnostics_xiaomi_island_visibility),
+            stringResource(when (followed.islandVisibility) {
+                XiaomiIslandVisibility.UNKNOWN -> R.string.diagnostics_xiaomi_island_observe
+            }),
+        )
+    }
+    DawnSectionCard(title = stringResource(R.string.diagnostics_android_live)) {
+        DiagnosticsRow(stringResource(R.string.diagnostics_native_permission), diagnosticValue(followed.canPostPromotedNotifications))
+        DiagnosticsRow(stringResource(R.string.diagnostics_native_characteristics), diagnosticValue(followed.hasPromotableCharacteristics))
+        DiagnosticsRow(stringResource(R.string.diagnostics_native_promoted), diagnosticValue(followed.isPromotedOngoing))
+    }
 }
+
+@Composable
+private fun diagnosticValue(value: Boolean?): String = stringResource(when (value) {
+    true -> R.string.diagnostics_status_yes
+    false -> R.string.diagnostics_status_no
+    null -> R.string.diagnostics_status_unknown
+})
 
 /** 顶部是唯一的操作反馈，保留文字直到退场结束，并只播报当前结果。 */
 @Composable
@@ -393,7 +386,7 @@ private fun DiagnosticsMessage(@StringRes message: Int?) {
     }
 }
 
-/** 四个自检入口沿用原有运行条件，同排的按钮随最长标签等高。 */
+/** 旧入口继续走自动协议，新入口要求所选协议真实可用。 */
 @Composable
 private fun DiagnosticsTools(viewModel: ReminderDiagnosticsViewModel, busy: Boolean, hasTest: Boolean) {
     val send = remember { MutableInteractionSource() }
@@ -413,13 +406,24 @@ private fun DiagnosticsTools(viewModel: ReminderDiagnosticsViewModel, busy: Bool
         }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
-                onClick = viewModel::startFollowedTest, enabled = !busy && !hasTest, interactionSource = start,
+                onClick = { viewModel.startFollowedTest() }, enabled = !busy && !hasTest, interactionSource = start,
                 modifier = Modifier.weight(1f).fillMaxHeight().pressScale(start, !busy && !hasTest),
             ) { Text(stringResource(R.string.diagnostics_test_live)) }
             OutlinedButton(
                 onClick = viewModel::endFollowedTest, enabled = !busy && hasTest, interactionSource = end,
                 modifier = Modifier.weight(1f).fillMaxHeight().pressScale(end, !busy && hasTest),
             ) { Text(stringResource(R.string.diagnostics_end_test)) }
+        }
+        listOf(
+            FollowedTestMode.ANDROID to R.string.diagnostics_test_live_native,
+            FollowedTestMode.XIAOMI to R.string.diagnostics_test_live_xiaomi,
+            FollowedTestMode.BOTH to R.string.diagnostics_test_live_both,
+        ).forEach { (mode, label) ->
+            OutlinedButton(
+                onClick = { viewModel.startFollowedTest(mode) },
+                enabled = !busy && !hasTest,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(stringResource(label)) }
         }
     }
 }

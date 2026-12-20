@@ -1,6 +1,8 @@
 package com.dawncourse.feature.timetable.notification
 
+import androidx.annotation.StringRes
 import com.dawncourse.core.domain.model.CourseOccurrence
+import com.dawncourse.feature.timetable.R
 import java.time.Instant
 import java.time.LocalDate
 
@@ -17,7 +19,12 @@ internal data class FollowedOccurrence(
             key == occurrence.id.stableKey && start == occurrence.startAt && end == occurrence.endAt
 }
 
-internal enum class FollowedCourseStage(val text: String) { RUNNING("上课中"), ENDING("即将下课") }
+internal enum class FollowedCourseStage(@StringRes val label: Int) {
+    /** 课次仍在进行，未到结束提醒窗口。 */
+    RUNNING(R.string.followed_course_running),
+    /** 课次已进入结束提醒窗口，仍允许刷新。 */
+    ENDING(R.string.followed_course_ending),
+}
 
 /** 单槽跟踪的状态。合成测试不存任何课表身份，长短会话共享发布及停止流程。 */
 internal data class FollowedCourseSession(
@@ -25,6 +32,7 @@ internal data class FollowedCourseSession(
     val posted: Instant,
     val end: Instant,
     val target: FollowedOccurrence?,
+    val testMode: FollowedTestMode = FollowedTestMode.AUTOMATIC,
 ) {
     val isTest: Boolean get() = target == null
     val ending: Instant get() = end.minusSeconds(if (isTest) 60L else 300L)

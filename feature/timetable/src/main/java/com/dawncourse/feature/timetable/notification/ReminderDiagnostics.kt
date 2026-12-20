@@ -65,7 +65,8 @@ class ReminderDiagnostics @Inject constructor(
 
     fun sendTestNotification(): TestReminderResult = NotificationHelper.sendTestReminder(context)
 
-    suspend fun startFollowedTest(): FollowedTestResult = followed.startTest()
+    suspend fun startFollowedTest(mode: FollowedTestMode = FollowedTestMode.AUTOMATIC): FollowedTestResult =
+        followed.startTest(mode)
 
     suspend fun endFollowedTest(token: String): Boolean = followed.endTest(token)
 
