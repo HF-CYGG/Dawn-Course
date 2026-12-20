@@ -8,6 +8,7 @@ import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.repository.SchoolCatalogRepository
+import com.dawncourse.core.domain.repository.SchoolAdapterRuleRepository
 import com.dawncourse.feature.import_module.engine.ParserSelectionPolicy
 import com.dawncourse.feature.import_module.engine.QiangZhiApiEngine
 import com.dawncourse.feature.import_module.engine.ScriptEngine
@@ -38,6 +39,7 @@ internal data class SchoolCatalogPreview(
 class SchoolCatalogParser @Inject constructor(
     @ApplicationContext private val context: Context,
     private val catalogRepository: SchoolCatalogRepository,
+    private val rules: SchoolAdapterRuleRepository,
     private val scriptEngine: ScriptEngine,
     private val qiangZhi: QiangZhiApiEngine,
 ) {
@@ -63,8 +65,9 @@ class SchoolCatalogParser @Inject constructor(
                 parseBuiltIn(adapter, capture)
             }
             verifyCurrentAdapter(adapter, capture)
-            validatedPreview(courses)
-            Result.success(SchoolCatalogPreview(courses.distinct()))
+            val reviewCourses = applyTeacherLocationRule(courses, rules.shouldSwapTeacherAndLocation(adapter.id))
+            validatedPreview(reviewCourses)
+            Result.success(SchoolCatalogPreview(reviewCourses.distinct()))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: SchoolCatalogImportException) {
@@ -244,3 +247,7 @@ private fun inRangeInteger(value: Any?, range: IntRange): Int {
 private const val MAX_FIELD_CHARS = 512
 private val COURSE_FIELDS = listOf("courses", "courseInfos", "parsedCourses", "result", "data", "payload")
 private val CATALOG_TIMETABLE_PARSERS = setOf("zhengfang.js", "qiangzhi.js", "kingosoft.js")
+
+/** 只变换已解析的这两个字段，课程、学期和提交条件仍由原流程校验。 */
+internal fun applyTeacherLocationRule(courses: List<ParsedCourse>, swap: Boolean): List<ParsedCourse> =
+    if (swap) courses.map { it.copy(teacher = it.location, location = it.teacher) } else courses
