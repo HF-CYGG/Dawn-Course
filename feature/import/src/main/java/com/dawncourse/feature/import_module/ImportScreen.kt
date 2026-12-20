@@ -2,6 +2,8 @@
 
 package com.dawncourse.feature.import_module
 
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.components.DawnInlineBanner
 import androidx.compose.ui.graphics.graphicsLayer
 import android.annotation.SuppressLint
 import android.net.Uri
@@ -976,7 +978,8 @@ private fun SelectionStep(
                     onClick = { if (canSelect()) onOpenQiangZhiDialog(deriveQiangZhiBaseUrl(uiState.webUrl)) },
                 )
             }
-            ImportVisibility(visible = uiState.isLoading) {
+            val showLoadingCard = rememberDebouncedLoading(uiState.isLoading)
+            ImportVisibility(visible = showLoadingCard) {
                 DawnSectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -985,21 +988,11 @@ private fun SelectionStep(
                 }
             }
             ImportResultVisibility(uiState.resultText) { message ->
-                DawnSectionCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val error = message.contains("失败")
-                        Icon(
-                            if (error) Icons.Default.Warning else Icons.Default.Info,
-                            contentDescription = null,
-                            tint = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(message, style = MaterialTheme.typography.bodyMedium)
+                Column {
+                    ImportResultBanner(message)
+                    TextButton(onClick = { if (canSelect()) showImportSupport = true }, enabled = canSelect()) {
+                        Text(stringResource(R.string.import_support_qq))
                     }
-                    TextButton(
-                        onClick = { if (canSelect()) showImportSupport = true },
-                        enabled = canSelect(),
-                    ) { Text(stringResource(R.string.import_support_qq)) }
                 }
             }
         }
@@ -1037,8 +1030,8 @@ private fun ImportVisibility(visible: Boolean, content: @Composable () -> Unit) 
     val reducedMotion = LocalReducedMotion.current
     AnimatedVisibility(
         visible = visible,
-        enter = if (reducedMotion) fadeIn(tween(150)) else expandVertically(DawnMotionTokens.smoothSpring()) + fadeIn(tween(200)),
-        exit = if (reducedMotion) fadeOut(tween(150)) else shrinkVertically(DawnMotionTokens.snappySpring()) + fadeOut(tween(120)),
+        enter = DawnMotionTokens.cardExpandEnter(reducedMotion),
+        exit = DawnMotionTokens.cardExpandExit(reducedMotion),
     ) { content() }
 }
 
@@ -1048,6 +1041,17 @@ private fun ImportResultVisibility(message: String, content: @Composable (String
     var lastMessage by remember { mutableStateOf("") }
     if (message.isNotBlank()) SideEffect { lastMessage = message }
     ImportVisibility(visible = message.isNotBlank()) { content(message.ifBlank { lastMessage }) }
+}
+
+/** 用现有结果文案呈现持续回执，提交成功状态由保存结果决定。 */
+@Composable
+private fun ImportResultBanner(message: String, successful: Boolean = false) {
+    val kind = when {
+        message.contains("失败") || message.contains("不一致") -> FeedbackKind.ERROR
+        successful -> FeedbackKind.SUCCESS
+        else -> FeedbackKind.INFO
+    }
+    DawnInlineBanner(kind = kind, title = message)
 }
 
 private data class WebAddressObservation(
@@ -2577,7 +2581,7 @@ private fun RefinedReviewScreen(
         ) {
             ImportHeader(courseCount = uiState.parsedCourses.size)
             ImportResultVisibility(uiState.resultText) { message ->
-                Text(message, style = MaterialTheme.typography.bodyMedium)
+                ImportResultBanner(message, successful = uiState.commitFinished)
             }
             if (uiState.commitFinished) {
                 if (onUndo != null) OutlinedButton(onClick = onUndo, enabled = active && !uiState.isLoading) {
