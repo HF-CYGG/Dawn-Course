@@ -2,22 +2,19 @@ package com.dawncourse.feature.import_module.engine
 
 import com.dawncourse.core.domain.model.EduFingerprintV1
 import com.dawncourse.core.domain.model.EduProbeSignal
-import com.dawncourse.feature.import_module.CloudTimetablePreview
-import com.dawncourse.feature.import_module.cloudVisibleTimetableScript
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** 课表投影仅供现有本机解析。探针单独只回传 APK 固定标志的索引。 */
 internal data class SmartTimetableCapture(
     val localHtml: String,
-    val cloudPreview: CloudTimetablePreview,
+    val isWebVpn: Boolean?,
     val probes: Set<EduProbeSignal>,
     val pageChanges: List<Int>,
 )
 
 internal object WebViewEduFingerprintProbe {
     private const val MAX_LOCAL_HTML_CHARS = 250_000
-    private const val MAX_VISIBLE_HTML_CHARS = 64_000
     private const val MAX_JSON_METADATA_CHARS = 2_000
 
     private val probes = EduFingerprintV1.probes
@@ -40,9 +37,7 @@ internal object WebViewEduFingerprintProbe {
         }
     """.trimIndent()
 
-    private val visibleHtmlExpression = cloudVisibleTimetableScript.trimEnd(';')
-
-    /** 同一次求值分别保留本机解析输入和由计算样式约束的可见课表。 */
+    /** 同一次求值读取本机解析输入、固定探针和页面变更计数。 */
     fun withTimetableCapture(localCaptureScript: String): String = """
         (function () {
           $inspectRoute
@@ -81,22 +76,12 @@ internal object WebViewEduFingerprintProbe {
           }
           visit(window, 0, false);
           const localHtml = (${localCaptureScript.trim().trimEnd(';')});
-          const visibleHtml = ($visibleHtmlExpression);
-          return {localHtml, visibleHtml, probes: Array.from(matched).sort((a, b) => a - b), vpn, changes};
-        })();
-    """.trimIndent()
-
-    /** Qidi 沿用 v5 可见课表，VPN 标志与这一次实际采集绑定。 */
-    val cloudPreviewScript = """
-        (function () {
-          $inspectRoute
-          const page = inspectRoute(window.location);
-          return {visibleHtml: ($visibleHtmlExpression), vpn: page ? page.vpn : null};
+          return {localHtml, probes: Array.from(matched).sort((a, b) => a - b), vpn, changes};
         })();
     """.trimIndent()
 
     fun decode(raw: String): SmartTimetableCapture? = runCatching {
-        if (raw.length > (MAX_LOCAL_HTML_CHARS + MAX_VISIBLE_HTML_CHARS) * 6 + MAX_JSON_METADATA_CHARS) return null
+        if (raw.length > MAX_LOCAL_HTML_CHARS * 6 + MAX_JSON_METADATA_CHARS) return null
         val payload = JSONObject(raw)
         val localHtml = (payload.opt("localHtml") as? String)?.takeIf { it.length <= MAX_LOCAL_HTML_CHARS } ?: return null
         val indices = payload.getJSONArray("probes")
@@ -104,16 +89,6 @@ internal object WebViewEduFingerprintProbe {
         if (indices.length() > probes.size || changes.length() !in 1..9) return null
         val observed = (0 until indices.length()).mapNotNull { probes.getOrNull(indices.opt(it) as? Int ?: -1) }
         val pageChanges = (0 until changes.length()).map { changes.opt(it) as? Int ?: return null }
-        SmartTimetableCapture(localHtml, payload.cloudPreview(), observed.toSet(), pageChanges)
+        SmartTimetableCapture(localHtml, payload.opt("vpn") as? Boolean, observed.toSet(), pageChanges)
     }.getOrNull()
-
-    fun decodeCloudPreview(raw: String): CloudTimetablePreview? = runCatching {
-        if (raw.length > MAX_VISIBLE_HTML_CHARS * 6 + MAX_JSON_METADATA_CHARS) return null
-        JSONObject(raw).cloudPreview()
-    }.getOrNull()
-
-    private fun JSONObject.cloudPreview(): CloudTimetablePreview = CloudTimetablePreview(
-        html = (opt("visibleHtml") as? String)?.takeIf { it.length <= MAX_VISIBLE_HTML_CHARS }.orEmpty(),
-        isWebVpn = opt("vpn") as? Boolean,
-    )
 }

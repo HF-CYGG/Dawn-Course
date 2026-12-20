@@ -1388,7 +1388,6 @@ private fun WebViewStep(
         if (!currentDocument(document) || capturingSchool || isLoading || viewModel.uiState.value.isLoading) return
         if (genericProvider == null && !uiState.smartWebImport) return
         val current = document.view
-        val startUrl = document.url
         val sameNavigation = { currentDocument(document) }
         capturingSchool = true
         coroutineScope.launch {
@@ -1410,9 +1409,7 @@ private fun WebViewStep(
                             evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation),
                         ) == captured && sameNavigation()
                     }
-                    smartPageCheck = check
-                    viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)
-                    if (!viewModel.uiState.value.showLlmConsentDialog) smartPageCheck = null
+                    viewModel.parseSmartTimetable(captured, sameNavigation, check)
                 } else if (genericProvider != null) {
                     val html = parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation))
                     if (!ownsBrowser()) return@launch

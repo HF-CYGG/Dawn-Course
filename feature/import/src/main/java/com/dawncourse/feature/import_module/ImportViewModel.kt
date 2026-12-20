@@ -681,129 +681,32 @@ class ImportViewModel @Inject constructor(
         }
     }
 
-    private data class SmartParsedTimetable(
-        val courses: List<ParsedCourse>,
-        val parser: String,
-        val release: ScriptFetchResult? = null,
-    )
-
-    /** 通用智能入口。只有当当前网页仍与捕获一致时才进入预览或请求正文授权。 */
+    /** 指纹只决定 APK 解析器的尝试顺序，采集内容留在本次导入。 */
     internal suspend fun parseSmartTimetable(
         capture: SmartTimetableCapture,
-        sourceUrl: String,
         sameNavigation: () -> Boolean,
         sameCapture: suspend () -> Boolean,
     ) {
-        val state = _uiState.value
-        if (!state.canParseSmartTimetable() || capture.localHtml.isBlank() || !sameNavigation()) return
-        currentParseSessionId = UUID.randomUUID().toString()
-        currentParseStartedAt = System.currentTimeMillis()
-        _uiState.update { it.copy(isLoading = true, parsePipelineStage = ParsePipelineStage.LOCAL_PARSING, resultText = "") }
-        val attempts = linkedSetOf<String>()
-        try {
-            val visibleHtml = capture.cloudPreview.html
-            val isWebVpn = capture.cloudPreview.isWebVpn
+        if (!_uiState.value.canParseSmartTimetable() || capture.localHtml.isBlank() || !sameNavigation()) return
+        parseVisibleWebTimetable(sameNavigation, sameCapture, "正在本地识别课表") { stillCurrent ->
             val catalog = getEduFingerprintCatalog()
-            val match = catalog?.let { matchEduFingerprint(it, capture.probes, isWebVpn) }
-            if (!sameNavigation()) return
-            val parsed = trySmartParsers(capture.localHtml, match, sameNavigation, sameCapture, attempts)
-            if (!sameNavigation()) return
-            val school = catalog?.schoolFor(sourceUrl)
-            val system = match?.systemForReport?.name ?: SchoolSystemType.UNKNOWN.name
-            if (parsed != null) {
-                if (!showCourseReview(parsed.courses, "智能识别课表 · 请核对课程及学期", suggestTimes = false, isCurrent = sameCapture)) {
-                    updateResultText("课表已切换，请重新提取")
-                    return
+            val ranked = catalog?.let { matchEduFingerprint(it, capture.probes, capture.isWebVpn) }
+                ?.ranked.orEmpty().map { it.system }
+            for (provider in smartFallbackProviders(ranked)) {
+                if (!sameNavigation()) return@parseVisibleWebTimetable false
+                val courses = runSuspendCatching {
+                    withContext(Dispatchers.IO) { readGenericBuiltIn(capture.localHtml, provider) }
+                }.getOrNull().orEmpty()
+                if (courses.isNotEmpty()) {
+                    return@parseVisibleWebTimetable showCourseReview(
+                        courses, "智能识别课表 · 请核对课程及学期",
+                        suggestTimes = false, isCurrent = stillCurrent,
+                    )
                 }
-                reportParseSessionFeedback(
-                    parsed.parser, true, null, system, attempts.toList(), sourceUrl, true,
-                    raw = visibleHtml, eduFingerprint = match, isWebVpn = isWebVpn,
-                )
-                // 只有完整有效的预览能提交试运行。并列或次选只影响执行顺序。
-                val release = parsed.release
-                if (release != null && match?.canCorrect == true && release.scopeId == system) {
-                    viewModelScope.launch { runSuspendCatching { scriptSyncRepository.activatePreparedScript(release) } }
-                }
-                return
             }
-            if (!sameCapture()) {
-                updateResultText("课表已切换，请重新提取")
-                return
-            }
-            val selected = attempts.firstOrNull() ?: return
-            val repairable = isRepairableTimetableContent(visibleHtml, "")
-            val failure = if (repairable) "parser_empty" else "unsupported_format"
-            reportParseSessionFeedback(
-                selected, false, failure, system, attempts.toList(), sourceUrl, true,
-                raw = visibleHtml, eduFingerprint = match, isWebVpn = isWebVpn,
-            )
-            if (repairable) {
-                requestLlmConsent(
-                    visibleHtml,
-                    LlmRepairContext(
-                        scriptName = selected, failureType = failure, attemptedParsers = attempts.toList(),
-                        schoolSystemType = system, eduFingerprint = match, eduSchool = school, isWebVpn = isWebVpn,
-                    ),
-                    sourceUrl = sourceUrl,
-                    smartImport = true,
-                )
-            } else {
-                updateResultText("未识别到课表，请打开个人课表或手动选择教务系统")
-            }
-        } finally {
-            if (_uiState.value.parsePipelineStage == ParsePipelineStage.LOCAL_PARSING) {
-                _uiState.update { it.copy(isLoading = false, parsePipelineStage = ParsePipelineStage.IDLE) }
-            }
+            if (!stillCurrent()) return@parseVisibleWebTimetable false
+            throw schoolCaptureError("no_courses")
         }
-    }
-
-    /** 有界尝试主系统和次选，远程全部不可用或无有效课程时继续三个随包解析器。 */
-    private suspend fun trySmartParsers(
-        html: String,
-        match: EduFingerprintMatch?,
-        sameNavigation: () -> Boolean,
-        sameCapture: suspend () -> Boolean,
-        attempts: MutableSet<String>,
-    ): SmartParsedTimetable? {
-        val ranked = match?.ranked.orEmpty().map { it.system }
-        for (system in ranked.take(2)) {
-            if (!sameNavigation()) return null
-            val descriptors = runSuspendCatching { scriptSyncRepository.listParserCandidates(system.name) }.getOrDefault(emptyList())
-            val candidates = ParserSelectionPolicy.smartCandidates(
-                descriptors, system, ScriptEngine.SUPPORTED_PARSER_API_VERSION, ScriptEngine.SUPPORTED_CONTRACT_VERSION,
-            )
-            for (candidate in candidates) {
-                if (!sameNavigation()) return null
-                val prepared = runSuspendCatching { scriptSyncRepository.prepareScriptCandidate(candidate) }.getOrNull()
-                    ?.takeIf {
-                        it.content.isNotBlank() && it.scriptKey == candidate.scriptKey && it.releaseId == candidate.releaseId &&
-                            it.scopeKind == "system" && it.scopeId == system.name && it.schoolSystemType == system.name
-                    } ?: continue
-                if (!sameNavigation()) return null
-                attempts += candidate.name
-                val result = runSuspendCatching {
-                    withContext(Dispatchers.IO) {
-                        val host = application.assets.open("runtime/script_host.js").use { it.readImportBytes().toString(Charsets.UTF_8) }
-                        val execution = scriptEngine.parseHtml(prepared.content, html, host, prepared.dependencyContents)
-                        readLocalTimetablePreviewCourses(execution)
-                    }
-                }
-                val courses = result.getOrNull()
-                if (!courses.isNullOrEmpty()) return SmartParsedTimetable(courses, candidate.name, prepared)
-                val crash = result.exceptionOrNull() as? ScriptEngine.ScriptExecutionException
-                if (crash != null && match?.canCorrect == true && system == match.primarySystem && sameCapture()) {
-                    runSuspendCatching { handlePreparedScriptFailure(prepared, crash.errorCode) }
-                }
-            }
-        }
-        val providers = smartFallbackProviders(ranked)
-        for (provider in providers) {
-            if (!sameNavigation()) return null
-            attempts += provider.parser
-            val courses = runSuspendCatching { withContext(Dispatchers.IO) { readGenericBuiltIn(html, provider) } }.getOrNull()
-            if (!courses.isNullOrEmpty()) return SmartParsedTimetable(courses, provider.parser)
-        }
-        return null
     }
 
     /** 导航、重载和 WebView 释放时主动销毁等待授权的旧快照。 */

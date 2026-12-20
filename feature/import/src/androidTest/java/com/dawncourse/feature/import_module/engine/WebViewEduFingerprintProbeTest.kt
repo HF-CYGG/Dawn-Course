@@ -5,8 +5,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.dawncourse.feature.import_module.DiagnosticHtmlSanitizer
-import com.dawncourse.feature.import_module.buildDiagnosticPageFingerprint
 import com.dawncourse.feature.import_module.evaluateWebViewScript
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +32,7 @@ class WebViewEduFingerprintProbeTest {
         ) { webView, script ->
             val reply = evaluateWebViewScript(webView, script)
             val first = requireNotNull(WebViewEduFingerprintProbe.decode(reply))
-            assertEquals(true, first.cloudPreview.isWebVpn)
+            assertEquals(true, first.isWebVpn)
             assertEquals(setOf("zf.jwglxt", "zf.kbgrid", "zf.xskbcx"), first.probes.map { it.id }.toSet())
             for (secret in listOf("fake-query-secret", "1234567890abcdef12345678", "fake-private-title", "fake-form-secret", "fake-global-secret")) {
                 assertFalse(reply.contains(secret))
@@ -46,9 +44,9 @@ class WebViewEduFingerprintProbeTest {
         }
     }
 
-    /** 和普通网页一键提取走同一份组合脚本，计算样式只在活页中可判定。 */
+    /** 智能导入只回传本机解析需要的课表和有限探针。 */
     @Test
-    fun smartCaptureKeepsLocalInputSeparateFromVisibleDiagnostics() = runBlocking {
+    fun smartCaptureContainsOnlyLocalInputAndProbeMetadata() = runBlocking {
         withWebPage(
             "https://fixture.edu.cn/jwglxt/kbcx?ticket=fake-query-secret",
             """<!doctype html><meta charset="utf-8"><title>fake-private-title</title>
@@ -57,29 +55,13 @@ class WebViewEduFingerprintProbeTest {
                <tr><th>第3节</th><td><span>合成可见课</span><br>1-3周（3节）<br>教师：合成甲
                <span class="invisible-note">login fake-hidden-secret</span></td></tr></table>""",
         ) { webView, script ->
-            val captured = requireNotNull(WebViewEduFingerprintProbe.decode(evaluateWebViewScript(webView, script)))
-            assertTrue(captured.localHtml.contains("fake-hidden-secret"))
-            assertEquals(false, captured.cloudPreview.isWebVpn)
-            assertFalse(captured.cloudPreview.html.contains("fake-hidden-secret"))
-            val fingerprint = buildDiagnosticPageFingerprint(captured.cloudPreview.html, null, null)
-            assertTrue(fingerprint.hasCourseKeyword)
-            assertFalse(fingerprint.hasLoginKeyword)
-            val authorized = DiagnosticHtmlSanitizer.sanitizeTimetable(captured.cloudPreview.html)
-            assertTrue(authorized.content.contains("合成可见课"))
-            assertFalse(authorized.content.contains("fake-hidden-secret"))
-            assertFalse(authorized.content.contains("fake-private-title"))
-            assertFalse(authorized.content.contains("fake-query-secret"))
-
-            val syncPreview = WebViewEduFingerprintProbe.decodeCloudPreview(
-                evaluateWebViewScript(webView, WebViewEduFingerprintProbe.cloudPreviewScript),
-            )
-            assertEquals(captured.cloudPreview, syncPreview)
-
-            // 只改变样式时本机投影会相同，但智能入口用来确认授权的完整快照已失效。
-            evaluateWebViewScript(webView, "document.querySelector('.invisible-note').style.fontSize = '14px'")
-            val changed = requireNotNull(WebViewEduFingerprintProbe.decode(evaluateWebViewScript(webView, script)))
-            assertEquals(captured.localHtml, changed.localHtml)
-            assertNotEquals(captured, changed)
+            val reply = evaluateWebViewScript(webView, script)
+            val captured = requireNotNull(WebViewEduFingerprintProbe.decode(reply))
+            assertTrue(captured.localHtml.contains("合成可见课"))
+            assertEquals(false, captured.isWebVpn)
+            assertFalse(reply.contains("visibleHtml"))
+            assertFalse(reply.contains("fake-private-title"))
+            assertFalse(reply.contains("fake-query-secret"))
         }
     }
 

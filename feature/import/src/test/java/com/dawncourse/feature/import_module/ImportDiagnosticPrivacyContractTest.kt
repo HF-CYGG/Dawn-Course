@@ -7,54 +7,36 @@ import org.junit.Test
 
 /** 导入 UI/ViewModel 不得绕过共享脱敏与显式原文授权边界。 */
 class ImportDiagnosticPrivacyContractTest {
-    /** 独立智能按钮连接实际捕获及候选路径，学校卡仍先进入签名适配器分支。 */
     @Test
-    fun smartOptionReachesScopedCandidatePipelineFromGenericWebView() {
+    fun smartOptionUsesBundledParsersAndCurrentDocument() {
         val screen = sourceFile("ImportScreen.kt")
         val dialog = sourceFile("SchoolDirectoryDialog.kt")
         val viewModel = sourceFile("ImportViewModel.kt")
         val capture = screen.substringAfter("fun extractTimetable(document: ImportBrowserDocument)")
-            .substringBefore("val extractionDocument =")
-        val parser = viewModel.substringAfter("private suspend fun trySmartParsers(")
+            .substringBefore("val extraction = requestedExtraction")
+        val smart = viewModel.substringAfter("internal suspend fun parseSmartTimetable(")
             .substringBefore("internal fun invalidateSmartTimetableConsent")
         assertTrue(dialog.contains("R.string.directory_smart"))
-        assertTrue(screen.contains("onSmart = viewModel::openSmartTimetable"))
-        val eligibility = screen.substringAfter("fun requestExtraction(").substringBefore("fun acceptExtraction(")
-        assertTrue(eligibility.contains("SchoolCapturePolicy.canCapture(schoolAdapter, document.url)"))
-        assertFalse(eligibility.contains("evaluateWebViewScript"))
-        assertTrue(capture.contains("viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)"))
-        assertTrue(capture.contains("viewModel.parseGenericTimetable(html, genericProvider, isCurrent = sameNavigation)"))
-        assertTrue(parser.contains("scriptSyncRepository.listParserCandidates(system.name)"))
-        assertTrue(parser.contains("scriptSyncRepository.prepareScriptCandidate(candidate)"))
-        assertTrue(parser.contains("it.scopeKind == \"system\" && it.scopeId == system.name"))
-        assertTrue(parser.contains("smartFallbackProviders(ranked)"))
-        assertFalse(parser.contains("getScriptWithInfo"))
-    }
-
-    @Test
-    fun smartAuthorizationAndReportUseOnlyTheVisibleCaptureFromTheActivePage() {
-        val screen = sourceFile("ImportScreen.kt")
-        val viewModel = sourceFile("ImportViewModel.kt")
-        val smart = viewModel.substringAfter("internal suspend fun parseSmartTimetable(")
-            .substringBefore("private suspend fun trySmartParsers(")
         assertTrue(screen.contains("document.view === webView && document.epoch == pageEpoch"))
-        assertTrue(screen.contains("WebViewEduFingerprintProbe.withTimetableCapture(script)"))
-        assertTrue(screen.contains(") == captured && sameNavigation()"))
-        assertTrue(smart.contains("val visibleHtml = capture.cloudPreview.html"))
-        assertTrue(smart.contains("trySmartParsers(capture.localHtml"))
-        assertTrue(smart.contains("requestLlmConsent(") && smart.substringAfter("requestLlmConsent(").trimStart().startsWith("visibleHtml,"))
-        assertTrue(Regex("raw = visibleHtml,").findAll(smart).count() == 2)
-        assertFalse(smart.contains("raw = capture.localHtml"))
+        assertTrue(capture.contains("WebViewEduFingerprintProbe.withTimetableCapture(script)"))
+        assertTrue(capture.contains(") == captured && sameNavigation()"))
+        assertTrue(capture.contains("viewModel.parseSmartTimetable(captured, sameNavigation, check)"))
+        assertTrue(smart.contains("parseVisibleWebTimetable(sameNavigation, sameCapture"))
+        assertTrue(smart.contains("smartFallbackProviders(ranked)"))
+        assertTrue(smart.contains("readGenericBuiltIn(capture.localHtml, provider)"))
+        assertFalse(smart.contains("requestLlmConsent"))
+        assertFalse(smart.contains("reportParseSessionFeedback"))
+        assertFalse(smart.contains("prepareScriptCandidate"))
     }
 
     @Test
     fun manualAndSmartShareTheScopedQiangZhiBundledFallback() {
         val viewModel = sourceFile("ImportViewModel.kt")
         assertTrue(viewModel.contains("readGenericQiangZhiWebTimetable(html, qiangZhiApiEngine)"))
-        assertTrue(viewModel.substringAfter("fun parseGenericTimetable(").substringBefore("private data class SmartParsedTimetable")
+        assertTrue(viewModel.substringAfter("fun parseGenericTimetable(").substringBefore("private suspend fun parseVisibleWebTimetable(")
             .contains("readGenericBuiltIn(html, provider)"))
-        assertTrue(viewModel.substringAfter("private suspend fun trySmartParsers(").substringBefore("internal fun invalidateSmartTimetableConsent")
-            .contains("readGenericBuiltIn(html, provider)"))
+        assertTrue(viewModel.substringAfter("internal suspend fun parseSmartTimetable(").substringBefore("internal fun invalidateSmartTimetableConsent")
+            .contains("readGenericBuiltIn(capture.localHtml, provider)"))
     }
 
     /** 手动诊断导出必须先调用共享脱敏器，不能把 WebView 原文直接交给 SAF。 */

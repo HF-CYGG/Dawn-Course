@@ -176,7 +176,7 @@ class WebImportPageHintTest {
         assertTrue(screen.contains("enabled = extractionEnabled"))
         val eligibility = screen.substringAfter("fun requestExtraction(").substringBefore("fun acceptExtraction(")
         assertTrue(eligibility.contains("SchoolCapturePolicy.canCapture(schoolAdapter, document.url)"))
-        assertTrue(extract.contains("viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)"))
+        assertTrue(extract.contains("viewModel.parseSmartTimetable(captured, sameNavigation, check)"))
         assertTrue(extract.contains("viewModel.parseGenericTimetable(html, genericProvider, isCurrent = sameNavigation)"))
         assertFalse(extract.contains("pageHint"))
         assertFalse(extract.contains("hintSession"))
