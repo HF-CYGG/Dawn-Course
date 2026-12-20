@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_scheme_week">第 %1$d 周</string>
+    <string name="widget_scheme_finished_tomorrow">今日已结 · 明日</string>
+    <string name="widget_scheme_today">看今日</string>
+    <string name="widget_scheme_tomorrow">看明日</string>
+    <string name="widget_scheme_show_today">查看今日课程</string>
+    <string name="widget_scheme_show_tomorrow">查看明日课程</string>
+    <string name="widget_scheme_no_tomorrow">明日暂无课程</string>
+    <string name="widget_scheme_live">进行中</string>
+    <string name="widget_scheme_in_minutes">%1$d 分钟后</string>
+    <string name="widget_scheme_starts_at">%1$s 开课</string>
+    <string name="widget_scheme_starts_soon_at">即将开课，%1$s 开始</string>
+    <string name="widget_scheme_time_range">%1$s–%2$s</string>
+    <string name="widget_scheme_period_range">第 %1$d–%2$d 节</string>
+    <string name="widget_scheme_open_course">%1$s，打开课程详情</string>
+    <string name="widget_scheme_open_timetable">%1$s，打开课表</string>
+    <string name="widget_preview_week">第 8 周</string>
+    <string name="widget_preview_date">周五 · 1月30日</string>
+    <string name="widget_preview_course_1">高等数学 (A)</string>
+    <string name="widget_preview_detail_1">主楼东 204 · 林致远</string>
+    <string name="widget_preview_course_2">工程力学</string>
+    <string name="widget_preview_loc_2">G1-102 实训中心</string>
+    <string name="widget_preview_course_3">数据结构与算法</string>
+    <string name="widget_preview_loc_3">信息楼 B305</string>
+    <plurals name="widget_scheme_today_count"><item quantity="other">今日共 %1$d 节课程</item></plurals>
+    <plurals name="widget_scheme_tomorrow_count"><item quantity="other">明日共 %1$d 节课程</item></plurals>
+    <plurals name="widget_scheme_count"><item quantity="other">显示 %1$d 节课程</item></plurals>
+    <plurals name="widget_scheme_more"><item quantity="other">还有 %1$d 节课程</item></plurals>
+</resources>

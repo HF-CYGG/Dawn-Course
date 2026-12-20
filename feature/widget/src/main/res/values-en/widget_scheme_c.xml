@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_scheme_week">Week %1$d</string>
+    <string name="widget_scheme_finished_tomorrow">Today finished · Tomorrow</string>
+    <string name="widget_scheme_today">Today</string>
+    <string name="widget_scheme_tomorrow">Tomorrow</string>
+    <string name="widget_scheme_show_today">Show today’s classes</string>
+    <string name="widget_scheme_show_tomorrow">Show tomorrow’s classes</string>
+    <string name="widget_scheme_no_tomorrow">No classes tomorrow</string>
+    <string name="widget_scheme_live">In progress</string>
+    <string name="widget_scheme_in_minutes">In %1$d min</string>
+    <string name="widget_scheme_starts_at">Starts %1$s</string>
+    <string name="widget_scheme_starts_soon_at">Starts soon, at %1$s</string>
+    <string name="widget_scheme_time_range">%1$s–%2$s</string>
+    <string name="widget_scheme_period_range">Periods %1$d–%2$d</string>
+    <string name="widget_scheme_open_course">%1$s. Open class details</string>
+    <string name="widget_scheme_open_timetable">%1$s. Open timetable</string>
+    <string name="widget_preview_week">Week 8</string>
+    <string name="widget_preview_date">Fri · Jan 30</string>
+    <string name="widget_preview_course_1">Advanced Calculus (A)</string>
+    <string name="widget_preview_detail_1">East Hall 204 · Prof. Lin</string>
+    <string name="widget_preview_course_2">Engineering Mechanics</string>
+    <string name="widget_preview_loc_2">G1-102 Lab</string>
+    <string name="widget_preview_course_3">Data Structures</string>
+    <string name="widget_preview_loc_3">Info Bldg B305</string>
+    <plurals name="widget_scheme_today_count"><item quantity="one">%1$d class today</item><item quantity="other">%1$d classes today</item></plurals>
+    <plurals name="widget_scheme_tomorrow_count"><item quantity="one">%1$d class tomorrow</item><item quantity="other">%1$d classes tomorrow</item></plurals>
+    <plurals name="widget_scheme_count"><item quantity="one">%1$d shown</item><item quantity="other">%1$d shown</item></plurals>
+    <plurals name="widget_scheme_more"><item quantity="one">%1$d more class</item><item quantity="other">%1$d more classes</item></plurals>
+</resources>

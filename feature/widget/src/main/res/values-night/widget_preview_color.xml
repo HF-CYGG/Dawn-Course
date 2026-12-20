@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_preview_text">#F8FAFC</color>
+    <color name="widget_preview_secondary">#CBD5E1</color>
+    <color name="widget_preview_muted">#94A3B8</color>
+    <color name="widget_preview_pill_bg">#1FFFFFFF</color>
+    <color name="widget_preview_pill_text">#CBD5E1</color>
+    <color name="widget_preview_live_text">#6EE7B7</color>
+    <color name="widget_preview_live_dot">#34D399</color>
+    <color name="widget_preview_accent_blue">#60A5FA</color>
+    <color name="widget_preview_accent_orange">#FB923C</color>
+    <color name="widget_preview_accent_green">#34D399</color>
+    <color name="widget_preview_track">#1FFFFFFF</color>
+</resources>
