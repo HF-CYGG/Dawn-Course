@@ -1,5 +1,10 @@
 package com.dawncourse.feature.timetable
 
+import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.horizontalScroll
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -9,7 +14,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -408,6 +412,17 @@ private data class TimeSlotState(
     val selectedWeeks: Set<Int>
 )
 
+/** 记录时段卡片的退场快照与可见性状态，避免删除瞬间留下空白慢缩。 */
+private class SlotTransitionEntry(
+    val id: Long,
+    snapshot: TimeSlotState,
+    index: Int,
+    val visibility: MutableTransitionState<Boolean>,
+) {
+    var snapshot by mutableStateOf(snapshot)
+    var lastIndex by mutableStateOf(index)
+}
+
 /** 单层时段卡，内部以细分割线区分周次和节次。 */
 @Composable
 private fun TimeSlotSection(
@@ -420,38 +435,117 @@ private fun TimeSlotSection(
     onAddSlot: () -> Unit,
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val sizeMotion = if (reducedMotion) Modifier else Modifier.animateContentSize(DawnMotionTokens.smoothSpring())
-    Column(modifier = Modifier.fillMaxWidth().then(sizeMotion), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    val activeById = remember(timeSlots) { timeSlots.associateBy { it.id } }
+    val activeIndexById = remember(timeSlots) { timeSlots.mapIndexed { index, slot -> slot.id to index }.toMap() }
+    val entries = remember {
+        mutableStateListOf<SlotTransitionEntry>().apply {
+            timeSlots.forEachIndexed { index, slot ->
+                add(SlotTransitionEntry(slot.id, slot, index, MutableTransitionState(true)))
+            }
+        }
+    }
+    LaunchedEffect(timeSlots) {
+        val currentIds = activeById.keys
         timeSlots.forEachIndexed { index, slot ->
-            key(slot.id) {
-                DawnSectionCard(
-                    title = if (allowMultiple) stringResource(R.string.course_editor_slot_number, index + 1)
-                    else stringResource(R.string.course_editor_slot),
-                    trailing = if (allowMultiple && timeSlots.size > 1) {
-                        {
-                            IconButton(onClick = { onRemoveSlot(slot.id) }) {
-                                Icon(
-                                    Icons.Default.DeleteOutline,
-                                    contentDescription = stringResource(R.string.course_editor_remove_slot),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    } else null,
+            val existing = entries.firstOrNull { it.id == slot.id }
+            if (existing != null) {
+                existing.snapshot = slot
+                existing.lastIndex = index
+                existing.visibility.targetState = true
+            } else {
+                entries.add(
+                    SlotTransitionEntry(
+                        id = slot.id,
+                        snapshot = slot,
+                        index = index,
+                        visibility = MutableTransitionState(false).apply { targetState = true },
+                    ),
+                )
+            }
+        }
+        entries.forEach { entry ->
+            if (entry.id !in currentIds) {
+                entry.visibility.targetState = false
+            }
+        }
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        entries.forEach { entry ->
+            key(entry.id) {
+                val liveSlot = activeById[entry.id]
+                val isActive = liveSlot != null
+                val displaySlot = liveSlot ?: entry.snapshot
+                val displayIndex = activeIndexById[entry.id] ?: entry.lastIndex
+                if (liveSlot != null) {
+                    SideEffect {
+                        entry.snapshot = liveSlot
+                        entry.lastIndex = displayIndex
+                    }
+                }
+                LaunchedEffect(entry.visibility.isIdle, entry.visibility.currentState, isActive) {
+                    if (!isActive && entry.visibility.isIdle && !entry.visibility.currentState) {
+                        entries.remove(entry)
+                    }
+                }
+                val enterTransition = if (reducedMotion) {
+                    DawnMotionTokens.cardExpandEnter(true)
+                } else {
+                    DawnMotionTokens.cardExpandEnter(false) + fadeIn(DawnMotionTokens.quickFloatTween(false))
+                }
+                val exitTransition = if (reducedMotion) {
+                    DawnMotionTokens.cardExpandExit(true)
+                } else {
+                    DawnMotionTokens.cardExpandExit(false) + fadeOut(DawnMotionTokens.quickFloatTween(false))
+                }
+                AnimatedVisibility(
+                    visibleState = entry.visibility,
+                    enter = enterTransition,
+                    exit = exitTransition,
                 ) {
-                    WeekSection(
-                        selectedWeeks = slot.selectedWeeks,
-                        totalWeeks = totalWeeks,
-                        onWeeksChange = { weeks -> onEditSlot(slot.id) { it.copy(selectedWeeks = weeks) } },
-                    )
-                    HorizontalDivider(color = rememberDawnSurfacePalette().divider)
-                    TimeSection(
-                        slot = slot,
-                        readSlot = { readSlot(slot.id) },
-                        onSelectionChange = { day, start, duration ->
-                            onEditSlot(slot.id) { it.copy(dayOfWeek = day, startSection = start, duration = duration) }
-                        },
-                    )
+                    // 将卡片间距放入展开容器内，收起时连同留白一起平滑归零。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 20.dp)
+                            .then(if (isActive) Modifier else Modifier.semantics { hideFromAccessibility() }),
+                    ) {
+                        DawnSectionCard(
+                            title = if (allowMultiple) stringResource(R.string.course_editor_slot_number, displayIndex + 1)
+                            else stringResource(R.string.course_editor_slot),
+                            trailing = if (allowMultiple && (timeSlots.size > 1 || !isActive)) {
+                                {
+                                    IconButton(
+                                        enabled = isActive && timeSlots.size > 1,
+                                        onClick = { if (isActive) onRemoveSlot(entry.id) },
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = stringResource(R.string.course_editor_remove_slot),
+                                            tint = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            } else null,
+                        ) {
+                            WeekSection(
+                                selectedWeeks = displaySlot.selectedWeeks,
+                                totalWeeks = totalWeeks,
+                                onWeeksChange = { weeks ->
+                                    if (isActive) onEditSlot(entry.id) { it.copy(selectedWeeks = weeks) }
+                                },
+                            )
+                            HorizontalDivider(color = rememberDawnSettingsSurfacePalette().divider)
+                            TimeSection(
+                                slot = displaySlot,
+                                readSlot = { if (isActive) readSlot(entry.id) else null },
+                                onSelectionChange = { day, start, duration ->
+                                    if (isActive) {
+                                        onEditSlot(entry.id) { it.copy(dayOfWeek = day, startSection = start, duration = duration) }
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }

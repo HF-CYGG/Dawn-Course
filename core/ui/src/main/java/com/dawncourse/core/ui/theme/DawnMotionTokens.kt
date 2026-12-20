@@ -1,5 +1,8 @@
 package com.dawncourse.core.ui.theme
 
+import androidx.compose.ui.Alignment
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
 import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
@@ -184,6 +187,22 @@ object DawnMotionTokens {
     )
 
     /** 当容器没有其他高度动画时，使用此规格跟随内容尺寸。 */
+    /** 无 [com.dawncourse.core.ui.components.DawnUnfold] 的可见性容器默认使用统一高度弹簧。 */
+    fun cardExpandEnter(
+        reducedMotion: Boolean,
+        animationSpec: FiniteAnimationSpec<IntSize>? = null,
+    ): EnterTransition =
+        if (reducedMotion) reducedEnter()
+        else expandVertically(animationSpec ?: unfoldSpring(), expandFrom = Alignment.Top)
+
+    /** 结构折叠和展开沿用同一高度弹簧。 */
+    fun cardExpandExit(
+        reducedMotion: Boolean,
+        animationSpec: FiniteAnimationSpec<IntSize>? = null,
+    ): ExitTransition =
+        if (reducedMotion) reducedExit()
+        else shrinkVertically(animationSpec ?: unfoldSpring(), shrinkTowards = Alignment.Top)
+
     fun cardSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
         if (reducedMotion) snap() else unfoldSpring()
 
