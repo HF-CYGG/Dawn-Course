@@ -12,10 +12,10 @@ import com.dawncourse.feature.import_module.catalog.schoolCaptureError
 import com.dawncourse.feature.import_module.model.findTimetableTerms
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
@@ -23,19 +23,27 @@ import kotlin.coroutines.resume
 
 private const val WEBVIEW_SCRIPT_TIMEOUT_MS = 5_000L
 
+/** 在主线程发起求值并接收回执。调用方只有提供当前文档所有权，才可在超时后重建浏览器。 */
 internal suspend fun evaluateWebViewScript(
     webView: WebView,
     script: String,
-    timeoutMillis: Long = WEBVIEW_SCRIPT_TIMEOUT_MS
-): String = try {
-    withTimeout(timeoutMillis.coerceAtMost(WEBVIEW_SCRIPT_TIMEOUT_MS)) {
+    timeoutMillis: Long = WEBVIEW_SCRIPT_TIMEOUT_MS,
+    isCurrent: (() -> Boolean)? = null,
+): String = withContext(Dispatchers.Main.immediate) {
+    if (isCurrent?.invoke() == false) return@withContext ""
+    val result = withTimeoutOrNull(timeoutMillis.coerceAtMost(WEBVIEW_SCRIPT_TIMEOUT_MS)) {
         awaitWebViewJavascript(webView, script)
     }
-} catch (_: TimeoutCancellationException) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        webView.webViewRenderProcess?.terminate()
+    currentCoroutineContext().ensureActive()
+    if (isCurrent?.invoke() == false) return@withContext ""
+    if (result != null) return@withContext result
+    // SAFETY: 超时仅有资格丢弃回执。主线程上的当前文档确认才允许终止进程和重建视图。
+    if (isCurrent?.invoke() == true) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            webView.webViewRenderProcess?.terminate()
+        }
+        resetWebViewAfterRendererLoss(webView)
     }
-    resetWebViewAfterRendererLoss(webView)
     ""
 }
 
@@ -71,6 +79,8 @@ internal suspend fun captureSchoolSchedule(
     val target = SchoolCatalogUrls.captureTarget(adapter, startUrl)
         ?: return@withContext Result.failure(schoolCaptureError("entry_mismatch"))
     if (!semesterConfirmed) return@withContext Result.failure(schoolCaptureError("semester_not_confirmed"))
+    fun current() = sameNavigation() && webView.url == startUrl
+    if (!current()) return@withContext Result.failure(schoolCaptureError("entry_mismatch"))
     if (PilotCapturePolicy.requiresRecipe(adapter)) {
         return@withContext capturePilotSchedule(webView, adapter, startUrl, target, confirmedTerm, sameNavigation)
     }
@@ -80,7 +90,8 @@ internal suspend fun captureSchoolSchedule(
         return@withContext Result.failure(schoolCaptureError("capture_failed"))
     }
     val call = "($extractor)(${JSONObject.quote(target)}, ${JSONObject.quote(adapter.catalogProvider())}, $MAX_CAPTURE_CHARS)"
-    val result = evaluateWebViewScript(webView, call)
+    val result = evaluateWebViewScript(webView, call, isCurrent = ::current)
+    if (!current()) return@withContext Result.failure(schoolCaptureError("entry_mismatch"))
     if (result.isBlank()) return@withContext Result.failure(schoolCaptureError("capture_failed"))
     decodeSchoolScheduleCapture(adapter, startUrl, webView.url.orEmpty(), result, confirmedTerm)
 }
@@ -108,11 +119,13 @@ private suspend fun capturePilotSchedule(
     val start = "($source)($plan, ${JSONObject.quote(target)}, $key, $MAX_CAPTURE_CHARS)"
     val deadline = SystemClock.elapsedRealtime() + 9_000
     try {
-        if (evaluateWebViewScript(webView, start) != "true") {
+        if (evaluateWebViewScript(webView, start, isCurrent = ::current) != "true") {
             return Result.failure(schoolCaptureError("capture_failed"))
         }
         while (current() && SystemClock.elapsedRealtime() < deadline) {
-            val reply = evaluateWebViewScript(webView, "window[$key] ? window[$key].result : null")
+            val reply = evaluateWebViewScript(
+                webView, "window[$key] ? window[$key].result : null", isCurrent = ::current,
+            )
             if (!current()) break
             if (reply.isBlank()) break
             if (reply != "null") return decodeSchoolScheduleCapture(adapter, startUrl, startUrl, reply, term)

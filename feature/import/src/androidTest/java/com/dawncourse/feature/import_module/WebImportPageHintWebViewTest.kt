@@ -1,12 +1,18 @@
 package com.dawncourse.feature.import_module
 
 import android.content.Context
+import android.os.Build
+import android.webkit.ValueCallback
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewRenderProcess
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -19,6 +25,72 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class WebImportPageHintWebViewTest {
+    /** 当前主文档的超时仍会触发宿主的重建回调。拦住真实 renderer，避免干扰同进程其他用例。 */
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+    @Test
+    fun currentJavascriptTimeoutRequestsOneBrowserRebuild() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        withContext(Dispatchers.Main) {
+            var destroys = 0
+            var rebuilds = 0
+            val browser = object : WebView(context) {
+                override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) = Unit
+
+                override fun getWebViewRenderProcess(): WebViewRenderProcess? = null
+
+                override fun destroy() {
+                    destroys++
+                    super.destroy()
+                }
+            }
+            val rebuild: () -> Unit = { rebuilds++ }
+            browser.tag = rebuild
+            try {
+                assertEquals("", evaluateWebViewScript(browser, "true", timeoutMillis = 80L, isCurrent = { true }))
+                assertEquals(1, destroys)
+                assertEquals(1, rebuilds)
+            } finally {
+                if (destroys == 0) browser.destroy()
+            }
+        }
+    }
+
+    @Test
+    fun lateJavascriptTimeoutDoesNotDestroyTheReplacementDocument() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        withContext(Dispatchers.Main) {
+            var submitted = false
+            var destroyed = false
+            var callback: ValueCallback<String>? = null
+            val browser = object : WebView(context) {
+                override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
+                    submitted = true
+                    callback = resultCallback
+                }
+
+                override fun destroy() {
+                    destroyed = true
+                    super.destroy()
+                }
+            }
+            try {
+                var navigationEpoch = 0
+                val launchEpoch = navigationEpoch
+                val reply = async(start = CoroutineStart.UNDISPATCHED) {
+                    evaluateWebViewScript(browser, "true", timeoutMillis = 80L, isCurrent = { navigationEpoch == launchEpoch })
+                }
+                assertTrue(submitted)
+                // 同址重载保留视图和 URL，但旧回执的导航代数必须失效。
+                navigationEpoch++
+                assertEquals("", reply.await())
+                callback?.onReceiveValue("true")
+                assertFalse(destroyed)
+            } finally {
+                if (!destroyed) browser.destroy()
+            }
+        }
+    }
+
     @Test
     fun recognizesVisibleZhengfangQiangzhiAndKingosoftTimetables() = runBlocking {
         expect("/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html", grid("kbgrid_table_0", course("timetable_con")), null)

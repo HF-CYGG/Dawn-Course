@@ -1228,7 +1228,9 @@ private fun WebViewStep(
                         showNoDataDialog = false
                         coroutineScope.launch {
                             val html = runSuspendCatching {
-                                parseJavascriptResult(evaluateWebViewScript(current, cloudVisibleTimetableScript))
+                                parseJavascriptResult(evaluateWebViewScript(current, cloudVisibleTimetableScript, isCurrent = {
+                                    ownsBrowser() && webView === current && pageEpoch == epoch && current.url == url
+                                }))
                             }.getOrElse {
                                 if (ownsBrowser()) Toast.makeText(context, context.getString(R.string.import_v2_page_read_error), Toast.LENGTH_SHORT).show()
                                 return@launch
@@ -1810,7 +1812,7 @@ private fun WebViewStep(
                                 if (!sameNavigation()) return@launch
                                 if (uiState.smartWebImport) {
                                     val probeScript = WebViewEduFingerprintProbe.withTimetableCapture(script)
-                                    val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript))
+                                    val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation))
                                     if (!ownsBrowser()) return@launch
                                     if (!sameNavigation() || captured == null || captured.localHtml.isBlank()) {
                                         viewModel.updateResultText(noDataMessage)
@@ -1818,14 +1820,14 @@ private fun WebViewStep(
                                     }
                                     val check: suspend () -> Boolean = {
                                         sameNavigation() && WebViewEduFingerprintProbe.decode(
-                                            evaluateWebViewScript(current, probeScript),
+                                            evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation),
                                         ) == captured && sameNavigation()
                                     }
                                     smartPageCheck = check
                                     viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)
                                     if (!viewModel.uiState.value.showLlmConsentDialog) smartPageCheck = null
                                 } else if (genericProvider != null) {
-                                    val html = parseJavascriptResult(evaluateWebViewScript(current, script))
+                                    val html = parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation))
                                     if (!ownsBrowser()) return@launch
                                     if (!sameNavigation()) {
                                         viewModel.updateResultText("网页已切换，请打开个人课表后重新提取")
