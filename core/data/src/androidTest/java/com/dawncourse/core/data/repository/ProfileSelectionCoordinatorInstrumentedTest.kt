@@ -1,5 +1,7 @@
 package com.dawncourse.core.data.repository
 
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import com.dawncourse.core.domain.model.TeachingDayOverride
 import androidx.room.withTransaction
 import com.dawncourse.core.domain.model.ScheduleScope
@@ -1015,6 +1017,43 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         database.courseDao().updateCourse(added.copy(note = "提交后编辑"))
         assertTrue(importCommitRepository().undo(completed.batchId) is ImportChangeResult.Rejected)
         assertEquals("提交后编辑", database.courseDao().getCourseById(added.id)?.note)
+    }
+
+    @Test
+    fun queuedImportRechecksAdmissionInsideRoomBeforeCreatingABatch() = runBlocking {
+        val profile = insertProfile("待导入课表", 0)
+        val semester = insertSemester(profile)
+        val base = course(semester, 0L, false)
+        database.courseDao().insertCourse(base)
+        val before = database.courseDao().getCoursesBySemesterOnce(semester)
+        val repository = importCommitRepository()
+        val request = ImportCommitRequest(
+            ImportDestination.OverwriteSemester(profile, semester), NewSemesterSpec("学期", 1L, 20),
+            listOf(base.copy(name = "候选课程").toDomain()),
+        )
+        val preview = repository.previewChanges(request, ImportApplyMode.REPLACE).getOrThrow()
+        val selection = preview.changes.map { it.id }.toSet()
+        val isCurrent = AtomicBoolean(true)
+        val checkCount = AtomicInteger()
+        val pending = mutationGate.withMutation {
+            async(start = CoroutineStart.UNDISPATCHED) {
+                repository.commitChanges(preview, selection) {
+                    checkCount.incrementAndGet()
+                    isCurrent.get()
+                }
+            }.also {
+                assertFalse(it.isCompleted)
+                assertEquals(0, checkCount.get())
+                isCurrent.set(false)
+            }
+        }
+
+        assertTrue(withTimeout(5_000) { pending.await() } is ImportChangeResult.Rejected)
+        assertEquals(1, checkCount.get())
+        assertEquals(before, database.courseDao().getCoursesBySemesterOnce(semester))
+        assertTrue(database.importBatchDao().getAll().isEmpty())
+        assertTrue(repository.commitChanges(preview, selection) is ImportChangeResult.Committed)
+        assertEquals(1, checkCount.get())
     }
 
     @Test
