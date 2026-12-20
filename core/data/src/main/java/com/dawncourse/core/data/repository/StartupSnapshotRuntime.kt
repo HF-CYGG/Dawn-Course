@@ -152,26 +152,26 @@ class StartupSnapshotRuntime(
             if (expectedIdentity != null && isFresh(expectedIdentity)) return true
         }
         val refresh = buildRefresh()
+        if (refresh !is StartupSnapshotRefresh.Replace) {
+            return mutationMutex.withLock {
+                if (!canReplace(requestGeneration) || refresh != StartupSnapshotRefresh.Discard) return@withLock false
+                if (cacheDiscarded) return@withLock true
+                scheduleEpoch++
+                lastCommitted = null
+                mutableState.value = StartupSnapshotRuntimeState.Missing
+                withContext(NonCancellable) { repository.invalidate() }
+                cacheDiscarded = true
+                true
+            }
+        }
+        val snapshot = refresh.snapshot
+        // 正式快照的内容指纹在锁外计算，进锁后再复核代际与续写条件。
+        val candidate = withContext(Dispatchers.Default) { CommittedSnapshot.of(snapshot) }
         return mutationMutex.withLock {
-            if (!canReplace(requestGeneration)) {
-                return@withLock false
-            }
-            val snapshot = when (refresh) {
-                StartupSnapshotRefresh.Skip -> return@withLock false
-                StartupSnapshotRefresh.Discard -> {
-                    if (cacheDiscarded) return@withLock true
-                    scheduleEpoch++
-                    lastCommitted = null
-                    mutableState.value = StartupSnapshotRuntimeState.Missing
-                    withContext(NonCancellable) { repository.invalidate() }
-                    cacheDiscarded = true
-                    return@withLock true
-                }
-                is StartupSnapshotRefresh.Replace -> refresh.snapshot
-            }
+            if (!canReplace(requestGeneration)) return@withLock false
             // 内容未变时不重复付出 Keystore + AES-GCM + 原子写的代价；但仍必须在既有快照
             // 临近过期前续写一次，否则长期不改课表的用户会在 TTL 到期后失去冷启动加速。
-            if (isFresh(snapshot.contentIdentity())) {
+            if (isFresh(candidate.identity)) {
                 return@withLock true
             }
             // 原子写可能已经改变文件，但在结束时因更新的请求被判为过时。不能继续拿旧指纹去重。
@@ -187,7 +187,7 @@ class StartupSnapshotRuntime(
             if (!replaced || invalidated.get() || mutationGeneration.get() != requestGeneration) {
                 return@withLock false
             }
-            lastCommitted = CommittedSnapshot.of(snapshot)
+            lastCommitted = candidate
             true
         }
     }
