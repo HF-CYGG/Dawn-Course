@@ -134,6 +134,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Language
 import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.feedback.DawnErrorDetailSheet
+import com.dawncourse.core.ui.feedback.DawnFeedbackAction
 import com.dawncourse.core.ui.feedback.DawnConfirmDialog
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -169,6 +170,7 @@ fun ImportScreen(
     viewModel: ImportViewModel = hiltViewModel(),
     sharedInput: Intent? = null,
     onSharedInputConsumed: () -> Unit = {},
+    qqGroup: String? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var qiangZhiDialogStep by remember { mutableStateOf<ImportStep?>(null) }
@@ -381,6 +383,7 @@ fun ImportScreen(
                         uiState = uiState,
                         active = active,
                         ownsStep = ownsStep,
+                        qqGroup = qqGroup,
                         onOpenFile = ::openFile,
                         onOpenQiangZhiDialog = { openQiangZhiDialog(ImportStep.Input, it) },
                     )
@@ -400,6 +403,7 @@ fun ImportScreen(
                                 uiState = uiState,
                                 active = active,
                                 ownsStep = { ownsStep() && latestVisit == currentVisit },
+                                qqGroup = qqGroup,
                                 onOpenQiangZhiDialog = { openQiangZhiDialog(ImportStep.WebView, it) },
                             )
                         }
@@ -651,9 +655,11 @@ private fun SelectionStep(
     uiState: ImportUiState,
     active: Boolean,
     ownsStep: () -> Boolean,
+    qqGroup: String?,
     onOpenFile: (String?) -> Unit,
     onOpenQiangZhiDialog: (String) -> Unit,
 ) {
+    var showImportSupport by remember { mutableStateOf(false) }
     var showDirectory by remember { mutableStateOf(false) }
     var showGenericWeb by remember { mutableStateOf(false) }
     var showWakeUp by remember { mutableStateOf(false) }
@@ -692,6 +698,9 @@ private fun SelectionStep(
                 }
             }
         }
+    }
+    if (active && ownsStep() && showImportSupport) {
+        ImportSupportDialog(qqGroup, onDismiss = { showImportSupport = false })
     }
     if (active && showDirectory) {
         SchoolDirectoryDialog(
@@ -841,6 +850,10 @@ private fun SelectionStep(
                         )
                         Text(message, style = MaterialTheme.typography.bodyMedium)
                     }
+                    TextButton(
+                        onClick = { if (canSelect()) showImportSupport = true },
+                        enabled = canSelect(),
+                    ) { Text(stringResource(R.string.import_support_qq)) }
                 }
             }
         }
@@ -1005,6 +1018,7 @@ private fun WebViewStep(
     uiState: ImportUiState,
     active: Boolean,
     ownsStep: () -> Boolean,
+    qqGroup: String?,
     onOpenQiangZhiDialog: (String) -> Unit,
 ) {
     val schoolAdapter = uiState.webSchoolAdapter
@@ -1045,6 +1059,7 @@ private fun WebViewStep(
     var finishedSecureAddress by remember { mutableStateOf<WebAddressObservation?>(null) }
     var pageLoadFailed by remember { mutableStateOf(false) }
     var pageEpoch by remember { mutableIntStateOf(0) }
+    var showImportSupport by remember { mutableStateOf(false) }
     var showGenericFallback by remember { mutableStateOf(false) }
     class ExtractionRequest(
         val document: ImportBrowserDocument,
@@ -1191,6 +1206,7 @@ private fun WebViewStep(
         pendingExtractionFocus = null
         pendingZhengfangReview = null
         diagnosticDocument = null
+        showImportSupport = false
         smartPageCheck = null
         if (ownsBrowser()) viewModel.invalidateSmartTimetableConsent()
     }
@@ -1539,9 +1555,10 @@ private fun WebViewStep(
         }
     }
     diagnosticDocument?.takeIf { active && currentDiagnostic(it) }?.let { document ->
+        fun canUseDiagnostic() = diagnosticDocument === document && currentDiagnostic(document) &&
+            !capturingSchool && !isLoading && !viewModel.uiState.value.isLoading
         fun retryAction() = importDiagnosticRetry(
-            actionAllowed = diagnosticDocument === document && currentDiagnostic(document) &&
-                !capturingSchool && !isLoading && !viewModel.uiState.value.isLoading,
+            actionAllowed = canUseDiagnostic(),
             pageLoadFailed = pageLoadFailed,
             canReload = isSafeHttpUrl(document.url) && isAllowedNavigation(document.url),
             canExtract = currentDocument(document) && extractionEnabled,
@@ -1552,6 +1569,14 @@ private fun WebViewStep(
             onDismissRequest = dismiss,
             title = stringResource(R.string.import_browser_help_title),
             summary = stringResource(R.string.import_browser_help_steps),
+            extraActions = if (canUseDiagnostic()) {
+                listOf(DawnFeedbackAction(stringResource(R.string.import_support_qq)) {
+                    if (requestedExtraction == null && canUseDiagnostic()) {
+                        dismiss()
+                        showImportSupport = true
+                    }
+                })
+            } else emptyList(),
             onRetry = if (retry != null) {
                 {
                     if (requestedExtraction == null && retryAction() == retry) {
@@ -1566,6 +1591,10 @@ private fun WebViewStep(
                 }
             } else null,
         )
+    }
+
+    if (active && ownsBrowser() && showImportSupport) {
+        ImportSupportDialog(qqGroup, onDismiss = { showImportSupport = false })
     }
 
     val qiangZhiBaseUrl = deriveQiangZhiBaseUrl(uiState.webUrl)

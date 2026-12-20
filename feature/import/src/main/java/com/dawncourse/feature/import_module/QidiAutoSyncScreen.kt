@@ -144,6 +144,7 @@ import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.components.DawnInlineBanner
 import com.dawncourse.core.ui.feedback.DawnErrorDetailSheet
+import com.dawncourse.core.ui.feedback.DawnFeedbackAction
 import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.pressScale
@@ -268,8 +269,9 @@ fun QidiAutoSyncScreen(
     onFinish: () -> Unit,
     provider: SyncProviderType = SyncProviderType.ZF,
     viewModel: QidiSyncViewModel = hiltViewModel(),
-    importViewModel: ImportViewModel = hiltViewModel()
-){
+    importViewModel: ImportViewModel = hiltViewModel(),
+    qqGroup: String? = null,
+) {
     // WebView 的加载回调在后台仍用这份状态判断云端解析是否进行中。
     val importUiState by importViewModel.uiState.collectAsState()
     val surfaces = rememberDawnSurfacePalette()
@@ -368,6 +370,7 @@ fun QidiAutoSyncScreen(
     var appliedSync by remember { mutableStateOf<ImportChangeResult.Committed?>(null) }
     var pendingParsedCourses by remember { mutableStateOf<List<ParsedCourse>>(emptyList()) }
     var syncNotice by remember { mutableStateOf<QidiSyncNotice?>(null) }
+    var showImportSupport by remember { mutableStateOf(false) }
     var undoFeedbackRes by remember { mutableStateOf<Int?>(null) }
     val autoUpdateSupported = provider == SyncProviderType.ZF
     var pageStatePollingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -408,6 +411,7 @@ fun QidiAutoSyncScreen(
     }
 
     fun invalidateDocument() {
+        showImportSupport = false
         activeExtraction?.let { finishExtraction(it) }
         termApplication = null
         showNoSemesterDialog = false
@@ -1202,6 +1206,12 @@ fun QidiAutoSyncScreen(
                 onDismissRequest = dismiss,
                 title = stringResource(R.string.qidi_error_title),
                 summary = "$reason\n$stepLine",
+                extraActions = listOf(DawnFeedbackAction(stringResource(R.string.import_support_qq)) {
+                    if (ownsNotice()) {
+                        dismiss()
+                        showImportSupport = true
+                    }
+                }),
                 onRetry = if (retryDocument != null && retryEntry != null) {
                     {
                         if (ownsNotice() && canRetryExtraction(retryDocument, retryEntry)) {
@@ -1214,6 +1224,9 @@ fun QidiAutoSyncScreen(
                     }
                 } else null,
             )
+        }
+        if (showImportSupport) {
+            ImportSupportDialog(qqGroup, onDismiss = { showImportSupport = false })
         }
         if (showEndpointDialog) {
             var invalidEndpoint by remember { mutableStateOf(false) }
