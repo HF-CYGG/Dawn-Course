@@ -6,4 +6,15 @@
     <string name="dawn_feedback_success">成功</string>
     <string name="dawn_feedback_warning">警告</string>
     <string name="dawn_feedback_error">错误</string>
+    <string name="dawn_feedback_cancel">取消</string>
+    <string name="dawn_feedback_confirm">确定</string>
+    <string name="dawn_feedback_hold">长按 1.2 秒确认</string>
+    <string name="dawn_feedback_holding">继续按住以确认</string>
+    <string name="dawn_feedback_hold_accessibility_first">复核操作后果</string>
+    <string name="dawn_feedback_hold_accessibility_warning">此操作不可撤销。请核对上方说明，再选择确认执行。</string>
+    <string name="dawn_feedback_hold_accessibility_commit">确认执行</string>
+    <string name="dawn_feedback_copy_diagnostics">复制诊断信息</string>
+    <string name="dawn_feedback_retry">重试</string>
+    <string name="dawn_feedback_show_details">展开诊断详情</string>
+    <string name="dawn_feedback_hide_details">收起诊断详情</string>
 </resources>

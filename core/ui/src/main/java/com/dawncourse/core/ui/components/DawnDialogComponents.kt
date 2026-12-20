@@ -60,9 +60,11 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.dawncourse.core.ui.R
+import com.dawncourse.core.ui.feedback.DawnModalWindow
+import com.dawncourse.core.ui.theme.DawnFeedbackTokens
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.LocalReducedMotion
@@ -151,6 +153,7 @@ fun DawnActionDialog(
     header: (@Composable () -> Unit)? = null,
     footer: (@Composable ColumnScope.(actionsEnabled: Boolean) -> Unit)? = null,
     actions: (@Composable FlowRowScope.(actionsEnabled: Boolean) -> Unit)? = null,
+    securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     DawnActionDialog(
@@ -169,9 +172,34 @@ fun DawnActionDialog(
         footer = footer,
         actions = actions,
         iconTint = MaterialTheme.colorScheme.primary,
+        securePolicy = securePolicy,
         content = content,
     )
 }
+
+/** 保留旧调用方将正文作为最后一个位置参数的写法。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DawnActionDialog(
+    onDismissRequest: () -> Unit,
+    title: String?,
+    subtitle: String?,
+    icon: ImageVector?,
+    onClose: (() -> Unit)?,
+    modifier: Modifier,
+    isSaving: Boolean,
+    dismissOnBackPress: Boolean,
+    dismissOnClickOutside: Boolean,
+    maxWidth: Dp,
+    scrollContent: Boolean,
+    header: (@Composable () -> Unit)?,
+    footer: (@Composable ColumnScope.(actionsEnabled: Boolean) -> Unit)?,
+    actions: (@Composable FlowRowScope.(actionsEnabled: Boolean) -> Unit)?,
+    body: @Composable ColumnScope.() -> Unit,
+) = DawnActionDialog(
+    onDismissRequest, title, subtitle, icon, onClose, modifier, isSaving, dismissOnBackPress,
+    dismissOnClickOutside, maxWidth, scrollContent, header, footer, actions, content = body,
+)
 
 /**
  * 承载长表单的统一对话框。标题与底部插槽固定，正文在剩余可见高度内滚动。
@@ -180,6 +208,7 @@ fun DawnActionDialog(
  * 自定义标题、正文控件和底部按钮的 enabled 由调用方绑定 [isSaving] 或插槽状态。
  * [scrollContent] 关闭时由正文中的 LazyColumn 等组件管理滚动，仍由本壳限制高度。
  * [iconTint] 用于默认标题的前导图标。
+ * [securePolicy] 应用于实际承载内容的窗口，默认继承宿主窗口的保护状态。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -199,6 +228,7 @@ fun DawnActionDialog(
     footer: (@Composable ColumnScope.(actionsEnabled: Boolean) -> Unit)? = null,
     actions: (@Composable FlowRowScope.(actionsEnabled: Boolean) -> Unit)? = null,
     iconTint: Color,
+    securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // 全窗口承载安全区和软键盘边距。先留住窗口完成退场，期间拦截输入和重复关闭。
@@ -209,10 +239,10 @@ fun DawnActionDialog(
     val closing = exitAction != null && !isSaving
     val actionsEnabled = !isSaving && !closing
     val scale = remember { Animatable(if (reduceMotion) 1f else 1.2f) }
-    val opacity = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    val opacity = remember { Animatable(0f) }
     val requestExit: (() -> Unit) -> Unit = { action ->
         if (!saving && exitAction == null) {
-            if (reduceMotion) action() else exitAction = action
+            exitAction = action
         }
     }
     LaunchedEffect(closing, reduceMotion) {
@@ -225,22 +255,25 @@ fun DawnActionDialog(
     LaunchedEffect(closing, reduceMotion, isSaving) {
         val exit = exitAction
         if (closing && exit != null) {
-            if (reduceMotion) opacity.snapTo(0f) else {
-                opacity.animateTo(0f, tween(DawnMotionTokens.DURATION_MENU_EXIT_MS))
-            }
+            val exitDuration = if (reduceMotion) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_MENU_EXIT_MS
+            opacity.animateTo(0f, tween(exitDuration))
             if (!saving) exit()
             exitAction = null
         } else {
             // 保存态可能在异步事件中接管关闭权限，此时恢复面板。
             if (isSaving) exitAction = null
-            if (reduceMotion) opacity.snapTo(1f) else opacity.animateTo(1f, DawnMotionTokens.dialogEnterSpring())
+            opacity.animateTo(
+                1f,
+                if (reduceMotion) tween(DawnMotionTokens.DURATION_REDUCED_MS) else DawnMotionTokens.dialogEnterSpring(),
+            )
         }
     }
-    Dialog(
+    DawnModalWindow(
         onDismissRequest = { if (dismissOnBackPress) requestExit { currentDismissRequest() } },
         properties = DialogProperties(
             dismissOnBackPress = dismissOnBackPress && actionsEnabled,
             dismissOnClickOutside = false,
+            securePolicy = securePolicy,
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
         ),
@@ -283,12 +316,12 @@ fun DawnActionDialog(
                     modifier = Modifier.widthIn(max = maxWidth.coerceAtMost(560.dp))
                         .fillMaxWidth().then(modifier).then(inputGuard)
                         .graphicsLayer {
-                            alpha = if (reduceMotion) 1f else opacity.value
+                            alpha = opacity.value
                             val factor = if (reduceMotion) 1f else scale.value
                             scaleX = factor
                             scaleY = factor
                         },
-                    shape = RoundedCornerShape(34.dp),
+                    shape = RoundedCornerShape(DawnFeedbackTokens.AlertRadius),
                     // 浅色浮层取卡片，暗色浮层取页面和卡片之上的块。
                     color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) surfaces.block else surfaces.card,
                     contentColor = surfaces.onSurface,

@@ -193,6 +193,10 @@ object DawnMotionTokens {
     internal fun courseSheetReboundSpec(): FiniteAnimationSpec<Float> =
         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f)
 
+    /** 浮于页面或抽屉上的主交互使用带回弹的按压弹簧。 */
+    internal fun elasticPressSpring(): FiniteAnimationSpec<Float> =
+        spring(dampingRatio = 0.593f, stiffness = 311f)
+
     private fun <T> pageTween(duration: Int): FiniteAnimationSpec<T> = tween(duration, easing = EaseOutStrong)
     private fun reducedEnter(): EnterTransition = fadeIn(tween(DURATION_REDUCED_MS))
     private fun reducedExit(): ExitTransition = fadeOut(tween(DURATION_REDUCED_MS))
@@ -242,7 +246,7 @@ internal fun rememberSystemReducedMotion(): Boolean {
 }
 
 /**
- * 为可点击元素提供按下瞬间的微缩触觉反馈
+ * 为可点击元素提供按下瞬间的微缩视觉反馈
  *
  * 仅在 GPU 图层阶段执行缩放，不触发布局重组；当系统启用减弱动画或组件禁用时自动跳过。
  *
@@ -254,16 +258,29 @@ fun Modifier.pressScale(
     interactionSource: InteractionSource,
     enabled: Boolean = true,
     pressedScale: Float = 0.97f,
+): Modifier = pressScale(
+    interactionSource, enabled, pressedScale,
+    tween(DawnMotionTokens.DURATION_PRESS_MS, easing = DawnMotionTokens.EaseOutStrong),
+)
+
+/** 浮层主交互沿用同一交互源和取消机制，只切换视觉弹簧。 */
+fun Modifier.dawnElasticPressScale(
+    interactionSource: InteractionSource,
+    enabled: Boolean = true,
+    pressedScale: Float = 1.025f,
+): Modifier = pressScale(interactionSource, enabled, pressedScale, DawnMotionTokens.elasticPressSpring())
+
+private fun Modifier.pressScale(
+    interactionSource: InteractionSource,
+    enabled: Boolean,
+    pressedScale: Float,
+    animationSpec: FiniteAnimationSpec<Float>,
 ): Modifier = composed {
-    val reducedMotion = LocalReducedMotion.current
+    if (LocalReducedMotion.current) return@composed Modifier
     val isPressed by interactionSource.collectIsPressedAsState()
-    val targetScale = if (enabled && !reducedMotion && isPressed) pressedScale else 1f
     val scale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = tween(
-            durationMillis = DawnMotionTokens.DURATION_PRESS_MS,
-            easing = DawnMotionTokens.EaseOutStrong,
-        ),
+        targetValue = if (enabled && isPressed) pressedScale else 1f,
+        animationSpec = animationSpec,
         label = "pressScale",
     )
     graphicsLayer {
