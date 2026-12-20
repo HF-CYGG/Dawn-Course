@@ -29,7 +29,7 @@
     <string name="profile_management_import">Import courses</string>
     <string name="profile_management_delete">Delete permanently</string>
     <string name="profile_management_delete_last_disabled">At least one timetable is required</string>
-    <string name="profile_management_switch_hint">Tap a card to switch immediately</string>
+    <string name="profile_management_switch_hint">Tap a card to switch, long-press to manage</string>
     <string name="profile_management_create_mode_empty">Empty timetable</string>
     <string name="profile_management_create_mode_semester">With first semester</string>
     <string name="profile_management_create_mode_clone">Copy current</string>

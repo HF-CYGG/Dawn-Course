@@ -1,24 +1,28 @@
 package com.dawncourse.feature.settings
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
+import com.dawncourse.core.ui.components.rememberDawnPressIndication
 import com.dawncourse.core.ui.feedback.DawnHoldConfirmSheet
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +50,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -75,9 +78,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -99,8 +99,6 @@ import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalReducedMotion
-import com.dawncourse.core.ui.theme.dawnCardBorder
-import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
 import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import com.dawncourse.core.ui.theme.tabularNumbers
@@ -308,7 +306,7 @@ fun ProfileManagementContent(
 }
 
 /** 单套课表卡片及其作用域内操作。 */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ProfileCard(
     profile: ProfileRowUiModel,
@@ -323,176 +321,172 @@ private fun ProfileCard(
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
     val colors = MaterialTheme.colorScheme
     val surfaces = rememberDawnSurfacePalette()
     val reducedMotion = LocalReducedMotion.current
-    val colorMotion = if (reducedMotion) snap<Color>() else tween<Color>(DawnMotionTokens.DURATION_QUICK_MS)
-    val background by animateColorAsState(
-        if (profile.isActive) colors.primaryContainer.copy(alpha = 0.38f).compositeOver(surfaces.cardBackground)
-        else surfaces.cardBackground,
-        animationSpec = colorMotion,
-        label = "ProfileBackground",
-    )
-    val borderColor by animateColorAsState(
-        if (profile.isActive) colors.primary.copy(alpha = 0.45f) else surfaces.cardBorder,
-        animationSpec = colorMotion,
-        label = "ProfileBorder",
-    )
+    val haptic = LocalHapticFeedback.current
+    val colorMotion = DawnMotionTokens.quickColorTween(reducedMotion)
     val markColor by animateColorAsState(
         if (profile.isActive) colors.primary else colors.primary.copy(alpha = 0f),
         animationSpec = colorMotion,
         label = "ProfileIndicator",
     )
+    val moreActionsLabel = stringResource(R.string.profile_management_more_actions, profile.name)
+    val renameLabel = stringResource(R.string.profile_management_rename)
+    val manageSemestersLabel = stringResource(R.string.profile_management_manage_semesters)
+    val createSemesterLabel = stringResource(R.string.profile_management_create_semester)
+    val deleteLabel = stringResource(R.string.profile_management_delete)
     LaunchedEffect(isMutating) {
         if (isMutating) menuExpanded = false
     }
-    Surface(
-        onClick = onSwitch,
-        enabled = !isMutating,
-        modifier = modifier
-            .fillMaxWidth()
-            .pressScale(interactionSource, enabled = !isMutating, pressedScale = 0.975f)
-            .semantics { selected = profile.isActive }
-            .testTag(ProfileManagementTestTags.profile(profile.id)),
-        color = background,
-        contentColor = colors.onSurface,
-        shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
-        border = if (profile.isActive) BorderStroke(1.2.dp, borderColor) else dawnCardBorder(borderColor),
-        interactionSource = interactionSource,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Box(modifier = modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = surfaces.cardBackground,
+            contentColor = colors.onSurface,
+            shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .semantics {
+                        selected = profile.isActive
+                        if (!isMutating) {
+                            customActions = buildList {
+                                add(CustomAccessibilityAction(renameLabel) { onRename(); true })
+                                add(CustomAccessibilityAction(manageSemestersLabel) { onSelectSemester(); true })
+                                add(CustomAccessibilityAction(createSemesterLabel) { onCreateSemester(); true })
+                                if (canDelete) {
+                                    add(CustomAccessibilityAction(deleteLabel) { onDelete(); true })
+                                }
+                            }
+                        }
+                    }
+                    .testTag(ProfileManagementTestTags.profile(profile.id))
+                    .combinedClickable(
+                        enabled = !isMutating,
+                        interactionSource = null,
+                        indication = rememberDawnPressIndication(),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSwitch()
+                        },
+                        onLongClickLabel = moreActionsLabel,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuExpanded = true
+                        },
+                    )
+                    .padding(16.dp),
             ) {
-                Box(Modifier.width(4.dp).height(32.dp).background(markColor, RoundedCornerShape(4.dp)))
-                Column(modifier = Modifier.weight(1f)) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = profile.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        AnimatedVisibility(
-                            visible = profile.isActive,
-                            enter = fadeIn(tween(if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 200)),
-                            exit = fadeOut(tween(if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 120)),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.width(4.dp).height(32.dp).background(markColor, RoundedCornerShape(4.dp)))
+                    Column(modifier = Modifier.weight(1f)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
-                            DawnStatusPill(
-                                text = stringResource(R.string.profile_management_current),
-                                containerColor = colors.primaryContainer,
-                                contentColor = colors.onPrimaryContainer,
+                            Text(
+                                text = profile.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val statusMotion = DawnMotionTokens.cardMicroFadeTransform(reducedMotion)
+                            AnimatedVisibility(
+                                visible = profile.isActive,
+                                enter = statusMotion.targetContentEnter,
+                                exit = statusMotion.initialContentExit,
+                            ) {
+                                DawnStatusPill(
+                                    text = stringResource(R.string.profile_management_current),
+                                    containerColor = colors.primaryContainer,
+                                    contentColor = colors.onPrimaryContainer,
+                                )
+                            }
+                        }
+                        Text(
+                            text = profile.activeSemesterName
+                                ?: stringResource(R.string.profile_management_no_semester),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        profile.courseCount?.let { courseCount ->
+                            Text(
+                                text = stringResource(R.string.profile_management_course_count, courseCount),
+                                style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    Text(
-                        text = profile.activeSemesterName
-                            ?: stringResource(R.string.profile_management_no_semester),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    profile.courseCount?.let { courseCount ->
-                        Text(
-                            text = stringResource(R.string.profile_management_course_count, courseCount),
-                            style = MaterialTheme.typography.bodySmall.tabularNumbers(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Box {
-                    IconButton(onClick = { menuExpanded = true }, enabled = !isMutating) {
-                        Icon(
-                            Icons.Default.MoreVert,
-                            contentDescription = stringResource(
-                                R.string.profile_management_more_actions,
-                                profile.name,
-                            ),
-                        )
-                    }
-                    AnimatedDropdownMenu(
-                        expanded = menuExpanded && !isMutating,
-                        onDismissRequest = { menuExpanded = false },
-                        transformOrigin = TransformOrigin(0.92f, 0f),
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.profile_management_rename)) },
-                            enabled = !isMutating,
-                            onClick = { menuExpanded = false; onRename() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.profile_management_select_semester)) },
-                            enabled = !isMutating,
-                            onClick = { menuExpanded = false; onSelectSemester() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.profile_management_create_semester)) },
-                            enabled = !isMutating,
-                            onClick = { menuExpanded = false; onCreateSemester() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.profile_management_delete)) },
-                            leadingIcon = { Icon(Icons.Default.DeleteForever, contentDescription = null) },
-                            enabled = canDelete && !isMutating,
-                            onClick = { menuExpanded = false; onDelete() },
-                        )
-                    }
-                }
-            }
 
-            AnimatedVisibility(
-                visible = profile.isEmptyProfile,
-                enter = settingsExpand(reducedMotion),
-                exit = settingsCollapse(reducedMotion),
-            ) {
-                Column {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = surfaces.divider)
-                    Text(
-                        text = stringResource(R.string.profile_management_semester_empty),
-                        modifier = Modifier.testTag(ProfileManagementTestTags.EMPTY_SEMESTER),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = onCreateSemester,
-                            enabled = !isMutating && profile.isEmptyProfile,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text(stringResource(R.string.profile_management_create_semester)) }
-                        Button(
-                            onClick = onImport,
-                            enabled = !isMutating && profile.isEmptyProfile,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                                .testTag(ProfileManagementTestTags.import(profile.id)),
-                        ) { Text(stringResource(R.string.profile_management_import)) }
+                }
+
+                AnimatedVisibility(
+                    visible = profile.isEmptyProfile,
+                    enter = DawnMotionTokens.cardExpandEnter(reducedMotion),
+                    exit = DawnMotionTokens.cardExpandExit(reducedMotion),
+                ) {
+                    Column {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = surfaces.divider)
+                        Text(
+                            text = stringResource(R.string.profile_management_semester_empty),
+                            modifier = Modifier.testTag(ProfileManagementTestTags.EMPTY_SEMESTER),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onCreateSemester,
+                                enabled = !isMutating && profile.isEmptyProfile,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text(stringResource(R.string.profile_management_create_semester)) }
+                            Button(
+                                onClick = onImport,
+                                enabled = !isMutating && profile.isEmptyProfile,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                                    .testTag(ProfileManagementTestTags.import(profile.id)),
+                            ) { Text(stringResource(R.string.profile_management_import)) }
+                        }
                     }
                 }
             }
         }
+        AnimatedDropdownMenu(
+            expanded = menuExpanded && !isMutating,
+            onDismissRequest = { menuExpanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(renameLabel) },
+                enabled = !isMutating,
+                onClick = { menuExpanded = false; onRename() },
+            )
+            DropdownMenuItem(
+                text = { Text(manageSemestersLabel) },
+                enabled = !isMutating,
+                onClick = { menuExpanded = false; onSelectSemester() },
+            )
+            DropdownMenuItem(
+                text = { Text(createSemesterLabel) },
+                enabled = !isMutating,
+                onClick = { menuExpanded = false; onCreateSemester() },
+            )
+            DropdownMenuItem(
+                text = { Text(deleteLabel) },
+                leadingIcon = { Icon(Icons.Default.DeleteForever, contentDescription = null) },
+                enabled = canDelete && !isMutating,
+                onClick = { menuExpanded = false; onDelete() },
+            )
+        }
     }
 }
 
-/** 设置表单共用条件区动效，减弱动画时仅进行短淡入淡出。 */
-internal fun settingsExpand(reducedMotion: Boolean) = if (reducedMotion) {
-    fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
-} else {
-    expandVertically(DawnMotionTokens.smoothSpring()) + fadeIn(tween(200, delayMillis = 40))
-}
-
-internal fun settingsCollapse(reducedMotion: Boolean) = if (reducedMotion) {
-    fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS))
-} else {
-    shrinkVertically(DawnMotionTokens.snappySpring()) + fadeOut(tween(120))
-}
-
-/** 根据 ViewModel 对话框状态展示创建、重命名、学期选择和删除确认。 */
+/** 根据 ViewModel 对话框状态展示创建、重命名、学期管理和删除确认。 */
 @Composable
 private fun ProfileManagementDialogs(
     uiState: ProfileManagementUiState,

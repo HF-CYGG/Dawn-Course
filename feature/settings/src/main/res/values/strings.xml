@@ -29,7 +29,7 @@
     <string name="profile_management_import">导入课程</string>
     <string name="profile_management_delete">永久删除</string>
     <string name="profile_management_delete_last_disabled">至少保留一套课表</string>
-    <string name="profile_management_switch_hint">点击卡片立即切换课表</string>
+    <string name="profile_management_switch_hint">点击卡片切换课表，长按管理课表</string>
     <string name="profile_management_create_mode_empty">空课表</string>
     <string name="profile_management_create_mode_semester">带首学期</string>
     <string name="profile_management_create_mode_clone">复制当前</string>
