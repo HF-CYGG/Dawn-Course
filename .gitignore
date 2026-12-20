@@ -74,6 +74,7 @@ java_pid*.hprof
 !/docs/
 /docs/*
 !/docs/DESIGN_RULES.md
+!/docs/CODE_COMMENT_RULES.md
 /docs/releases/
 /ios-app
 /classCrawl-main
