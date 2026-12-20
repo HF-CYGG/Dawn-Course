@@ -1,5 +1,11 @@
 package com.dawncourse.app
 
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.catch
+import com.dawncourse.core.domain.repository.ScheduleRevisionClaim
+import com.dawncourse.core.domain.edusync.EduSyncState
+import com.dawncourse.core.domain.edusync.EduSyncRun
+import androidx.compose.runtime.produceState
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.edusync.EduSyncRepository
 import com.dawncourse.app.schedule.EduSyncNoticeLink
@@ -848,6 +854,37 @@ class MainActivity : ComponentActivity() {
 
                             // 设置页面
                             livePage("settings") { entry ->
+                                val provider = timetableActions?.boundProvider?.collectAsStateWithLifecycle()?.value
+                                val eduTarget = observeActiveEduSyncTarget(currentTimetableContext?.scopeOrNull(), provider) {
+                                    eduSync.get()
+                                }
+                                val eduHistory = key(eduTarget, provider) {
+                                    val historyFlow = remember {
+                                        eduTarget?.let { target ->
+                                            eduSync.get().observeHistory(target).catch { failure ->
+                                                if (failure is CancellationException || failure !is Exception) throw failure
+                                                emit(emptyList())
+                                            }
+                                        } ?: flowOf(emptyList())
+                                    }
+                                    historyFlow.collectAsStateWithLifecycle(initialValue = emptyList()).value
+                                }
+                                val pendingReview = eduHistory.firstOrNull { run ->
+                                    run.lease.target == eduTarget && run.lease.provider == provider &&
+                                        run.state == EduSyncState.CONFLICT_PENDING && run.invalidation == null
+                                }
+                                val scheduleRevision by startupSnapshotRuntime.scheduleMutationRevision
+                                    .collectAsStateWithLifecycle()
+                                // 历史记录可能尚未标记过期，主页先只读复核其课表修订再展示数量。
+                                val verifiedReview = key(pendingReview, scheduleRevision, activeSectionTimes) {
+                                    produceState<EduSyncRun?>(initialValue = null) {
+                                        val run = pendingReview ?: return@produceState
+                                        val current = scheduleSnapshots.get().claimAtRevision(
+                                            run.lease.target.scope, run.lease.revision, activeSectionTimes,
+                                        ) { run }.getOrNull()
+                                        value = (current as? ScheduleRevisionClaim.Current)?.value
+                                    }.value
+                                }
                                 var hasWidgetInstances by remember { mutableStateOf<Boolean?>(null) }
                                 var showWidgetManualAddHint by rememberSaveable { mutableStateOf(false) }
                                 LaunchedEffect(entry) {
@@ -908,6 +945,8 @@ class MainActivity : ComponentActivity() {
                                     onOpenReminderDiagnostics = {
                                         navController.navigate("reminder_diagnostics")
                                     },
+                                    onOpenEduSync = { navController.navigate("edu_sync_center?fromSyncBackup=true") },
+                                    eduPendingReview = verifiedReview,
                                     hasAvailableUpdate = verifiedAvailableUpdate?.let { info ->
                                         info.versionCode.toLong() > currentVersionCode &&
                                             (info.isForce || info.versionCode != settings.ignoredUpdateVersion)

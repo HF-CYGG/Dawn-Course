@@ -1,9 +1,22 @@
 <resources>
+    <string name="sync_home_provider_zf">正方教务</string>
+    <string name="sync_home_provider_qidi">启迪教务</string>
     <string name="sync_home_webdav_unconfigured">未配置</string>
     <string name="sync_home_webdav_checking">正在检测连通性</string>
     <string name="sync_home_webdav_connected">已连接</string>
     <string name="sync_home_webdav_disconnected">未连接</string>
     <string name="sync_home_webdav_success">%1$s · %2$s</string>
     <string name="sync_home_webdav_today">今天 %1$s</string>
+    <string name="sync_home_calendar">导出日历 (ICS)</string>
+    <string name="sync_home_calendar_details">将当前学期导出为系统日历格式</string>
+    <string name="sync_home_edu_manual">L0 · 人工导入</string>
+    <string name="sync_home_edu_linked">L1 · %1$s · 可见导入预览</string>
+    <string name="sync_home_edu_pending">%1$d 项变更</string>
+    <string name="sync_home_edu_unbound">未绑定教务账号</string>
+    <string name="sync_home_edu_edit">编辑</string>
+    <string name="sync_home_data">数据</string>
     <string name="sync_home_cloud">云端</string>
+    <string name="sync_home_local">本地</string>
+    <string name="sync_home_edu">教务</string>
+    <string name="sync_home_edu_account">账号绑定</string>
 </resources>

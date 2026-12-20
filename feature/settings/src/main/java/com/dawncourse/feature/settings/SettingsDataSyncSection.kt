@@ -2,36 +2,51 @@ package com.dawncourse.feature.settings
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudQueue
-import com.dawncourse.core.ui.components.DawnSyncConnectionIndicator
-import com.dawncourse.core.ui.components.DawnSyncConnectionState
-import com.dawncourse.core.ui.components.DawnSyncListItem
-import com.dawncourse.core.ui.components.DawnSyncSection
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.sp
 import com.dawncourse.core.domain.model.SyncProviderType
+import com.dawncourse.core.ui.components.DawnSyncConnectionIndicator
+import com.dawncourse.core.ui.components.DawnSyncConnectionState
+import com.dawncourse.core.ui.components.DawnSyncListItem
+import com.dawncourse.core.ui.components.DawnSyncSection
+import com.dawncourse.core.ui.components.DawnSyncTonalButton
+import com.dawncourse.core.ui.theme.rememberDawnSyncBackupPalette
+import com.dawncourse.core.ui.theme.tabularNumbers
 
-/** 数据设置的四组入口，共用设置壳滚动和返回。 */
+/** 聚合同步与备份的四组操作，凭据、预览和实际写入仍由各自入口管理。 */
 @Composable
 internal fun SettingsDataSyncSection(
+    boundProvider: SyncProviderType?,
     webDavConnection: DawnSyncConnectionState,
     webDavLastSuccess: String?,
-    boundProvider: SyncProviderType?,
-    legacyUnbindTarget: EduUnbindTarget?,
-    lastSyncDesc: String,
+    eduPendingCount: Int?,
     clearDataFocus: FocusRequester,
-    onShowDialog: (SettingsDialogState) -> Unit,
+    bindingFocus: FocusRequester,
+    legacyUnbindTarget: EduUnbindTarget?,
+    onOpenClearData: () -> Unit,
+    onOpenLegacyUnbind: (EduUnbindTarget) -> Unit,
+    onOpenBinding: () -> Unit,
     onOpenWebDav: () -> Unit,
     localBackupContent: @Composable () -> Unit,
-    onExportCalendar: () -> Unit
+    onExportCalendar: (() -> Unit)?,
+    onOpenEduSync: (() -> Unit)?,
 ) {
+    val palette = rememberDawnSyncBackupPalette()
+    val eduProvider = when (boundProvider) {
+        SyncProviderType.ZF -> stringResource(R.string.sync_home_provider_zf)
+        SyncProviderType.QIDI -> stringResource(R.string.sync_home_provider_qidi)
+        else -> null
+    }
+    val legacyProvider = boundProvider?.takeIf { eduProvider == null }
+    val visibleUnbindTarget = legacyUnbindTarget?.takeIf { it.provider == legacyProvider }
     val connectionDescription = stringResource(
         when (webDavConnection) {
             DawnSyncConnectionState.Unconfigured -> R.string.sync_home_webdav_unconfigured
@@ -51,53 +66,71 @@ internal fun SettingsDataSyncSection(
             showChevron = true,
         )
     }
-    PreferenceCategory(title = stringResource(R.string.storage_local_group)) {
+    DawnSyncSection(title = stringResource(R.string.sync_home_local)) {
         localBackupContent()
-        SettingRow(
-            title = stringResource(R.string.settings_export_calendar),
-            description = stringResource(R.string.settings_export_calendar_desc),
-            icon = { Icon(Icons.Default.Event, null) },
+        DawnSyncListItem(
+            title = stringResource(R.string.sync_home_calendar),
+            subtitle = stringResource(R.string.sync_home_calendar_details),
             onClick = onExportCalendar,
-            showArrow = true,
+            enabled = onExportCalendar != null,
+            showChevron = true,
         )
     }
-    PreferenceCategory(title = stringResource(R.string.storage_education_group)) {
-        SettingRow(
-            title = stringResource(R.string.settings_credential_binding),
-            description = if (boundProvider != null) {
-                stringResource(R.string.settings_account_bound, boundProvider.name)
-            } else {
-                stringResource(R.string.settings_account_unbound)
-            },
-            icon = { Icon(Icons.Default.CloudSync, null) },
-            action = {
-                Text(
-                    text = stringResource(
-                        if (boundProvider != null) R.string.settings_unbind_action else R.string.settings_bind_action,
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            },
-            onClick = {
-                if (boundProvider == null) {
-                    onShowDialog(SettingsDialogState.BindZf)
-                } else {
-                    legacyUnbindTarget?.takeIf { it.provider == boundProvider }
-                        ?.let { onShowDialog(SettingsDialogState.UnbindConfirm(it)) }
-                }
-            },
-            showArrow = true,
-        )
-    }
-    PreferenceCategory(title = stringResource(R.string.settings_danger_zone)) {
-        Box(Modifier.focusRequester(clearDataFocus)) {
-            SettingsDangerRow(
-                title = stringResource(R.string.settings_clear_all),
-                icon = { Icon(Icons.Default.DeleteForever, null) },
-                onClick = { onShowDialog(SettingsDialogState.ClearAllData) },
+    DawnSyncSection(title = stringResource(R.string.sync_home_edu)) {
+        if (onOpenEduSync != null) {
+            DawnSyncListItem(
+                title = stringResource(R.string.next_edu_title),
+                subtitle = if (eduProvider == null) stringResource(R.string.sync_home_edu_manual) else
+                    stringResource(R.string.sync_home_edu_linked, eduProvider),
+                icon = Icons.Outlined.Sync,
+                onClick = onOpenEduSync,
+                trailing = if (eduPendingCount != null && eduPendingCount > 0) {
+                    {
+                        Text(
+                            stringResource(R.string.sync_home_edu_pending, eduPendingCount),
+                            fontSize = 12.sp,
+                            color = palette.accent,
+                            style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                        )
+                    }
+                } else null,
+                showDivider = true,
+                showChevron = true,
             )
         }
+        DawnSyncListItem(
+            title = stringResource(R.string.sync_home_edu_account),
+            subtitle = when {
+                eduProvider != null -> eduProvider
+                legacyProvider != null -> stringResource(R.string.settings_account_bound, legacyProvider.name)
+                else -> stringResource(R.string.sync_home_edu_unbound)
+            },
+            icon = Icons.Outlined.PersonOutline,
+            trailing = {
+                DawnSyncTonalButton(
+                    label = stringResource(
+                        when {
+                            eduProvider != null -> R.string.sync_home_edu_edit
+                            legacyProvider != null -> R.string.settings_unbind_action
+                            else -> R.string.settings_bind_action
+                        },
+                    ),
+                    onClick = {
+                        if (legacyProvider != null) visibleUnbindTarget?.let(onOpenLegacyUnbind)
+                        else onOpenBinding()
+                    },
+                    modifier = Modifier.focusRequester(bindingFocus),
+                    enabled = legacyProvider == null || visibleUnbindTarget != null,
+                )
+            },
+        )
+    }
+    DawnSyncSection(title = stringResource(R.string.sync_home_data)) {
+        DawnSyncListItem(
+            title = stringResource(R.string.settings_clear_all),
+            onClick = onOpenClearData,
+            danger = true,
+            modifier = Modifier.focusRequester(clearDataFocus),
+        )
     }
 }
-

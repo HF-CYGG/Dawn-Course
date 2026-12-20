@@ -1,5 +1,10 @@
 package com.dawncourse.feature.settings
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import com.dawncourse.core.ui.components.DawnStepperControl
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.selection.selectable
@@ -139,6 +144,7 @@ internal fun SettingsDialogManager(
     context: Context,
     clearDataBusy: Boolean,
     clearDataFocus: FocusRequester,
+    bindingFocus: FocusRequester,
     onDismiss: () -> Unit,
 ) {
     when (dialogState) {
@@ -165,14 +171,17 @@ internal fun SettingsDialogManager(
             val bound by viewModel.boundProvider.collectAsStateWithLifecycle()
             val currentTarget by viewModel.eduUnbindTarget.collectAsStateWithLifecycle()
             val target = dialogState.target
+            val returnFocus = rememberDawnFeedbackFocusReturn(bindingFocus)
             DawnConfirmDialog(
                 title = stringResource(R.string.sheets_v2_unbind_title),
                 message = stringResource(R.string.sheets_v2_unbind_warning, target.provider.name),
                 confirmText = stringResource(R.string.sheets_v2_unbind),
                 destructive = true,
                 confirmEnabled = currentTarget == target && target.matches(active, bound),
+                returnFocusRequester = bindingFocus,
                 onDismissRequest = onDismiss,
                 onConfirm = {
+                    returnFocus()
                     viewModel.unbindEduCredentials(target) {}
                     onDismiss()
                 },
@@ -588,8 +597,7 @@ internal fun WebDavSyncSettingsPage(
             )
         }
         WebDavScheduleCard(
-            settings = settings, busy = !usable || credentials == null, formatter = formatter,
-            zoneId = ZoneId.systemDefault(),
+            settings, busy = !usable || credentials == null, formatter,
             onToggleAutoSync = { if (canSubmit()) onToggleAutoSync(it) },
             onSetAutoSyncMode = { if (canSubmit()) onSetAutoSyncMode(it) },
             onSetAutoSyncFixedAt = { if (canSubmit()) onSetAutoSyncFixedAt(it) },
@@ -632,6 +640,7 @@ internal fun WebDavSyncSettingsPage(
                     onSave(endpoint, username, password) { if (editor === target) editor = null }
                 },
                 onClear = onClear,
+                returnFocusRequester = editFocus,
             )
         }
     } else if (catalogOpen && credentials != null) {
@@ -862,7 +871,7 @@ private fun WebDavBackupEntry.summary(formatter: SimpleDateFormat): String =
 private val HistoryBackupId = Regex("[0-9a-f]{64}")
 
 
-/** 表单草稿只放在内存中，错误文案不回显地址和凭据。 */
+/** 密码草稿只存在内存；已有密码不会进入编辑字段。 */
 @Composable
 private fun WebDavAccountForm(
     credentials: WebDavCredentials?,
@@ -871,237 +880,86 @@ private fun WebDavAccountForm(
     onDismiss: () -> Unit,
     onSave: (String, String, String) -> Unit,
     onClear: () -> Unit,
+    returnFocusRequester: FocusRequester,
 ) {
     var endpoint by remember { mutableStateOf(credentials?.serverUrl.orEmpty()) }
     var username by remember { mutableStateOf(credentials?.username.orEmpty()) }
-    var password by remember { mutableStateOf(credentials?.password.orEmpty()) }
+    var password by remember { mutableStateOf("") }
     var attempted by remember { mutableStateOf(false) }
-    var awaitingSave by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
     val issue = storageRequiredField(endpoint, username, password)
-    val error = if (attempted) issue ?: R.string.storage_webdav_save_failed.takeIf { failed } else null
-    val editingEnabled = !busy && !awaitingSave
-    LaunchedEffect(awaitingSave, busy) {
-        if (!awaitingSave || busy) return@LaunchedEffect
-        // 保存回执只有成功分支。复查实时忙碌位，避免快速失败时合并的状态变化卡住表单。
-        while (!canSubmit()) delay(60)
-        awaitingSave = false
-        failed = true
+    val error = if (attempted) issue ?: R.string.storage_webdav_save_failed.takeIf { saveFailed } else null
+    LaunchedEffect(busy, saving) {
+        if (saving && !busy && canSubmit()) {
+            saving = false
+            saveFailed = true
+        }
     }
-    DawnFormSheet(
-        title = stringResource(R.string.sheets_v2_webdav_setup),
+    DawnSyncSheet(
+        title = stringResource(R.string.sync_sheet_dav_edit),
         onDismissRequest = onDismiss,
-        error = error?.let { stringResource(it) },
-        isSaving = !editingEnabled,
-        actions = { enabled ->
-            DawnDialogActions(
-                actions = listOf(
-                    DawnDialogAction(stringResource(CoreUiR.string.dawn_cancel), onDismiss, DawnDialogActionKind.Cancel),
-                    DawnDialogAction(stringResource(R.string.sheets_v2_connect), {
-                        if (!awaitingSave && canSubmit()) {
-                            attempted = true
-                            failed = false
-                            if (issue == null) {
-                                awaitingSave = true
-                                onSave(endpoint, username, password)
-                            }
+        isBusy = busy || saving,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        returnFocusRequester = returnFocusRequester,
+        headerAction = { enabled ->
+            DawnSyncTonalButton(
+                stringResource(R.string.sync_sheet_save),
+                onClick = {
+                    if (canSubmit() && !saving && !removing) {
+                        attempted = true
+                        saveFailed = false
+                        if (issue == null) {
+                            saving = true
+                            onSave(endpoint, username, password)
                         }
-                    }),
-                ),
-                actionsEnabled = enabled,
+                    }
+                },
+                enabled = enabled && !removing,
             )
         },
-    ) {
-        StorageAccountField(
-            endpoint, { endpoint = it; failed = false }, R.string.sheets_v2_server_url,
-            editingEnabled, keyboardType = KeyboardType.Uri,
-            placeholder = stringResource(R.string.sheets_v2_server_example),
-        )
-        StorageAccountField(username, { username = it; failed = false }, R.string.sheets_v2_username, editingEnabled)
-        StorageAccountField(
-            password, { password = it; failed = false }, R.string.sheets_v2_app_password,
-            editingEnabled, keyboardType = KeyboardType.Password, secret = true,
-        )
-        if (credentials != null) {
-            TextButton(onClick = { if (!awaitingSave && canSubmit()) onClear() }, enabled = editingEnabled) {
-                Text(stringResource(R.string.sheets_v2_clear_account), color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-}
-
-/** 空值可在提交后定位，其余地址规则由既有绑定或保存入口执行。 */
-private fun storageRequiredField(endpoint: String, username: String, password: String): Int? = when {
-    endpoint.isBlank() -> R.string.storage_address_required
-    username.isBlank() -> R.string.storage_username_required
-    password.isBlank() -> R.string.storage_password_required
-    else -> null
-}
-
-/** 表单行提供可访问标签。敏感值通过密码键盘和掩码在本窗口内编辑。 */
-@Composable
-private fun StorageAccountField(
-    value: String,
-    onChange: (String) -> Unit,
-    label: Int,
-    enabled: Boolean,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    placeholder: String? = null,
-    secret: Boolean = false,
-) {
-    val name = stringResource(label)
-    val scheme = MaterialTheme.colorScheme
-    val style = MaterialTheme.typography.bodyLarge.copy(
-        color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant,
-        textAlign = TextAlign.End,
-    )
-    DawnFormRow(label = name) {
-        BasicTextField(
-            value = value,
-            onValueChange = onChange,
-            textStyle = style,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = name },
-            enabled = enabled,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            cursorBrush = SolidColor(scheme.primary),
-            decorationBox = { field ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 36.dp), contentAlignment = Alignment.CenterEnd) {
-                    if (value.isEmpty() && placeholder != null) {
-                        Text(placeholder, style = style, color = scheme.onSurfaceVariant,
-                            modifier = Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+    ) { enabled, _ ->
+        val reducedMotion = LocalReducedMotion.current
+        AnimatedContent(
+            targetState = removing,
+            transitionSpec = { DawnMotionTokens.cardTabTransform(reducedMotion) },
+            label = "WebDavAccountConfirm",
+        ) { isRemoving ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (isRemoving) {
+                    SyncSheetNote(stringResource(R.string.sync_sheet_remove_config_warning), error = true)
+                    SyncSheetConfirmation(enabled, stringResource(R.string.sync_sheet_remove_config), { removing = false }) {
+                        if (canSubmit()) {
+                            removing = false
+                            onClear()
+                        }
+                    }
+                } else {
+                    DawnSyncSection("") {
+                        SyncFormRow(
+                            stringResource(R.string.sync_sheet_address), endpoint, { endpoint = it; saveFailed = false },
+                            enabled, keyboardType = KeyboardType.Uri,
+                            placeholder = stringResource(R.string.sheets_v2_server_example),
+                        )
+                        SyncFormRow(
+                            stringResource(R.string.sheets_v2_username), username, { username = it; saveFailed = false },
+                            enabled, showDivider = true,
+                        )
+                        SyncFormRow(
+                            stringResource(R.string.sheets_v2_password), password, { password = it; saveFailed = false },
+                            enabled, showDivider = true, keyboardType = KeyboardType.Password,
+                            secret = true, placeholder = if (credentials == null) null
+                                else stringResource(R.string.sync_sheet_reenter_password),
                         )
                     }
-                    field()
-                }
-            },
-        )
-    }
-}
-
-/** 固定时刻和间隔设置均沿用现有回调；选中的日期只在 UI 边界使用 UTC 表示。 */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun WebDavScheduleCard(
-    settings: AppSettings,
-    busy: Boolean,
-    formatter: SimpleDateFormat,
-    zoneId: ZoneId,
-    onToggleAutoSync: (Boolean) -> Unit,
-    onSetAutoSyncMode: (WebDavAutoSyncMode) -> Unit,
-    onSetAutoSyncFixedAt: (Long) -> Unit,
-    onSetAutoSyncIntervalValue: (Int) -> Unit,
-    onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
-    onSetAutoSyncWifiOnly: (Boolean) -> Unit,
-) {
-    val reduced = LocalReducedMotion.current
-    val pageActive = LocalSettingsPageInteraction.current()
-    val latestBusy by rememberUpdatedState(busy)
-    val mode = settings.webDavAutoSyncMode
-    val autoSync = settings.enableWebDavAutoSync
-    val autoSyncLabel = stringResource(R.string.sheets_v2_autosync)
-    val fixedAt = settings.webDavAutoSyncFixedAt.takeIf { it > 0 }
-    val fixedLocal = fixedAt?.let { Instant.ofEpochMilli(it).atZone(zoneId) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var pendingDate by remember { mutableStateOf<LocalDate?>(null) }
-    // 输入中的空串保留为草稿；外部更新时同步，并只提交有效的间隔。
-    var intervalValueText by remember { mutableStateOf(settings.webDavAutoSyncIntervalValue.toString()) }
-    LaunchedEffect(settings.webDavAutoSyncIntervalValue) {
-        intervalValueText = settings.webDavAutoSyncIntervalValue.toString()
-    }
-    val modeLabels = listOf(
-        stringResource(R.string.sheets_v2_fixed_mode),
-        stringResource(R.string.sheets_v2_interval_mode),
-    )
-    val modes = listOf(WebDavAutoSyncMode.FIXED_TIME, WebDavAutoSyncMode.INTERVAL)
-
-    DawnSectionCard(title = stringResource(R.string.sheets_v2_autosync), icon = Icons.Default.Schedule) {
-        Row(
-            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(stringResource(R.string.sheets_v2_autosync_help), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Switch(
-                checked = autoSync,
-                onCheckedChange = onToggleAutoSync,
-                enabled = !busy,
-                modifier = Modifier.semantics {
-                    // 开关与标题关联，避免读屏只提示开关状态。
-                    contentDescription = autoSyncLabel
-                },
-            )
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = autoSync,
-            modifier = if (autoSync) Modifier else Modifier.semantics { hideFromAccessibility() },
-            enter = if (reduced) fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS)) else
-                expandVertically(DawnMotionTokens.smoothSpring()) + fadeIn(tween(200, delayMillis = 40)),
-            exit = if (reduced) fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS)) else
-                shrinkVertically(DawnMotionTokens.snappySpring()) + fadeOut(tween(120)),
-        ) {
-            val enabled = autoSync && !busy
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val wifiLabel = stringResource(R.string.sync_sheet_wifi)
-                Row(
-                    Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(wifiLabel, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = settings.webDavAutoSyncWifiOnly,
-                        onCheckedChange = { if (pageActive && !latestBusy) onSetAutoSyncWifiOnly(it) },
-                        enabled = enabled && pageActive,
-                        modifier = Modifier.semantics { contentDescription = wifiLabel },
-                    )
-                }
-                DawnSegmentedControl(
-                    options = modes,
-                    selectedIndex = modes.indexOf(mode),
-                    labelOf = { item -> modeLabels[modes.indexOf(item)] },
-                    onSelect = { _, item -> if (enabled && !latestBusy) onSetAutoSyncMode(item) },
-                    modifier = if (enabled) Modifier else Modifier.semantics { disabled() },
-                )
-                if (mode == WebDavAutoSyncMode.FIXED_TIME) {
-                    val stamp = fixedAt?.let { formatter.format(Date(it)) }
-                        ?: stringResource(R.string.sheets_v2_not_set)
-                    Text(
-                        stringResource(R.string.sheets_v2_sync_at, stamp),
-                        style = MaterialTheme.typography.bodyLarge.tabularNumbers(),
-                    )
-                    OutlinedButton(
-                        onClick = { showDatePicker = true }, enabled = enabled,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text(stringResource(R.string.sheets_v2_pick_sync_date)) }
-                } else {
-                    OutlinedTextField(
-                        value = intervalValueText,
-                        onValueChange = { value ->
-                            if (enabled && !latestBusy && value.length <= 4 && value.all(Char::isDigit)) {
-                                intervalValueText = value
-                                value.toIntOrNull()?.takeIf { it > 0 }?.let(onSetAutoSyncIntervalValue)
-                            }
-                        },
-                        label = { Text(stringResource(R.string.sheets_v2_interval_amount)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        enabled = enabled,
-                        singleLine = true,
-                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-                        textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        WebDavAutoSyncIntervalUnit.entries.forEach { unit ->
-                            val label = when (unit) {
-                                WebDavAutoSyncIntervalUnit.MINUTES -> R.string.sheets_v2_minutes
-                                WebDavAutoSyncIntervalUnit.HOURS -> R.string.sheets_v2_hours
-                                WebDavAutoSyncIntervalUnit.DAYS -> R.string.sheets_v2_days
-                            }
-                            FilterChip(
-                                selected = settings.webDavAutoSyncIntervalUnit == unit,
-                                onClick = { if (enabled && !latestBusy) onSetAutoSyncIntervalUnit(unit) },
-                                enabled = enabled,
-                                label = { Text(stringResource(label)) },
+                    error?.let { SyncSheetNote(stringResource(it), Modifier.padding(horizontal = 6.dp), error = true) }
+                    if (credentials != null) {
+                        DawnSyncSection("") {
+                            DawnSyncListItem(
+                                stringResource(R.string.sync_sheet_remove_config),
+                                onClick = { if (canSubmit()) removing = true },
+                                danger = true, enabled = enabled,
                             )
                         }
                     }
@@ -1109,43 +967,13 @@ private fun WebDavScheduleCard(
             }
         }
     }
+}
 
-    // 固定日期选择：先选日期，再选时间，组合为最终时间戳。
-    if (pageActive && showDatePicker) {
-        val initialDate = fixedLocal?.toLocalDate() ?: LocalDate.now(zoneId)
-        val dateState = rememberDatePickerState(
-            initialSelectedDateMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        )
-        DawnDatePickerDialog(
-            state = dateState,
-            onDismissRequest = { showDatePicker = false },
-            onConfirm = {
-                showDatePicker = false
-                if (!latestBusy) {
-                    pendingDate = dateState.selectedDateMillis?.let { millis ->
-                        Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC).toLocalDate()
-                    }
-                }
-            },
-            title = stringResource(R.string.sheets_v2_pick_sync_date),
-        )
-    }
-
-    pendingDate?.takeIf { pageActive }?.let { date ->
-        OptimizedTimePickerDialog(
-            initialTime = fixedLocal?.toLocalTime() ?: LocalTime.of(8, 0),
-            onDismiss = { pendingDate = null },
-            onConfirm = { time ->
-                if (pendingDate == date && !latestBusy) {
-                    // 以本地时区组装完整时间戳，并切换为固定日期模式。
-                    val timestamp = date.atTime(time).atZone(zoneId).toInstant().toEpochMilli()
-                    pendingDate = null
-                    onSetAutoSyncMode(WebDavAutoSyncMode.FIXED_TIME)
-                    onSetAutoSyncFixedAt(timestamp)
-                }
-            },
-        )
-    }
+private fun storageRequiredField(endpoint: String, username: String, password: String): Int? = when {
+    endpoint.isBlank() -> R.string.storage_address_required
+    username.isBlank() -> R.string.storage_username_required
+    password.isBlank() -> R.string.storage_password_required
+    else -> null
 }
 
 /** 标签和编辑值分别对齐。使用系统密码输入语义和单行滚动。 */
@@ -1200,6 +1028,244 @@ private fun SyncFormRow(
         }
         if (showDivider) {
             HorizontalDivider(Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = palette.hairline)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WebDavScheduleCard(
+    settings: AppSettings,
+    busy: Boolean,
+    formatter: SimpleDateFormat,
+    onToggleAutoSync: (Boolean) -> Unit,
+    onSetAutoSyncMode: (WebDavAutoSyncMode) -> Unit,
+    onSetAutoSyncFixedAt: (Long) -> Unit,
+    onSetAutoSyncIntervalValue: (Int) -> Unit,
+    onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
+    onSetAutoSyncWifiOnly: (Boolean) -> Unit,
+) {
+    val ownsPage = LocalSettingsPageInteraction.current
+    val latestBusy by rememberUpdatedState(busy)
+    val zone = ZoneId.systemDefault()
+    val fixedAt = settings.webDavAutoSyncFixedAt.takeIf { it > 0 }
+    val fixedLocal = fixedAt?.let { Instant.ofEpochMilli(it).atZone(zone) }
+    val fixed = settings.webDavAutoSyncMode == WebDavAutoSyncMode.FIXED_TIME
+    val autoSync = settings.enableWebDavAutoSync
+    val enabled = !busy && autoSync
+    val interval = stringResource(
+        R.string.sync_sheet_interval_summary, settings.webDavAutoSyncIntervalValue,
+        stringResource(intervalUnitLabel(settings.webDavAutoSyncIntervalUnit)),
+    )
+    val schedule = if (fixed) fixedAt?.let { formatter.format(Date(it)) }
+        ?: stringResource(R.string.sheets_v2_not_set) else interval
+    val wifiLabel = stringResource(R.string.sync_sheet_wifi)
+    val autoLabel = stringResource(R.string.sync_sheet_automatic)
+    val canEdit = { ownsPage() && !latestBusy }
+    var showMode by remember { mutableStateOf(false) }
+    var showInterval by remember { mutableStateOf(false) }
+    val modeFocus = remember { FocusRequester() }
+    val scheduleFocus = remember { FocusRequester() }
+    var showDate by remember { mutableStateOf(false) }
+    var pendingDate by remember { mutableStateOf<LocalDate?>(null) }
+
+    DawnSyncSection(stringResource(R.string.sync_sheet_options)) {
+        DawnSyncListItem(
+            autoLabel,
+            if (!autoSync) stringResource(R.string.sync_sheet_automatic_off)
+            else if (settings.webDavAutoSyncWifiOnly) "$schedule · $wifiLabel" else schedule,
+            trailing = { SyncSwitch(autoLabel, autoSync, !busy, onToggleAutoSync) },
+        )
+        DawnUnfold(expanded = autoSync) {
+            Column {
+                DawnSyncListItem(
+                    stringResource(R.string.sync_sheet_trigger),
+                    onClick = { if (canEdit()) showMode = true },
+                    trailing = {
+                        SyncSheetNote(
+                            stringResource(if (fixed) R.string.sync_sheet_fixed else R.string.sync_sheet_interval),
+                            Modifier.widthIn(max = 112.dp),
+                        )
+                    },
+                    showChevron = true, showDivider = true, enabled = enabled,
+                    modifier = Modifier.focusRequester(modeFocus),
+                )
+                DawnSyncListItem(
+                    stringResource(if (fixed) R.string.sync_sheet_time else R.string.sync_sheet_interval_time),
+                    onClick = { if (canEdit()) if (fixed) showDate = true else showInterval = true },
+                    trailing = { SyncSheetNote(if (fixed) schedule else interval, Modifier.widthIn(max = 112.dp)) },
+                    showChevron = true, showDivider = true, enabled = enabled,
+                    modifier = Modifier.focusRequester(scheduleFocus),
+                )
+                DawnSyncListItem(
+                    wifiLabel,
+                    trailing = { SyncSwitch(wifiLabel, settings.webDavAutoSyncWifiOnly, enabled, onSetAutoSyncWifiOnly) },
+                    showDivider = true,
+                )
+            }
+        }
+    }
+
+    if (!ownsPage() || !autoSync) return
+    if (showMode) {
+        DawnSyncSheet(
+            stringResource(R.string.sync_sheet_trigger), { showMode = false },
+            returnFocusRequester = modeFocus,
+        ) { interactive, dismiss ->
+            DawnSyncSection("") {
+                DawnSyncListItem(
+                    stringResource(R.string.sync_sheet_fixed),
+                    onClick = { if (canEdit()) { onSetAutoSyncMode(WebDavAutoSyncMode.FIXED_TIME); dismiss() } },
+                    enabled = interactive && enabled,
+                )
+                DawnSyncListItem(
+                    stringResource(R.string.sync_sheet_interval),
+                    onClick = { if (canEdit()) { onSetAutoSyncMode(WebDavAutoSyncMode.INTERVAL); dismiss() } },
+                    showDivider = true, enabled = interactive && enabled,
+                )
+            }
+        }
+    }
+    if (showInterval) {
+        val returnFocus = rememberDawnFeedbackFocusReturn(scheduleFocus)
+        var value by remember { mutableStateOf(settings.webDavAutoSyncIntervalValue.toString()) }
+        var unit by remember { mutableStateOf(settings.webDavAutoSyncIntervalUnit) }
+        val amount = value.toIntOrNull()
+        DawnSyncSheet(
+            stringResource(R.string.sync_sheet_interval_time), { showInterval = false },
+            returnFocusRequester = scheduleFocus,
+            headerAction = { interactive ->
+                DawnSyncTonalButton(
+                    stringResource(R.string.sync_sheet_save),
+                    onClick = {
+                        if (canEdit()) value.toIntOrNull()?.takeIf { it > 0 }?.let {
+                            onSetAutoSyncIntervalValue(it)
+                            onSetAutoSyncIntervalUnit(unit)
+                            returnFocus()
+                            showInterval = false
+                        }
+                    },
+                    enabled = enabled && interactive && amount != null && amount > 0,
+                )
+            },
+        ) { interactive, _ ->
+            DawnSyncSection("") {
+                SyncFormRow(
+                    stringResource(R.string.sheets_v2_interval_amount), value,
+                    { if (it.length <= 4 && it.all(Char::isDigit)) value = it },
+                    enabled && interactive, keyboardType = KeyboardType.Number,
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    DawnStepperControl(
+                        valueText = amount?.toString() ?: "–",
+                        canDecrement = amount != null && amount > 1,
+                        canIncrement = amount == null || amount < 9999,
+                        onDecrement = { amount?.takeIf { it > 1 }?.let { value = (it - 1).toString() } },
+                        onIncrement = { value = ((amount ?: 0) + 1).coerceAtMost(9999).toString() },
+                        enabled = enabled && interactive,
+                    )
+                }
+                WebDavAutoSyncIntervalUnit.entries.forEach { option ->
+                    DawnSyncListItem(
+                        stringResource(intervalUnitLabel(option)),
+                        onClick = { unit = option },
+                        trailing = if (option == unit) {
+                            { Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = rememberDawnSyncBackupPalette().accent) }
+                        } else null,
+                        modifier = Modifier.semantics { selected = option == unit },
+                        showDivider = true, enabled = enabled && interactive,
+                    )
+                }
+            }
+        }
+    }
+    if (showDate || pendingDate != null) {
+        // 日期确认直接转交时间窗口，整段流程只在最后一个窗口关闭时返焦。
+        val returnFocus = rememberDawnFeedbackFocusReturn(scheduleFocus)
+        val finish = {
+            returnFocus()
+            showDate = false
+            pendingDate = null
+        }
+        if (showDate) {
+            val initialDate = fixedLocal?.toLocalDate() ?: LocalDate.now(zone)
+            val dateState = rememberDatePickerState(
+                initialSelectedDateMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            )
+            DawnDatePickerDialog(
+                state = dateState,
+                onDismissRequest = finish,
+                onConfirm = {
+                    val selectedDate = dateState.selectedDateMillis?.takeIf { canEdit() && fixed }
+                    if (selectedDate == null) finish()
+                    else {
+                        pendingDate = Instant.ofEpochMilli(selectedDate).atOffset(ZoneOffset.UTC).toLocalDate()
+                        showDate = false
+                    }
+                },
+                title = stringResource(R.string.sheets_v2_pick_sync_date),
+            )
+        } else pendingDate?.let { date ->
+            OptimizedTimePickerDialog(
+                initialTime = fixedLocal?.toLocalTime() ?: LocalTime.of(8, 0),
+                onDismiss = finish,
+                onConfirm = { time ->
+                    if (pendingDate == date) {
+                        finish()
+                        if (canEdit() && fixed) {
+                            onSetAutoSyncFixedAt(date.atTime(time).atZone(zone).toInstant().toEpochMilli())
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+private fun intervalUnitLabel(unit: WebDavAutoSyncIntervalUnit): Int = when (unit) {
+    WebDavAutoSyncIntervalUnit.MINUTES -> R.string.sheets_v2_minutes
+    WebDavAutoSyncIntervalUnit.HOURS -> R.string.sheets_v2_hours
+    WebDavAutoSyncIntervalUnit.DAYS -> R.string.sheets_v2_days
+}
+
+/** 44×25 的开关保留系统可访问开关语义、键盘操作和 48dp 热区。 */
+@Composable
+private fun SyncSwitch(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val palette = rememberDawnSyncBackupPalette()
+    val reduced = LocalReducedMotion.current
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+    val thumbOffset by animateDpAsState(
+        if (checked) 19.dp else 0.dp,
+        if (reduced) snap() else DawnMotionTokens.syncControlSpring(), label = "syncSwitchThumb",
+    )
+    val trackColor by animateColorAsState(
+        if (checked) palette.accent else palette.surfaceL3,
+        if (reduced) snap() else DawnMotionTokens.syncControlSpring(), label = "syncSwitchTrack",
+    )
+    Box(
+        Modifier.size(48.dp)
+            .semantics { contentDescription = label }
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(width = 44.dp, height = 25.dp)
+                .drawBehind {
+                    drawRoundRect(
+                        trackColor.copy(alpha = if (enabled) 1f else 0.60f),
+                        cornerRadius = CornerRadius(size.height / 2f),
+                    )
+                }
+                .padding(3.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier.size(19.dp).graphicsLayer { translationX = direction * thumbOffset.toPx() }
+                    .background(Color.White, CircleShape),
+            )
         }
     }
 }

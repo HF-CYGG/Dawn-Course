@@ -1,5 +1,4 @@
 <resources>
-    <string name="sync_sheet_wifi">仅 Wi-Fi 下同步</string>
     <string name="sync_sheet_local_export">导出到本地</string>
     <string name="sync_sheet_restore">恢复</string>
     <string name="sync_sheet_backup_file">备份文件</string>
@@ -24,8 +23,22 @@
     <string name="sync_sheet_preview_latest">预览服务器最新备份</string>
     <string name="sync_sheet_preview_unavailable">无法预览此快照，请检查连接或选择其他快照。</string>
     <string name="sync_sheet_history">历史版本</string>
-    <string name="sync_sheet_clear_title">清空所有数据</string>
-    <string name="sync_sheet_clear_local_warning">将永久移除本机所有学期、课程、调课记录和教务账号绑定，并重置应用设置。此操作不可撤销，云端 WebDAV 备份不受影响。</string>
+    <string name="sync_sheet_dav_edit">WebDAV 配置</string>
+    <string name="sync_sheet_save">保存</string>
+    <string name="sync_sheet_address">地址</string>
+    <string name="sync_sheet_reenter_password">重新输入密码</string>
+    <string name="sync_sheet_remove_config">移除配置</string>
+    <string name="sync_sheet_remove_config_warning">将从本机移除 WebDAV 账号配置。云端备份仍可通过该账号访问。</string>
+    <string name="sync_sheet_options">选项</string>
+    <string name="sync_sheet_automatic">自动备份</string>
+    <string name="sync_sheet_automatic_off">已关闭</string>
+    <string name="sync_sheet_trigger">触发方式</string>
+    <string name="sync_sheet_fixed">固定时间</string>
+    <string name="sync_sheet_interval">固定间隔</string>
+    <string name="sync_sheet_time">同步时间</string>
+    <string name="sync_sheet_interval_time">同步间隔</string>
+    <string name="sync_sheet_interval_summary">%1$d %2$s</string>
+    <string name="sync_sheet_wifi">仅 Wi-Fi 下同步</string>
     <string name="sync_sheet_bind_account">绑定教务账号</string>
     <string name="sync_sheet_zf">正方教务</string>
     <string name="sync_sheet_qidi">启迪教务</string>
@@ -35,4 +48,6 @@
     <string name="sync_sheet_bind_hint">凭据仅加密保存在本地设备。</string>
     <string name="sync_sheet_unbind">解除绑定</string>
     <string name="sync_sheet_unbind_failed">未能解除选中的绑定，请返回并核对当前账号。</string>
+    <string name="sync_sheet_clear_title">清空所有数据</string>
+    <string name="sync_sheet_clear_local_warning">将永久移除本机所有学期、课程、调课记录和教务账号绑定，并重置应用设置。此操作不可撤销，云端 WebDAV 备份不受影响。</string>
 </resources>

@@ -27,7 +27,10 @@ import kotlinx.coroutines.launch
 /** 一对页面共用同一进度。栈只在普通返回或系统提交时改变。 */
 @Stable
 internal class SettingsPageMotion(private val scope: CoroutineScope) {
-    class Layers(val parent: SettingsPage, val child: SettingsPage)
+    class Layers(val parent: SettingsPage, val child: SettingsPage) {
+        /** 同步抽屉曲线只服务同步主页与 WebDAV 的相邻页面。 */
+        val usesSyncDrawer = parent == SettingsPage.DataSync && child == SettingsPage.WebDavSync
+    }
 
     var layers by mutableStateOf<Layers?>(null)
         private set
@@ -97,11 +100,14 @@ internal class SettingsPageMotion(private val scope: CoroutineScope) {
             layers = null
             return
         }
-        val spec: FiniteAnimationSpec<Float> = if (reducedMotion) {
-            tween(DawnMotionTokens.DURATION_REDUCED_MS)
-        } else {
+        val spec: FiniteAnimationSpec<Float> = when {
+            reducedMotion -> tween(DawnMotionTokens.DURATION_REDUCED_MS)
+            pair.usesSyncDrawer -> tween(
+                DawnMotionTokens.DURATION_SYNC_DRAWER_MS,
+                easing = DawnMotionTokens.EaseSyncDrawer,
+            )
             // 收紧收敛阈值，消除动画结束置空 layers 时的末帧微跳。
-            spring(
+            else -> spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMedium,
                 visibilityThreshold = 0.001f,
@@ -117,20 +123,24 @@ internal class SettingsPageMotion(private val scope: CoroutineScope) {
     }
 
     /** 动画帧只更新图层和绘制，页面滚动和表单无需逐帧重组。 */
-    fun movePage(front: Boolean, direction: LayoutDirection): Modifier =
+    fun movePage(front: Boolean, direction: LayoutDirection, pair: Layers): Modifier =
         Modifier.graphicsLayer {
             val fraction = progress.coerceIn(0f, 1f)
             val sign = if (direction == LayoutDirection.Ltr) 1f else -1f
             translationX = if (reducedMotion) 0f else size.width * sign *
                 (if (front) 1f - fraction else -DawnMotionTokens.PAGE_BG_PARALLAX_FRACTION * fraction)
-            val scale = if (front || reducedMotion) 1f else
+            val scale = if (front || reducedMotion || pair.usesSyncDrawer) 1f else
                 1f - (1f - DawnMotionTokens.PAGE_BG_SCALE) * fraction
             scaleX = scale
             scaleY = scale
-            alpha = if (reducedMotion && front) fraction else 1f
+            alpha = when {
+                reducedMotion && front -> fraction
+                pair.usesSyncDrawer && !front && !reducedMotion -> 1f - (1f - 0.48f) * fraction
+                else -> 1f
+            }
         }.drawWithContent {
             drawContent()
-            if (!front && !reducedMotion) {
+            if (!front && !reducedMotion && !pair.usesSyncDrawer) {
                 drawRect(Color.Black.copy(alpha = DawnMotionTokens.PAGE_BG_SCRIM_ALPHA * progress.coerceIn(0f, 1f)))
             }
         }

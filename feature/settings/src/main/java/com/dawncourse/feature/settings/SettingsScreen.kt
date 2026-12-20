@@ -1,5 +1,10 @@
 package com.dawncourse.feature.settings
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.dawncourse.core.domain.edusync.EduSyncRun
+import com.dawncourse.core.domain.edusync.EduSyncState
+import com.dawncourse.core.domain.model.ScheduleScope
 import android.Manifest
 import android.text.format.DateUtils
 import androidx.compose.ui.draw.drawBehind
@@ -146,6 +151,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
     onOpenReminderDiagnostics: (() -> Unit)? = null,
     hasAvailableUpdate: Boolean,
+    onOpenEduSync: (() -> Unit)? = null,
     onRefreshWidget: (() -> Unit)? = null,
     onConfigureWidget: (() -> Unit)? = null,
     isNavigationTop: () -> Boolean = { true },
@@ -153,6 +159,7 @@ fun SettingsScreen(
     onShowCurrentVersion: () -> Boolean = { false },
     updateCheckFocusRequester: FocusRequester? = null,
     updateVersionFocusRequester: FocusRequester? = null,
+    eduPendingReview: EduSyncRun? = null,
     qqGroup: String? = null,
 ) {
     val settingsState = viewModel.settings.collectAsStateWithLifecycle()
@@ -214,7 +221,9 @@ fun SettingsScreen(
         mutableStateOf<SettingsSemesterEditor?>(null)
     }
     var dialogState by remember { mutableStateOf<SettingsDialogState>(SettingsDialogState.None) }
+    var showEduBindingSheet by remember { mutableStateOf(false) }
     val clearDataFocus = remember { FocusRequester() }
+    val syncBindingFocus = remember { FocusRequester() }
     val clearDataDialogVisible = dialogState == SettingsDialogState.ClearAllData ||
         clearDataState != SettingsClearDataState.Idle
     val returnClearDataFocus = if (clearDataDialogVisible) rememberDawnFeedbackFocusReturn(clearDataFocus) else null
@@ -257,7 +266,7 @@ fun SettingsScreen(
     fun canOperateLocalBackup(): Boolean = !localBackupBusy() && !viewModel.localBackupState.value.recoveryRequired &&
         viewModel.clearDataState.value == SettingsClearDataState.Idle
 
-    fun canLeavePage(): Boolean = screenPresent && dialogState == SettingsDialogState.None && semesterEditor == null &&
+    fun canLeavePage(): Boolean = screenPresent && dialogState == SettingsDialogState.None && !showEduBindingSheet && semesterEditor == null &&
         viewModel.clearDataState.value != SettingsClearDataState.Clearing &&
         when (currentPage) {
             SettingsPage.SemesterCalendar -> !calendarSaving
@@ -685,6 +694,8 @@ fun SettingsScreen(
     val aboutPalette = rememberDawnUpdatePalette()
     val syncPalette = rememberDawnSyncBackupPalette()
     val layers = pageMotion.layers
+    val syncChrome = currentPage.isSyncPage
+    val haptic = LocalHapticFeedback.current
     // 已回到设置根页时将下一次返回交给宿主，即使正文仍在完成退场。
     val handlesBack = isNavigationTop() && pageStack.size > 1
     val predictiveBack = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
@@ -708,7 +719,14 @@ fun SettingsScreen(
             val pair = pageMotion.beginBack(parent, page)
             var committed = false
             try {
-                events.collect { pageMotion.followBack(pair, it.progress) }
+                var thresholdReached = false
+                events.collect {
+                    pageMotion.followBack(pair, it.progress)
+                    if (!thresholdReached && it.progress >= 0.5f) {
+                        thresholdReached = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
                 if (isNavigationTop() && canLeavePage() && pageVisit == visit && currentPage == page) {
                     commitPop()
                     committed = true
@@ -737,7 +755,7 @@ fun SettingsScreen(
         stringResource(R.string.sync_home_webdav_today, formattedSuccess)
     } else formattedSuccess
     Scaffold(
-        containerColor = surfaces.page,
+        containerColor = if (syncChrome) syncPalette.surfaceL0 else surfaces.page,
         topBar = {
             SettingsTransitionTopAppBar(
                 currentPage = currentPage,
@@ -762,9 +780,13 @@ fun SettingsScreen(
                 val visit = pageVisit.takeIf { currentPage == page }
                 val ownsPage = remember(page, visit) { { ownsVisit(page, visit) } }
                 val visual = if (layers == null) Modifier
-                    else pageMotion.movePage(page == layers.child, layoutDirection)
+                    else pageMotion.movePage(page == layers.child, layoutDirection, layers)
                 SettingsPageLayer(active = ownsPage(), visualModifier = visual) {
-                    val pageColor = if (page == SettingsPage.About) aboutPalette.surfaceL0 else surfaces.page
+                    val pageColor = when {
+                        page.isSyncPage -> syncPalette.surfaceL0
+                        page == SettingsPage.About -> aboutPalette.surfaceL0
+                        else -> surfaces.page
+                    }
                     BoxWithConstraints(Modifier.fillMaxSize().background(pageColor)) {
                         val aboutMinHeight = (maxHeight - 26.dp).coerceAtLeast(0.dp)
                         fun guard(action: () -> Unit): () -> Unit = { if (ownsPage()) action() }
@@ -783,6 +805,7 @@ fun SettingsScreen(
                                     scroll = !pageOwnsScrolling,
                                     pageScroll = pageScroll,
                                     about = page == SettingsPage.About,
+                                    sync = page.isSyncPage,
                                 ) {
                                     when (page) {
                                         SettingsPage.Home -> {
@@ -927,42 +950,67 @@ fun SettingsScreen(
                                                 },
                                             )
                                         }
-                                        SettingsPage.DataSync -> SettingsDataSyncSection(
-                                            webDavConnection = webDavConnection,
-                                            webDavLastSuccess = webDavLastSuccess,
-                                            boundProvider = boundProvider,
-                                            legacyUnbindTarget = eduUnbindTarget?.takeIf(viewModel::canUnbindEduCredentials),
-                                            lastSyncDesc = lastSyncDesc,
-                                            clearDataFocus = clearDataFocus,
-                                            onShowDialog = { if (ownsPage() && canOperateLocalBackup()) dialogState = it },
-                                            onOpenWebDav = guard {
-                                                if (canOperateLocalBackup()) {
-                                                    navigateToPage(SettingsPage.WebDavSync)
-                                                    viewModel.refreshWebDavRemoteInfo()
-                                                }
-                                            },
-                                            localBackupContent = {
-                                                val visiblePreview = localBackupPreviewState
-                                                LocalBackupSection(
-                                                    state = localBackupState,
-                                                    previewState = visiblePreview,
-                                                    onExport = guard(::exportBackup),
-                                                    onImport = guard(::importBackup),
-                                                    onConfirmImport = { mode ->
-                                                    if (ownsPage() && canOperateLocalBackup() &&
-                                                        viewModel.localBackupPreviewState.value === visiblePreview
-                                                    ) {
-                                                        viewModel.confirmImportFromPreview(mode)
+                                        SettingsPage.DataSync -> {
+                                            val activeScope = activeTimetableContext?.let { active ->
+                                                active.semester?.let { ScheduleScope(active.profile.uuid, it.id) }
+                                            }
+                                            SettingsDataSyncSection(
+                                                boundProvider = boundProvider,
+                                                webDavConnection = webDavConnection,
+                                                webDavLastSuccess = webDavLastSuccess,
+                                                eduPendingCount = eduPendingReview?.takeIf {
+                                                    it.state == EduSyncState.CONFLICT_PENDING && it.invalidation == null &&
+                                                        it.lease.target.scope == activeScope && it.lease.provider == boundProvider
+                                                }?.reviewCount,
+                                                clearDataFocus = clearDataFocus,
+                                                bindingFocus = syncBindingFocus,
+                                                legacyUnbindTarget = eduUnbindTarget?.takeIf {
+                                                    it.matches(activeTimetableContext, boundProvider)
+                                                },
+                                                onOpenClearData = {
+                                                    if (ownsPage() && canOperateLocalBackup()) {
+                                                        dialogState = SettingsDialogState.ClearAllData
                                                     }
                                                 },
-                                            ) {
-                                                            viewModel.confirmImportFromPreview()
-                                                        }
-                                                    },
-                                                )
-                                            },
-                                            onExportCalendar = guard { if (canOperateLocalBackup()) exportCalendar() },
-                                        )
+                                                onOpenLegacyUnbind = { visibleTarget ->
+                                                    if (ownsPage() && isNavigationTop() && canOperateLocalBackup() &&
+                                                        dialogState == SettingsDialogState.None && !showEduBindingSheet &&
+                                                        viewModel.canUnbindEduCredentials(visibleTarget)
+                                                    ) {
+                                                        dialogState = SettingsDialogState.UnbindConfirm(visibleTarget)
+                                                    }
+                                                },
+                                                onOpenBinding = guard { if (canOperateLocalBackup()) showEduBindingSheet = true },
+                                                onOpenWebDav = guard {
+                                                    if (canOperateLocalBackup()) {
+                                                        navigateToPage(SettingsPage.WebDavSync)
+                                                        viewModel.refreshWebDavRemoteInfo()
+                                                    }
+                                                },
+                                                localBackupContent = {
+                                                    val visiblePreview = localBackupPreviewState
+                                                    LocalBackupSection(
+                                                        state = localBackupState,
+                                                        previewState = visiblePreview,
+                                                        onExport = guard(::exportBackup),
+                                                        onImport = guard(::importBackup),
+                                                        onConfirmImport = { mode ->
+                                                            val uri = visiblePreview.pendingUri
+                                                            if (ownsPage() && canOperateLocalBackup() &&
+                                                                viewModel.localBackupPreviewState.value === visiblePreview &&
+                                                                visiblePreview.success == true && uri != null
+                                                            ) {
+                                                                viewModel.importLocalBackup(uri, mode)
+                                                            }
+                                                        },
+                                                    )
+                                                },
+                                                onExportCalendar = guard { if (canOperateLocalBackup()) exportCalendar() }.takeIf { currentSemester != null },
+                                                onOpenEduSync = onOpenEduSync?.let { open ->
+                                                    guard { if (canOperateLocalBackup()) open() }
+                                                },
+                                            )
+                                        }
                                         SettingsPage.WebDavSync -> WebDavSyncSettingsPage(
                                             settings = settings,
                                             credentials = webDavCredentials,
@@ -1012,11 +1060,14 @@ fun SettingsScreen(
                     }
                 }
             }
-            Box(
-                Modifier.fillMaxWidth().height(16.dp).background(
-                    Brush.verticalGradient(listOf(surfaces.page, surfaces.page.copy(alpha = 0f))),
-                ),
-            )
+            if (!syncChrome) {
+                val topEdgeColor = if (currentPage == SettingsPage.About) aboutPalette.surfaceL0 else surfaces.page
+                Box(
+                    Modifier.fillMaxWidth().height(16.dp).background(
+                        Brush.verticalGradient(listOf(topEdgeColor, topEdgeColor.copy(alpha = 0f))),
+                    ),
+                )
+            }
         }
     }
 
@@ -1027,8 +1078,17 @@ fun SettingsScreen(
         context = context,
         clearDataBusy = clearDataState == SettingsClearDataState.Clearing,
         clearDataFocus = clearDataFocus,
+        bindingFocus = syncBindingFocus,
         onDismiss = { dialogState = SettingsDialogState.None },
     )
+
+    if (showEduBindingSheet && isNavigationTop()) {
+        EduAccountBindingSheet(
+            onDismiss = { showEduBindingSheet = false },
+            viewModel = viewModel,
+            returnFocusRequester = syncBindingFocus,
+        )
+    }
 
     semesterEditor?.let { editor ->
         val visit = pageVisit
@@ -1176,15 +1236,23 @@ private fun SettingsPageLayout(
     scroll: Boolean,
     pageScroll: NestedScrollConnection,
     about: Boolean = false,
+    sync: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val inset = if (about) 16.dp else rememberListInsets()
+    val inset = if (about || sync) 16.dp else rememberListInsets()
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val page = Modifier.widthIn(max = 632.dp).fillMaxSize()
-        val arrangement = Arrangement.spacedBy(if (about) 0.dp else 26.dp)
+        val arrangement = Arrangement.spacedBy(when {
+            about -> 0.dp
+            sync -> 18.dp
+            else -> 26.dp
+        })
         if (scroll) {
-            val padding = if (about) PaddingValues(start = inset, top = 10.dp, end = inset, bottom = 16.dp)
-                else PaddingValues(inset)
+            val padding = when {
+                sync -> PaddingValues(start = inset, top = 6.dp, end = inset, bottom = 28.dp)
+                about -> PaddingValues(start = inset, top = 10.dp, end = inset, bottom = 16.dp)
+                else -> PaddingValues(inset)
+            }
             SettingsScrollableColumn(pageScroll, page, padding, arrangement, content)
         } else {
             Column(
