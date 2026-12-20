@@ -95,7 +95,8 @@
       "evidenceUrl": "https://jxky.tskjxy.edu.cn/jwxt.htm",
       "entryCheckedOn": "2026-12-14",
       "capturePathPrefixes": [
-        "/kbcx/"
+        "/kbcx/",
+        "/jwglxt/kbcx/"
       ],
       "supports": [
         "name",

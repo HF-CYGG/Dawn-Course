@@ -203,6 +203,20 @@ class ImportDiagnosticPrivacyContractTest {
     }
 
     @Test
+    fun newNavigationCancelsTheExactDesktopProbeAndClosesHelp() {
+        val source = sourceFile("ImportScreen.kt")
+        val invalidation = source.substringAfter("fun invalidatePage()").substringBefore("fun launchBrowserCapture")
+        val desktop = source.substringAfter("LaunchedEffect(requestedMode, pageBusy").substringBefore("fun loadUrlIfValid")
+        assertTrue(invalidation.contains("clearModeRequest()"))
+        assertTrue(invalidation.contains("showImportSupport = false"))
+        assertTrue(invalidation.contains("diagnosticDocument = null"))
+        assertTrue(source.contains("modeProbeJob?.cancel()"))
+        assertTrue(desktop.contains("requestedMode === request && currentDocument(document)"))
+        assertTrue(desktop.indexOf("if (!current() || pageBusy") in 0 until desktop.indexOf("browser.loadUrl(desktopEntry)"))
+        assertTrue(source.contains("visible = !dockHidden") && source.contains("ImportBrowserDock("))
+    }
+
+    @Test
     fun leavingBrowserCancelsOnlyItsReadAndDoesNotReleaseAnotherOperation() {
         val viewModel = sourceFile("ImportViewModel.kt")
         val screen = sourceFile("ImportScreen.kt")

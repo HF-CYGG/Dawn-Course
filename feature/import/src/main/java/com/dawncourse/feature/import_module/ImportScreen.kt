@@ -80,6 +80,7 @@ import com.dawncourse.core.domain.model.ImportUndoPreview
 import com.dawncourse.core.domain.model.ImportApplyMode
 import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
+import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.util.runSuspendCatching
 import androidx.compose.runtime.*
@@ -114,6 +115,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -1115,6 +1117,7 @@ internal fun importDiagnosticRetry(
 private class ImportBrowserModeRequest(
     val document: ImportBrowserDocument,
     val mode: ImportBrowserMode,
+    val openSchedule: Boolean,
 )
 
 
@@ -1204,6 +1207,14 @@ private fun WebViewStep(
     var pendingBack by remember { mutableStateOf<WebImportPendingBack?>(null) }
     val pageBusy by remember { derivedStateOf { pageLoading || pendingBack != null } }
     var requestedMode by remember { mutableStateOf<ImportBrowserModeRequest?>(null) }
+    var modeProbeJob by remember { mutableStateOf<Job?>(null) }
+    var zhengfangEntryOrigin by remember { mutableStateOf<String?>(null) }
+    var legacyMobileAttempt by remember { mutableStateOf(false) }
+    var legacyMobileRecovery by remember { mutableStateOf(false) }
+    val legacyMobileUnavailable by rememberUpdatedState(stringResource(R.string.import_zhengfang_v9_mobile_details_unavailable))
+    val legacyMobileBlank by rememberUpdatedState(stringResource(R.string.import_zhengfang_v9_mobile_details_blank))
+    val legacyMobileInstructions by rememberUpdatedState(stringResource(R.string.import_zhengfang_v9_mobile_details_instructions))
+    val desktopEntryUnavailable by rememberUpdatedState(stringResource(R.string.import_zhengfang_v9_entry_unavailable))
     var modeReload by remember { mutableStateOf<ImportBrowserModeReload?>(null) }
     val isLoading by remember { derivedStateOf { pageBusy || requestedMode != null || modeReload != null } }
     var webProgress by remember { mutableIntStateOf(0) }
@@ -1276,6 +1287,8 @@ private fun WebViewStep(
 
     fun clearModeRequest() {
         requestedMode = null
+        modeProbeJob?.cancel()
+        modeProbeJob = null
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1496,9 +1509,22 @@ private fun WebViewStep(
         }
     }
 
+    /** 离开当前文档时同步清理旧页的临时导航状态及专用提示。 */
+    fun clearLegacyMobileNavigation() {
+        legacyMobileAttempt = false
+        legacyMobileRecovery = false
+        val message = viewModel.uiState.value.resultText
+        if (ownsBrowser() &&
+            (message == legacyMobileUnavailable || message == legacyMobileBlank || message == legacyMobileInstructions)
+        ) {
+            viewModel.updateResultText("")
+        }
+    }
+
     /** 显式导航可取消未完成的切档。POST 被拒绝时仍保留已显示的主文档。 */
     fun cancelBrowserModeChange(browser: WebView, stopReload: Boolean = true) {
         clearModeRequest()
+        zhengfangEntryOrigin = null
         if (modeReload == null) return
         modeReload = null
         if (stopReload) browser.stopLoading()
@@ -1578,6 +1604,7 @@ private fun WebViewStep(
         val target = history.getItemAtIndex(targetIndex) ?: return
         invalidatePage()
         clearPageHint()
+        clearLegacyMobileNavigation()
         cancelBrowserModeChange(browser)
         showModePostRejection = false
         resetConnectionForNavigation(browser, target.url.orEmpty())
@@ -1695,19 +1722,36 @@ private fun WebViewStep(
         pageLoading = true
     }
 
+    fun openTaishanMobilePage(browser: WebView, target: String, legacy: Boolean) {
+        clearLegacyMobileNavigation()
+        legacyMobileAttempt = legacy
+        zhengfangEntryOrigin = TAISHAN_ZHENGFANG_ORIGIN
+        modeReload = ImportBrowserModeReload(ImportBrowserMode.MOBILE)
+        prepareMainFrameLoad(target)
+        val ua = ImportBrowserMode.MOBILE.userAgent(defaultUserAgent)
+        if (browser.settings.userAgentString != ua) browser.settings.userAgentString = ua
+        if (legacy) viewModel.updateResultText(legacyMobileInstructions)
+        browser.loadUrl(target)
+    }
+
+    fun allowsMobileControls() = allowsTaishanZhengfangMobileControls(
+        schoolAdapter, modeEntry.key, genericProvider == TimetableHtmlProvider.ZHENGFANG || smart,
+    )
+
     fun canQueryModernOn(url: String): Boolean =
         (schoolAdapter != null || genericProvider == TimetableHtmlProvider.ZHENGFANG || smart) &&
             allowsTaishanZhengfangModernQuery(schoolAdapter, modeEntry.key, url)
 
     val canQueryModern = canQueryModernOn(browserAddress)
 
-    fun setBrowserMode(mode: ImportBrowserMode) {
+    fun setBrowserMode(mode: ImportBrowserMode, openSchedule: Boolean = false) {
         if (!ownsBrowser() || pendingBack != null || pageLoadFailed || modeReload != null || requestedMode != null) return
         showBrowserModeMenu = false
-        if (mode == modeEntry.mode) {
+        if (mode == modeEntry.mode && !openSchedule) {
             if (modeEntry.key == null) modeEntry = modePreferences.select(modeEntry, mode)
             return
         }
+        clearLegacyMobileNavigation()
         showModePostRejection = false
         invalidatePage()
         clearPageHint()
@@ -1718,7 +1762,7 @@ private fun WebViewStep(
             return
         }
         val url = allowedHttpUrl(browser.url) ?: return
-        requestedMode = ImportBrowserModeRequest(ImportBrowserDocument(browser, pageEpoch, url), mode)
+        requestedMode = ImportBrowserModeRequest(ImportBrowserDocument(browser, pageEpoch, url), mode, openSchedule)
     }
 
     // 当前文档完成加载后才读取快捷入口，重载同址也会取消原请求。
@@ -1731,8 +1775,34 @@ private fun WebViewStep(
         val mode = request.mode
         val ua = mode.userAgent(defaultUserAgent)
         val reloadUrl = importBrowserModeReloadUrl(allowedHttpUrl(document.url), pageBusy, browser.progress)
+        val explicit = request.openSchedule
+        val entryReceipt = reloadUrl?.takeIf {
+            mode == ImportBrowserMode.DESKTOP && allowsZhengfangV9Entry(schoolAdapter, modeEntry.key, it)
+        }?.let {
+            val probe = async(start = CoroutineStart.LAZY) { readZhengfangV9Entry(browser, it) }
+            modeProbeJob = probe
+            try {
+                probe.await()
+            } finally {
+                if (modeProbeJob === probe) modeProbeJob = null
+            }
+        }
+        if (!current() || pageBusy || browser.progress != 100) return@LaunchedEffect
+        val desktopEntry = reloadUrl?.let { zhengfangV9DesktopEntry(it, entryReceipt, schoolAdapter) }
+            ?.let(::allowedHttpUrl)
         requestedMode = null
-        if (browser.settings.userAgentString != ua && reloadUrl != null) {
+        if (desktopEntry != null) {
+            zhengfangEntryOrigin = SchoolCatalogUrls.httpsOrigin(desktopEntry)
+            modeReload = ImportBrowserModeReload(mode)
+            prepareMainFrameLoad(desktopEntry)
+            browser.settings.userAgentString = ua
+            browser.loadUrl(desktopEntry)
+        } else if (explicit && (entryReceipt != "3" || browser.settings.userAgentString == ua)) {
+            viewModel.updateResultText(desktopEntryUnavailable)
+        } else if (browser.settings.userAgentString != ua && reloadUrl != null) {
+            if (entryReceipt == "3") {
+                zhengfangEntryOrigin = SchoolCatalogUrls.httpsOrigin(reloadUrl)
+            }
             modeReload = ImportBrowserModeReload(mode)
             invalidatePage()
             clearPageHint()
@@ -1770,6 +1840,7 @@ private fun WebViewStep(
             return
         }
         if (browser == null) return
+        clearLegacyMobileNavigation()
         val previousLoadPending = isLoading
         invalidatePage()
         cancelBrowserModeChange(browser)
@@ -2072,11 +2143,42 @@ private fun WebViewStep(
     val canOpenPersonal = (schoolAdapter != null || genericProvider == TimetableHtmlProvider.ZHENGFANG ||
         pageHint == WebImportPageHint.ZHENGFANG_PENDING) &&
         allowsZhengfangV9Entry(schoolAdapter, modeEntry.key, browserAddress)
+    val canOpenMobileDetails = allowsMobileControls() &&
+        zhengfangV9MobileDetailsEntry(browserAddress, modeEntry.key, schoolAdapter) != null
+    val canReturnModern = allowsMobileControls() && !canQueryModern &&
+        (legacyMobileAttempt || legacyMobileRecovery ||
+            allowsTaishanZhengfangMobileReview(schoolAdapter, modeEntry.key, browserAddress))
+    fun openLegacyDetails() {
+        val browser = webView ?: return
+        if (!ownsBrowser() || !allowsMobileControls() ||
+            pendingBack != null || modeReload != null || requestedMode != null ||
+            pageBusy || pageLoadFailed
+        ) return
+        val target = browser.url?.let { zhengfangV9MobileDetailsEntry(it, modeEntry.key, schoolAdapter) }
+            ?.let(::allowedHttpUrl)
+        if (target == null || browser.progress != 100) {
+            viewModel.updateResultText(legacyMobileUnavailable)
+            return
+        }
+        openTaishanMobilePage(browser, target, legacy = true)
+    }
+
+    fun returnModernPage() {
+        val browser = webView ?: return
+        if (!ownsBrowser() || !allowsMobileControls() || (!legacyMobileAttempt && !legacyMobileRecovery &&
+                !allowsTaishanZhengfangMobileReview(schoolAdapter, modeEntry.key, browser.url.orEmpty()))
+        ) return
+        val target = allowedHttpUrl(TAISHAN_ZHENGFANG_MOBILE_OVERVIEW) ?: return
+        browser.stopLoading()
+        openTaishanMobilePage(browser, target, legacy = false)
+    }
+
     fun reloadOrStop() {
         val browser = webView ?: return
         if (!ownsBrowser() || pendingBack != null) return
         val currentUrl = browser.url
         val url = allowedHttpUrl(currentUrl ?: browserAddress) ?: return
+        clearLegacyMobileNavigation()
         showModePostRejection = false
         if (isLoading) {
             if (requestedMode != null && modeReload == null && !pageBusy) {
@@ -2245,6 +2347,27 @@ private fun WebViewStep(
                     }
                 },
             )
+            if (canOpenPersonal) DropdownMenuItem(
+                text = { Text(stringResource(R.string.import_zhengfang_v9_open_personal)) },
+                enabled = canExtract && !pageLoadFailed,
+                onClick = { setBrowserMode(ImportBrowserMode.DESKTOP, openSchedule = true) },
+            )
+            if (canOpenMobileDetails) DropdownMenuItem(
+                text = { Text(stringResource(R.string.import_zhengfang_v9_open_mobile_details)) },
+                enabled = canExtract && !pageLoadFailed && webProgress == 100,
+                onClick = {
+                    showBrowserModeMenu = false
+                    openLegacyDetails()
+                },
+            )
+            if (canReturnModern) DropdownMenuItem(
+                text = { Text(stringResource(R.string.import_zhengfang_v9_mobile_return_modern)) },
+                enabled = canExtract,
+                onClick = {
+                    showBrowserModeMenu = false
+                    returnModernPage()
+                },
+            )
             if (showQiangZhiHint) DropdownMenuItem(
                 text = { Text(stringResource(R.string.import_v2_qiangzhi_switch)) },
                 enabled = canExtract,
@@ -2313,11 +2436,13 @@ private fun WebViewStep(
                     tag = {
                         if (webView === this) {
                             viewModel.cancelBrowserImportRead(browserSession)
+                            clearLegacyMobileNavigation()
                             pendingBack = null
                             pageLoading = false
                             modeHistory.clear()
                             syncHistoryUserAgent = false
                             clearModeRequest()
+                            zhengfangEntryOrigin = null
                             modeReload = null
                             showModePostRejection = false
                             awaitHintNavigation()
@@ -2372,6 +2497,26 @@ private fun WebViewStep(
                     }
 
                     webViewClient = object : WebViewClient() {
+                        private fun blockZhengfangEntryRedirect(view: WebView?, url: String): Boolean {
+                            val origin = zhengfangEntryOrigin ?: return false
+                            if (view == null || view !== webView ||
+                                SchoolCatalogUrls.httpsOrigin(url) == origin
+                            ) return false
+                            // 只限制 App 主动打开个人课表产生的导航链，用户仍可从原页面手动登录。
+                            val mobileEntry = allowsMobileControls() &&
+                                (legacyMobileAttempt || modeReload?.mode == ImportBrowserMode.MOBILE)
+                            legacyMobileRecovery = mobileEntry && legacyMobileAttempt
+                            legacyMobileAttempt = false
+                            zhengfangEntryOrigin = null
+                            modeReload = null
+                            pageLoading = false
+                            syncHistoryUserAgent = true
+                            syncBrowserUserAgentWhenIdle(view)
+                            invalidatePage()
+                            viewModel.updateResultText(if (mobileEntry) legacyMobileUnavailable else desktopEntryUnavailable)
+                            return true
+                        }
+
                         private fun prepareHintNavigation(view: WebView?, targetUrl: String, redirect: Boolean = false) {
                             if (view !== webView) return
                             invalidatePage()
@@ -2390,6 +2535,7 @@ private fun WebViewStep(
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                             if (!ownsBrowser()) return true
                             val url = request?.url?.toString().orEmpty()
+                            if (request?.isForMainFrame == true && blockZhengfangEntryRedirect(view, url)) return true
                             if (url == "about:blank") {
                                 if (view === webView && request?.isForMainFrame == true) {
                                     invalidatePage()
@@ -2400,6 +2546,7 @@ private fun WebViewStep(
                             }
                             val blocked = !isAllowedNavigation(url, request?.isForMainFrame == true)
                             if (!blocked && view === webView && request?.isForMainFrame == true) {
+                                if (request.hasGesture() && !request.isRedirect) clearLegacyMobileNavigation()
                                 prepareHintNavigation(view, url, request.isRedirect)
                                 resetConnectionForNavigation(view, url, request.isRedirect)
                             }
@@ -2410,6 +2557,7 @@ private fun WebViewStep(
                         override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                             if (!ownsBrowser()) return true
                             val targetUrl = url.orEmpty()
+                            if (blockZhengfangEntryRedirect(view, targetUrl)) return true
                             if (targetUrl == "about:blank") {
                                 if (view === webView) {
                                     invalidatePage()
@@ -2452,6 +2600,11 @@ private fun WebViewStep(
                             if (ownsBrowser() && view != null && view === webView) {
                                 val switching = modeReload != null || requestedMode != null
                                 if (switching) {
+                                    if (legacyMobileAttempt && allowsMobileControls()) {
+                                        legacyMobileAttempt = false
+                                        legacyMobileRecovery = true
+                                        viewModel.updateResultText(legacyMobileUnavailable)
+                                    }
                                     cancelBrowserModeChange(view, stopReload = false)
                                     showModePostRejection = true
                                 }
@@ -2467,6 +2620,11 @@ private fun WebViewStep(
                             ) return false
                             // 加载期间 view.url 可能仍是上一页。用已收到的主帧开始或重定向地址核对错误回执。
                             if (!hintSession.failNavigation(request.url.toString())) return false
+                            val failedLegacy = allowsMobileControls() && (legacyMobileAttempt ||
+                                allowsTaishanZhengfangMobileReview(schoolAdapter, modeEntry.key, request.url.toString()))
+                            legacyMobileRecovery = failedLegacy
+                            legacyMobileAttempt = false
+                            zhengfangEntryOrigin = null
                             if (modeReload != null) cancelBrowserModeChange(view)
                             pageLoadFailed = true
                             pageLoading = false
@@ -2474,13 +2632,17 @@ private fun WebViewStep(
                             invalidatePage()
                             clearPageHint()
                             clearConnectionIndicator()
-                            viewModel.updateResultText(resources.getString(R.string.import_v2_page_load_failed))
+                            viewModel.updateResultText(
+                                if (failedLegacy) legacyMobileUnavailable
+                                else resources.getString(R.string.import_v2_page_load_failed),
+                            )
                             return true
                         }
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             super.onPageStarted(view, url, favicon)
                             if (!ownsBrowser() || view !== webView) return
+                            if (!legacyMobileAttempt && !hintSession.hasFailed) clearLegacyMobileNavigation()
                             showModePostRejection = false
                             modeReload = modeReload?.copy(started = true)
                             hintSession.startNavigation(url)
@@ -2542,7 +2704,10 @@ private fun WebViewStep(
                             if (!ownsBrowser() || view == null || view !== webView || url == null ||
                                 !hintSession.finishNavigation(url)
                             ) return
+                            val openedLegacy = legacyMobileAttempt
+                            legacyMobileAttempt = false
                             pageLoading = false
+                            zhengfangEntryOrigin = null
                             pendingBack?.let { back ->
                                 val history = view.copyBackForwardList()
                                 if (history.currentIndex in 0 until back.fromIndex) finishBrowserBack(view, history)
@@ -2565,6 +2730,33 @@ private fun WebViewStep(
                                 if (hintRequest == null && pageHint == WebImportPageHint.UNKNOWN) requestHint(view)
                             }
                             if (schoolAdapter == null) viewModel.updateWebUrl(url)
+                            val legacyPage = taishanZhengfangPage(url) == TAISHAN_ZHENGFANG_MOBILE_TERM &&
+                                allowsTaishanZhengfangMobileReview(schoolAdapter, modeEntry.key, url)
+                            if (allowsMobileControls() && (openedLegacy || legacyPage) && !pageLoadFailed && view.url == url) {
+                                legacyMobileRecovery = !legacyPage
+                                // 空文档可能没有可见提交回调，结束旧页切换后仍允许返回新版。
+                                if (modeReload?.mode == ImportBrowserMode.MOBILE) {
+                                    modeReload = null
+                                    syncHistoryUserAgent = true
+                                    syncBrowserUserAgentWhenIdle(view)
+                                }
+                                if (!legacyPage) {
+                                    viewModel.updateResultText(legacyMobileUnavailable)
+                                } else {
+                                    val epoch = pageEpoch
+                                    fun currentLegacy() = ownsBrowser() && view === webView && view.url == url &&
+                                        epoch == pageEpoch && !pageLoadFailed && allowsMobileControls()
+                                    browserScope.launch {
+                                        // 给旧页的站内渲染一个短窗口。只观察可见正文，不读取表单和课程内容。
+                                        delay(1_250)
+                                        if (!currentLegacy()) return@launch
+                                        val blank = isZhengfangLegacyDocumentBlank(view)
+                                        if (currentLegacy() && blank) {
+                                            viewModel.updateResultText(legacyMobileBlank)
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         override fun onRenderProcessGone(
