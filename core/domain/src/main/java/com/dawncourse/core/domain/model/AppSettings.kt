@@ -118,6 +118,9 @@ data class AppSettings(
     /** 已保存的课程显示简称，以课程主键为索引。缺项时显示课程原名。 */
     val courseShortNames: Map<Long, String> = emptyMap(),
 ) {
+    /** 可见的自定义简称所引用的课程 ID，用于保护只读课表投影。 */
+    fun courseIdsWithShortNames(): Set<Long> = courseShortNames.filterValues(String::isNotBlank).keys
+
     companion object {
         /** 与旧版实际显示的课程卡片一致。 */
         const val DEFAULT_CARD_CORNER_RADIUS = 12

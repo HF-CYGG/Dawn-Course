@@ -40,6 +40,7 @@ class CourseCalendarRepositoryImpl @Inject constructor(
         lastDate: LocalDate,
         zoneId: ZoneId,
         sectionTimes: List<SectionTime>,
+        protectedCourseIds: Set<Long>,
     ): Result<List<CourseOccurrence>> = runSuspendCatching {
         val (semester, courses, policy) = database.withTransaction {
             val semester = requireNotNull(database.semesterDao().getSemesterById(semesterId)) { "目标学期不存在" }
@@ -47,7 +48,7 @@ class CourseCalendarRepositoryImpl @Inject constructor(
             val policy = readPolicy(semesterId)
             Triple(semester.toDomain(), courses.map { it.toDomain() }, policy)
         }
-        resolveOccurrences(semester, courses, firstDate, lastDate, zoneId, sectionTimes, policy)
+        resolveOccurrences(semester, courses, firstDate, lastDate, zoneId, sectionTimes, policy, protectedCourseIds)
     }
 
     override suspend fun savePolicy(semesterId: Long, policy: CourseCalendarPolicy): Result<Unit> =

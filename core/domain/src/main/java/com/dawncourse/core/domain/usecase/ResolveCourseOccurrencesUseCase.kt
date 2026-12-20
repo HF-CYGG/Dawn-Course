@@ -8,6 +8,7 @@ import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.collapseEquivalentCourses
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -25,11 +26,15 @@ class ResolveCourseOccurrencesUseCase @Inject constructor() {
         zoneId: ZoneId,
         sectionTimes: List<SectionTime>,
         policy: CourseCalendarPolicy = CourseCalendarPolicy(),
+        protectedCourseIds: Set<Long> = emptySet(),
     ): List<CourseOccurrence> {
         val semesterStart = Instant.ofEpochMilli(semester.startDate).atZone(zoneId).toLocalDate()
         val semesterCourses = courses.filter { it.semesterId == semester.id }
         val teachingWeeks = teachingWeekLimit(semester.weekCount, semesterCourses.maxOfOrNull(Course::endWeek))
-        val coursesByDay = semesterCourses.groupBy(Course::dayOfWeek)
+        val projectionProtectedIds = policy.occurrenceOverrides.mapTo(protectedCourseIds.toHashSet()) { it.courseId }
+        // 导入预览为草稿分配临时 ID，草稿的确认由导入入口负责。
+        semesterCourses.filter { it.id <= 0 }.mapTo(projectionProtectedIds, Course::id)
+        val coursesByDay = semesterCourses.collapseEquivalentCourses(projectionProtectedIds).groupBy(Course::dayOfWeek)
         val coursesById = semesterCourses.filter { it.id > 0 }.associateBy(Course::id)
         val overrides = policy.occurrenceOverrides.filterNot { it.additional }
             .associateBy { CourseOccurrenceId(it.courseId, it.originalDate, it.sourceVariant) }

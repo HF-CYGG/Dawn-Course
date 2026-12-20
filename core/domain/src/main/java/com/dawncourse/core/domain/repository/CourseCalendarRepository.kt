@@ -36,5 +36,6 @@ interface CourseCalendarRepository {
         lastDate: LocalDate,
         zoneId: ZoneId,
         sectionTimes: List<SectionTime>,
+        protectedCourseIds: Set<Long> = emptySet(),
     ): Result<List<CourseOccurrence>>
 }
