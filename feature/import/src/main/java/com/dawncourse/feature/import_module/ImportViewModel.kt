@@ -92,12 +92,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URI
 import java.net.URLEncoder
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.time.temporal.TemporalAdjusters
 import java.util.UUID
 import javax.inject.Inject
 
@@ -126,7 +124,7 @@ internal const val CLOUD_EMPTY_RESULT = "cloud_empty_result"
  * @property htmlContent 解析的 HTML 原始内容
  * @property webUrl 当前 WebView 加载的 URL
  * @property parsedCourses 已解析出的课程列表 (临时数据)
- * @property semesterStartDate 学期开始日期 (时间戳)
+ * @property semesterStartDate 新建学期的本地日首 Unix 毫秒时间戳，无设置时沿用导入预览的兜底日期。
  * @property weekCount 学期总周数
  * @property detectedMaxSection 检测到的最大节次 (用于自动设置作息表)
  * @property courseDuration 单节课时长 (分钟)
@@ -219,6 +217,8 @@ data class ImportUiState(
     val pendingChanges: ImportChangePreview? = null,
     val lastBatchId: String? = null,
     val commitFinished: Boolean = false,
+    /** 草稿日期来自用户配置或来源提供的日期，独立于校历确认和预览兜底。 */
+    val hasConfiguredDraftStartDate: Boolean = false,
 ) {
     /** 直达网页步骤时为无来源的会话补齐通用提供方选择。 */
     internal fun needsGenericTimetableChoice(): Boolean = webSchoolAdapter == null && genericWebProvider == null && !smartWebImport
@@ -334,7 +334,7 @@ class ImportViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(ImportUiState(
         lastBatchId = lastImportBatch(application),
-    ))
+    ).withReviewSourceDate())
     val uiState = _uiState.asStateFlow()
 
     // 暂存与弹窗展示相同的课表内容，用于用户确认后的实际提交。
@@ -353,8 +353,6 @@ class ImportViewModel @Inject constructor(
     private val clientVersion by lazy { buildClientVersion() }
     
     init {
-        // 初始化学期开始日期为本周一 (符合大多数导入场景)
-        _uiState.update { it.copy(semesterStartDate = currentWeekStart()) }
         viewModelScope.launch {
             val lastImportUrl = runSuspendCatching {
                 settingsRepository.settings.first().lastImportUrl
@@ -387,7 +385,7 @@ class ImportViewModel @Inject constructor(
             }
         }
         _uiState.update { 
-            it.copy(
+            it.withReviewSourceDate().copy(
                 step = step,
                 webSchoolAdapter = null,
                 genericWebProvider = null,
@@ -402,9 +400,6 @@ class ImportViewModel @Inject constructor(
                 htmlFileProvider = null,
                 htmlFileProviderLocked = false,
                 htmlFileSchoolLabel = null,
-                sourceAcademicTerm = null,
-                sourceStartDateConfirmed = false,
-                semesterStartDate = if (it.sourceAcademicTerm != null) currentWeekStart() else it.semesterStartDate,
                 htmlContent = "",
                 resultText = "",
                 isLoading = false,
@@ -897,17 +892,26 @@ class ImportViewModel @Inject constructor(
     }
     
     /**
-     * 更新学期设置
+     * 更新新建学期的草稿设置。
      *
-     * @param startDate 学期开始时间戳 (UTC)
+     * @param startDate 本地开学日开始时刻的 Unix 毫秒时间戳。
      * @param weeks 学期总周数
+     * @param confirmedDate 用户是否显式确认开学日期。
      */
     fun updateSemesterSettings(startDate: Long, weeks: Int, confirmedDate: Boolean = false) {
         _uiState.update {
-            it.copy(
+            if (it.destination is ImportDestination.OverwriteSemester) it else it.copy(
                 semesterStartDate = startDate, weekCount = weeks,
                 sourceStartDateConfirmed = it.sourceStartDateConfirmed || confirmedDate,
+                hasConfiguredDraftStartDate = it.hasConfiguredDraftStartDate || confirmedDate,
             )
+        }
+    }
+
+    /** 周数调整只更新草稿周数，日期及来源确认沿用原状态。 */
+    internal fun updateReviewWeekCount(weeks: Int) {
+        _uiState.update {
+            if (it.destination is ImportDestination.OverwriteSemester) it else it.copy(weekCount = weeks)
         }
     }
     
@@ -2344,25 +2348,18 @@ class ImportViewModel @Inject constructor(
             } else emptyList()
             val importedTimes = schoolPreview?.sectionTimes.orEmpty()
             val previewTimes = importedTimes.ifEmpty { configured.ifEmpty { suggestion } }
-            state.copy(
+            state.withReviewSourceDate(sourceAcademicTerm, schoolPreview?.semesterStartDate).copy(
                 isLoading = false, step = ImportStep.Review, parsedCourses = courses,
                 detectedMaxSection = maxOf(sectionCount, previewTimes.size),
                 weekCount = schoolPreview?.totalWeeks ?: courses.maxOf { it.endWeek.coerceIn(1, MAX_WEEKS) },
                 sectionTimes = previewTimes,
                 generatedSectionTimes = suggestion.isNotEmpty(),
-                semesterStartDate = schoolPreview?.semesterStartDate?.atStartOfDay(ZoneId.systemDefault())
-                    ?.toInstant()?.toEpochMilli() ?: state.semesterStartDate,
-                sourceAcademicTerm = sourceAcademicTerm,
-                sourceStartDateConfirmed = false,
                 parsePipelineStage = if (cloudTaskId == null) ParsePipelineStage.IDLE else ParsePipelineStage.CLOUD_SUCCESS,
                 parseFailureType = "", latestLlmTaskId = cloudTaskId.orEmpty(), resultText = message,
             )
         }
         return true
     }
-
-    private fun currentWeekStart(): Long = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     /**
      * 根据当前设置生成默认作息时间表

@@ -108,8 +108,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONTokener
 import java.time.format.DateTimeFormatter
 import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.Instant
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
@@ -2002,23 +2000,23 @@ private fun ReviewStep(
             current.parsedCourses === uiState.parsedCourses &&
             (current === uiState || current.copy(newProfileName = uiState.newProfileName) == uiState)
     }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimeSettingDialog by remember { mutableStateOf(false) }
+    val isDraftDestination = uiState.destination !is ImportDestination.OverwriteSemester
+    var showDatePicker by remember(uiState.destination) { mutableStateOf(false) }
+    var showTimeSettingDialog by remember(uiState.destination) { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
-    val datePickerState = rememberDatePickerState(
-        initialSelectedDateMillis = Instant.ofEpochMilli(uiState.semesterStartDate).atZone(zone).toLocalDate()
-            .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-    )
 
-    if (active && showDatePicker) {
+    if (active && isDraftDestination && showDatePicker) {
+        // 每次打开按当前配置初始化，取消的选择随本次弹窗丢弃。
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = uiState.reviewStartDate(zone)?.toImportDatePickerMillis(),
+        )
         DawnDatePickerDialog(
             state = datePickerState,
             onDismissRequest = { showDatePicker = false },
             onConfirm = {
                 datePickerState.selectedDateMillis?.takeIf { canEditReview() }?.let { timestamp ->
-                    val selected = Instant.ofEpochMilli(timestamp).atOffset(ZoneOffset.UTC).toLocalDate()
                     viewModel.updateSemesterSettings(
-                        selected.atStartOfDay(zone).toInstant().toEpochMilli(), uiState.weekCount, confirmedDate = true,
+                        timestamp.toImportSemesterStartMillis(zone), uiState.weekCount, confirmedDate = true,
                     )
                 }
                 showDatePicker = false
@@ -2026,7 +2024,7 @@ private fun ReviewStep(
         )
     }
 
-    if (active && showTimeSettingDialog) {
+    if (active && isDraftDestination && showTimeSettingDialog) {
         BatchGenerateTimeDialog(
             maxDailySections = uiState.reviewSectionCount(),
             initialDuration = uiState.courseDuration,
@@ -2062,9 +2060,9 @@ private fun ReviewStep(
         onDone = { if (canUseReview() && uiState.commitFinished) onDone() },
         onUndo = { if (canUseReview() && uiState.lastBatchId != null) viewModel.undoLastImport() },
         onConfirm = { if (canEditReview()) viewModel.requestImportConfirmation() },
-        onUpdateSemester = { start, weeks -> if (canEditReview()) viewModel.updateSemesterSettings(start, weeks) },
-        onOpenDatePicker = { if (canEditReview()) showDatePicker = true },
-        onOpenTimeSettings = { if (canEditReview()) showTimeSettingDialog = true },
+        onUpdateWeekCount = { if (isDraftDestination && canEditReview()) viewModel.updateReviewWeekCount(it) },
+        onOpenDatePicker = { if (isDraftDestination && canEditReview()) showDatePicker = true },
+        onOpenTimeSettings = { if (isDraftDestination && canEditReview()) showTimeSettingDialog = true },
         onSelectNewSemester = { id -> if (canEditReview()) viewModel.selectNewSemesterDestination(id) },
         onSelectNewProfile = { if (canEditReview()) viewModel.selectNewProfileDestination() },
         onNewProfileNameChange = { name -> if (canEditNewProfileName()) viewModel.updateNewProfileName(name) },
@@ -2108,7 +2106,7 @@ private fun RefinedReviewScreen(
     onDone: () -> Unit,
     onUndo: () -> Unit,
     onConfirm: () -> Unit,
-    onUpdateSemester: (Long, Int) -> Unit,
+    onUpdateWeekCount: (Int) -> Unit,
     onOpenDatePicker: () -> Unit,
     onOpenTimeSettings: () -> Unit,
     onSelectNewSemester: (Long) -> Unit,
@@ -2282,7 +2280,7 @@ private fun RefinedReviewScreen(
                             onToggle = { isConfigExpanded = !isConfigExpanded },
                             onOpenDatePicker = onOpenDatePicker,
                             onOpenTimeSettings = onOpenTimeSettings,
-                            onUpdateSemester = onUpdateSemester,
+                            onUpdateWeekCount = onUpdateWeekCount,
                         )
                     }
                 }
@@ -2716,7 +2714,7 @@ fun ConfigSection(
     onToggle: () -> Unit,
     onOpenDatePicker: () -> Unit,
     onOpenTimeSettings: () -> Unit,
-    onUpdateSemester: (Long, Int) -> Unit,
+    onUpdateWeekCount: (Int) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val surfaces = rememberDawnSurfacePalette()
@@ -2726,9 +2724,13 @@ fun ConfigSection(
         animationSpec = if (reducedMotion) snap() else DawnMotionTokens.snappySpring(),
         label = "importConfigExpand",
     )
-    val date = Instant.ofEpochMilli(uiState.semesterStartDate).atZone(ZoneId.systemDefault()).toLocalDate()
     val locale = LocalConfiguration.current.locales[0]
-    val dateStr = date.format(DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale))
+    val formatter = remember(locale) {
+        DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale)
+    }
+    val date = uiState.reviewStartDate(ZoneId.systemDefault())?.format(formatter)
+        ?: stringResource(R.string.import_review_start_date_unset)
+    val dateLabel = stringResource(R.string.import_review_start_date, date)
     val count = if (uiState.sectionTimes.isNotEmpty()) uiState.sectionTimes.size else uiState.detectedMaxSection
     val expandedLabel = stringResource(R.string.import_v2_expanded)
     val collapsedLabel = stringResource(R.string.import_v2_collapsed)
@@ -2751,11 +2753,7 @@ fun ConfigSection(
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = if (uiState.sourceAcademicTerm != null && !uiState.sourceStartDateConfirmed) {
-                        stringResource(R.string.import_v2_date_needed)
-                    } else {
-                        stringResource(R.string.import_v2_current_date, dateStr)
-                    },
+                    text = dateLabel,
                     style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
                 )
                 Text(
@@ -2787,12 +2785,12 @@ fun ConfigSection(
                 ) {
                     Icon(Icons.Default.DateRange, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.import_v2_edit_date))
+                    Text(dateLabel, style = MaterialTheme.typography.labelLarge.tabularNumbers())
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.import_v2_week_count), modifier = Modifier.weight(1f))
                     FilledIconButton(
-                        onClick = { onUpdateSemester(uiState.semesterStartDate, uiState.weekCount - 1) },
+                        onClick = { onUpdateWeekCount(uiState.weekCount - 1) },
                         enabled = canEditDetails && uiState.weekCount > 1,
                     ) { Icon(Icons.Default.Remove, stringResource(R.string.import_v2_less_weeks)) }
                     Text(
@@ -2802,7 +2800,7 @@ fun ConfigSection(
                         textAlign = TextAlign.Center,
                     )
                     FilledIconButton(
-                        onClick = { onUpdateSemester(uiState.semesterStartDate, uiState.weekCount + 1) },
+                        onClick = { onUpdateWeekCount(uiState.weekCount + 1) },
                         enabled = canEditDetails && uiState.weekCount < MAX_WEEKS,
                     ) { Icon(Icons.Default.Add, stringResource(R.string.import_v2_more_weeks)) }
                 }

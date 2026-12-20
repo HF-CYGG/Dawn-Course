@@ -4,6 +4,7 @@ import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.ImportCourseChange
+import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.MAX_SECTIONS
 import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.SectionTime
@@ -15,6 +16,51 @@ import com.dawncourse.feature.import_module.model.toDomainCourse
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
+
+/**
+ * 初始化或清空草稿的来源日期，统一更新显示状态、周网格基准和确认状态。
+ *
+ * @param academicTerm 来源学期，空值表示来源没有提供可核对的学期。
+ * @param sourceStartDate 来源提供的有效公历日，空值时使用当地本周一生成预览。
+ * @param zone 将公历日换算为学期本地日首的时区。
+ * @param today [zone] 中的当前公历日。
+ */
+internal fun ImportUiState.withReviewSourceDate(
+    academicTerm: String? = null,
+    sourceStartDate: LocalDate? = null,
+    zone: ZoneId = ZoneId.systemDefault(),
+    today: LocalDate = LocalDate.now(zone),
+): ImportUiState {
+    val previewStartDate = sourceStartDate ?: today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    return copy(
+        sourceAcademicTerm = academicTerm,
+        sourceStartDateConfirmed = false,
+        hasConfiguredDraftStartDate = sourceStartDate != null,
+        semesterStartDate = previewStartDate.atStartOfDay(zone).toInstant().toEpochMilli(),
+    )
+}
+
+/** 显示当前落点的真实开学日，预览兜底和仍在读取的既有学期视为未设置。 */
+internal fun ImportUiState.reviewStartDate(zone: ZoneId): LocalDate? {
+    val timestamp = when (val target = destination) {
+        is ImportDestination.OverwriteSemester -> targetSemester
+            ?.takeIf { it.id == target.semesterId && it.profileId == target.profileId }?.startDate
+        else -> semesterStartDate.takeIf { hasConfiguredDraftStartDate }
+    }
+    return timestamp?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+}
+
+/** Material 日期选择器用 UTC 日首表示公历日，无日期时由日历显示默认月份。 */
+internal fun LocalDate.toImportDatePickerMillis(): Long =
+    atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+/** 先按 UTC 解出所选公历日，再存为本地日首，避免跨时区时偏移一天。 */
+internal fun Long.toImportSemesterStartMillis(zone: ZoneId): Long =
+    Instant.ofEpochMilli(this).atOffset(ZoneOffset.UTC).toLocalDate()
+        .atStartOfDay(zone).toInstant().toEpochMilli()
 
 /** 草稿错误可逐项修正，教师与地点仍沿用业务模型的可选语义。 */
 internal fun Course.importProblems(weeks: Int, sections: Int): List<String> = buildList {

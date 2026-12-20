@@ -5,6 +5,7 @@ import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.DatedSectionTimes
 import com.dawncourse.core.domain.model.ImportCourseChange
+import com.dawncourse.core.domain.model.ImportApplyMode
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
@@ -25,6 +26,86 @@ class ImportReviewPolicyTest {
     private val zone = ZoneId.of("America/Los_Angeles")
     private val monday = LocalDate.of(2026, 9, 7)
     private val semester = Semester(42L, 4L, "合成学期", monday.atStartOfDay(zone).toInstant().toEpochMilli(), 10)
+
+    @Test
+    fun newSourceWithoutDateResetsThePreviousManualDateForDisplayAndProjection() {
+        val manualDate = monday.minusWeeks(3)
+        val previousDraft = ImportUiState(
+            step = ImportStep.Review,
+            destination = ImportDestination.NewSemester(semester.profileId),
+            semesterStartDate = manualDate.atStartOfDay(zone).toInstant().toEpochMilli(),
+            hasConfiguredDraftStartDate = true,
+            sourceStartDateConfirmed = true,
+        )
+        assertEquals(manualDate, previousDraft.reviewStartDate(zone))
+
+        // 返回时仍是上周，进入新来源时预览基准重新按当地当前周计算。
+        val previousWeek = monday.minusWeeks(1)
+        val afterBack = previousDraft.withReviewSourceDate(zone = zone, today = monday.minusDays(1))
+        assertNull(afterBack.reviewStartDate(zone))
+        assertFalse(afterBack.sourceStartDateConfirmed)
+        assertEquals(previousWeek.atStartOfDay(zone).toInstant().toEpochMilli(), afterBack.semesterStartDate)
+
+        val draft = afterBack.withReviewSourceDate(academicTerm = "2026-2027-1", zone = zone, today = monday.plusDays(2))
+        assertNull(draft.reviewStartDate(zone))
+        assertFalse(draft.sourceStartDateConfirmed)
+        assertEquals("2026-2027-1", draft.sourceAcademicTerm)
+        val candidate = ParsedCourse("合成课程", "", "", 1, 1, 1, 1, 1, 0)
+        val draftCalendar = calendar(emptyList()).copy(semester = semester.copy(startDate = draft.semesterStartDate))
+        val projection = inspectImportCourses(listOf(candidate), draftCalendar, sections = 12)
+        assertEquals(monday, projection.firstDate)
+        assertEquals(monday, projection.lessons.single().occurrence.actualDate)
+    }
+
+    @Test
+    fun reviewDateHidesPreviewFallbackAndKeepsSourceConfirmationIndependent() {
+        val unset = ImportUiState(
+            semesterStartDate = semester.startDate,
+            destination = ImportDestination.NewSemester(semester.profileId),
+            sourceAcademicTerm = "2026-2027-1",
+        )
+        assertNull(unset.reviewStartDate(zone))
+        assertNull(unset.copy(weekCount = 16).reviewStartDate(zone))
+
+        val sourceDate = monday.minusWeeks(3)
+        val fromSource = unset.withReviewSourceDate(
+            academicTerm = unset.sourceAcademicTerm, sourceStartDate = sourceDate, zone = zone, today = monday,
+        )
+        assertEquals(sourceDate, fromSource.reviewStartDate(zone))
+        assertFalse(fromSource.sourceStartDateConfirmed)
+        assertEquals(sourceDate, fromSource.copy(sourceStartDateConfirmed = true).reviewStartDate(zone))
+    }
+
+    @Test
+    fun existingTargetDateNeverFallsBackToNewSemesterDateOrAnotherTarget() {
+        val draftDate = monday.minusWeeks(1)
+        val draft = ImportUiState(
+            semesterStartDate = draftDate.atStartOfDay(zone).toInstant().toEpochMilli(),
+            hasConfiguredDraftStartDate = true,
+            destination = ImportDestination.NewProfile,
+        )
+        val existing = draft.copy(destination = ImportDestination.OverwriteSemester(semester.profileId, semester.id))
+        assertNull(existing.reviewStartDate(zone))
+        assertNull(existing.copy(targetSemester = semester.copy(profileId = 7L)).reviewStartDate(zone))
+        assertNull(existing.copy(targetSemester = semester.copy(id = 17L)).reviewStartDate(zone))
+        val loaded = existing.copy(targetSemester = semester, applyMode = ImportApplyMode.MERGE)
+        assertEquals(monday, loaded.reviewStartDate(zone))
+        assertEquals(draftDate, loaded.copy(destination = draft.destination, targetSemester = null).reviewStartDate(zone))
+    }
+
+    @Test
+    fun datePickerRoundTripPreservesCalendarDayAcrossOppositeOffsets() {
+        val pickerMillis = monday.toImportDatePickerMillis()
+        for (localZone in listOf(zone, ZoneId.of("Pacific/Kiritimati"))) {
+            val localMillis = monday.atStartOfDay(localZone).toInstant().toEpochMilli()
+            val state = ImportUiState(
+                semesterStartDate = localMillis,
+                hasConfiguredDraftStartDate = true,
+            )
+            assertEquals(pickerMillis, state.reviewStartDate(localZone)?.toImportDatePickerMillis())
+            assertEquals(localMillis, pickerMillis.toImportSemesterStartMillis(localZone))
+        }
+    }
 
     @Test
     fun duplicateUsesTargetFieldsWithoutTreatingLocalColorOrNoteAsNewCourse() {
