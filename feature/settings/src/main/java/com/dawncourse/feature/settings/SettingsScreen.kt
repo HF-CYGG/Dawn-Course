@@ -35,7 +35,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import com.dawncourse.core.ui.theme.rememberDawnUpdatePalette
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -138,6 +141,11 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
     onOpenReminderDiagnostics: (() -> Unit)? = null,
     hasAvailableUpdate: Boolean,
+    aboutUpdateState: SettingsAboutUpdateState = SettingsAboutUpdateState.Idle,
+    onShowCurrentVersion: () -> Boolean = { false },
+    updateCheckFocusRequester: FocusRequester? = null,
+    updateVersionFocusRequester: FocusRequester? = null,
+    qqGroup: String? = null,
 ) {
     val settingsState = viewModel.settings.collectAsStateWithLifecycle()
     val settings by settingsState
@@ -645,6 +653,7 @@ fun SettingsScreen(
     }
     val surfaces = rememberDawnSettingsSurfacePalette()
     val layoutDirection = LocalLayoutDirection.current
+    val aboutPalette = rememberDawnUpdatePalette()
     val layers = pageMotion.layers
     val handlesBack = pageStack.size > 1 || layers != null
     val predictiveBack = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
@@ -735,7 +744,9 @@ fun SettingsScreen(
                 val visual = if (layers == null) Modifier
                     else pageMotion.movePage(page == layers.child, layoutDirection)
                 SettingsPageLayer(active = ownsPage(), visualModifier = visual) {
-                    Box(Modifier.fillMaxSize().background(surfaces.page)) {
+                    val pageColor = if (page == SettingsPage.About) aboutPalette.surfaceL0 else surfaces.page
+                    BoxWithConstraints(Modifier.fillMaxSize().background(pageColor)) {
+                        val aboutMinHeight = (maxHeight - 26.dp).coerceAtLeast(0.dp)
                         fun guard(action: () -> Unit): () -> Unit = { if (ownsPage()) action() }
                         fun openTimetableDialog(action: () -> Unit) {
                             if (ownsPage()) {
@@ -748,7 +759,11 @@ fun SettingsScreen(
                             CompositionLocalProvider(LocalSettingsPageInteraction provides ownsPage) {
                                 val pageOwnsScrolling = page == SettingsPage.Appearance || page == SettingsPage.CardAppearance ||
                                     page == SettingsPage.SectionTimes || page.editsCalendar
-                                SettingsPageLayout(scroll = !pageOwnsScrolling, pageScroll = pageScroll) {
+                                SettingsPageLayout(
+                                    scroll = !pageOwnsScrolling,
+                                    pageScroll = pageScroll,
+                                    about = page == SettingsPage.About,
+                                ) {
                                     when (page) {
                                         SettingsPage.Home -> {
                                             SettingsHome(
@@ -951,10 +966,15 @@ fun SettingsScreen(
                                         )
                                         SettingsPage.About -> SettingsAboutPage(
                                             versionName = versionName,
-                                            hasAvailableUpdate = hasAvailableUpdate,
+                                            qqGroup = qqGroup,
+                                            minHeight = aboutMinHeight,
+                                            updateState = aboutUpdateState,
+                                            onShowCurrentVersion = { ownsPage() && onShowCurrentVersion() },
                                             onCheckUpdate = guard(onCheckUpdate),
                                             onRepoClick = guard(::openRepository),
                                             onLicenseClick = guard(::openLicense),
+                                            updateCheckFocusRequester = updateCheckFocusRequester,
+                                            updateVersionFocusRequester = updateVersionFocusRequester,
                                         )
                                     }
                                 }
@@ -1050,14 +1070,17 @@ private fun SettingsPageTitle(page: SettingsPage, active: Boolean, modifier: Mod
 private fun SettingsPageLayout(
     scroll: Boolean,
     pageScroll: NestedScrollConnection,
+    about: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val inset = rememberListInsets()
+    val inset = if (about) 16.dp else rememberListInsets()
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val page = Modifier.widthIn(max = 632.dp).fillMaxSize()
-        val arrangement = Arrangement.spacedBy(26.dp)
+        val arrangement = Arrangement.spacedBy(if (about) 0.dp else 26.dp)
         if (scroll) {
-            SettingsScrollableColumn(pageScroll, page, PaddingValues(inset), arrangement, content)
+            val padding = if (about) PaddingValues(start = inset, top = 10.dp, end = inset, bottom = 16.dp)
+                else PaddingValues(inset)
+            SettingsScrollableColumn(pageScroll, page, padding, arrangement, content)
         } else {
             Column(
                 modifier = page.padding(start = inset, end = inset, top = inset),

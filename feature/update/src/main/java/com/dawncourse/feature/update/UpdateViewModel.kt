@@ -58,11 +58,9 @@ sealed class UpdateUiState {
         val phase: InstallHandoffPhase,
         val sessionId: Long = 0L,
     ) : UpdateUiState()
-    /** 已经是最新版本（仅在手动检查时显示详情）。 */
-    data class VersionInfo(val updateInfo: UpdateInfo) : UpdateUiState()
-    /** 无可用更新。 */
+    /** 手动检查确认没有可用的新版本。 */
     data class NoUpdate(val currentVersion: String) : UpdateUiState()
-    /** 检查或下载失败。 */
+    /** 检查或下载失败。仅在原流程可重新发起时提供重试。 */
     data class Error(
         val message: String,
         val fallbackDownloadPageUrl: String? = null,
@@ -194,6 +192,24 @@ private const val UPDATE_CHECK_FAILURE_MESSAGE = "检查更新失败，请检查
 /** 忽略版本设置写入失败的通用提示。 */
 private const val IGNORE_VERSION_FAILURE_MESSAGE = "忽略版本设置未保存，请稍后重试"
 
+/** 已安装版本展示使用调用者提供的本机版本，仅采纳匹配本机版本号的已验证日志。 */
+internal fun installedVersionInfo(
+    versionName: String,
+    versionCode: Long,
+    verifiedMetadata: UpdateInfo?,
+    localReleaseNotes: String? = null,
+): UpdateInfo {
+    val installedMetadata = verifiedMetadata?.takeIf { it.versionCode.toLong() == versionCode }
+    return UpdateInfo(
+        versionCode = versionCode.toInt(),
+        versionName = versionName.ifBlank { installedMetadata?.versionName.orEmpty() },
+        title = installedMetadata?.title,
+        content = installedMetadata?.content?.takeIf(String::isNotBlank) ?: localReleaseNotes,
+        downloadUrl = "",
+        releaseDate = installedMetadata?.releaseDate,
+    )
+}
+
 /** 在真实下载阶段间切换，从当前状态继承后台标记。 */
 internal fun applyDownloadStatus(
     state: UpdateUiState,
@@ -217,6 +233,26 @@ internal fun activeDownloadBackground(state: UpdateUiState, updateInfo: UpdateIn
         is UpdateUiState.Verifying -> state.isBackgrounded.takeIf { state.updateInfo === updateInfo }
         else -> null
     }
+
+/** 根据入口、忽略设置和服务端强制策略决定检查后的可见结果。 */
+internal fun checkedUpdateState(
+    rawInfo: UpdateInfo,
+    currentVersionCode: Long,
+    currentVersionName: String,
+    isManual: Boolean,
+    ignoredVersion: Int?,
+): UpdateUiState {
+    val info = if (!rawInfo.isForce && rawInfo.isForceRequiredFor(currentVersionCode)) {
+        rawInfo.copy(isForce = true)
+    } else rawInfo
+    val hasUpdate = info.versionCode.toLong() > currentVersionCode &&
+        (isManual || info.isForce || info.versionCode != ignoredVersion)
+    return when {
+        hasUpdate -> UpdateUiState.Available(info)
+        isManual -> UpdateUiState.NoUpdate(currentVersionName)
+        else -> UpdateUiState.Idle
+    }
+}
 
 /** 同一个版本重复下载时，关闭动画仍须匹配原下载会话。 */
 internal fun UpdateUiState.downloadSessionId(): Long? = when (this) {
@@ -248,7 +284,6 @@ internal fun dismissUpdateAfterClose(current: UpdateUiState, expected: UpdateUiS
     if (expected.downloadSessionId() != null) return backgroundUpdateAfterClose(current, expected)
     if (current !== expected) return null
     return when (current) {
-        is UpdateUiState.VersionInfo -> UpdateUiState.Idle
         is UpdateUiState.Available -> current.takeIf { it.isSheetVisible && !it.updateInfo.isForce }
             ?.copy(isSheetVisible = false)
         is UpdateUiState.Error -> current.failedUpdate?.takeIf(UpdateInfo::isForce)
@@ -260,6 +295,16 @@ internal fun dismissUpdateAfterClose(current: UpdateUiState, expected: UpdateUiS
 /** 只接受当前错误实例的重试，重复出现的同类诊断属于不同窗口。 */
 internal fun currentErrorRetry(current: UpdateUiState, expected: UpdateUiState.Error): UpdateErrorRetry? =
     expected.retry.takeIf { current === expected }
+
+/** 版本说明独立显示，只在当前更新业务可继续保留时允许打开。 */
+internal fun UpdateUiState.canShowInstalledVersion(): Boolean = when (this) {
+    UpdateUiState.Idle, UpdateUiState.Checking, is UpdateUiState.NoUpdate -> true
+    is UpdateUiState.Available -> !isSheetVisible && !updateInfo.isForce
+    is UpdateUiState.Downloading -> isBackgrounded && !updateInfo.isForce
+    is UpdateUiState.Verifying -> isBackgrounded && !updateInfo.isForce
+    is UpdateUiState.ReadyToInstall -> isBackgrounded && !updateInfo.isForce
+    is UpdateUiState.Error, is UpdateUiState.InstallHandoff -> false
+}
 
 /** 前后台切换只影响相同版本的下载、校验或就绪展示。 */
 internal fun updateDownloadVisibility(
@@ -307,6 +352,7 @@ class UpdateViewModel @Inject constructor(
     private var downloadJob: Job? = null
     private var downloadPhase: AtomicReference<DownloadPhase>? = null
     private var isIgnoringVersion = false
+    private var verifiedMetadata: UpdateInfo? = null
 
     /** 单调递增的外部安装交接 ID；只在 ViewModel 主线程访问。 */
     private var nextInstallAttemptId = 1L
@@ -317,7 +363,14 @@ class UpdateViewModel @Inject constructor(
     private val _uiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
 
+    /** 本机说明不占用业务状态，后台任务仍可发布进度和结果。 */
+    private val _currentVersionDetails = MutableStateFlow<UpdateInfo?>(null)
+    val currentVersionDetails: StateFlow<UpdateInfo?> = _currentVersionDetails.asStateFlow()
+
     private fun publishCheckOrDownloadOutcome(state: UpdateUiState) {
+        if (state is UpdateUiState.Error || (state is UpdateUiState.Available && state.updateInfo.isForce)) {
+            _currentVersionDetails.value = null
+        }
         _uiState.value = if (state is UpdateUiState.Error) {
             state.copy(presentationId = nextErrorPresentationId++)
         } else state
@@ -327,71 +380,75 @@ class UpdateViewModel @Inject constructor(
     private val _eventFlow = MutableSharedFlow<UpdateEvent>()
     val eventFlow = _eventFlow.asSharedFlow()
 
-    /**
-     * 检查更新
-     * @param isManual 是否为手动触发检查（手动触发时，即使无更新也会提示）
-     * @param currentVersionCode 当前应用版本号
-     */
-    fun checkUpdate(isManual: Boolean = false, currentVersionCode: Long): Boolean {
+    /** 手动检查发布内联结果；启动检查只在首次空闲状态运行。 */
+    fun checkUpdate(
+        isManual: Boolean = false,
+        currentVersionCode: Long,
+        currentVersionName: String = "",
+    ): Boolean {
         if (isIgnoringVersion) return false
         val current = _uiState.value
         val canCheck = when (current) {
             UpdateUiState.Idle -> true
-            is UpdateUiState.VersionInfo -> isManual
+            is UpdateUiState.NoUpdate -> isManual
             is UpdateUiState.Error -> isManual && current.retry == UpdateErrorRetry.Check
             else -> false
         }
         if (!canCheck) return false
         _uiState.value = UpdateUiState.Checking
         viewModelScope.launch {
-            val result = runSuspendCatching {
-                repository.checkUpdate(currentVersionCode = currentVersionCode)
-            }.getOrElse { failure ->
+            val infoResult = runSuspendCatching {
+                repository.checkUpdate(currentVersionCode = currentVersionCode).getOrThrow()
+            }
+            val rawInfo = infoResult.getOrElse { failure ->
                 publishCheckOrDownloadOutcome(updateFailureState(isManual, safeUpdateCheckDiagnostic(failure)))
                 return@launch
             }
+            if (rawInfo.versionCode.toLong() == currentVersionCode) verifiedMetadata = rawInfo
             val settings = runSuspendCatching { settingsRepository.settings.first() }.getOrElse {
                 publishCheckOrDownloadOutcome(updateFailureState(isManual, "检查更新 · 设置读取"))
                 return@launch
             }
-            val ignoredVersion = settings.ignoredUpdateVersion
-
-            result.onSuccess { rawInfo ->
-                val effectiveForce = rawInfo.isForceRequiredFor(currentVersionCode)
-                val info = if (effectiveForce == rawInfo.isForce) rawInfo else rawInfo.copy(isForce = true)
-                // 判定逻辑：
-                // 1. 远程版本 > 本地版本
-                // 2. 且 (是手动检查 OR (不是手动检查 且 没被用户跳过))
-                // 3. 强制更新（含 minSupportedVersionCode 精准强更）会无视跳过逻辑
-                val shouldShow = info.versionCode > currentVersionCode &&
-                    (isManual || info.isForce || info.versionCode != ignoredVersion)
-
-                if (shouldShow) {
-                    // 发现新版本，显示更新弹窗
-                    _uiState.value = UpdateUiState.Available(info)
-                } else if (isManual) {
-                    // 手动检查但没更新，显示版本详情弹窗
-                    _uiState.value = UpdateUiState.VersionInfo(info)
-                } else {
-                    // 自动检查且无更新（或已忽略），保持空闲
-                    _uiState.value = UpdateUiState.Idle
-                }
-            }.onFailure { failure ->
-                // 摘要保持固定文案，诊断只使用受控分类。
-                publishCheckOrDownloadOutcome(updateFailureState(isManual, safeUpdateCheckDiagnostic(failure)))
-            }
+            publishCheckOrDownloadOutcome(checkedUpdateState(
+                rawInfo = rawInfo,
+                currentVersionCode = currentVersionCode,
+                currentVersionName = currentVersionName.ifBlank { verifiedMetadata?.versionName.orEmpty() },
+                isManual = isManual,
+                ignoredVersion = settings.ignoredUpdateVersion,
+            ))
         }
         return true
     }
 
     /** 用户可通过更新入口重新打开已收起的发现、下载、校验和安装抽屉。 */
-    fun openUpdateOrCheck(currentVersionCode: Long): Boolean {
+    fun openUpdateOrCheck(currentVersionName: String, currentVersionCode: Long): Boolean {
         val current = _uiState.value
         if (current is UpdateUiState.Available && !current.isSheetVisible) {
+            _currentVersionDetails.value = null
             _uiState.value = current.copy(isSheetVisible = true)
             return true
         }
-        return restoreForegroundDownload(current) || checkUpdate(true, currentVersionCode)
+        return restoreForegroundDownload(current) || checkUpdate(true, currentVersionCode, currentVersionName)
+    }
+
+    /** 独立展示确属本机的说明，检查结果和后台进度继续进入业务状态。 */
+    fun showCurrentVersionInfo(
+        currentVersionName: String,
+        currentVersionCode: Long,
+        localReleaseNotes: String? = null,
+    ): Boolean {
+        if (_currentVersionDetails.value != null || !_uiState.value.canShowInstalledVersion()) return false
+        _currentVersionDetails.value = installedVersionInfo(
+            currentVersionName, currentVersionCode, verifiedMetadata, localReleaseNotes,
+        )
+        return true
+    }
+
+    /** 过期退场动作不可关闭新打开的版本说明。 */
+    fun dismissCurrentVersionInfo(expected: UpdateInfo): Boolean {
+        if (_currentVersionDetails.value !== expected) return false
+        _currentVersionDetails.value = null
+        return true
     }
 
     /** 仅当前发布抽屉可以忽略其非强制版本。 */
@@ -477,9 +534,9 @@ class UpdateViewModel @Inject constructor(
     }
 
     /** 仅当前错误可以重试，避免旧抽屉回调覆盖新状态。 */
-    fun retryError(error: UpdateUiState.Error, currentVersionCode: Long): Boolean {
+    fun retryError(error: UpdateUiState.Error, currentVersionCode: Long, currentVersionName: String = ""): Boolean {
         return when (val retry = currentErrorRetry(_uiState.value, error)) {
-            UpdateErrorRetry.Check -> checkUpdate(true, currentVersionCode)
+            UpdateErrorRetry.Check -> checkUpdate(true, currentVersionCode, currentVersionName)
             is UpdateErrorRetry.Download -> startDownload(retry.updateInfo)
             null -> false
         }
@@ -577,6 +634,7 @@ class UpdateViewModel @Inject constructor(
         if (current.downloadSessionId() != expected.downloadSessionId()) return false
         val foreground = updateDownloadVisibility(current, info, backgrounded = false) ?: return false
         if (foreground == current) return false
+        _currentVersionDetails.value = null
         _uiState.value = foreground
         return true
     }

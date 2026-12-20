@@ -1,0 +1,12 @@
+<resources>
+    <string name="about_update_brand_description">Always free · A clean, offline-first timetable</string>
+    <string name="about_update_version_label">Version</string>
+    <string name="about_update_copied">Version copied</string>
+    <string name="about_update_show_current">View current version notes</string>
+    <string name="about_update_checking">Checking for updates…</string>
+    <string name="about_update_current">You are up to date · Checked just now</string>
+    <string name="about_update_available">New version available: %1$s</string>
+    <string name="about_update_repository_subtitle">github.com/HF-CYGG/Dawn-Course</string>
+    <string name="about_update_license_subtitle">GNU General Public License v3.0</string>
+    <string name="about_update_colophon">Dawn Course · Made for Clean Schedules</string>
+</resources>

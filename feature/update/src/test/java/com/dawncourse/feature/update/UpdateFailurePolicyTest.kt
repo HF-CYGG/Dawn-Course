@@ -3,6 +3,7 @@ package com.dawncourse.feature.update
 import java.net.SocketTimeoutException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,6 +25,52 @@ class UpdateFailurePolicyTest {
     @Test
     fun `自动检查失败回到空闲状态`() {
         assertEquals(UpdateUiState.Idle, updateFailureState(isManual = false))
+    }
+
+    @Test
+    fun `手动无更新进入内联结果并且已装说明只采用同版本日志`() {
+        val installed = UpdateInfo(
+            versionCode = 140,
+            versionName = "远程版本名",
+            title = "发布标题",
+            content = "已安装版本日志",
+            downloadUrl = "https://example.com/app.apk",
+            releaseDate = "2026-12-23",
+        )
+        val older = installed.copy(versionCode = 139, content = "历史日志")
+        val newer = installed.copy(versionCode = 141, content = "新版本日志")
+
+        assertEquals(UpdateUiState.NoUpdate("本机版本"), checkedUpdateState(older, 140, "本机版本", true, null))
+        assertEquals(UpdateUiState.NoUpdate("本机版本"), checkedUpdateState(installed, 140, "本机版本", true, null))
+        assertEquals(UpdateUiState.Idle, checkedUpdateState(newer, 140, "本机版本", false, 141))
+        assertEquals(UpdateUiState.Available(newer), checkedUpdateState(newer, 140, "本机版本", true, 141))
+        val forced = newer.copy(minSupportedVersionCode = 141)
+        assertEquals(
+            UpdateUiState.Available(forced.copy(isForce = true)),
+            checkedUpdateState(forced, 140, "本机版本", false, 141),
+        )
+
+        val current = installedVersionInfo("本机版本", 140, installed)
+        assertEquals("本机版本", current.versionName)
+        assertEquals(installed.content, current.content)
+        assertEquals("", current.downloadUrl)
+        assertNull(installedVersionInfo("本机版本", 140, older).content)
+        assertNull(installedVersionInfo("本机版本", 140, newer).content)
+        assertEquals("本机记录", installedVersionInfo("本机版本", 140, newer, "本机记录").content)
+        assertEquals(installed.content, installedVersionInfo("本机版本", 140, installed, "本机记录").content)
+    }
+
+    @Test
+    fun `检查中及后台业务允许本机说明，前台强更与诊断保持优先`() {
+        val info = UpdateInfo(141, "版本", title = null, content = null, downloadUrl = "", releaseDate = null)
+        val pkg = DownloadedUpdatePackage("/cache/app.apk", "app.apk", "a".repeat(64), 141L)
+        assertTrue(UpdateUiState.Checking.canShowInstalledVersion())
+        assertTrue(UpdateUiState.Downloading(info, 40, isBackgrounded = true).canShowInstalledVersion())
+        assertTrue(UpdateUiState.Verifying(info, isBackgrounded = true).canShowInstalledVersion())
+        assertTrue(UpdateUiState.ReadyToInstall(info, pkg, isBackgrounded = true).canShowInstalledVersion())
+        assertFalse(UpdateUiState.Available(info.copy(isForce = true)).canShowInstalledVersion())
+        assertFalse(UpdateUiState.Error("连接错误").canShowInstalledVersion())
+        assertFalse(UpdateUiState.ReadyToInstall(info, pkg).canShowInstalledVersion())
     }
 
     @Test

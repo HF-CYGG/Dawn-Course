@@ -56,10 +56,18 @@ data class DawnUpdatePalette(
 object DawnUpdateTokens {
     /** 贴底抽屉顶部圆角。 */
     val SheetTop = 28.dp
+    /** 关于页品牌图标圆角。 */
+    val AboutLogo = 22.dp
+    /** 分组卡片圆角。 */
+    val Card = 18.dp
     /** 发布画报品牌图标圆角。 */
     val ReleaseLogo = 16.dp
     /** 主操作与进度轨道圆角。 */
     val PrimaryCta = 15.dp
+    /** 关于页检查按钮圆角。 */
+    val BarButton = 13.dp
+    /** 列表图标底板圆角。 */
+    val IconTile = 10.dp
     /** 更新日志分类标签圆角。 */
     val ChangelogTag = 6.dp
 }

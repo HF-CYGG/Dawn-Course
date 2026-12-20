@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="installed_release_notes_v2_beta_1">新增：可在课表设置中配置整日教学安排。\n优化：支持在课程详情中调整单课次或部分周次的课程安排。\n优化：应用内更新支持后台下载、安装包校验和手动安装。</string>
+</resources>

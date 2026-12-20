@@ -51,6 +51,9 @@ import com.dawncourse.feature.update.UpdateLivePill
 import com.dawncourse.feature.update.UpdateSheetCloseAction
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.FocusRequester
+import com.dawncourse.feature.settings.SettingsAboutUpdateState
+import com.dawncourse.feature.update.formatUpdateShortVersion
+import androidx.compose.runtime.key
 import com.dawncourse.feature.update.UpdateUiState
 import com.dawncourse.feature.update.UpdateViewModel
 import com.dawncourse.feature.update.DownloadedUpdatePackage
@@ -341,7 +344,19 @@ class MainActivity : ComponentActivity() {
             // 全局 UpdateViewModel
             val updateViewModel: UpdateViewModel = hiltViewModel()
             val updateUiState by updateViewModel.uiState.collectAsStateWithLifecycle()
+            val currentVersionDetails by updateViewModel.currentVersionDetails.collectAsStateWithLifecycle()
+            val updateCheckFocusRequester = remember { FocusRequester() }
+            val updateVersionFocusRequester = remember { FocusRequester() }
             val updatePillFocusRequester = remember { FocusRequester() }
+            // 业务抽屉和本机说明各自保存触发入口，重建后使用当前组合中的焦点对象。
+            var updateFocusEntry by rememberSaveable { mutableStateOf<UpdateFocusEntry?>(null) }
+            var versionFocusEntry by rememberSaveable { mutableStateOf<UpdateFocusEntry?>(null) }
+            fun focusRequesterFor(entry: UpdateFocusEntry?): FocusRequester? = when (entry) {
+                UpdateFocusEntry.AboutCheck -> updateCheckFocusRequester
+                UpdateFocusEntry.AboutVersion -> updateVersionFocusRequester
+                UpdateFocusEntry.LivePill -> updatePillFocusRequester
+                null -> null
+            }
             var updateSheetClosing by remember { mutableStateOf(false) }
             var updateFocusEntry by rememberSaveable { mutableStateOf<UpdateFocusEntry?>(null) }
             // 关闭对话框会清空 UI 状态，设置页仍可展示本会话已确认的新版本。
@@ -355,7 +370,7 @@ class MainActivity : ComponentActivity() {
                             is UpdateUiState.Verifying -> verifiedAvailableUpdate = state.updateInfo
                             is UpdateUiState.ReadyToInstall -> verifiedAvailableUpdate = state.updateInfo
                             is UpdateUiState.InstallHandoff -> verifiedAvailableUpdate = state.updateInfo
-                            is UpdateUiState.VersionInfo, is UpdateUiState.NoUpdate -> verifiedAvailableUpdate = null
+                            is UpdateUiState.NoUpdate -> verifiedAvailableUpdate = null
                             else -> Unit
                         }
                     }
@@ -388,7 +403,8 @@ class MainActivity : ComponentActivity() {
                 return pendingInstallAttemptId == attemptId && current.attemptId == attemptId && current.phase == phase
             }
             fun canHandOffUpdate(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                viewModel.exhaustedMuteRecoveries.value.isEmpty() && crashReport == null && !updateSheetClosing
+                viewModel.exhaustedMuteRecoveries.value.isEmpty() && crashReport == null &&
+                !updateSheetClosing && updateViewModel.currentVersionDetails.value == null
 
             fun canLaunchPendingInstall(
                 attemptId: Long,
@@ -823,10 +839,26 @@ class MainActivity : ComponentActivity() {
                                         navController.popBackStack()
                                     },
                                     onCheckUpdate = {
-                                        if (canHandOffUpdate() && updateViewModel.openUpdateOrCheck(currentVersionCode)) {
+                                        if (canHandOffUpdate() &&
+                                            updateViewModel.openUpdateOrCheck(BuildConfig.VERSION_NAME, currentVersionCode)
+                                        ) {
                                             updateFocusEntry = UpdateFocusEntry.AboutCheck
                                         }
                                     },
+                                    aboutUpdateState = updateUiState.toSettingsAboutUpdateState(),
+                                    onShowCurrentVersion = {
+                                        val opened = canHandOffUpdate() && updateViewModel.showCurrentVersionInfo(
+                                            BuildConfig.VERSION_NAME,
+                                            currentVersionCode,
+                                            if (currentVersionCode == 141L && BuildConfig.VERSION_NAME == "2.0.0.00_beta_1") {
+                                                getString(R.string.installed_release_notes_v2_beta_1)
+                                            } else null,
+                                        )
+                                        if (opened) versionFocusEntry = UpdateFocusEntry.AboutVersion
+                                        opened
+                                    },
+                                    updateCheckFocusRequester = updateCheckFocusRequester,
+                                    updateVersionFocusRequester = updateVersionFocusRequester,
                                     onOpenProfileManager = {
                                         navController.navigate("profile_manager")
                                     },
@@ -1122,7 +1154,11 @@ class MainActivity : ComponentActivity() {
                         )
 
                         val releaseInfo = releaseState.foregroundReleaseInfo()
-                        if (canShowUpdates && releaseInfo != null) {
+                        val versionDetails = currentVersionDetails.takeIf {
+                            canShowUpdates && releaseState !is UpdateUiState.Error &&
+                                releaseInfo?.isForce != true && releaseState !is UpdateUiState.InstallHandoff
+                        }
+                        if (versionDetails == null && canShowUpdates && releaseInfo != null) {
                             val available = releaseState as? UpdateUiState.Available
                             val download = releaseState as? UpdateUiState.Downloading
                             val ready = releaseState as? UpdateUiState.ReadyToInstall
@@ -1156,24 +1192,28 @@ class MainActivity : ComponentActivity() {
                                         UpdateSheetCloseAction.Retry -> false
                                     }
                                 },
-                                returnFocusRequester = updatePillFocusRequester.takeIf {
-                                    updateFocusEntry == UpdateFocusEntry.LivePill
-                                },
+                                returnFocusRequester = focusRequesterFor(updateFocusEntry),
                             )
+                        }
+                        if (versionDetails != null) {
+                            key(versionDetails) {
+                                UpdateDialog(
+                                    info = versionDetails,
+                                    onDismiss = { updateViewModel.dismissCurrentVersionInfo(versionDetails) },
+                                    onUpdate = {},
+                                    onIgnore = {},
+                                    isUpdate = false,
+                                    onClosingChanged = { updateSheetClosing = it },
+                                    returnFocusRequester = focusRequesterFor(versionFocusEntry)
+                                        .takeIf { releaseInfo == null },
+                                )
+                            }
                         }
                         if (canShowUpdates) {
                             when (val state = updateUiState) {
-                                is UpdateUiState.VersionInfo -> {
-                                    UpdateDialog(
-                                        info = state.updateInfo,
-                                        onDismiss = { updateViewModel.dismissDialog(state) },
-                                        onUpdate = {},
-                                        onIgnore = {},
-                                        isUpdate = false
-                                    )
-                                }
                                 is UpdateUiState.Error -> {
-                                    fun retryError() = updateViewModel.retryError(state, currentVersionCode)
+                                    fun retryError() =
+                                        updateViewModel.retryError(state, currentVersionCode, BuildConfig.VERSION_NAME)
                                     UpdateErrorDialog(
                                         message = state.message,
                                         onDismiss = { updateViewModel.dismissDialog(state) },
@@ -1181,9 +1221,8 @@ class MainActivity : ComponentActivity() {
                                         onRetry = if (state.retry != null) ({ retryError() }) else null,
                                         qqGroup = officialQqGroup,
                                         onClosingChanged = { updateSheetClosing = it },
-                                        returnFocusRequester = updatePillFocusRequester.takeIf {
-                                            updateFocusEntry == UpdateFocusEntry.LivePill && state.failedUpdate?.isForce != true
-                                        },
+                                        returnFocusRequester = focusRequesterFor(updateFocusEntry)
+                                            .takeUnless { state.failedUpdate?.isForce == true },
                                         diagnosticLog = state.diagnosticLog,
                                         isDownloadError = state.failedUpdate != null,
                                         onCloseAction = { action ->
@@ -1426,4 +1465,18 @@ private fun UpdateUiState.foregroundReleaseInfo(): UpdateInfo? = when (this) {
     is UpdateUiState.Verifying -> updateInfo.takeUnless { isBackgrounded }
     is UpdateUiState.ReadyToInstall -> updateInfo.takeUnless { isBackgrounded }
     else -> null
+}
+
+private fun UpdateUiState.toSettingsAboutUpdateState(): SettingsAboutUpdateState {
+    val update = when (this) {
+        is UpdateUiState.Available -> updateInfo
+        is UpdateUiState.Downloading -> updateInfo
+        is UpdateUiState.Verifying -> updateInfo
+        is UpdateUiState.ReadyToInstall -> updateInfo
+        is UpdateUiState.InstallHandoff -> updateInfo
+        UpdateUiState.Checking -> return SettingsAboutUpdateState.Checking
+        is UpdateUiState.NoUpdate -> return SettingsAboutUpdateState.UpToDate
+        else -> return SettingsAboutUpdateState.Idle
+    }
+    return SettingsAboutUpdateState.Available(formatUpdateShortVersion(update.versionName))
 }
