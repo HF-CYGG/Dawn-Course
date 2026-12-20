@@ -1,3 +1,4 @@
 <resources>
     <string name="next_edu_title">教务课表同步</string>
+    <string name="next_share_profile">共享课表 %1$s</string>
 </resources>

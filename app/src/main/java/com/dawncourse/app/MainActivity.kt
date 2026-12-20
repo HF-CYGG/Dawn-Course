@@ -1108,6 +1108,7 @@ class MainActivity : ComponentActivity() {
                                     onImport = { profileId ->
                                         navController.navigate("profile_import?targetProfileId=$profileId")
                                     },
+                                    onShare = { profileId -> navController.navigate("transfer_hub?profileId=$profileId") },
                                 )
                             }
 

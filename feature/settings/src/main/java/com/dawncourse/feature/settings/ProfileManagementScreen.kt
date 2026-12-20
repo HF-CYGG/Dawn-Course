@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -114,6 +115,7 @@ fun ProfileManagementScreen(
     onBackClick: () -> Unit,
     onImport: (Long) -> Unit,
     viewModel: ProfileManagementViewModel = hiltViewModel(),
+    onShare: ((Long) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val feedback = LocalDawnFeedback.current
@@ -143,6 +145,7 @@ fun ProfileManagementScreen(
         uiState = uiState,
         onBackClick = onBackClick,
         onImport = onImport,
+        onShare = onShare,
         onCreateProfile = viewModel::openCreateDialog,
         onSwitchProfile = viewModel::switchProfile,
         onOpenRename = viewModel::openRenameDialog,
@@ -181,6 +184,7 @@ fun ProfileManagementContent(
     onSetActiveSemester: (Long, Long) -> Unit,
     onCreateSemester: (Long, String, String, String) -> Unit,
     onConfirmDeletion: (ProfileDeletionImpact) -> Unit,
+    onShare: ((Long) -> Unit)? = null,
     onRequestSemesterDeletion: (Long, Long) -> Unit,
     onConfirmSemesterDeletion: (SemesterDeletion.Confirmation) -> Unit,
 ) {
@@ -274,6 +278,7 @@ fun ProfileManagementContent(
                             onSelectSemester = { onOpenSemesterPicker(profile.id) },
                             onCreateSemester = { onOpenCreateSemester(profile.id) },
                             onImport = { onImport(profile.id) },
+                            onShare = onShare?.let { share -> { share(profile.id) } },
                             onDelete = { onRequestDeletion(profile.id) },
                             modifier = Modifier.animateItem(
                                 fadeInSpec = itemFade,
@@ -316,6 +321,7 @@ private fun ProfileCard(
     onImport: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onShare: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -418,7 +424,11 @@ private fun ProfileCard(
                             )
                         }
                     }
-
+                    if (onShare != null) {
+                        IconButton(onClick = onShare, enabled = !isMutating && profile.activeSemesterName != null) {
+                            Icon(Icons.Default.Share, stringResource(R.string.next_share_profile, profile.name))
+                        }
+                    }
                 }
 
                 AnimatedVisibility(

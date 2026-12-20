@@ -1,3 +1,4 @@
 <resources>
     <string name="next_edu_title">Academic timetable sync</string>
+    <string name="next_share_profile">Share timetable %1$s</string>
 </resources>
