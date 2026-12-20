@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.dawncourse.core.data.local.AppDatabase
 import com.dawncourse.core.data.local.startup.BackupRecoveryActivation
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
+import com.dawncourse.core.data.local.entity.SharedImportReceiptEntity
 import com.dawncourse.core.data.local.entity.toDomain
 import com.dawncourse.core.data.local.entity.toEntity
 import com.dawncourse.core.domain.model.Course
@@ -29,6 +30,7 @@ internal class BackupRestoreCoordinator @Inject constructor(
     private val backupRecoveryRequiredStore: BackupRecoveryRequiredStore,
     private val mutationGate: OperationalDataMutationGate,
     private val startupSnapshotRuntime: StartupSnapshotRuntime,
+    private val imports: ImportCommitRepositoryImpl,
 ) {
     suspend fun restore(
         replacement: ValidatedBackupRestore,
@@ -43,6 +45,12 @@ internal class BackupRestoreCoordinator @Inject constructor(
                 val activeProfileId = activeProfileSelectionStore.activeProfileId.first()
                 val settings = settingsRepository.settings.first()
                 val roomData = database.withTransaction {
+                    val receipts = database.sharedImportReceiptDao().all()
+                    val currentReceiptBatchIds = buildSet {
+                        for (receipt in receipts) {
+                            if (imports.currentSharedReceiptRevision(receipt)?.generation == receipt.generation) add(receipt.batchId)
+                        }
+                    }
                     RoomRestoreSnapshot(
                         profiles = database.timetableProfileDao().getAllProfilesOnce().map { it.toDomain() },
                         semesters = database.semesterDao().getAllSemestersOnce().map { it.toDomain() },
@@ -50,6 +58,8 @@ internal class BackupRestoreCoordinator @Inject constructor(
                         sourceBindings = database.syncSourceBindingDao().getAllOnce(),
                         calendarPolicies = database.courseCalendarDao().getAll(),
                         importBatches = database.importBatchDao().getAll(),
+                        sharedImportReceipts = receipts,
+                        currentSharedReceiptBatchIds = currentReceiptBatchIds,
                     )
                 }
                 val preImage = BackupRestorePreImage(
@@ -62,6 +72,8 @@ internal class BackupRestoreCoordinator @Inject constructor(
                     sourceBindings = roomData.sourceBindings,
                     calendarPolicies = roomData.calendarPolicies,
                     importBatches = roomData.importBatches,
+                    sharedImportReceipts = roomData.sharedImportReceipts,
+                    currentSharedReceiptBatchIds = roomData.currentSharedReceiptBatchIds,
                 )
                 startupSnapshotRuntime.withScheduleMutation {
                     BackupRestoreSafetyProtocol.execute(
@@ -192,6 +204,17 @@ internal class BackupRestoreCoordinator @Inject constructor(
             preImage.sourceBindings.forEach { database.syncSourceBindingDao().insert(it) }
             preImage.calendarPolicies.forEach { database.courseCalendarDao().save(it) }
             preImage.importBatches.forEach { database.importBatchDao().insert(it) }
+            preImage.sharedImportReceipts.forEach { receipt ->
+                val current = if (receipt.batchId in preImage.currentSharedReceiptBatchIds) {
+                    imports.currentSharedReceiptRevision(receipt)
+                } else null
+                val restored = if (current != null && current.generation != receipt.generation) {
+                    // 只恢复回执。已打开的回执预览和首次提交预览均须重新获取。
+                    receipt.copy(generation = current.generation, revision = current.revision,
+                        commitToken = UUID.randomUUID().toString())
+                } else receipt
+                database.sharedImportReceiptDao().save(restored)
+            }
         }
     }
 
@@ -207,5 +230,7 @@ internal class BackupRestoreCoordinator @Inject constructor(
         val sourceBindings: List<com.dawncourse.core.data.local.entity.SyncSourceBindingEntity>,
         val calendarPolicies: List<com.dawncourse.core.data.local.entity.CourseCalendarEntity>,
         val importBatches: List<com.dawncourse.core.data.local.entity.ImportBatchEntity>,
+        val sharedImportReceipts: List<SharedImportReceiptEntity>,
+        val currentSharedReceiptBatchIds: Set<String>,
     )
 }

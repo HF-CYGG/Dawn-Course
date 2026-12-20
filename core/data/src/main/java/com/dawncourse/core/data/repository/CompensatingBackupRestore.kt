@@ -8,6 +8,7 @@ import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.data.local.entity.SyncSourceBindingEntity
 import com.dawncourse.core.data.local.entity.CourseCalendarEntity
 import com.dawncourse.core.data.local.entity.ImportBatchEntity
+import com.dawncourse.core.data.local.entity.SharedImportReceiptEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -26,6 +27,8 @@ internal data class BackupRestorePreImage(
     val sourceBindings: List<SyncSourceBindingEntity> = emptyList(),
     val calendarPolicies: List<CourseCalendarEntity> = emptyList(),
     val importBatches: List<ImportBatchEntity> = emptyList(),
+    val sharedImportReceipts: List<SharedImportReceiptEntity> = emptyList(),
+    val currentSharedReceiptBatchIds: Set<String> = emptySet(),
 )
 
 /** 新状态未能应用，但旧状态已经完整补偿恢复。 */

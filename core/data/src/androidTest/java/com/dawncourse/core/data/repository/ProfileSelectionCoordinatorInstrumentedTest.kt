@@ -1,5 +1,14 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.domain.usecase.DetectConflictUseCase
+import com.dawncourse.core.domain.model.SharedScheduleImportResult
+import com.dawncourse.core.domain.model.SharedScheduleImportRequest
+import com.dawncourse.core.domain.model.SharedScheduleContents
+import com.dawncourse.core.domain.model.SharedImportTargetIssue
+import com.dawncourse.core.domain.model.SharedImportTargetException
+import com.dawncourse.core.domain.model.SharedImportPayload
+import com.dawncourse.core.domain.model.SharedImportDestination
+import com.dawncourse.core.domain.model.SharedCourseEntry
 import com.dawncourse.core.domain.repository.CredentialBindingMutationResult
 import com.dawncourse.core.domain.model.SyncCredentialType
 import com.dawncourse.core.domain.edusync.EduSyncReviewDecision
@@ -1476,15 +1485,15 @@ class ProfileSelectionCoordinatorInstrumentedTest {
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         val marker = BackupRecoveryRequiredStore(AndroidBackupRecoveryRequiredMarker(File(context.cacheDir, "backup-${UUID.randomUUID()}")))
-        val runtime = DatabaseStartupRuntime(context, settingsRepository, activeStore, marker, mutationGate)
-        val restore = BackupRestoreCoordinator(database, settingsRepository, activeStore, coordinator, runtime, marker,
-            mutationGate, startupSnapshotRuntime)
+        val runtime = DatabaseStartupRuntime(context, persistedSettings, activeStore, marker, mutationGate)
+        val restore = BackupRestoreCoordinator(database, persistedSettings, activeStore, coordinator, runtime, marker,
+            mutationGate, startupSnapshotRuntime, importCommitRepository())
         val current = requireNotNull(coordinator.getActiveContext())
         val newProfile = current.profile.copy(uuid = UUID.randomUUID().toString())
         val newCourse = course(semester, 0L, false).copy(id = pendingDelete, name = "恢复的课程", endWeek = 21).toDomain()
         val kept = originalRule.copy(id = "kept", courseId = newCourse.id)
         val payload = BackupRestorePayload(
-            version = 5, timestamp = 1L, settings = settingsRepository.settings.first(),
+            version = 5, timestamp = 1L, settings = persistedSettings.settings.first(),
             semesters = listOf(requireNotNull(current.semester)), courses = listOf(newCourse), selectedSemesterId = null,
             profiles = listOf(newProfile), sourceBindings = emptyList(), activeProfileId = profile,
             calendarPolicies = listOf(SemesterCalendarPolicy(semester, CourseCalendarPolicy(occurrenceOverrides = listOf(originalRule, kept)))),
@@ -1501,6 +1510,83 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         calendar.updatePolicyIfScopeActive(profile, semester, newProfile.uuid) { it.copy(defaultSectionTimes = times) }.getOrThrow()
         assertEquals(CourseCalendarPolicy(defaultSectionTimes = times, occurrenceOverrides = listOf(kept)),
             calendar.observePolicy(semester).first())
+    }
+
+    @Test
+    fun backupCompensationRebindsValidSharedReceiptAndExpiresOldPreviews() = runBlocking {
+        val profile = insertProfile("活动课表", 0)
+        val activeSemester = insertSemester(profile)
+        activeStore.selectProfile(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, activeSemester)
+        val uuid = requireNotNull(database.timetableProfileDao().getProfileById(profile)).uuid
+        val imports = importCommitRepository()
+        val shared = SharedScheduleImportRepositoryImpl(database, mutationGate, startupSnapshotRuntime, imports)
+        val request = SharedScheduleImportRequest(UUID.randomUUID(), "b".repeat(64),
+            SharedImportDestination.NewSemester(profile, uuid),
+            SharedImportPayload.Timetable(SharedScheduleContents(NewSemesterSpec("共享学期", 1L, 20), CourseCalendarPolicy(),
+                listOf(SharedCourseEntry("c1", course(0, 0, false).toDomain())))))
+        val initialPreview = shared.preview(request).getOrThrow()
+        val applied = shared.commit(initialPreview).getOrThrow() as SharedScheduleImportResult.Applied
+        val oldReceiptPreview = shared.preview(request).getOrThrow()
+        val batchBefore = requireNotNull(database.importBatchDao().get(applied.batchId))
+        val courseBefore = database.courseDao().getCoursesBySemesterOnce(applied.scope.semesterId).single()
+
+        val staleRequest = request.copy(destination = SharedImportDestination.NewProfile("后来手改的课表"))
+        val stale = shared.commit(shared.preview(staleRequest).getOrThrow()).getOrThrow() as SharedScheduleImportResult.Applied
+        val stalePreview = shared.preview(staleRequest).getOrThrow()
+        val courseToEdit = database.courseDao().getCoursesBySemesterOnce(stale.scope.semesterId).single()
+        database.courseDao().updateCourse(courseToEdit.copy(note = "本地手改"))
+        val staleReceipt = database.sharedImportReceiptDao().all().single { it.batchId == stale.batchId }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val marker = BackupRecoveryRequiredStore(AndroidBackupRecoveryRequiredMarker(File(context.cacheDir, "backup-${UUID.randomUUID()}")))
+        val settingsFailure = IOException("synthetic settings write failure")
+        val runtime = DatabaseStartupRuntime(context, persistedSettings, activeStore, marker, mutationGate)
+        val restore = BackupRestoreCoordinator(database, persistedSettings, activeStore, coordinator, runtime, marker,
+            mutationGate, startupSnapshotRuntime, imports)
+        val settingsBefore = persistedSettings.settings.first()
+        val replacementTimes = listOf(SectionTime("10:00", "11:00"))
+        failingDataStore.failNextWrite = settingsFailure
+        failingDataStore.onNextCommittedFailure = {
+            assertEquals("备份课程", database.courseDao().getCourseById(courseBefore.id)?.name)
+            assertTrue(database.sharedImportReceiptDao().all().isEmpty())
+            assertEquals(replacementTimes, persistedSettings.readCommittedSectionTimes())
+        }
+        suspend fun backupPayload(rename: Boolean = false) = BackupRestorePayload(
+            version = 5, timestamp = 1L,
+            settings = if (rename) settingsBefore.copy(sectionTimes = replacementTimes) else settingsBefore,
+            selectedSemesterId = null,
+            semesters = database.semesterDao().getAllSemestersOnce().map { it.toDomain() },
+            profiles = database.timetableProfileDao().getAllProfilesOnce().map { it.toDomain() },
+            courses = database.courseDao().getAllCoursesOnce().map { row ->
+                (if (rename && row.id == courseBefore.id) row.copy(name = "备份课程") else row).toDomain()
+            }, activeProfileId = profile, sourceBindings = emptyList(),
+            calendarPolicies = database.courseCalendarDao().getAll().map { SemesterCalendarPolicy(it.semesterId, it.decodePolicy()) },
+        )
+        val replacement = BackupPayloadValidator.validate(backupPayload(rename = true))
+        val failure = restore.restore(replacement).exceptionOrNull()
+        assertTrue(failure is BackupRestoreRolledBackException && failure.cause === settingsFailure)
+        assertFalse(marker.isRequired())
+        assertEquals(settingsBefore.sectionTimes, persistedSettings.settings.first().sectionTimes)
+        assertEquals(courseBefore, database.courseDao().getCourseById(courseBefore.id))
+        assertEquals(batchBefore, database.importBatchDao().get(applied.batchId))
+        val recovered = shared.preview(request).getOrThrow()
+        assertTrue(oldReceiptPreview.targetRevision?.generation != recovered.targetRevision?.generation)
+        assertEquals(applied.copy(reusedReceipt = true), shared.commit(recovered).getOrThrow())
+        for (preview in listOf(initialPreview, oldReceiptPreview, stalePreview)) {
+            val expired = shared.commit(preview).exceptionOrNull() as SharedImportTargetException
+            assertEquals(SharedImportTargetIssue.RECEIPT_EXPIRED, expired.issue)
+        }
+        assertEquals(staleReceipt, database.sharedImportReceiptDao().all().single { it.batchId == stale.batchId })
+        assertTrue(shared.undo(applied.batchId) is ImportChangeResult.Committed)
+        assertEquals(null, database.semesterDao().getSemesterById(applied.scope.semesterId))
+
+        shared.commit(shared.preview(request).getOrThrow()).getOrThrow()
+        val beforeSuccessfulRestore = shared.preview(request).getOrThrow()
+        restore.restore(BackupPayloadValidator.validate(backupPayload())).getOrThrow()
+        assertTrue(database.sharedImportReceiptDao().all().isEmpty())
+        val replaced = shared.commit(beforeSuccessfulRestore).exceptionOrNull() as SharedImportTargetException
+        assertEquals(SharedImportTargetIssue.RECEIPT_EXPIRED, replaced.issue)
     }
 
     @Test
@@ -1680,7 +1766,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
 
     private suspend fun <T> Flow<T>.firstValue(): T = first()
 
-    private fun importCommitRepository() = ImportCommitRepositoryImpl(
+    private fun importCommitRepository(importSettings: SettingsRepository = settingsRepository) = ImportCommitRepositoryImpl(
         database = database,
         profileDao = database.timetableProfileDao(),
         semesterDao = database.semesterDao(),
@@ -1689,15 +1775,21 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         activeSelectionStore = activeStore,
         profileSelectionCoordinator = coordinator,
         mutationGate = mutationGate,
-        settingsRepository = settingsRepository,
+        settingsRepository = importSettings,
         startupSnapshotRuntime = startupSnapshotRuntime,
     )
 
     private fun calendarRepository() =
-        CourseCalendarRepositoryImpl(database, mutationGate, ResolveCourseOccurrencesUseCase(), Provider { coordinator }, startupSnapshotRuntime)
+        CourseCalendarRepositoryImpl(
+            database, mutationGate, ResolveCourseOccurrencesUseCase(), Provider { coordinator }, startupSnapshotRuntime,
+            Provider { persistedSettings },
+        )
 
-    private fun courseRepository() =
-        CourseRepositoryImpl(database.courseDao(), database, Provider { coordinator }, mutationGate, startupSnapshotRuntime)
+    private fun courseRepository(shortNameSettings: SettingsRepositoryImpl = persistedSettings) =
+        CourseRepositoryImpl(
+            database.courseDao(), database, Provider { coordinator }, mutationGate, startupSnapshotRuntime,
+            Provider { shortNameSettings }, DetectConflictUseCase(),
+        )
 
     private fun createCoordinator(
         activeStore: ActiveProfileSelectionStore,
@@ -1731,6 +1823,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         private val delegate: DataStore<Preferences>,
     ) : DataStore<Preferences> {
         var failNextWrite: Throwable? = null
+        var onNextCommittedFailure: (suspend () -> Unit)? = null
 
         override val data: Flow<Preferences> = delegate.data
 
@@ -1738,6 +1831,9 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             val updated = delegate.updateData(transform)
             failNextWrite?.let { failure ->
                 failNextWrite = null
+                val checkCommit = onNextCommittedFailure
+                onNextCommittedFailure = null
+                checkCommit?.invoke()
                 throw failure
             }
             return updated
