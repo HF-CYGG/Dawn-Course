@@ -26,6 +26,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.foundation.layout.widthIn
@@ -52,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import java.util.Locale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
@@ -760,7 +765,9 @@ private fun SelectionStep(
         ) {
             Text(
                 text = stringResource(R.string.import_v2_choose_method),
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineSmall,
+                color = rememberDawnSettingsSurfacePalette().onSurface,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
@@ -768,41 +775,53 @@ private fun SelectionStep(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(8.dp))
-            ImportOptionCard(
-                title = stringResource(R.string.import_v2_school_title),
-                description = stringResource(R.string.import_v2_school_desc),
-                icon = Icons.Default.Search,
-                enabled = enabled,
-                recommended = true,
-                onClick = {
-                    if (canSelect()) {
-                        viewModel.loadSchoolDirectory()
-                        showDirectory = true
-                    }
-                },
+            Spacer(Modifier.height(4.dp))
+            ImportHubGroup {
+                ImportHubOption(
+                    title = stringResource(R.string.import_v2_school_title),
+                    description = stringResource(R.string.import_v2_school_desc),
+                    icon = Icons.Outlined.Language,
+                    enabled = enabled,
+                    recommended = true,
+                    onClick = {
+                        if (canSelect()) {
+                            viewModel.loadSchoolDirectory()
+                            showDirectory = true
+                        }
+                    },
+                )
+            }
+            Text(
+                text = stringResource(R.string.import_hub_other_methods),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp).semantics { heading() },
             )
-            ImportOptionCard(
-                title = stringResource(R.string.import_v2_local_title),
-                description = stringResource(R.string.import_v2_local_desc),
-                icon = Icons.Default.DateRange,
-                enabled = enabled,
-                onClick = { onOpenFile(null) },
-            )
-            ImportOptionCard(
-                title = stringResource(R.string.import_v2_wakeup_method),
-                description = stringResource(R.string.import_v2_wakeup_paste),
-                icon = Icons.AutoMirrored.Filled.ArrowForward,
-                enabled = enabled,
-                onClick = { if (canSelect()) showWakeUp = true },
-            )
-            ImportOptionCard(
-                title = stringResource(R.string.import_v2_qiangzhi_title),
-                description = stringResource(R.string.import_v2_qiangzhi_desc),
-                icon = Icons.Default.Security,
-                enabled = enabled,
-                onClick = { onOpenQiangZhiDialog(deriveQiangZhiBaseUrl(uiState.webUrl)) },
-            )
+            ImportHubGroup {
+                ImportHubOption(
+                    title = stringResource(R.string.import_v2_local_title),
+                    description = stringResource(R.string.import_v2_local_desc),
+                    icon = Icons.Outlined.Description,
+                    enabled = enabled,
+                    onClick = { if (canSelect()) onOpenFile(null) },
+                )
+                ImportGroupDivider(start = 62.dp)
+                ImportHubOption(
+                    title = stringResource(R.string.import_v2_wakeup_method),
+                    description = stringResource(R.string.import_v2_wakeup_paste),
+                    icon = Icons.Outlined.Share,
+                    enabled = enabled,
+                    onClick = { if (canSelect()) showWakeUp = true },
+                )
+                ImportGroupDivider(start = 62.dp)
+                ImportHubOption(
+                    title = stringResource(R.string.import_v2_qiangzhi_title),
+                    description = stringResource(R.string.import_v2_qiangzhi_desc),
+                    icon = Icons.Outlined.Security,
+                    enabled = enabled,
+                    onClick = { if (canSelect()) onOpenQiangZhiDialog(deriveQiangZhiBaseUrl(uiState.webUrl)) },
+                )
+            }
             if (uiState.lastBatchId != null) {
                 OutlinedButton(
                     onClick = { if (canSelect()) viewModel.undoLastImport() },
@@ -835,56 +854,6 @@ private fun SelectionStep(
                         enabled = canSelect(),
                     ) { Text(stringResource(R.string.import_support_qq)) }
                 }
-            }
-        }
-    }
-}
-
-/** 导入方式独立响应加载与按压态。 */
-@Composable
-private fun ImportOptionCard(
-    title: String,
-    description: String,
-    icon: ImageVector,
-    enabled: Boolean,
-    recommended: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interaction,
-        modifier = Modifier.fillMaxWidth()
-            .alpha(if (enabled) 1f else 0.55f)
-            .pressScale(interaction, enabled = enabled, pressedScale = 0.97f),
-        shape = RoundedCornerShape(if (recommended) DawnDesignTokens.RadiusLarge else DawnDesignTokens.RadiusCard),
-        color = if (recommended) scheme.primaryContainer.copy(alpha = 0.45f) else rememberDawnSurfacePalette().cardBackground,
-        border = if (recommended) dawnCardBorder(scheme.primary.copy(alpha = 0.22f)) else dawnCardBorder(),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.size(44.dp)
-                    .background(scheme.primaryContainer, RoundedCornerShape(DawnDesignTokens.RadiusSmall)),
-                contentAlignment = Alignment.Center,
-            ) { Icon(icon, null, tint = scheme.onPrimaryContainer) }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(description, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
-            }
-            if (recommended) {
-                DawnStatusPill(
-                    stringResource(R.string.import_v2_recommended),
-                    scheme.primaryContainer,
-                    scheme.onPrimaryContainer,
-                )
-            } else {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = scheme.onSurfaceVariant)
             }
         }
     }
