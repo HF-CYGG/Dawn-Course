@@ -21,8 +21,17 @@ interface ImportCommitRepository {
         mode: ImportApplyMode,
     ): Result<ImportChangePreview>
 
-    /** 按本次预览的变更 ID 提交，空选择无变化。 */
-    suspend fun commitChanges(preview: ImportChangePreview, selectedChangeIds: Set<Int>): ImportChangeResult
+    /**
+     * 按本次预览的变更 ID 提交，空选择无变化。
+     *
+     * @param isCurrent 首次写入前的准入检查。实现可在事务线程调用，检查必须线程安全、
+     * 非阻塞，且只读取请求的生命周期状态。返回 `false` 时拒绝整批，写入开始后完整提交。
+     */
+    suspend fun commitChanges(
+        preview: ImportChangePreview,
+        selectedChangeIds: Set<Int>,
+        isCurrent: () -> Boolean = { true },
+    ): ImportChangeResult
 
     /** 只在持久化批次的提交后状态仍匹配时还原该批次。 */
     suspend fun undo(batchId: String): ImportChangeResult

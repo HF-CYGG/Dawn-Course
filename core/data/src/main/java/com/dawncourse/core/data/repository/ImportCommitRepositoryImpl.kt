@@ -66,6 +66,7 @@ class ImportCommitRepositoryImpl @Inject constructor(
     override suspend fun commitChanges(
         preview: ImportChangePreview,
         selectedChangeIds: Set<Int>,
+        isCurrent: () -> Boolean,
     ): ImportChangeResult = changeResult {
         if (selectedChangeIds.isEmpty()) return@changeResult ImportChangeResult.NoChanges
         mutationGate.withMutation {
@@ -77,6 +78,10 @@ class ImportCommitRepositoryImpl @Inject constructor(
                         val selected = verified.changes.filter { it.id in selectedChangeIds }
                         require(selected.size == selectedChangeIds.size) { "所选导入变更已失效" }
                         val destination = preview.request.destination
+                        // 门禁和事务都可能排队。只在已复核的事务即将写入时检查一次，之后整批完成。
+                        if (!isCurrent()) {
+                            return@withTransaction ImportChangeResult.Rejected("原课表页面或学期已变化，请重新提取")
+                        }
                         val batch = if (destination is ImportDestination.OverwriteSemester) {
                             val insertedIds = applyChanges(destination.semesterId, selected)
                             storeBatch(
