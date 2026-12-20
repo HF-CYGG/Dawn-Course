@@ -13,4 +13,20 @@
     <string name="next_stage_availability_member">同学 %1$d</string>
     <string name="next_stage_availability_limit">已达到工作台人数上限。</string>
     <string name="next_stage_alarm">智能课程闹钟</string>
+    <string name="next_stage_tools">协作与智能工具</string>
+    <string name="next_stage_current_timetable">当前课表</string>
+    <string name="next_stage_tools_timetable_active">当前生效</string>
+    <string name="next_stage_tools_setup">去设置</string>
+    <string name="next_stage_tools_timetable_label">%1$s · %2$s</string>
+    <string name="next_stage_tools_no_semester">尚未选择学期，前往课表管理</string>
+    <string name="next_stage_share_group">共享与协作</string>
+    <string name="next_stage_smart_group">智能与同步</string>
+    <string name="next_stage_tools_transfer_detail">分享课表、指定课程与作息</string>
+    <string name="next_stage_tools_collaboration_detail">离线比对共同空闲与安排班次</string>
+    <string name="next_stage_tools_alarm_detail">根据早课或首课自动设置闹钟</string>
+    <string name="next_stage_tools_privacy">课表互传、忙闲比对和智能闹钟可离线使用。组织协作在您手动连接并授权后联网，教务同步在您打开教务更新页后连接教务系统。</string>
+    <plurals name="next_stage_tools_peer_count">
+        <item quantity="other">%1$d 人</item>
+    </plurals>
+    <string name="next_stage_collaboration">多人比对与排班</string>
 </resources>

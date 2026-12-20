@@ -64,6 +64,7 @@ internal class DawnToolsSession {
 
 /** 工具目的地的导航模板。 */
 private enum class DawnToolDestination(val route: String) {
+    Landing("dawn_tools"),
     SmartAlarm("smart_alarm"),
     TransferHub("transfer_hub?profileId={profileId}"),
     TransferPreview("transfer_preview/{requestId}"),
@@ -132,6 +133,23 @@ internal fun NavGraphBuilder.registerNextStageDestinations(
         navController.navigate("collaborate_hub") { launchSingleTop = true }
     }
 
+    toolDestination(DawnToolDestination.Landing) {
+        val active = timetable()
+        val label = active?.let { current ->
+            current.semester?.let { semester ->
+                stringResource(R.string.next_stage_tools_timetable_label, current.profile.name, semester.name)
+            }
+        }
+        DawnToolsLanding(
+            timetableLabel = label,
+            loadedPeerCount = session.members.size,
+            onBack = { navController.popBackStack() },
+            onTransfer = { navController.navigate("transfer_hub") },
+            onCollaboration = { navController.navigate("collaborate_hub") },
+            onAlarm = { navController.navigate("smart_alarm") },
+            onManageTimetable = { navController.navigate("profile_manager") },
+        )
+    }
     toolDestination(DawnToolDestination.SmartAlarm) {
         val scope = timetable()?.scopeOrNull()
         if (scope == null) {

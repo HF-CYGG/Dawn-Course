@@ -1,5 +1,6 @@
 package com.dawncourse.feature.timetable
 
+import androidx.compose.material.icons.filled.Groups
 import com.dawncourse.core.ui.components.DawnListRow
 import com.dawncourse.core.ui.feedback.DawnSnapSheet
 import android.os.Trace
@@ -195,6 +196,7 @@ fun TimetableTopBar(
     onShowAdjustmentRecords: (() -> Unit)? = null,
     holidayWeek: Int? = null,
     firstGridWeek: Int = 1,
+    onOpenCollaboration: (() -> Unit)? = null,
 ) {
     // 每次打开都有独立标记，菜单退场中重新打开也能记录新一轮绘制。
     var weekMenuOpening by remember { mutableStateOf<AtomicBoolean?>(null) }
@@ -520,6 +522,11 @@ fun TimetableTopBar(
             }
             IconButton(onClick = onAddClick) {
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.timetable_add_course))
+            }
+            if (onOpenCollaboration != null) {
+                IconButton(onClick = onOpenCollaboration) {
+                    Icon(Icons.Default.Groups, contentDescription = stringResource(R.string.timetable_collaboration_tools))
+                }
             }
             IconButton(onClick = onSettingsClick) {
                 Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.timetable_settings))

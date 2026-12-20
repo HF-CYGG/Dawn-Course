@@ -786,6 +786,7 @@ class MainActivity : ComponentActivity() {
                                     onNavigateToZfSync = {
                                         navController.navigate("zf_sync")
                                     },
+                                    onOpenCollaboration = { navController.navigate("dawn_tools") },
                                     onQuickAdd = { slot ->
                                         navController.navigate(
                                             "course_editor?slotDay=${slot.date.toEpochDay()}&slotWeek=${slot.week}&slotSection=${slot.section}",

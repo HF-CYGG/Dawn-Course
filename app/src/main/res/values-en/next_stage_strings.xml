@@ -13,4 +13,21 @@
     <string name="next_stage_availability_member">Classmate %1$d</string>
     <string name="next_stage_availability_limit">This workspace has reached its member limit.</string>
     <string name="next_stage_alarm">Smart class alarm</string>
+    <string name="next_stage_tools">Collaboration and smart tools</string>
+    <string name="next_stage_current_timetable">Current timetable</string>
+    <string name="next_stage_tools_timetable_active">Active</string>
+    <string name="next_stage_tools_setup">Set up</string>
+    <string name="next_stage_tools_timetable_label">%1$s · %2$s</string>
+    <string name="next_stage_tools_no_semester">Choose a semester in Manage timetables</string>
+    <string name="next_stage_share_group">Sharing and collaboration</string>
+    <string name="next_stage_smart_group">Smart tools and sync</string>
+    <string name="next_stage_tools_transfer_detail">Share timetables, selected courses, and class times</string>
+    <string name="next_stage_tools_collaboration_detail">Compare free time and plan shifts offline</string>
+    <string name="next_stage_tools_alarm_detail">Set alarms automatically for early or first classes</string>
+    <string name="next_stage_tools_privacy">Timetable transfer, availability comparison, and alarms work offline. Organization collaboration connects after you enable and authorize it. Academic sync connects when you open the academic update page.</string>
+    <plurals name="next_stage_tools_peer_count">
+        <item quantity="one">%1$d peer</item>
+        <item quantity="other">%1$d peers</item>
+    </plurals>
+    <string name="next_stage_collaboration">Compare availability and plan shifts</string>
 </resources>

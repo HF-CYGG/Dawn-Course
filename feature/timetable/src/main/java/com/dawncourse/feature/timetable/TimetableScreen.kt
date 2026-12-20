@@ -102,6 +102,7 @@ fun TimetableRoute(
     onNavigateToQidiSync: () -> Unit,
     onNavigateToZfSync: () -> Unit,
     onQuickAdd: ((TimetableQuickAdd) -> Unit)? = null,
+    onOpenCollaboration: (() -> Unit)? = null,
 ) {
     val now = clock.collectAsStateWithLifecycle()
     val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
@@ -130,6 +131,7 @@ fun TimetableRoute(
         onUndoReschedule = viewModel::undoReschedule,
         onConfirmDelete = { scope, courses -> viewModel.deleteCoursesWithUndo(courses, scope) },
         onQuickAdd = onQuickAdd,
+        onOpenCollaboration = onOpenCollaboration,
         onFollowCourse = viewModel::followCourse,
         onApplyOccurrenceAdjustment = viewModel::applyCourseAdjustment,
         onUndoOccurrenceAdjustment = viewModel::undoCourseAdjustment,
@@ -236,6 +238,7 @@ internal fun TimetableScreen(
     onFollowCourse: ((CourseOccurrence) -> Unit)? = null,
     onApplyOccurrenceAdjustment: ((CourseAdjustmentScope, CourseAdjustmentRequest, (String?) -> Unit) -> Unit)? = null,
     onUndoOccurrenceAdjustment: ((CourseAdjustmentScope, CourseOccurrenceOverride, (String?) -> Unit) -> Unit)? = null,
+    onOpenCollaboration: (() -> Unit)? = null,
 ) {
     val readyState = uiState as? TimetableUiState.Success
     val noActiveSemester = readyState != null && readyState.semester == null
@@ -408,6 +411,7 @@ internal fun TimetableScreen(
                     onAddClick = onAddClick,
                     onImportClick = onImportClick,
                     onSyncClick = onSyncClick,
+                    onOpenCollaboration = onOpenCollaboration,
                     onOpenTodayAccessibility = openToday,
                     onReturnToCurrentWeek = if (readyState != null && displayedWeek != realCurrentWeek) {
                         { selectWeek(realCurrentWeek) }
