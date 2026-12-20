@@ -22,8 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -109,15 +107,12 @@ fun TimetableRoute(
     onOpenCollaboration: (() -> Unit)? = null,
 ) {
     val now = clock.collectAsStateWithLifecycle()
-    val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
     val boundProvider by viewModel.boundProvider.collectAsStateWithLifecycle()
     TimetableFeedbackEffect(viewModel)
     
     TimetableScreen(
         uiState = uiState,
         now = now,
-        userMessage = userMessage,
-        onUserMessageShown = { viewModel.userMessageShown() },
         onAddClick = onAddClick,
         onImportClick = onImportClick,
         onSyncClick = onOpenSyncCenter ?: {
@@ -211,8 +206,6 @@ private fun TimetableFeedbackEffect(viewModel: TimetableViewModel) {
  * 5. [CourseDetailSheet]: 课程详情弹窗
  *
  * @param uiState UI 状态
- * @param userMessage 用户提示消息
- * @param onUserMessageShown 消息已显示回调
  * @param onAddClick 添加课程回调
  * @param onImportClick 导入课程回调
  * @param onSettingsClick 设置回调
@@ -229,8 +222,6 @@ private fun TimetableFeedbackEffect(viewModel: TimetableViewModel) {
 internal fun TimetableScreen(
     uiState: TimetableUiState,
     now: State<Instant>,
-    userMessage: String? = null,
-    onUserMessageShown: () -> Unit = {},
     onAddClick: () -> Unit,
     onImportClick: () -> Unit,
     onSyncClick: () -> Unit,
@@ -265,7 +256,6 @@ internal fun TimetableScreen(
     // 标记是否已自动滚动到当前周 (使用 rememberSaveable 在配置变更/导航返回时保持状态，冷启动时重置)
     var hasScrolledToCurrentWeek by rememberSaveable { mutableStateOf(false) }
     
-    val snackbarHostState = remember { SnackbarHostState() }
     
     val settings = LocalAppSettings.current
     // 壁纸亮度判断结果（true 表示亮图，false 表示暗图）
@@ -292,14 +282,6 @@ internal fun TimetableScreen(
         }
     }
 
-    // 显示 Snackbar
-    LaunchedEffect(userMessage) {
-        if (userMessage != null) {
-            snackbarHostState.showSnackbar(message = userMessage)
-            onUserMessageShown()
-        }
-    }
-    
     // Pager 保留日历周标签；学期周数由 Room 对应的 UiState 提供。
     val semesterStartDate = readyState?.semesterStartDate
     val zone = readyState?.zone
@@ -400,7 +382,6 @@ internal fun TimetableScreen(
         Scaffold(
             modifier = if (wide) Modifier else Modifier.observeTimetableTouches(touchSequence),
             containerColor = Color.Transparent, // 透明背景
-            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 // 顶部栏 (透明背景)
                 TimetableTopBar(

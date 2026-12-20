@@ -138,9 +138,6 @@ class TimetableViewModel @Inject constructor(
     private val feedback = Channel<TimetableFeedbackEvent>(Channel.UNLIMITED)
     internal val feedbackEvents = feedback.receiveAsFlow()
 
-    private val _userMessage = MutableStateFlow<String?>(null)
-    val userMessage: StateFlow<String?> = _userMessage
-
     /** 用户操作异常的固定文案，不携带数据库或凭据详情。 */
     private fun reportOperationFailure() {
         showNotice(TimetableNotice.OPERATION_FAILED)
@@ -199,33 +196,6 @@ class TimetableViewModel @Inject constructor(
     }
 
     internal fun discardDeleteUndo(batch: TimetableDeleteUndo.Batch) = deleteUndo.discard(batch)
-
-    /**
-     * 标记用户消息已显示
-     */
-    fun userMessageShown() {
-        _userMessage.value = null
-    }
-
-    fun showUserMessage(message: String) {
-        _userMessage.value = message
-    }
-
-    /** 简称写入显示设置，保留原课程名称和导入匹配所用的数据。 */
-    fun saveShortName(course: Course, shortName: String) {
-        viewModelScope.launch {
-            runSuspendCatching {
-                val active = timetableProfileRepository.getActiveContext()
-                val stored = repository.getCourseById(course.id)
-                if (active?.semester?.id != course.semesterId || stored?.semesterId != course.semesterId) {
-                    _userMessage.value = "课程已不可用，请重新打开详情"
-                    return@runSuspendCatching
-                }
-                settingsRepository.setCourseShortName(course.id, shortName)
-                widgetUpdateRepository.triggerUpdate()
-            }.onFailure { reportOperationFailure() }
-        }
-    }
 
     /** 仅接受用户当前关注请求，且在活动课表范围重新读取正在发生的课次。 */
     fun followCourse(occurrence: CourseOccurrence) {
