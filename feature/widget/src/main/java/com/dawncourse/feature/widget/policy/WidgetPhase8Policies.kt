@@ -1,13 +1,7 @@
 package com.dawncourse.feature.widget.policy
 
-import com.dawncourse.core.domain.model.Course
-import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.StartupSnapshot
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -16,53 +10,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-
-/** 计算当天课程状态变化所需的下一条未来边界。 */
-internal object WidgetTimelineBoundaryPolicy {
-    fun nextFutureBoundaryMillis(
-        courses: List<Course>,
-        sectionTimes: List<SectionTime>,
-        today: LocalDate,
-        zoneId: ZoneId,
-        nowMillis: Long,
-    ): Long? = courses.asSequence()
-        .flatMap { course ->
-            sequenceOf(
-                sectionTimes.getOrNull(course.startSection - 1)?.startTime,
-                sectionTimes.getOrNull(course.startSection + course.duration - 2)?.endTime,
-            )
-        }
-        .mapNotNull(::parseTime)
-        .map { boundary ->
-            today.plusDays(boundary.dayOffset)
-                .atTime(boundary.time)
-                .atZone(zoneId)
-                .toInstant()
-                .toEpochMilli()
-        }
-        .filter { boundaryMillis -> boundaryMillis > nowMillis }
-        .minOrNull()
-
-    private fun parseTime(value: String?): BoundaryTime? {
-        val normalized = value?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        val parts = normalized.split(':')
-        if (parts.size == 2 && parts[0].toIntOrNull() == 24) {
-            val minute = parts[1].toIntOrNull()
-            return if (minute == 0) BoundaryTime(LocalTime.MIDNIGHT, dayOffset = 1L) else null
-        }
-        return TIME_FORMATTERS.firstNotNullOfOrNull { formatter ->
-            runCatching { BoundaryTime(LocalTime.parse(normalized, formatter), dayOffset = 0L) }
-                .getOrNull()
-        }
-    }
-
-    private data class BoundaryTime(val time: LocalTime, val dayOffset: Long)
-
-    private val TIME_FORMATTERS = listOf(
-        DateTimeFormatter.ofPattern("H:mm"),
-        DateTimeFormatter.ofPattern("HH:mm"),
-    )
-}
 
 /** 精确闹钟尝试后的下一课程刷新调度结果。 */
 internal enum class WidgetNextUpdateSchedulingResult {

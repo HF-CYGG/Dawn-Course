@@ -2,11 +2,11 @@ package com.dawncourse.feature.widget
 
 import android.content.Context
 import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.StringRes
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.glance.GlanceId
@@ -24,6 +24,7 @@ import androidx.datastore.preferences.core.Preferences
 import com.dawncourse.feature.widget.R
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
 import com.dawncourse.core.data.repository.StartupSnapshotRuntimeState
+import com.dawncourse.core.domain.model.StartupSnapshot
 import com.dawncourse.core.domain.model.StartupSnapshotRevision
 import com.dawncourse.feature.widget.policy.WidgetContentSource
 import com.dawncourse.feature.widget.policy.WidgetContentDecision
@@ -33,8 +34,10 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicReference
 import com.dawncourse.core.domain.repository.OperationalDataGate
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
 import com.dawncourse.core.domain.repository.SettingsRepository
@@ -51,7 +54,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * 主要功能：
  * 1. 获取当前学期、设置和今日课程数据
- * 2. 根据 Widget 尺寸自动切换布局 (FocusCourseItem, CourseListLayout)
+ * 2. 根据 Widget 尺寸自动切换展示布局
  * 3. 过滤非当前周次或非当日的课程
  */
 internal data class WidgetTimelineResolution(
@@ -65,13 +68,26 @@ internal data class WidgetContentBatch(
     val fallback: WidgetTimelineResolution? = null,
     val startupRevision: StartupSnapshotRevision? = null,
 ) {
+    /** 宿主传入设备本地日时，旧课程直接退回准备态，恢复投影仍有最高优先级。 */
     fun resolve(
         id: Int,
         binding: WidgetBinding,
         availableStartupRevision: StartupSnapshotRevision? = null,
-    ): WidgetTimelineResolution? = fallback ?: instances[id]?.takeIf { it.first == binding }?.second?.takeIf {
-        it.source != WidgetContentSource.STARTUP_SNAPSHOT ||
-            startupRevision != null && startupRevision == availableStartupRevision
+        widgetDate: LocalDate? = null,
+    ): WidgetTimelineResolution? {
+        val resolution = fallback ?: instances[id]?.takeIf { it.first == binding }?.second ?: return null
+        if (resolution.source == WidgetContentSource.RECOVERY_SAFE_UI) return resolution
+        if (widgetDate != null && resolution.timeline.today != widgetDate) return null
+        if (resolution.source == WidgetContentSource.STARTUP_SNAPSHOT &&
+            (startupRevision == null || startupRevision != availableStartupRevision)
+        ) return null
+        return resolution
+    }
+
+    /** 只对已发布的旧课次批次发起日期补刷，避免准备态继续派生重试。 */
+    fun needsDateRefresh(widgetDate: LocalDate): Boolean = !isRecoverySafe && instances.values.any { (_, result) ->
+        result.timeline.today != widgetDate &&
+            (result.source == WidgetContentSource.DATABASE || result.source == WidgetContentSource.STARTUP_SNAPSHOT)
     }
 
     val nextUpdateMillis: Long?
@@ -84,6 +100,14 @@ internal data class WidgetContentBatch(
         get() = usedStartupSnapshot || fallback?.source == WidgetContentSource.STARTING_RETRY ||
             instances.values.any { it.second.source == WidgetContentSource.STARTING_RETRY }
 
+    /** 恢复态在这个进程里保持关闭，直到受控重启。 */
+    val isRecoverySafe: Boolean
+        get() = fallback?.source == WidgetContentSource.RECOVERY_SAFE_UI
+
+    /** 宿主请求重投时，应用已请求过相同画面也不能跳过。 */
+    fun shouldUpdateLauncher(previous: WidgetContentBatch?, skipUnchanged: Boolean): Boolean =
+        !skipUnchanged || previous == null || !hasSameVisibleContent(previous)
+
     /** 时间戳与下一唤醒是刷新元数据，不构成 Launcher 内容版本。 */
     fun hasSameVisibleContent(other: WidgetContentBatch): Boolean {
         fun WidgetTimelineResolution.withoutRefreshMetadata() = copy(
@@ -94,6 +118,39 @@ internal data class WidgetContentBatch(
             instances.mapValues { (_, value) -> value.first to value.second.withoutRefreshMetadata() } ==
             other.instances.mapValues { (_, value) -> value.first to value.second.withoutRefreshMetadata() }
     }
+}
+
+/** 当前代际的最终内容与 Glance 请求交接结果。 */
+internal data class WidgetTimelineDelivery(val batch: WidgetContentBatch, val delivered: Boolean)
+
+/** 数据未复核之前，只能先投递准备或恢复状态。同一代际失效后停止发布。 */
+internal suspend fun deliverWidgetTimeline(
+    replayCandidate: WidgetContentBatch?,
+    forceUpdate: Boolean,
+    publish: (WidgetContentBatch) -> Boolean,
+    requestUpdate: suspend (WidgetContentBatch, force: Boolean) -> Boolean,
+    commitBoundary: suspend (triggerAtMillis: Long?) -> Unit = {},
+    resolve: suspend () -> WidgetContentBatch,
+): WidgetTimelineDelivery? {
+    val firstFrame = replayCandidate?.takeIf {
+        it.isRecoverySafe || it.fallback?.source == WidgetContentSource.STARTING_RETRY
+    }
+    val firstFrameDelivered = if (firstFrame != null) {
+        if (!publish(firstFrame)) return null
+        requestUpdate(firstFrame, true)
+    } else {
+        false
+    }
+    val batch = resolve()
+    if (!publish(batch)) return null
+    val delivered = if (firstFrame?.hasSameVisibleContent(batch) == true) {
+        firstFrameDelivered
+    } else {
+        requestUpdate(batch, forceUpdate || firstFrame != null)
+    }
+    // NOTE: Glance 未接收时保留旧 claim，持久补投仍须处理同一个已到期期限。
+    if (delivered && !batch.awaitingTrustedData) commitBoundary(batch.nextUpdateMillis)
+    return WidgetTimelineDelivery(batch, delivered)
 }
 
 class DawnWidget : GlanceAppWidget(errorUiLayout = R.layout.widget_render_error) {
@@ -111,68 +168,100 @@ class DawnWidget : GlanceAppWidget(errorUiLayout = R.layout.widget_render_error)
         val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
         val startupRuntime = EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
             .startupSnapshotRuntime()
-        try {
-            refreshTimeline(context)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (failure: Exception) {
-            Log.w(TAG, "Widget 初始刷新边界提交失败", failure)
-            WidgetSyncManager.scheduleStartupRetry(context)
+        val retryRequestedOn = AtomicReference<LocalDate?>(null)
+        fun retryOnceOn(date: LocalDate) {
+            // 响应式尺寸共享同一次 session；只从首帧或已提交的组合副作用发一次入队。
+            if (retryRequestedOn.getAndSet(date) != date) WidgetSyncManager.scheduleStartupRetry(context)
+        }
+        val currentBatch = WidgetSyncManager.widgetTimelineState.value
+        val widgetDate = LocalDate.now()
+        if (currentBatch?.needsDateRefresh(widgetDate) == true ||
+            (currentBatch?.fallback == null && currentBatch?.instances?.containsKey(appWidgetId) != true)
+        ) {
+            // 尺寸变化等系统回调可能在冷进程直接创建 session。先渲染准备态，
+            // 内容交由同一 Worker 解析，避免 provideGlance 再次登记更新代际。
+            retryOnceOn(widgetDate)
         }
         provideContent {
-            // Glance 1.1.x 的活跃 session 不会在 updateAll 时重跑 provideGlance 外层；
+            // Glance 1.1.x 的活跃 session 不会在 update 时重跑 provideGlance 外层；
             // 共享 StateFlow 让新 snapshot/live 结果进入现有 composition。
             val latestContent by WidgetSyncManager.widgetTimelineState.collectAsState()
             val startupState by startupRuntime.state.collectAsState()
-            val startupRevision = (startupState as? StartupSnapshotRuntimeState.Available)?.snapshot?.revision
+            val zone = ZoneId.systemDefault()
+            val now = Instant.now()
+            val today = now.atZone(zone).toLocalDate()
+            val startupRevision = startupState.visibleSnapshot(zone, now.toEpochMilli())?.revision
             val preferences = currentState<Preferences>()
             val binding = WidgetBinding.readFrom(preferences)
+            if (latestContent?.needsDateRefresh(today) == true) {
+                LaunchedEffect(today) {
+                    if (LocalDate.now() == today && WidgetSyncManager.widgetTimelineState.value?.needsDateRefresh(today) == true) {
+                        retryOnceOn(today)
+                    }
+                }
+            }
             // 新绑定等待下一次刷新时，即使旧实例仍在活跃也不能显示错误课表。
-            val resolved = latestContent?.resolve(appWidgetId, binding, startupRevision)
+            val resolved = latestContent?.resolve(appWidgetId, binding, startupRevision, widgetDate = today)
             GlanceTheme {
                 SchemeCWidget(appWidgetId, binding, resolved, preferences)
             }
         }
     }
 
-    /** 重新解析并发布内容；供活跃 Glance session、Worker 与 Receiver 共享。 */
+    /** 重投首帧与数据发布共用同一代际；活跃 Glance session 消费已发布的批次。 */
     internal suspend fun refreshTimeline(
         context: Context,
-        preferLive: Boolean = false,
-        beforeScheduling: suspend (WidgetContentBatch) -> Unit = {},
-    ): WidgetContentBatch {
+        preferLive: Boolean,
+        replayBeforeReading: Boolean,
+        allowStartupSnapshot: Boolean,
+        requestUpdate: suspend (WidgetContentBatch, force: Boolean) -> Boolean,
+    ): WidgetTimelineDelivery? {
         val appContext = context.applicationContext
         // 在任何快照/Room 解析前登记代际，较晚开始的 live 更新必须压过较早的旧快照。
         val nextUpdateRequest = WidgetSyncManager.registerNextCourseUpdateRequest()
-        val resolution = try {
-            val entryPoint = EntryPointAccessors.fromApplication(
-                appContext,
-                WidgetEntryPoint::class.java,
-            )
-            resolveTimelines(appContext, entryPoint, preferLive)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (failure: Throwable) {
-            Log.w(TAG, "resolve Widget content failed", failure)
-            WidgetSyncManager.scheduleStartupRetry(appContext)
-            WidgetContentBatch(
-                fallback = WidgetTimelineResolution(
-                    timeline = safeTimeline(R.string.widget_empty_unavailable),
-                    source = WidgetContentSource.STARTING_RETRY,
-                ),
-            )
+        val entryPoint = EntryPointAccessors.fromApplication(appContext, WidgetEntryPoint::class.java)
+        val gate = entryPoint.operationalDataGate()
+        fun recoveryRequired() = gate.readiness() == OperationalDataReadiness.RECOVERY_REQUIRED ||
+            WidgetSyncManager.widgetTimelineState.value?.isRecoverySafe == true
+        val currentBatch = WidgetSyncManager.widgetTimelineState.value
+        val hasStaleDate = currentBatch?.needsDateRefresh(LocalDate.now()) == true
+        val replayCandidate = if (replayBeforeReading || hasStaleDate || currentBatch == null) {
+            if (recoveryRequired()) recoverySafeTimeline() else {
+                currentBatch?.takeUnless { hasStaleDate } ?: WidgetContentBatch(fallback = preparingResolution())
+            }
+        } else {
+            null
         }
-        if (!WidgetSyncManager.publishWidgetTimeline(nextUpdateRequest, resolution)) return resolution
-        beforeScheduling(resolution)
-        if (!resolution.awaitingTrustedData) {
-            WidgetSyncManager.scheduleNextCourseUpdate(
-                context = appContext,
-                request = nextUpdateRequest,
-                triggerAtMillis = resolution.nextUpdateMillis,
-            )
+        return deliverWidgetTimeline(
+            replayCandidate = replayCandidate,
+            forceUpdate = replayBeforeReading,
+            publish = { WidgetSyncManager.publishWidgetTimeline(nextUpdateRequest, it) },
+            requestUpdate = requestUpdate,
+            commitBoundary = { boundary ->
+                WidgetSyncManager.scheduleNextCourseUpdate(appContext, nextUpdateRequest, boundary)
+            },
+        ) {
+            // 即使读到一半进入恢复，或读取因门禁关闭而失败，也只能发布安全态。
+            val resolution = try {
+                if (recoveryRequired()) recoverySafeTimeline() else {
+                    resolveTimelines(appContext, entryPoint, gate, preferLive, allowStartupSnapshot)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Throwable) {
+                Log.w(TAG, "resolve Widget content failed type=${failure.javaClass.simpleName}")
+                if (recoveryRequired()) recoverySafeTimeline() else {
+                    WidgetSyncManager.scheduleStartupRetry(appContext)
+                    WidgetContentBatch(fallback = preparingResolution(R.string.widget_empty_unavailable))
+                }
+            }
+            if (recoveryRequired()) recoverySafeTimeline() else resolution
         }
-        return resolution
     }
+
+    /** 等待状态沿用可重试的准备态来源。 */
+    private fun preparingResolution(@StringRes message: Int = R.string.widget_empty_preparing) =
+        WidgetTimelineResolution(safeTimeline(message), WidgetContentSource.STARTING_RETRY)
 
     /** 不接触 Room/快照的 Recovery 安全投影，可同步发布为更高代际。 */
     internal fun recoverySafeTimeline(): WidgetContentBatch = WidgetContentBatch(
@@ -186,31 +275,40 @@ class DawnWidget : GlanceAppWidget(errorUiLayout = R.layout.widget_render_error)
     private suspend fun resolveTimelines(
         context: Context,
         entryPoint: WidgetEntryPoint,
+        operationalDataGate: OperationalDataGate,
         preferLive: Boolean,
+        allowStartupSnapshot: Boolean,
     ): WidgetContentBatch {
-        val operationalDataGate = entryPoint.operationalDataGate()
         if (operationalDataGate.readiness() == OperationalDataReadiness.RECOVERY_REQUIRED) {
             Log.w(TAG, "operational data gate is closed; rendering recovery-safe Widget")
             return recoverySafeTimeline()
         }
 
-        val startupRuntime = entryPoint.startupSnapshotRuntime()
-        val firstReadiness = if (preferLive) {
+        val waitForDatabase = preferLive || !allowStartupSnapshot
+        val firstReadiness = if (waitForDatabase) {
             operationalDataGate.awaitReadiness(DATABASE_WAIT_MILLIS)
         } else {
             operationalDataGate.readiness()
         }
-        val snapshotState = if (firstReadiness == OperationalDataReadiness.STARTING) {
+        if (firstReadiness == OperationalDataReadiness.RECOVERY_REQUIRED) return recoverySafeTimeline()
+        val starting = preparingResolution()
+        if (!allowStartupSnapshot && firstReadiness == OperationalDataReadiness.STARTING) {
+            // 持久重试可能承接上个进程的恢复态。门禁未确认前，只保留当前进程已发布的内容。
+            return WidgetSyncManager.widgetTimelineState.value
+                ?.takeUnless { it.needsDateRefresh(LocalDate.now()) } ?: WidgetContentBatch(fallback = starting)
+        }
+        val startupRuntime = entryPoint.startupSnapshotRuntime()
+        val snapshotState = if (allowStartupSnapshot && firstReadiness == OperationalDataReadiness.STARTING) {
             startupRuntime.start()
             startupRuntime.awaitSettledSnapshot()
         } else {
             startupRuntime.state.value
         }
-        val snapshot = (snapshotState as? StartupSnapshotRuntimeState.Available)?.snapshot
+        val snapshot = snapshotState.visibleSnapshot(ZoneId.systemDefault(), System.currentTimeMillis())
         val afterSnapshotReadiness = operationalDataGate.readiness()
         val readiness = when {
             afterSnapshotReadiness != OperationalDataReadiness.STARTING -> afterSnapshotReadiness
-            preferLive -> afterSnapshotReadiness
+            waitForDatabase -> afterSnapshotReadiness
             snapshot != null -> operationalDataGate.awaitReadiness(1L)
             else -> operationalDataGate.awaitReadiness(DATABASE_WAIT_MILLIS)
         }
@@ -221,31 +319,17 @@ class DawnWidget : GlanceAppWidget(errorUiLayout = R.layout.widget_render_error)
         }
         if (decision == WidgetContentDecision.RecoverySafeUi) return recoverySafeTimeline()
 
-        val platform = AppWidgetManager.getInstance(context)
-        val manager = GlanceAppWidgetManager(context)
-        val component = ComponentName(context, DawnWidgetReceiver::class.java)
-        val bindings = mutableMapOf<Int, WidgetBinding>()
-        for (id in platform.getAppWidgetIds(component)) {
-            if (platform.getAppWidgetInfo(id)?.provider != component) continue
-            val glanceId = try {
-                manager.getGlanceIdBy(id)
-            } catch (_: IllegalArgumentException) {
-                // 启动器可能在枚举后移除一个实例，其余组件仍需正常刷新。
-                continue
-            }
+        val bindings = WidgetLauncher.getBoundGlanceIds(context).mapNotNull { (id, glanceId) ->
+            if (glanceId == null) return@mapNotNull null
             val preferences = getAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId)
-            bindings[id] = WidgetBinding.readFrom(preferences)
-        }
-        val starting = WidgetTimelineResolution(
-            safeTimeline(R.string.widget_empty_preparing),
-            WidgetContentSource.STARTING_RETRY,
-        )
+            id to WidgetBinding.readFrom(preferences)
+        }.toMap()
         if (bindings.isEmpty()) {
             WidgetSyncManager.scheduleStartupRetry(context)
             return WidgetContentBatch(fallback = starting)
         }
         val nowMillis = System.currentTimeMillis()
-        val now = java.time.Instant.ofEpochMilli(nowMillis)
+        val now = Instant.ofEpochMilli(nowMillis)
         val zone = ZoneId.systemDefault()
         // 相同用途和绑定只解析一次，保持同类型桌面实例对同一刷新时刻的观察一致。
         val contentByBinding = bindings.values.distinct().associateWith { binding ->
@@ -255,16 +339,14 @@ class DawnWidget : GlanceAppWidget(errorUiLayout = R.layout.widget_render_error)
                         binding.acceptsSnapshot(decision.snapshot.profile.id)
                     ) {
                         WidgetTimelineResolution(
-                            StartupSnapshotWidgetTimelineMapper().map(decision.snapshot, nowMillis).let { cached ->
+                            run {
                                 // DataStore 仅附加显示简称，保持快照首帧路径独立于 Room。
                                 val shortNames = runSuspendCatching {
                                     withTimeoutOrNull(80L) {
                                         entryPoint.settingsRepository().settings.first().courseShortNames
                                     }
                                 }.getOrNull().orEmpty()
-                                cached.copy(rows = cached.rows.map { row ->
-                                    row.copy(displayName = shortNames[row.course.id]?.takeIf(String::isNotBlank) ?: row.course.name)
-                                })
+                                StartupSnapshotWidgetTimelineMapper().map(decision.snapshot, nowMillis, shortNames)
                             },
                             decision.source,
                         )
@@ -284,30 +366,35 @@ class DawnWidget : GlanceAppWidget(errorUiLayout = R.layout.widget_render_error)
             return recoverySafeTimeline()
         }
         val startupRevision = (decision as? WidgetContentDecision.StartupSnapshotContent)?.snapshot?.revision
-        val visibleStartupRevision = (startupRuntime.state.value as? StartupSnapshotRuntimeState.Available)?.snapshot?.revision
         val verified = if (decision == WidgetContentDecision.Database) {
             contentByBinding.mapValues { (binding, result) ->
                 val stillBound = entryPoint.widgetTimelineBuilder().matchesBinding(binding, result.timeline)
                 val nowAtPublication = System.currentTimeMillis()
+                val publicationDate = Instant.ofEpochMilli(nowAtPublication).atZone(zone).toLocalDate()
                 if (stillBound && ZoneId.systemDefault() == zone &&
+                    result.timeline.today == publicationDate &&
                     result.timeline.nextUpdateMillis?.let { it <= nowAtPublication } != true
                 ) {
                     val midnight = result.timeline.today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                    if (midnight <= nowAtPublication) {
-                        WidgetSyncManager.scheduleStartupRetry(context)
-                        starting
-                    } else {
-                        result.copy(timeline = result.timeline.copy(
-                            nextUpdateMillis = minOf(midnight, result.timeline.nextUpdateMillis ?: midnight),
-                        ))
-                    }
+                    result.copy(timeline = result.timeline.copy(
+                        nextUpdateMillis = minOf(midnight, result.timeline.nextUpdateMillis ?: midnight),
+                    ))
                 } else {
                     WidgetSyncManager.scheduleStartupRetry(context)
-                    starting
+                    preparingResolution()
                 }
             }
-        } else if (startupRevision != null && startupRevision != visibleStartupRevision) {
-            contentByBinding.mapValues { starting }
+        } else if (startupRevision != null) {
+            val publicationZone = ZoneId.systemDefault()
+            val publicationTime = Instant.now()
+            val publicationDate = publicationTime.atZone(publicationZone).toLocalDate()
+            val visibleRevision = startupRuntime.state.value.visibleSnapshot(publicationZone, publicationTime.toEpochMilli())?.revision
+            if (startupRevision != visibleRevision || contentByBinding.values.any { it.timeline.today != publicationDate }) {
+                val freshStarting = preparingResolution()
+                contentByBinding.mapValues { freshStarting }
+            } else {
+                contentByBinding
+            }
         } else contentByBinding
         if (operationalDataGate.readiness() == OperationalDataReadiness.RECOVERY_REQUIRED) {
             return recoverySafeTimeline()
@@ -325,6 +412,12 @@ class DawnWidget : GlanceAppWidget(errorUiLayout = R.layout.widget_render_error)
             state.first { it !is StartupSnapshotRuntimeState.Loading }
         } ?: state.value
     }
+
+    /** 跨日组合与异步发布均按当前设备时区和已验证快照的有效期复核。 */
+    private fun StartupSnapshotRuntimeState.visibleSnapshot(zone: ZoneId, nowMillis: Long): StartupSnapshot? =
+        (this as? StartupSnapshotRuntimeState.Available)?.snapshot?.takeIf {
+            it.zoneId == zone.id && nowMillis < it.expiresAtEpochMillis
+        }
 
     private fun safeTimeline(@StringRes messageRes: Int): WidgetTimeline = WidgetTimeline(
         profileId = null,
@@ -416,6 +509,6 @@ object WidgetCourseLink {
 /** 手动刷新沿用原有可靠调度，对全局课程提醒没有写入。 */
 class RefreshWidgetAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        WidgetSyncManager.enqueueImmediateWidgetUpdateAndAwait(context.applicationContext, forceLauncherUpdate = true)
+        WidgetSyncManager.enqueueImmediateWidgetUpdateAndAwait(context.applicationContext)
     }
 }

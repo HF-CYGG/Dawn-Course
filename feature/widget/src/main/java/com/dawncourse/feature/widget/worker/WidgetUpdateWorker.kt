@@ -12,7 +12,6 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
-import androidx.glance.appwidget.updateAll
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -21,6 +20,7 @@ import androidx.work.Operation
 import androidx.work.WorkRequest
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.dawncourse.feature.widget.DawnWidget
 import com.dawncourse.feature.widget.DawnWidgetForceUpdateReceiver
 import com.dawncourse.feature.widget.WidgetLauncher
@@ -59,21 +59,38 @@ class WidgetUpdateWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val isStartupRetry = inputData.getBoolean(INPUT_STARTUP_RETRY, false)
+        val retry = when {
+            inputData.getBoolean(INPUT_RECOVERY_RETRY, false) -> WidgetRetryWork.RECOVERY
+            inputData.getBoolean(INPUT_STARTUP_RETRY, false) -> WidgetRetryWork.STARTUP
+            else -> null
+        }
         return try {
-            val complete = WidgetSyncManager.refreshDueBoundary(
-                applicationContext,
-                skipUnchanged = !inputData.getBoolean(INPUT_FORCE_LAUNCHER_UPDATE, false),
-                preferLive = false,
-            )
-            if (complete || (isStartupRetry &&
-                    !WidgetStartupRetryPolicy.shouldRetryFailure(true, runAttemptCount))
-            ) Result.success() else Result.retry()
+            if (retry == null) {
+                refreshWidgetOrEnqueueStartupRetry(
+                    refresh = {
+                        WidgetSyncManager.refreshDueBoundary(
+                            applicationContext,
+                            skipUnchanged = !inputData.getBoolean(INPUT_FORCE_LAUNCHER_UPDATE, false),
+                            preferLive = false,
+                        )
+                    },
+                    enqueueStartupRetry = { WidgetSyncManager.enqueueStartupRetryAndAwait(applicationContext) },
+                )
+                Result.success()
+            } else {
+                val complete = WidgetSyncManager.refreshStartupRetry(applicationContext, retry)
+                when {
+                    complete -> Result.success()
+                    WidgetStartupRetryPolicy.shouldRetryFailure(isStartupRetry = true, runAttemptCount) -> Result.retry()
+                    retry == WidgetRetryWork.RECOVERY -> Result.failure()
+                    else -> Result.success()
+                }
+            }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            Log.w(TAG, "Widget worker update failed", failure)
-            if (WidgetStartupRetryPolicy.shouldRetryFailure(isStartupRetry, runAttemptCount)) {
+            Log.w(TAG, "Widget worker update failed type=${failure.javaClass.simpleName}")
+            if (WidgetStartupRetryPolicy.shouldRetryFailure(retry != null, runAttemptCount)) {
                 Result.retry()
             } else {
                 Result.failure()
@@ -84,6 +101,7 @@ class WidgetUpdateWorker @AssistedInject constructor(
     companion object {
         private const val TAG = "WidgetUpdateWorker"
         internal const val INPUT_STARTUP_RETRY = "startup_retry"
+        internal const val INPUT_RECOVERY_RETRY = "recovery_retry"
         internal const val INPUT_FORCE_LAUNCHER_UPDATE = "force_launcher_update"
     }
 }
@@ -133,7 +151,7 @@ object WidgetSyncManager {
     internal val widgetTimelineState get() = refreshCoordinator.state
 
     private val contentLock = Mutex()
-    @Volatile private var lastLauncherUpdate: WidgetContentBatch? = null
+    @Volatile private var lastGlanceRequest: WidgetContentBatch? = null
     /** 每个进程只迁移一次旧循环任务，随后由共享期限刷新负责。 */
     private var legacyRetired = false
 
@@ -152,7 +170,7 @@ object WidgetSyncManager {
         try {
             refreshCoordinator.applyLatest(request) {
                 if (widgetPresence(appContext) == false) {
-                    lastLauncherUpdate = null
+                    lastGlanceRequest = null
                     try {
                         boundaryScheduler(appContext).setBoundary(CourseSurface.WIDGET, null)
                     } finally {
@@ -187,7 +205,7 @@ object WidgetSyncManager {
         when (plan) {
             WidgetRestorePlan.REFRESH -> enqueueImmediateWidgetUpdateAndAwait(appContext)
             WidgetRestorePlan.CLEANUP -> cancelUpdateAndAwait(appContext)
-            WidgetRestorePlan.RETRY_QUERY -> scheduleStartupRetry(appContext)
+            WidgetRestorePlan.RETRY_QUERY -> enqueueStartupRetryAndAwait(appContext)
         }
     }
 
@@ -195,7 +213,7 @@ object WidgetSyncManager {
         val workManager = WorkManager.getInstance(context)
         val cancellations = listOf(
             UNIQUE_WORK_NAME, UNIQUE_NEXT_UPDATE_WORK_NAME, UNIQUE_BOUNDARY_DELIVERY_WORK_NAME,
-            STARTUP_RETRY_WORK_NAME, IMMEDIATE_RESTORE_WORK_NAME,
+            STARTUP_RETRY_WORK_NAME, WidgetRetryWork.RECOVERY.uniqueName, IMMEDIATE_RESTORE_WORK_NAME,
         ).map(workManager::cancelUniqueWork)
         cancelNextCourseAlarm(context)
         MidnightUpdateReceiver.cancelNextMidnightUpdate(context)
@@ -205,8 +223,10 @@ object WidgetSyncManager {
     /** 查询错误保持未知，禁止将它当作最后一个 Widget 已移除。 */
     internal fun widgetPresence(context: Context): Boolean? = try {
         WidgetLauncher.getWidgetIds(context.applicationContext).isNotEmpty()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
     } catch (failure: RuntimeException) {
-        Log.w(TAG, "query DawnWidget instances failed", failure)
+        Log.w(TAG, "query DawnWidget instances failed type=${failure.javaClass.simpleName}")
         null
     }
 
@@ -217,49 +237,57 @@ object WidgetSyncManager {
      */
     internal fun enqueueImmediateWidgetUpdate(context: Context) {
         runCatching {
-            val request = OneTimeWorkRequestBuilder<WidgetUpdateWorker>().build()
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                IMMEDIATE_RESTORE_WORK_NAME,
-                IMMEDIATE_RESTORE_WORK_POLICY,
-                request
-            )
-        }.onFailure { Log.w(TAG, "enqueueImmediateRestoreUpdate failed", it) }
+            submitImmediateWidgetUpdate(context)
+        }.onFailure { Log.w(TAG, "enqueueImmediateRestoreUpdate failed type=${it.javaClass.simpleName}") }
     }
 
-    /** 等待立即更新入队；手动刷新即使课程内容相同，也要将新时间提交给 Launcher。 */
-    internal suspend fun enqueueImmediateWidgetUpdateAndAwait(context: Context, forceLauncherUpdate: Boolean = false) {
+    /** 宿主更新、系统恢复与手动刷新共用强制重投，互相替换时仍保留该语义。 */
+    internal suspend fun enqueueImmediateWidgetUpdateAndAwait(context: Context) =
+        awaitWorkManagerOperation(submitImmediateWidgetUpdate(context))
+
+    private fun submitImmediateWidgetUpdate(context: Context): Operation {
         val request = OneTimeWorkRequestBuilder<WidgetUpdateWorker>()
-            .setInputData(androidx.work.workDataOf(WidgetUpdateWorker.INPUT_FORCE_LAUNCHER_UPDATE to forceLauncherUpdate))
+            .setInputData(workDataOf(WidgetUpdateWorker.INPUT_FORCE_LAUNCHER_UPDATE to true))
             .build()
-        awaitWorkManagerOperation(
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                IMMEDIATE_RESTORE_WORK_NAME,
-                IMMEDIATE_RESTORE_WORK_POLICY,
-                request,
-            ),
+        return WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            IMMEDIATE_RESTORE_WORK_NAME,
+            IMMEDIATE_RESTORE_WORK_POLICY,
+            request,
         )
     }
 
-    /** 数据库仍在启动且快照缺失时，只保留一个短延迟自愈刷新。 */
+    /** 需要复核数据就绪或恢复态交付时，只保留一个有界的自愈刷新。 */
     fun scheduleStartupRetry(context: Context) {
-        runCatching {
-            val request = OneTimeWorkRequestBuilder<WidgetUpdateWorker>()
-                .setInputData(
-                    androidx.work.workDataOf(WidgetUpdateWorker.INPUT_STARTUP_RETRY to true),
-                )
-                .setInitialDelay(STARTUP_RETRY_DELAY_MILLIS, TimeUnit.MILLISECONDS)
-                .setBackoffCriteria(
-                    BackoffPolicy.LINEAR,
-                    WorkRequest.MIN_BACKOFF_MILLIS,
-                    TimeUnit.MILLISECONDS,
-                )
-                .build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                STARTUP_RETRY_WORK_NAME,
-                STARTUP_RETRY_WORK_POLICY,
-                request,
+        try {
+            submitRetry(context)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            Log.w(TAG, "schedule startup widget retry failed type=${failure.javaClass.simpleName}")
+        }
+    }
+
+    /** 普通刷新 Work 在退出前，确认首次期限缺失时仍有可接手的有界重投。 */
+    internal suspend fun enqueueStartupRetryAndAwait(context: Context) =
+        awaitWorkManagerOperation(submitRetry(context))
+
+    private fun submitRetry(context: Context, retry: WidgetRetryWork = WidgetRetryWork.STARTUP): Operation {
+        val request = OneTimeWorkRequestBuilder<WidgetUpdateWorker>()
+            .setInputData(workDataOf(
+                WidgetUpdateWorker.INPUT_STARTUP_RETRY to true,
+                WidgetUpdateWorker.INPUT_RECOVERY_RETRY to (retry == WidgetRetryWork.RECOVERY),
+                WidgetUpdateWorker.INPUT_FORCE_LAUNCHER_UPDATE to true,
+            ))
+            .setInitialDelay(STARTUP_RETRY_DELAY_MILLIS, TimeUnit.MILLISECONDS)
+            .setBackoffCriteria(
+                BackoffPolicy.LINEAR,
+                WorkRequest.MIN_BACKOFF_MILLIS,
+                TimeUnit.MILLISECONDS,
             )
-        }.onFailure { Log.w(TAG, "schedule startup widget retry failed", it) }
+            .build()
+        return retry.enqueue { name, policy ->
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(name, policy, request)
+        }
     }
 
     /**
@@ -282,29 +310,89 @@ object WidgetSyncManager {
         context: Context,
         skipUnchanged: Boolean = true,
         preferLive: Boolean = true,
+    ): Boolean = refreshDueBoundary(context, skipUnchanged, preferLive, retry = null)
+
+    /** 持久重试以到期时的真实数据库门禁为准，也可承接进程重启前的恢复态投递。 */
+    internal suspend fun refreshStartupRetry(context: Context, retry: WidgetRetryWork): Boolean =
+        refreshDueBoundary(context, skipUnchanged = false, preferLive = true, retry = retry)
+
+    private suspend fun refreshDueBoundary(
+        context: Context,
+        skipUnchanged: Boolean,
+        preferLive: Boolean,
+        retry: WidgetRetryWork?,
     ): Boolean =
         contentLock.withLock {
-            when (widgetPresence(context)) {
-                null -> return@withLock false
+            val appContext = context.applicationContext
+            when (widgetPresence(appContext)) {
+                null -> {
+                    if (retry == WidgetRetryWork.RECOVERY || widgetTimelineState.value?.isRecoverySafe == true) {
+                        return@withLock handOffRecoveryRetry(appContext, retry)
+                    }
+                    return@withLock false
+                }
                 false -> {
-                    cancelUpdateAndAwait(context)
+                    cancelUpdateAndAwait(appContext)
                     return@withLock true
                 }
                 true -> Unit
             }
-            val appContext = context.applicationContext
             val widget = DawnWidget()
-            val result = widget.refreshTimeline(appContext, preferLive = preferLive) { candidate ->
-                val previous = lastLauncherUpdate
-                if (!skipUnchanged || previous == null || !candidate.hasSameVisibleContent(previous)) {
-                    // 应用确认 StateFlow 已发布并已发起 Glance 更新，Launcher 呈现由宿主完成。
-                    widget.updateAll(appContext)
-                    Log.d(TAG, "Widget 内容已发布并请求 Glance 更新")
-                    lastLauncherUpdate = candidate
+            val result = try {
+                widget.refreshTimeline(
+                    appContext,
+                    preferLive = preferLive,
+                    replayBeforeReading = !skipUnchanged,
+                    allowStartupSnapshot = retry == null,
+                ) { candidate, force ->
+                    if (!candidate.shouldUpdateLauncher(lastGlanceRequest, skipUnchanged = !force)) {
+                        return@refreshTimeline true
+                    }
+                    requestBoundGlanceUpdates(appContext, widget).also { delivered ->
+                        if (delivered) lastGlanceRequest = candidate
+                    }
                 }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                if (widgetTimelineState.value?.isRecoverySafe != true || retry == WidgetRetryWork.RECOVERY) throw failure
+                Log.w(TAG, "Widget recovery refresh failed type=${failure.javaClass.simpleName}")
+                return@withLock handOffRecoveryRetry(appContext, retry)
             }
-            !result.awaitingTrustedData
+            if (result == null) {
+                // 已在恢复 Worker 内时，过期代际也须依现有上限重试最新安全批次。
+                check(retry != WidgetRetryWork.RECOVERY) { "Widget 恢复态投递代际已失效" }
+                return@withLock true
+            }
+            if (result.batch.isRecoverySafe && !result.delivered) {
+                return@withLock handOffRecoveryRetry(appContext, retry)
+            }
+            result.delivered && !result.batch.awaitingTrustedData
         }
+
+    /** 恢复专用 Worker 自身继续退避；其它路径将安全重投交给独立持久任务。 */
+    private suspend fun handOffRecoveryRetry(context: Context, retry: WidgetRetryWork?): Boolean {
+        check(retry != WidgetRetryWork.RECOVERY) { "Widget 恢复态尚未完成投递" }
+        awaitWorkManagerOperation(submitRetry(context, WidgetRetryWork.RECOVERY))
+        return true
+    }
+
+    /** 系统绑定为准；update 返回只确认请求已交给 Glance session，出图由 session 和宿主完成。 */
+    private suspend fun requestBoundGlanceUpdates(context: Context, widget: DawnWidget): Boolean {
+        val targets = try {
+            WidgetLauncher.getBoundGlanceIds(context)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: RuntimeException) {
+            Log.w(TAG, "query bound Widget targets failed type=${failure.javaClass.simpleName}")
+            return false
+        }
+        return requestEachWidgetUpdate(
+            targets = targets.values,
+            update = { glanceId -> widget.update(context, glanceId) },
+            onFailure = { Log.w(TAG, "request Glance update failed type=${it.javaClass.simpleName}") },
+        )
+    }
 
     internal fun registerNextCourseUpdateRequest(): WidgetNextUpdateRequest =
         refreshCoordinator.registerRequest()
@@ -386,18 +474,24 @@ object WidgetSyncManager {
         val widget = DawnWidget()
         val request = refreshCoordinator.registerAndPublish(widget.recoverySafeTimeline())
         recoverySurfaceScope.launch {
-            try {
-                if (widgetPresence(appContext) == false) {
-                    cancelUpdateAndAwait(appContext)
-                    return@launch
+            val complete = try {
+                val delivered = when (widgetPresence(appContext)) {
+                    false -> {
+                        cancelUpdateAndAwait(appContext)
+                        return@launch
+                    }
+                    null -> false
+                    true -> requestBoundGlanceUpdates(appContext, widget)
                 }
-                widget.updateAll(appContext)
-                scheduleNextCourseUpdate(appContext, request, triggerAtMillis = null)
+                if (delivered) scheduleNextCourseUpdate(appContext, request, triggerAtMillis = null)
+                delivered
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (failure: Throwable) {
-                Log.w(TAG, "publish recovery-safe Widget failed", failure)
+            } catch (failure: Exception) {
+                Log.w(TAG, "publish recovery-safe Widget failed type=${failure.javaClass.simpleName}")
+                false
             }
+            if (!complete) handOffRecoveryRetry(appContext, retry = null)
         }
     }
 
@@ -416,9 +510,10 @@ object WidgetSyncManager {
     fun updateWidgetNow(context: Context) {
         CoroutineScope(SupervisorJob() + Dispatchers.IO + widgetExceptionHandler).launch {
             try {
-                if (!refreshDueBoundary(context, skipUnchanged = false, preferLive = false)) {
-                    scheduleStartupRetry(context)
-                }
+                refreshWidgetOrEnqueueStartupRetry(
+                    refresh = { refreshDueBoundary(context, skipUnchanged = false, preferLive = false) },
+                    enqueueStartupRetry = { enqueueStartupRetryAndAwait(context) },
+                )
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Throwable) {
@@ -428,7 +523,7 @@ object WidgetSyncManager {
     }
 
     internal val widgetExceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.w(TAG, "Widget coroutine failed", throwable)
+        Log.w(TAG, "Widget coroutine failed type=${throwable.javaClass.simpleName}")
     }
     private val recoverySurfaceScope =
         CoroutineScope(SupervisorJob() + Dispatchers.IO + widgetExceptionHandler)

@@ -2,14 +2,9 @@ package com.dawncourse.feature.widget.policy
 
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.AppSettings
-import com.dawncourse.core.domain.model.Course
-import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.createStartupSnapshot
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -21,121 +16,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.concurrent.thread
-
-class WidgetTimelineBoundaryPolicyTest {
-
-    private val zoneId = ZoneId.of("Asia/Shanghai")
-    private val today = LocalDate.of(2026, 9, 2)
-    private val sectionTimes = listOf(
-        SectionTime("08:00", "08:45"),
-        SectionTime("08:55", "09:40"),
-        SectionTime("10:00", "10:45"),
-    )
-
-    @Test
-    fun `课程尚未开始时下一边界是最早的开始时间`() {
-        val nowMillis = instantAt("07:30")
-
-        val actual = WidgetTimelineBoundaryPolicy.nextFutureBoundaryMillis(
-            courses = listOf(course(startSection = 2, duration = 1)),
-            sectionTimes = sectionTimes,
-            today = today,
-            zoneId = zoneId,
-            nowMillis = nowMillis,
-        )
-
-        assertEquals(instantAt("08:55"), actual)
-    }
-
-    @Test
-    fun `课程进行中时下一边界是课程结束时间`() {
-        val actual = WidgetTimelineBoundaryPolicy.nextFutureBoundaryMillis(
-            courses = listOf(course(startSection = 2, duration = 1)),
-            sectionTimes = sectionTimes,
-            today = today,
-            zoneId = zoneId,
-            nowMillis = instantAt("09:10"),
-        )
-
-        assertEquals(instantAt("09:40"), actual)
-    }
-
-    @Test
-    fun `多个课程时从全部未来开始和结束边界中选最早者`() {
-        val actual = WidgetTimelineBoundaryPolicy.nextFutureBoundaryMillis(
-            courses = listOf(
-                course(startSection = 1, duration = 1),
-                course(startSection = 2, duration = 1),
-            ),
-            sectionTimes = sectionTimes,
-            today = today,
-            zoneId = zoneId,
-            nowMillis = instantAt("08:50"),
-        )
-
-        assertEquals(instantAt("08:55"), actual)
-    }
-
-    @Test
-    fun `当天没有未来课程边界时返回空以交给午夜链路`() {
-        val actual = WidgetTimelineBoundaryPolicy.nextFutureBoundaryMillis(
-            courses = listOf(course(startSection = 1, duration = 1)),
-            sectionTimes = sectionTimes,
-            today = today,
-            zoneId = zoneId,
-            nowMillis = instantAt("09:00"),
-        )
-
-        assertNull(actual)
-    }
-
-    @Test
-    fun `二十四点结束时间表示次日零点而不是提前一分钟`() {
-        val lateSection = listOf(SectionTime("23:00", "24:00"))
-
-        val actual = WidgetTimelineBoundaryPolicy.nextFutureBoundaryMillis(
-            courses = listOf(course(startSection = 1, duration = 1)),
-            sectionTimes = lateSection,
-            today = today,
-            zoneId = zoneId,
-            nowMillis = instantAt("23:30"),
-        )
-
-        assertEquals(
-            today.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli(),
-            actual,
-        )
-    }
-
-    @Test
-    fun `二十四点之后的分钟值无效且不会制造错误边界`() {
-        val invalidSection = listOf(SectionTime("23:00", "24:01"))
-
-        val actual = WidgetTimelineBoundaryPolicy.nextFutureBoundaryMillis(
-            courses = listOf(course(startSection = 1, duration = 1)),
-            sectionTimes = invalidSection,
-            today = today,
-            zoneId = zoneId,
-            nowMillis = instantAt("23:30"),
-        )
-
-        assertNull(actual)
-    }
-
-    private fun course(startSection: Int, duration: Int) = Course(
-        name = "课程",
-        dayOfWeek = 3,
-        startSection = startSection,
-        duration = duration,
-        startWeek = 1,
-        endWeek = 16,
-    )
-
-    private fun instantAt(time: String): Long = today.atTime(LocalTime.parse(time))
-        .atZone(zoneId)
-        .toInstant()
-        .toEpochMilli()
-}
 
 class WidgetNextUpdateCoordinatorTest {
 

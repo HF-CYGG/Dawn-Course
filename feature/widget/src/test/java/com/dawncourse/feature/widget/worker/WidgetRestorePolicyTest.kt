@@ -1,7 +1,12 @@
 package com.dawncourse.feature.widget.worker
 
 import androidx.work.ExistingWorkPolicy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -33,5 +38,47 @@ class WidgetRestorePolicyTest {
         assertEquals("DawnWidgetStartupRetryWork", WidgetSyncManager.STARTUP_RETRY_WORK_NAME)
         assertEquals(2_000L, WidgetSyncManager.STARTUP_RETRY_DELAY_MILLIS)
         assertEquals(ExistingWorkPolicy.KEEP, WidgetSyncManager.STARTUP_RETRY_WORK_POLICY)
+    }
+
+    @Test
+    fun `个别绑定消失或更新失败时仍交付其余实例且报告需要重试`() = runBlocking {
+        val updates = mutableListOf<Int>()
+        val failure = IllegalStateException()
+        val failures = mutableListOf<Exception>()
+        val complete = requestEachWidgetUpdate(
+            targets = listOf(11, null, 22, 33),
+            update = { id ->
+                if (id == 11) throw failure
+                updates += id
+            },
+            onFailure = { failures += it },
+        )
+
+        assertFalse(complete)
+        assertEquals(listOf(22, 33), updates)
+        assertEquals(listOf(failure), failures)
+        assertTrue(requestEachWidgetUpdate(listOf(11, 22, 33), update = { updates += it }, onFailure = { throw it }))
+    }
+
+    @Test
+    fun `投递取消继续传播且不再请求后续实例`() = runBlocking {
+        val cancellation = CancellationException()
+        val requested = mutableListOf<Int>()
+        val thrown = try {
+            requestEachWidgetUpdate(
+                targets = listOf(11, 22),
+                update = { id ->
+                    requested += id
+                    throw cancellation
+                },
+                onFailure = { throw AssertionError(it) },
+            )
+            null
+        } catch (failure: CancellationException) {
+            failure
+        }
+
+        assertSame(cancellation, thrown)
+        assertEquals(listOf(11), requested)
     }
 }
