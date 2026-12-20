@@ -34,7 +34,7 @@ internal const val SCHOOL_CATALOG_STATIC_PATH = "scripts/school-directory/"
 private const val MAX_SCHOOLS = 500
 private const val MAX_ADAPTERS = 2_000
 private const val MAX_SAFE_REVISION = 9_007_199_254_740_991L
-private val stableId = Regex("[a-z0-9][a-z0-9_-]{0,79}")
+internal val schoolCatalogStableId = Regex("[a-z0-9][a-z0-9_-]{0,79}")
 private val sha256 = Regex("[0-9a-f]{64}")
 private val integer = Regex("0|[1-9][0-9]{0,15}")
 private val utcTimestamp = Regex(
@@ -68,14 +68,24 @@ internal class SchoolCatalogCodec(pem: String) {
         return parseDirectory(readCatalogObject(payload), SchoolCatalogSource.SIGNED_CACHE, version)
     }
 
-    private fun parseDirectory(root: JsonObject, source: SchoolCatalogSource, version: Int): SchoolCatalogUpdate {
+    /** 静态发布使用清单绑定的 v2 全量目录，调用前必须核验对象长度和摘要。 */
+    fun decodeStaticDirectory(bytes: ByteArray): SchoolCatalogSnapshot =
+        parseDirectory(readCatalogObject(bytes), SchoolCatalogSource.SIGNED_CACHE, 2, allowDisplayOnly = true)
+            .also { require(it.baseRevision == null) }.snapshot
+
+    private fun parseDirectory(
+        root: JsonObject,
+        source: SchoolCatalogSource,
+        version: Int,
+        allowDisplayOnly: Boolean = version == 3,
+    ): SchoolCatalogUpdate {
         require(version in 2..3 && root.revisionNumber("version") == version.toLong())
         val revision = root.revisionNumber("revision")
         require(revision > 0)
         val base = root.takeIf { it.has("baseRevision") }?.revisionNumber("baseRevision")
         require(base == null || base < revision)
         val schools = root.objects("schools", MAX_SCHOOLS).map(::parseSchool)
-        val adapters = root.objects("adapters", MAX_ADAPTERS).map { parseAdapter(it, version) }
+        val adapters = root.objects("adapters", MAX_ADAPTERS).map { parseAdapter(it, version, allowDisplayOnly) }
         require(schools.distinctBy { it.id }.size == schools.size)
         require(adapters.distinctBy { it.id }.size == adapters.size)
         val snapshot = SchoolCatalogSnapshot(
@@ -93,7 +103,7 @@ internal class SchoolCatalogCodec(pem: String) {
     private fun parseSchool(row: JsonObject): SchoolCatalogSchool =
         SchoolCatalogSchool(row.id("id"), row.text("name"), row.strings("aliases", 40, 120))
 
-    private fun parseAdapter(row: JsonObject, version: Int): SchoolCatalogAdapter {
+    private fun parseAdapter(row: JsonObject, version: Int, allowDisplayOnly: Boolean): SchoolCatalogAdapter {
         val mode = when (row.text("mode")) {
             "web" -> SchoolCatalogMode.WEB
             "file" -> SchoolCatalogMode.FILE
@@ -110,8 +120,8 @@ internal class SchoolCatalogCodec(pem: String) {
         if (mode == SchoolCatalogMode.FILE) {
             require(loginOrigins.isEmpty() && captureOrigins.isEmpty() && capturePaths.isEmpty() && parsedPin == null)
         } else if (status != SchoolCatalogStatus.UNAVAILABLE) {
-            // V3 的只读候选允许保留展示状态并完全去掉可导航、可执行字段。
-            val displayOnly = version == 3 && status == SchoolCatalogStatus.PENDING && loginUrl == null &&
+            // 静态 v2 和上游 v3 的待审条目可使用无入口的展示记录。
+            val displayOnly = allowDisplayOnly && status == SchoolCatalogStatus.PENDING && loginUrl == null &&
                 loginOrigins.isEmpty() && captureOrigins.isEmpty() && capturePaths.isEmpty() && parsedPin == null
             if (!displayOnly) {
                 require(loginUrl != null && SchoolCatalogUrls.httpsOrigin(loginUrl) in loginOrigins)
@@ -141,6 +151,13 @@ internal class SchoolCatalogCodec(pem: String) {
             scriptPin = parsedPin,
             scriptSchoolId = row.optionalText("scriptSchoolId", 160),
             supportNote = row.optionalText("supportNote", 512),
+            sourceRepository = row.optionalText("sourceRepository", 120),
+            sourceRevision = row.optionalText("sourceRevision", 40),
+            sourceMaintainer = row.optionalText("sourceMaintainer", 240),
+            sourceRepositories = (row.strings("sourceRepositories", 2, 120) +
+                listOfNotNull(row.optionalText("sourceRepository", 120))).distinct().filter {
+                it in setOf("ShiGuangSchedule/shiguang_warehouse", "Mutx163/qingyu_warehouse")
+            },
         )
         if (version != 3) return adapter
         val recipe = row.get("captureRecipe")?.takeUnless { it.isJsonNull }?.asJsonObject ?: return adapter
@@ -261,7 +278,7 @@ private fun JsonElement?.checkedText(length: Int): String {
     return asString.also { require(it.isNotBlank() && it.length <= length && it.none(Char::isISOControl)) }
 }
 
-private fun JsonObject.id(key: String): String = text(key).also { require(stableId.matches(it)) }
+private fun JsonObject.id(key: String): String = text(key).also { require(schoolCatalogStableId.matches(it)) }
 
 private fun JsonObject.revisionNumber(key: String): Long {
     val number = get(key)
@@ -276,21 +293,32 @@ private fun strictBase64(encoded: String): ByteArray {
 }
 
 /** 严格 UTF-8 和 JSON，限制嵌套并拒绝重复键，避免签名后字段解释发生歧义。 */
-internal fun readCatalogObject(bytes: ByteArray, limit: Int = SCHOOL_CATALOG_MAX_BYTES): JsonObject {
+internal fun readCatalogObject(
+    bytes: ByteArray,
+    limit: Int = SCHOOL_CATALOG_MAX_BYTES,
+    integerFields: Set<String> = emptySet(),
+): JsonObject {
     require(bytes.size <= limit)
     val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
-    return readStrictJsonObject(text)
+    return readStrictJsonObject(text, integerFields)
 }
 
 /** 对验签文档拒绝宽松语法和重复字段。 */
-internal fun readStrictJsonObject(text: String): JsonObject =
+internal fun readStrictJsonObject(text: String, integerFields: Set<String> = emptySet()): JsonObject =
     JsonReader(StringReader(text)).apply { strictness = Strictness.STRICT }.use { reader ->
-        val result = readValue(reader, 0).asJsonObject
+        val result = readValue(reader, 0, integerFields).asJsonObject
         require(reader.peek() == JsonToken.END_DOCUMENT)
         result
     }
 
-private fun readValue(reader: JsonReader, depth: Int): JsonElement {
+private val jsonIntegerToken = Regex("-?(?:0|[1-9][0-9]*)")
+
+private fun readValue(
+    reader: JsonReader,
+    depth: Int,
+    integerFields: Set<String>,
+    field: String? = null,
+): JsonElement {
     require(depth <= 16)
     return when (reader.peek()) {
         JsonToken.BEGIN_OBJECT -> JsonObject().apply {
@@ -298,17 +326,22 @@ private fun readValue(reader: JsonReader, depth: Int): JsonElement {
             while (reader.hasNext()) {
                 val name = reader.nextName()
                 require(!has(name))
-                add(name, readValue(reader, depth + 1))
+                add(name, readValue(reader, depth + 1, integerFields, name))
             }
             reader.endObject()
         }
         JsonToken.BEGIN_ARRAY -> JsonArray().apply {
             reader.beginArray()
-            while (reader.hasNext()) add(readValue(reader, depth + 1))
+            while (reader.hasNext()) add(readValue(reader, depth + 1, integerFields))
             reader.endArray()
         }
         JsonToken.STRING -> JsonPrimitive(reader.nextString())
-        JsonToken.NUMBER -> JsonPrimitive(reader.nextString().toBigDecimal())
+        JsonToken.NUMBER -> {
+            val token = reader.nextString()
+            // 版本字段须先检查原始词法，避免 BigDecimal 把指数写法折叠成整数。
+            if (field != null && field in integerFields) require(jsonIntegerToken.matches(token))
+            JsonPrimitive(token.toBigDecimal())
+        }
         JsonToken.BOOLEAN -> JsonPrimitive(reader.nextBoolean())
         JsonToken.NULL -> JsonNull.INSTANCE.also { reader.nextNull() }
         else -> error("签名文档 JSON 无效")

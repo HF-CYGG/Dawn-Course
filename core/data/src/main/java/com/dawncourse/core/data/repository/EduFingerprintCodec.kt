@@ -34,6 +34,10 @@ internal class EduFingerprintCodec(private val rsa: ScriptRsaSignature) {
         return SignedEduFingerprintCatalog(parse(readCatalogObject(payload)), payload)
     }
 
+    /** 静态发布的指纹正文由外层清单签名覆盖，探针仍通过 APK 白名单过滤。 */
+    fun decodeStaticCatalog(bytes: ByteArray): EduFingerprintCatalog =
+        parse(readCatalogObject(bytes, STATIC_RESOURCE_LIMIT))
+
     private fun parse(root: JsonObject): EduFingerprintCatalog {
         require(root.string("kind") == "dawn-edu-fingerprints")
         require(root.number("schemaVersion") == EduFingerprintV1.SCHEMA_VERSION)
