@@ -197,6 +197,24 @@ object DawnMotionTokens {
     internal fun elasticPressSpring(): FiniteAnimationSpec<Float> =
         spring(dampingRatio = 0.593f, stiffness = 311f)
 
+    /** 卡片内容位移占内容宽度的上限。 */
+    private const val CARD_STEP_OFFSET_FRACTION = 0.11f
+
+    /** 卡片步骤仅移动内部内容。RTL 调用方将 [forward] 映射为物理方向。 */
+    fun cardStepTransform(forward: Boolean, reducedMotion: Boolean): ContentTransform {
+        if (reducedMotion) return cardTabTransform(true)
+        val direction = if (forward) 1 else -1
+        return ContentTransform(
+            targetContentEnter = cardContentEnter() + slideInHorizontally(cardContentEnterSpec()) {
+                (it * CARD_STEP_OFFSET_FRACTION).toInt() * direction
+            },
+            initialContentExit = cardContentExit() + slideOutHorizontally(pageTween(DURATION_CARD_EXIT_MS)) {
+                -(it * CARD_STEP_OFFSET_FRACTION).toInt() * direction
+            },
+            sizeTransform = null,
+        )
+    }
+
     private fun <T> pageTween(duration: Int): FiniteAnimationSpec<T> = tween(duration, easing = EaseOutStrong)
     private fun reducedEnter(): EnterTransition = fadeIn(tween(DURATION_REDUCED_MS))
     private fun reducedExit(): ExitTransition = fadeOut(tween(DURATION_REDUCED_MS))
