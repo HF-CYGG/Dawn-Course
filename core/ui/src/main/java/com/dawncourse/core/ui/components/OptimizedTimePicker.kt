@@ -2,10 +2,6 @@ package com.dawncourse.core.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -102,6 +98,18 @@ fun DawnInlineTimePicker(
     modifier: Modifier = Modifier,
     is24Hour: Boolean = true,
     onConfirm: (LocalTime) -> Unit,
+) = DawnInlineTimePicker(initialTime, onDismiss, modifier, is24Hour, animateHeight = true, onConfirm = onConfirm)
+
+/** 可由已接管尺寸过渡的父容器关闭选择器自身的高度补间。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun DawnInlineTimePicker(
+    initialTime: LocalTime,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    is24Hour: Boolean = true,
+    animateHeight: Boolean,
+    onConfirm: (LocalTime) -> Unit,
 ) {
     key(initialTime, is24Hour) {
         val state = rememberTimePickerState(initialTime.hour, initialTime.minute, is24Hour)
@@ -136,12 +144,12 @@ fun DawnInlineTimePicker(
                     actions = null,
                     horizontalInset = 0.dp,
                     footer = { actions() },
-                ) { DawnTimePickerContent(state, showInputMode) }
+                ) { DawnTimePickerContent(state, showInputMode, animateHeight) }
             } else {
                 // 上层已经负责纵向滚动时，时间控件和操作使用同一个滚动容器。
                 Column {
                     mode()
-                    DawnTimePickerContent(state, showInputMode)
+                    DawnTimePickerContent(state, showInputMode, animateHeight)
                     actions()
                 }
             }
@@ -181,7 +189,11 @@ private fun DawnTimePickerModeButton(
 /** 两种模式共用时分状态；键盘可以填写表盘刻度之间的任意有效分钟。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DawnTimePickerContent(state: TimePickerState, showInputMode: Boolean) {
+private fun DawnTimePickerContent(
+    state: TimePickerState,
+    showInputMode: Boolean,
+    animateHeight: Boolean = true,
+) {
     val reducedMotion = LocalReducedMotion.current
     val colors = dawnTimePickerColors()
     val typography = MaterialTheme.typography
@@ -190,9 +202,9 @@ private fun DawnTimePickerContent(state: TimePickerState, showInputMode: Boolean
         displayLarge = typography.displayLarge.tabularNumbers(),
     )
     // AnimatedContent 仅负责错峰透明度，尺寸变化交给一个补间来源。
-    val sizeMotion = if (reducedMotion) Modifier else {
+    val sizeMotion = if (reducedMotion || !animateHeight) Modifier else {
         Modifier.animateContentSize(
-            animationSpec = DawnMotionTokens.smoothSpring(),
+            animationSpec = DawnMotionTokens.cardSizeSpec(reducedMotion),
             alignment = Alignment.TopCenter,
         )
     }
@@ -200,15 +212,7 @@ private fun DawnTimePickerContent(state: TimePickerState, showInputMode: Boolean
         targetState = showInputMode,
         modifier = Modifier.fillMaxWidth().then(sizeMotion),
         contentAlignment = Alignment.TopCenter,
-        transitionSpec = {
-            val duration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 220
-            val delay = if (reducedMotion) 0 else 50
-            val exitDuration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 130
-            (
-                fadeIn(tween(duration, delay, DawnMotionTokens.EaseOutStrong)) togetherWith
-                    fadeOut(tween(exitDuration, easing = DawnMotionTokens.EaseOutStrong))
-            ).using(null)
-        },
+        transitionSpec = { DawnMotionTokens.cardTabTransform(reducedMotion) },
         label = "DawnTimePickerMode",
     ) { inputMode ->
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {

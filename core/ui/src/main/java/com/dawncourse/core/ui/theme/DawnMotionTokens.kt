@@ -6,10 +6,13 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -31,6 +34,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 
@@ -77,6 +81,15 @@ object DawnMotionTokens {
 
     /** 减弱动画模式下的统一步进淡入淡出时长（毫秒） */
     const val DURATION_REDUCED_MS = 150
+
+    /** 卡片步骤和标签替换的总时长。 */
+    const val DURATION_CARD_STEP_MS = 200
+
+    /** 卡片旧内容的淡出时长。 */
+    const val DURATION_CARD_EXIT_MS = 70
+
+    /** 卡片新内容在旧内容离场后的起始时刻。 */
+    const val DELAY_CARD_ENTER_MS = 90
 
     /** 默认临界阻尼弹簧：无多余回弹，适合常规位置与尺寸补间 */
     fun <T> snappySpring(): FiniteAnimationSpec<T> = spring(
@@ -130,6 +143,26 @@ object DawnMotionTokens {
                 fadeOut(animationSpec = tween(durationMillis = 130, easing = EaseOutStrong))
             )
     }
+
+    /** 标签切换在卡片内原位错峰换入，尺寸动画由调用方选择单一来源。 */
+    fun cardTabTransform(reducedMotion: Boolean): ContentTransform = ContentTransform(
+        targetContentEnter = if (reducedMotion) reducedEnter() else cardContentEnter(),
+        initialContentExit = if (reducedMotion) reducedExit() else cardContentExit(),
+        sizeTransform = null,
+    )
+
+    /** 当容器没有其他高度动画时，使用此规格跟随内容尺寸。 */
+    fun cardSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
+        if (reducedMotion) snap() else unfoldSpring()
+
+    private fun <T> pageTween(duration: Int): FiniteAnimationSpec<T> = tween(duration, easing = EaseOutStrong)
+    private fun reducedEnter(): EnterTransition = fadeIn(tween(DURATION_REDUCED_MS))
+    private fun reducedExit(): ExitTransition = fadeOut(tween(DURATION_REDUCED_MS))
+    private fun <T> cardContentEnterSpec(): FiniteAnimationSpec<T> =
+        tween(DURATION_CARD_STEP_MS - DELAY_CARD_ENTER_MS, DELAY_CARD_ENTER_MS, EaseOutStrong)
+
+    private fun cardContentEnter(): EnterTransition = fadeIn(cardContentEnterSpec())
+    private fun cardContentExit(): ExitTransition = fadeOut(pageTween(DURATION_CARD_EXIT_MS))
 }
 
 /**

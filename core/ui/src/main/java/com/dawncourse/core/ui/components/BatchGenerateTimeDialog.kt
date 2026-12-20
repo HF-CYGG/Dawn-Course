@@ -1,5 +1,6 @@
 package com.dawncourse.core.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -40,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.ui.R
 import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
 import com.dawncourse.core.ui.theme.tabularNumbers
@@ -289,49 +293,101 @@ private fun BatchGenerateTimeForm(
         )
     }
     val activeNode = editingNode
+    val reduced = LocalReducedMotion.current
     if (inDialog) {
         DawnActionDialog(onDismissRequest, title, subtitle, footer = footer, content = body)
-    } else if (timePicker == null || activeNode == null) {
-        val header: (@Composable () -> Unit)? = if (timePicker == null) {
-            { DawnSheetHeader(title, subtitle) }
-        } else {
-            null
+        activeNode?.let { node ->
+            val start = when (node) {
+                TimeNode.Morning -> morningStart
+                TimeNode.Afternoon -> afternoonStart
+                TimeNode.Evening -> eveningStart
+            }
+            val cancel: () -> Unit = { editingNode = null }
+            val confirm: (LocalTime) -> Unit = { selected ->
+                when (node) {
+                    TimeNode.Morning -> morningStart = selected
+                    TimeNode.Afternoon -> afternoonStart = selected
+                    TimeNode.Evening -> eveningStart = selected
+                }
+                editingNode = null
+            }
+            OptimizedTimePickerDialog(initialTime = start, onDismiss = cancel, onConfirm = confirm)
         }
+    } else if (timePicker == null) {
         DawnDialogLayout(
-            header = header,
+            header = { DawnSheetHeader(title, subtitle) },
             footer = footer,
             actions = null,
-            modifier = if (timePicker == null) Modifier.imePadding() else Modifier,
-            horizontalInset = if (timePicker == null) 24.dp else 0.dp,
+            modifier = Modifier.imePadding(),
+            horizontalInset = 24.dp,
             content = body,
         )
-    }
-    activeNode?.let { node ->
-        val start = when (node) {
-            TimeNode.Morning -> morningStart
-            TimeNode.Afternoon -> afternoonStart
-            TimeNode.Evening -> eveningStart
-        }
-        val cancel: () -> Unit = { editingNode = null }
-        val confirm: (LocalTime) -> Unit = { selected ->
-            when (node) {
-                TimeNode.Morning -> morningStart = selected
-                TimeNode.Afternoon -> afternoonStart = selected
-                TimeNode.Evening -> eveningStart = selected
+        activeNode?.let { node ->
+            val start = when (node) {
+                TimeNode.Morning -> morningStart
+                TimeNode.Afternoon -> afternoonStart
+                TimeNode.Evening -> eveningStart
             }
-            editingNode = null
-        }
-        if (timePicker == null) {
+            val cancel: () -> Unit = { editingNode = null }
+            val confirm: (LocalTime) -> Unit = { selected ->
+                when (node) {
+                    TimeNode.Morning -> morningStart = selected
+                    TimeNode.Afternoon -> afternoonStart = selected
+                    TimeNode.Evening -> eveningStart = selected
+                }
+                editingNode = null
+            }
             OptimizedTimePickerDialog(initialTime = start, onDismiss = cancel, onConfirm = confirm)
-        } else {
-            val sheetBack = LocalDawnSheetBackAction.current
-            DisposableEffect(sheetBack, node) {
+        }
+    } else {
+        val sheetBack = LocalDawnSheetBackAction.current
+        if (activeNode != null) {
+            val cancel: () -> Unit = { editingNode = null }
+            DisposableEffect(sheetBack, activeNode) {
                 sheetBack?.onBack = cancel
                 onDispose {
                     if (sheetBack != null && sheetBack.onBack === cancel) sheetBack.onBack = null
                 }
             }
-            timePicker(start, cancel, confirm)
+        }
+        // 内嵌 Sheet 时用统一原位淡入淡出切换表单与时间选择器，退场内容对无障碍不可见。
+        AnimatedContent(
+            targetState = activeNode,
+            transitionSpec = { DawnMotionTokens.cardTabTransform(reduced) },
+            label = "batchGenerateTimeContent",
+        ) { shownNode ->
+            val isCurrent = shownNode == activeNode
+            val a11yModifier = if (isCurrent) Modifier else Modifier.semantics { hideFromAccessibility() }
+            if (shownNode == null) {
+                DawnDialogLayout(
+                    header = null,
+                    footer = footer,
+                    actions = null,
+                    modifier = a11yModifier,
+                    horizontalInset = 0.dp,
+                    content = body,
+                )
+            } else {
+                val start = when (shownNode) {
+                    TimeNode.Morning -> morningStart
+                    TimeNode.Afternoon -> afternoonStart
+                    TimeNode.Evening -> eveningStart
+                }
+                val cancel: () -> Unit = { if (editingNode == shownNode) editingNode = null }
+                val confirm: (LocalTime) -> Unit = { selected ->
+                    if (editingNode == shownNode) {
+                        when (shownNode) {
+                            TimeNode.Morning -> morningStart = selected
+                            TimeNode.Afternoon -> afternoonStart = selected
+                            TimeNode.Evening -> eveningStart = selected
+                        }
+                        editingNode = null
+                    }
+                }
+                androidx.compose.foundation.layout.Box(modifier = a11yModifier) {
+                    timePicker(start, cancel, confirm)
+                }
+            }
         }
     }
 }
