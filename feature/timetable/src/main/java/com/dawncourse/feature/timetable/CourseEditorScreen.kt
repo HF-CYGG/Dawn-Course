@@ -1,5 +1,6 @@
 package com.dawncourse.feature.timetable
 
+import androidx.compose.foundation.horizontalScroll
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,8 +25,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -114,7 +113,6 @@ import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.theme.LocalReducedMotion
-import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
 import com.dawncourse.core.ui.theme.tabularNumbers
 import com.dawncourse.core.ui.util.CourseColorUtils
@@ -360,6 +358,10 @@ fun CourseEditorScreen(
                     onColorSelected = {
                         selectedColor = it
                         isColorLocked = true
+                    },
+                    onAutoColor = {
+                        isColorLocked = false
+                        selectedColor = CourseColorUtils.generateColor(name, teacher)
                     },
                 )
 
@@ -639,71 +641,103 @@ private fun WeekSection(selectedWeeks: Set<Int>, totalWeeks: Int, onWeeksChange:
 }
 
 /** 预设色按当前主题派生预览，保存继续使用原颜色值。 */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ColorSection(selectedColor: String, isColorLocked: Boolean, onColorSelected: (String) -> Unit) {
+private fun ColorSection(selectedColor: String, isColorLocked: Boolean, onColorSelected: (String) -> Unit, onAutoColor: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val darkTheme = scheme.background.luminance() < 0.5f
-    val reducedMotion = LocalReducedMotion.current
     DawnSectionCard(title = stringResource(R.string.course_editor_color)) {
-        if (!isColorLocked) {
-            Text(
-                text = stringResource(R.string.course_editor_auto_color),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-            )
+        TextButton(onClick = onAutoColor, enabled = isColorLocked) {
+            Text(stringResource(R.string.course_editor_auto_color))
         }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CourseColorUtils.getPresetColors().forEach { colorHex ->
-                key(colorHex) {
-                    val isSelected = selectedColor.equals(colorHex, ignoreCase = true)
-                    val interaction = remember { MutableInteractionSource() }
-                    val palette = remember(colorHex, darkTheme) {
-                        CourseColorUtils.resolveCardPalette(Color(android.graphics.Color.parseColor(colorHex)), darkTheme)
+        // 自定义色占用第十二位置，避免改变共享预设和自动配色散列。
+        val presets = CourseColorUtils.getPresetColors()
+        val extra = if (presets.none { it.equals(selectedColor, ignoreCase = true) } && isColorLocked) selectedColor else "#D5DFE8"
+        val colors = presets + extra
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val scrollState = rememberScrollState()
+            val density = LocalDensity.current
+            val gridWidth = maxWidth.coerceAtLeast(288.dp).coerceAtMost(480.dp)
+            val selectedIndex = colors.indexOfFirst { it.equals(selectedColor, ignoreCase = true) }
+            LaunchedEffect(selectedIndex, maxWidth, gridWidth) {
+                if (selectedIndex >= 0) {
+                    val cellWidth = with(density) { 48.dp.toPx() }
+                    val availableWidth = with(density) { maxWidth.toPx() }
+                    val contentWidth = with(density) { gridWidth.toPx() }
+                    val gap = (contentWidth - cellWidth * 6) / 7
+                    val start = gap + (selectedIndex % 6) * (cellWidth + gap)
+                    val end = start + cellWidth
+                    val current = scrollState.value.toFloat()
+                    val target = when {
+                        start < current -> start
+                        end > current + availableWidth -> end - availableWidth
+                        else -> current
                     }
-                    Box(
-                        modifier = Modifier.size(48.dp)
-                            .pressScale(interaction, pressedScale = 0.92f)
-                            .clip(CircleShape)
-                            .selectable(
-                                selected = isSelected,
-                                interactionSource = interaction,
-                                indication = ripple(),
-                                role = Role.RadioButton,
-                                onClick = { onColorSelected(colorHex) },
-                            )
-                            .semantics { contentDescription = colorHex },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isSelected) {
-                            Box(Modifier.size(44.dp).border(1.5.dp, palette.accent, CircleShape))
-                        }
-                        Box(
-                            modifier = Modifier.size(36.dp).background(palette.container, CircleShape)
-                                .border(0.75.dp, palette.border, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = isSelected,
-                                enter = editorControlEnter(reducedMotion),
-                                exit = editorControlExit(reducedMotion),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = stringResource(R.string.timetable_selected),
-                                    tint = palette.content,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                    scrollState.scrollTo(target.toInt().coerceIn(0, scrollState.maxValue))
+                }
+            }
+            Column(Modifier.horizontalScroll(scrollState)) {
+                Column(Modifier.width(gridWidth)) {
+                    colors.chunked(6).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            row.forEach { colorHex ->
+                                key(colorHex) {
+                                    val isSelected = selectedColor.equals(colorHex, ignoreCase = true)
+                                    val interaction = remember { MutableInteractionSource() }
+                                    val palette = remember(colorHex, darkTheme) {
+                                        CourseColorUtils.resolveCardPalette(CourseColorUtils.parseColor(colorHex), darkTheme)
+                                    }
+                                    Box(
+                                        modifier = Modifier.size(48.dp)
+                                            .clip(CircleShape)
+                                            .selectable(
+                                                selected = isSelected,
+                                                interactionSource = interaction,
+                                                indication = ripple(),
+                                                role = Role.RadioButton,
+                                                onClick = { onColorSelected(colorHex) },
+                                            )
+                                            .semantics { contentDescription = colorHex },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isSelected) {
+                                            Box(Modifier.size(44.dp).border(2.dp, palette.accent, CircleShape))
+                                        }
+                                        Box(
+                                            modifier = Modifier.size(36.dp).background(palette.container, CircleShape)
+                                                .border(0.75.dp, palette.border, CircleShape),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            CourseColorSelectionMark(
+                                                selected = isSelected,
+                                                color = palette.content,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** 色位勾选动画独立于网格布局作用域，保持原有主题色与显隐行为。 */
+@Composable
+private fun CourseColorSelectionMark(selected: Boolean, color: Color) {
+    val controlMotion = DawnMotionTokens.cardMicroFadeTransform(LocalReducedMotion.current)
+    AnimatedVisibility(
+        visible = selected,
+        enter = controlMotion.targetContentEnter,
+        exit = controlMotion.initialContentExit,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Check,
+            contentDescription = stringResource(R.string.timetable_selected),
+            tint = color,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
