@@ -15,4 +15,5 @@
     <string name="directory_kingosoft">青果教务</string>
     <string name="directory_index_label">学校字母索引</string>
     <string name="directory_index_jump">按字母跳转</string>
+    <string name="import_school_missing">未收录你的学校？</string>
 </resources>

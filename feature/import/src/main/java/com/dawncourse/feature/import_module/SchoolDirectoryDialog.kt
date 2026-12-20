@@ -1,50 +1,17 @@
 package com.dawncourse.feature.import_module
 
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.font.FontWeight
-import com.dawncourse.core.ui.feedback.DawnFeedbackWindowSlot
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.focusable
-import androidx.compose.material.icons.rounded.SortByAlpha
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.IntSize
-import com.dawncourse.core.ui.components.AnimatedDropdownMenu
-import com.dawncourse.core.ui.components.dawnSettingsClickable
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 import android.icu.text.AlphabeticIndex
 import android.icu.util.ULocale
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -57,63 +24,74 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.TipsAndUpdates
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 import com.dawncourse.core.domain.model.SchoolCatalogMode
 import com.dawncourse.core.domain.model.SchoolCatalogSchool
 import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
 import com.dawncourse.core.domain.model.SchoolCatalogStatus
-import com.dawncourse.core.ui.R as CoreUiR
-import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.AnimatedDropdownMenu
 import com.dawncourse.core.ui.components.DawnSheetHeader
+import com.dawncourse.core.ui.components.dawnSettingsClickable
+import com.dawncourse.core.ui.feedback.DawnFeedbackWindowSlot
 import com.dawncourse.core.ui.theme.*
 import com.dawncourse.feature.import_module.model.TimetableHtmlProvider
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
+/** 仅供单测校核状态映射的纯函数；界面渲染统一读取本地化字符串资源。 */
 internal fun schoolAdapterStatus(status: SchoolCatalogStatus): String = when (status) {
     SchoolCatalogStatus.UNAVAILABLE -> "不可用"
     SchoolCatalogStatus.PENDING -> "待验证"
     SchoolCatalogStatus.TRIAL -> "可试用 · 未实测"
     SchoolCatalogStatus.VERIFIED -> "已实测"
-}
-
-private fun studentTypeLabel(studentType: String): String = when (studentType) {
-    "undergraduate" -> "本科生"
-    "postgraduate" -> "研究生"
-    "unspecified" -> "学生"
-    else -> studentType
-}
-
-private fun supportLabel(field: String): String = when (field) {
-    "name" -> "课名"
-    "day" -> "星期"
-    "weeks" -> "教学周"
-    "sections" -> "节次"
-    "teacher" -> "教师"
-    "location" -> "地点"
-    else -> field
 }
 
 /** 只用于展示的分组；不改变目录中的学校身份和名称。 */
@@ -194,7 +172,7 @@ internal fun filterDirectoryGroups(
 }
 
 /** 搜索学校后选择具体校区和身份，保留目录列表的滚动位置。 */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SchoolDirectoryDialog(
     state: ImportUiState,
@@ -232,29 +210,41 @@ internal fun SchoolDirectoryDialog(
     // 同一过渡驱动标题、返回和正文；目录刷新同一个学校时仍使用原有页面键。
     val pageTransition = updateTransition(targetState = selectedSchool, label = "schoolDirectoryPage")
     val reduced = LocalReducedMotion.current
+    val leftToRight = LocalLayoutDirection.current == LayoutDirection.Ltr
     LaunchedEffect(catalog, state.schoolDirectoryLoading, selectedSchoolId) {
         if (catalog != null && !state.schoolDirectoryLoading && selectedSchoolId != null && selectedSchool == null) {
             selectedSchoolId = null
+        } else if (catalog != null && !state.schoolDirectoryLoading) {
         }
     }
     val goBack: () -> Unit = { if (selectedSchoolId != null) selectedSchoolId = null else onDismiss() }
 
-    DawnActionDialog(
+    val palette = rememberDawnSettingsSurfacePalette()
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        dismissOnBackPress = false,
-        modifier = Modifier.fillMaxHeight(),
-        scrollContent = false,
-        header = {
-            BackHandler(onBack = goBack)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = selectedSchool == null),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = palette.block,
+        contentColor = palette.onSurface,
+        tonalElevation = 0.dp,
+        dragHandle = { DirectorySheetHandle() },
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(
+            alpha = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) 0.48f else 0.20f,
+        ),
+    ) {
+        DawnFeedbackWindowSlot()
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
+            BackHandler(enabled = selectedSchool != null, onBack = goBack)
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 pageTransition.AnimatedContent(
                     modifier = Modifier.weight(1f).clipToBounds(),
                     contentKey = { it?.id },
                     transitionSpec = {
-                        DawnMotionTokens.horizontalStepTransform(targetState != null, reduced).using(null)
+                        DawnMotionTokens.cardStepTransform((targetState != null) == leftToRight, reduced)
                     },
                 ) { shown ->
                     val active = shown?.id == selectedSchool?.id
@@ -280,107 +270,95 @@ internal fun SchoolDirectoryDialog(
                 }
                 IconButton(onClick = onRefresh, enabled = !state.schoolDirectoryLoading) {
                     if (state.schoolDirectoryLoading) {
-                        val description = stringResource(R.string.import_school_directory_refreshing)
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp).semantics { contentDescription = description },
-                            strokeWidth = 2.dp,
-                        )
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.import_school_directory_refresh))
+                        Icon(Icons.Rounded.Refresh, stringResource(R.string.import_school_directory_refresh))
                     }
                 }
             }
-        },
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            // 内层读到的是 Dialog 窗口的 IME 和扣除标题后的真实剩余高度。
             val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-            val inlineActions = imeVisible || maxHeight < 360.dp || (selectedSchool == null && query.isNotBlank())
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // 页面与标题同步，通用入口随可用高度切换到列表末尾。
-                pageTransition.AnimatedContent(
-                    contentKey = { it?.id },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    transitionSpec = {
-                        DawnMotionTokens.horizontalStepTransform(targetState != null, reduced).using(null)
-                    },
-                ) { shown ->
-                    val active = shown?.id == selectedSchool?.id
-                    val pageModifier = if (active) Modifier else Modifier.semantics { hideFromAccessibility() }
-                    val listActions: (@Composable () -> Unit)? = if (inlineActions) {
-                        {
-                            DirectoryFallbackActions(
-                                enabled = active,
-                                onGenericFile = { if (active && selectedSchoolId == shown?.id) onGenericFile() },
-                                onGenericWeb = { if (active && selectedSchoolId == shown?.id) onGenericWeb() },
-                            )
-                        }
-                    } else null
-                    if (shown == null) {
-                        SchoolDirectoryList(
-                            state, query, groups, groupIndices, schoolListState, reduced, active, pageModifier,
-                            showIndex = !imeVisible && query.isBlank(),
-                            onGenericWeb = { if (selectedSchoolId == null && active) onGenericWeb() },
-                            fallbackActions = listActions,
-                            onQuery = { if (selectedSchoolId == null && active) query = it },
-                            onSchool = { id -> if (selectedSchoolId == null && active) selectedSchoolId = id },
-                        )
-                    } else {
-                        val adapters = remember(catalog, shown.id) { catalog?.adapters.orEmpty().filter { it.schoolId == shown.id } }
-                        // 详情列表使用独立滚动位置；实际进入入口前用最新目录重新核对授权。
-                        key(shown.id) {
-                            LazyColumn(
-                                modifier = pageModifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                userScrollEnabled = active,
-                            ) {
-                                directoryStatusLabel(state, noMatches = false)?.let { label ->
-                                    item(key = "directoryStatus") { DirectoryStatus(label) }
-                                }
-                                items(adapters, key = { it.id }) { adapter ->
-                                    val allowed = catalog?.let { canOpenSchoolAdapter(adapter, it) } == true || canImportSchoolFile(adapter)
-                                    SchoolAdapterChoice(
-                                        adapter = adapter,
-                                        available = allowed,
-                                        active = active,
-                                        modifier = if (reduced) Modifier else Modifier.animateItem(),
-                                        onClick = {
-                                            if (selectedSchoolId == shown.id && active) {
-                                                val snapshot = latestCatalog
-                                                val current = snapshot?.adapters?.firstOrNull { it.id == adapter.id && it.schoolId == shown.id }
-                                                if (current != null && snapshot != null) {
-                                                    if (current.mode == SchoolCatalogMode.FILE && canImportSchoolFile(current)) {
-                                                        onFile(current.id)
-                                                    } else if (current.mode != SchoolCatalogMode.FILE && canOpenSchoolAdapter(current, snapshot)) {
-                                                        onOpen(current.id)
-                                                    }
+            pageTransition.AnimatedContent(
+                contentKey = { it?.id },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    DawnMotionTokens.cardStepTransform((targetState != null) == leftToRight, reduced)
+                },
+            ) { shown ->
+                val active = shown?.id == selectedSchool?.id
+                val pageModifier = if (active) Modifier else Modifier.semantics { hideFromAccessibility() }
+                if (shown == null) {
+                    SchoolDirectoryList(
+                        state, query, groups, groupIndices, schoolListState, reduced, active, pageModifier,
+                        showIndex = !imeVisible && query.isBlank(),
+                        onGenericWeb = onGenericWeb,
+                        onQuery = { if (selectedSchoolId == null && active) query = it },
+                        onSchool = { id -> if (selectedSchoolId == null && active) selectedSchoolId = id },
+                    )
+                } else {
+                    val adapters = remember(catalog, shown.id) { catalog?.adapters.orEmpty().filter { it.schoolId == shown.id } }
+                    // 详情列表使用独立滚动位置；实际进入入口前用最新目录重新核对授权。
+                    key(shown.id) {
+                        LazyColumn(
+                            modifier = pageModifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            userScrollEnabled = active,
+                        ) {
+                            directoryStatusLabel(state, noMatches = false)?.let { label ->
+                                item(key = "directoryStatus") { DirectoryStatus(label) }
+                            }
+                            items(adapters, key = { it.id }) { adapter ->
+                                val allowed = catalog?.let { canOpenSchoolAdapter(adapter, it) } == true || canImportSchoolFile(adapter)
+                                SchoolAdapterChoice(
+                                    adapter = adapter,
+
+
+                                    available = allowed,
+                                    active = active,
+                                    modifier = if (reduced) Modifier else Modifier.animateItem(),
+                                    onClick = {
+                                        if (selectedSchoolId == shown.id && active) {
+                                            val snapshot = latestCatalog
+                                            val current = snapshot?.adapters?.firstOrNull { it.id == adapter.id && it.schoolId == shown.id }
+                                            if (current != null && snapshot != null) {
+                                                if (current.mode == SchoolCatalogMode.FILE && canImportSchoolFile(current)) {
+                                                    onFile(current.id)
+                                                } else if (current.mode != SchoolCatalogMode.FILE && canOpenSchoolAdapter(current, snapshot)) {
+                                                    onOpen(current.id)
                                                 }
                                             }
-                                        },
-                                    )
+                                        }
+                                    },
+                                )
+                            }
+                            if (adapters.none { adapter ->
+                                    catalog?.let { canOpenSchoolAdapter(adapter, it) } == true || canImportSchoolFile(adapter)
+                                }) {
+                                item(key = "directoryFileFallback") {
+                                    TextButton(onClick = onGenericFile, enabled = active) {
+                                        Text(stringResource(R.string.import_school_directory_generic_file))
+                                    }
                                 }
-                                if (listActions != null) item(key = "directoryFallback") { listActions() }
                             }
                         }
                     }
                 }
-                if (!inlineActions) DirectoryFallbackActions(true, onGenericFile, onGenericWeb)
+            }
+            ImportGroupDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.import_school_missing),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ImportPillButton(stringResource(R.string.import_school_directory_generic_web), onGenericWeb)
             }
         }
-    }
-}
-
-/** 通用和文件导入共用同一组按钮，固定或随列表滚动。 */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DirectoryFallbackActions(enabled: Boolean, onGenericFile: () -> Unit, onGenericWeb: () -> Unit) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        TextButton(onClick = onGenericFile, enabled = enabled) { Text(stringResource(R.string.import_school_directory_generic_file)) }
-        FilledTonalButton(onClick = onGenericWeb, enabled = enabled) { Text(stringResource(R.string.import_school_directory_generic_web)) }
     }
 }
 
@@ -421,7 +399,6 @@ private fun SchoolDirectoryList(
     modifier: Modifier,
     showIndex: Boolean,
     onGenericWeb: () -> Unit,
-    fallbackActions: (@Composable () -> Unit)?,
     onQuery: (String) -> Unit,
     onSchool: (String) -> Unit,
 ) {
@@ -565,7 +542,6 @@ private fun SchoolDirectoryList(
                             }
                         }
                     }
-                    if (fallbackActions != null) item(key = "directoryFallback") { fallbackActions() }
                 }
                 if (railFits) {
                     DirectoryIndex(
@@ -605,6 +581,12 @@ private fun DirectorySchoolRow(
         }
         if (!last) ImportGroupDivider(start = 14.dp)
     }
+}
+
+@Composable
+private fun DirectorySheetHandle() {
+    Box(Modifier.padding(vertical = 10.dp).size(width = 36.dp, height = 4.dp)
+        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape))
 }
 
 /** 紧凑模式列出所有实际分组，菜单可滚动，学校列表仍按行懒加载。 */
@@ -802,12 +784,6 @@ private fun DirectoryIndex(
     }
 }
 
-@Composable
-private fun DirectorySheetHandle() {
-    Box(Modifier.padding(vertical = 10.dp).size(width = 36.dp, height = 4.dp)
-        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape))
-}
-
 /** 通用入口只提供现有解析器；树维入口复用智能识别。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -922,8 +898,7 @@ private fun SchoolAdapterChoice(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = rememberDawnSurfacePalette().cardBackground,
-        border = dawnCardBorder(),
+        color = rememberDawnSettingsSurfacePalette().inset,
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(adapter.name, style = MaterialTheme.typography.titleMedium)
@@ -932,7 +907,7 @@ private fun SchoolAdapterChoice(
                 "undergraduate" -> stringResource(R.string.review_v2_undergraduate)
                 "postgraduate" -> stringResource(R.string.review_v2_postgraduate)
                 "unspecified" -> stringResource(R.string.review_v2_student)
-                else -> studentTypeLabel(adapter.studentType)
+                else -> adapter.studentType
             }
             val provider = timetableProvider(adapter.provider)?.label ?: adapter.provider
             val metadata = listOfNotNull(adapter.campus, identity, provider)
@@ -971,5 +946,5 @@ private fun schoolSupportLabel(field: String): String = when (field) {
     "sections" -> stringResource(R.string.review_v2_periods)
     "teacher" -> stringResource(R.string.review_v2_teacher_name)
     "location" -> stringResource(R.string.review_v2_location_name)
-    else -> supportLabel(field)
+    else -> field
 }

@@ -15,4 +15,5 @@
     <string name="directory_kingosoft">Kingosoft academic system</string>
     <string name="directory_index_label">School alphabet index</string>
     <string name="directory_index_jump">Jump by letter</string>
+    <string name="import_school_missing">School not listed?</string>
 </resources>
