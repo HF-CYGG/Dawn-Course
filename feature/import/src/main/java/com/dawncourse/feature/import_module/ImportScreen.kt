@@ -1246,23 +1246,40 @@ private fun WebViewStep(
         schoolAdapter?.let { SchoolCapturePolicy.navigation(it, url, mainFrame) != SchoolNavigation.BLOCK }
             ?: isSafeHttpUrl(url)
 
+    fun allowedHttpUrl(url: String?): String? =
+        url?.takeIf(::isSafeHttpUrl)?.takeIf { isAllowedNavigation(it) }
+
+    var browserEntryUrl by remember { mutableStateOf(allowedHttpUrl(normalizeHttpUrl(uiState.webUrl))) }
+
     fun loadUrlIfValid(raw: String) {
         if (!ownsBrowser()) return
-        val safeUrl = normalizeHttpUrl(raw)
-        if (safeUrl == null || !isAllowedNavigation(safeUrl)) {
-            viewModel.updateResultText(if (schoolAdapter == null) "请输入有效网址" else "学校入口仅支持 HTTPS 页面")
+        val safeUrl = allowedHttpUrl(normalizeHttpUrl(raw))
+        if (safeUrl == null) {
+            val message = if (schoolAdapter == null) R.string.import_browser_invalid_url else R.string.import_browser_school_https
+            viewModel.updateResultText(context.getString(message))
             return
         }
+        viewModel.updateResultText("")
+        val browser = webView
+        if (browser == null && browserEntryUrl == null) {
+            hintSession.submitAddress(safeUrl)
+            browserAddress = safeUrl
+            addressDraft = null
+            if (schoolAdapter == null) viewModel.updateWebUrl(safeUrl)
+            browserEntryUrl = safeUrl
+            return
+        }
+        if (browser == null) return
         browserAddress = safeUrl
         addressDraft = null
-        resetConnectionForNavigation(webView, safeUrl)
-        val sameDocument = webView?.url?.let { isWebAddressFragmentChange(it, safeUrl) } == true
+        resetConnectionForNavigation(browser, safeUrl)
+        val sameDocument = browser.url?.let { isWebAddressFragmentChange(it, safeUrl) } == true
         hintSession.submitAddress(safeUrl, sameDocument)
         pageLoadFailed = hintSession.hasFailed
         clearPageHint()
         invalidatePage()
         if (schoolAdapter == null) viewModel.updateWebUrl(safeUrl)
-        webView?.loadUrl(safeUrl)
+        browser.loadUrl(safeUrl)
     }
 
     fun parseJavascriptResult(raw: String?): String {
@@ -1756,9 +1773,10 @@ private fun WebViewStep(
             }
         }
 
-        // WebView 容器
+        // 只有已校验的入口地址才创建原生浏览器。
         key(webViewGeneration) {
-            AndroidView(
+            val launchUrl = browserEntryUrl
+            if (launchUrl != null) AndroidView(
                 factory = { ctx ->
                 WebView(ctx).apply {
                     // 活动页面仍由 WebView 处理触摸，退场页面只保留画面。
@@ -1978,16 +1996,13 @@ private fun WebViewStep(
                         }
                     }
                     webView = this
-                    if (ownsBrowser() && uiState.webUrl.isNotBlank()) {
-                        val safeUrl = normalizeHttpUrl(uiState.webUrl)
-                        if (safeUrl != null && isAllowedNavigation(safeUrl)) {
-                            browserAddress = safeUrl
-                            awaitHintNavigation(safeUrl)
-                            clearConnectionIndicator()
-                            loadUrl(safeUrl)
-                        } else {
-                            viewModel.updateResultText("请输入有效网址")
-                        }
+                    val entryUrl = if (webViewGeneration == 0) launchUrl
+                        else allowedHttpUrl(normalizeHttpUrl(uiState.webUrl)) ?: launchUrl
+                    if (ownsBrowser()) {
+                        browserAddress = entryUrl
+                        awaitHintNavigation(entryUrl)
+                        clearConnectionIndicator()
+                        loadUrl(entryUrl)
                     }
                 }
                 },
@@ -2015,7 +2030,9 @@ private fun WebViewStep(
                         view.destroy()
                     }
                 },
-            )
+            ) else {
+                Spacer(Modifier.weight(1f))
+            }
         }
 
         // 状态提示栏 (显示解析中或错误信息)
