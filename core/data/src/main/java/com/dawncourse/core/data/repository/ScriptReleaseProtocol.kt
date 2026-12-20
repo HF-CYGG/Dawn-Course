@@ -18,6 +18,9 @@ internal const val SCRIPT_BUNDLE_CONTENT_BYTES = 512 * 1024
 internal const val SCRIPT_BUNDLE_DOCUMENT_BYTES = SCRIPT_BUNDLE_CONTENT_BYTES * 4
 internal const val COMMON_PARSER_UTILS_NAME = "common_parser_utils.js"
 
+private const val COMMON_PARSER_UTILS_KEY = "parser/parsers/common_parser_utils.js/global/"
+private val dependencyScopeFields = setOf("scriptKey", "scopeKind", "scopeId", "schoolSystemType", "targetType")
+
 /** 解析执行链按名取材只读取 APK，宿主脚本与 parser 共用这条信任边界。 */
 internal fun bundledParserComponentCategory(category: String, name: String): String? = when {
     category.equals("parsers", ignoreCase = true) -> "parsers"
@@ -170,28 +173,37 @@ private fun verifyParserArtifacts(
     val content = artifact.verifyArtifact(rsa) ?: return null
     val dependencies = payload.get("dependencies") as? JsonArray ?: return null
     val contentBytes = content.toByteArray(Charsets.UTF_8).size
-    var totalBytes = contentBytes
-    for (entry in dependencies) {
-        val dependency = entry as? JsonObject ?: return null
-        if (dependency.string("category") != "parsers" || dependency.string("name") != COMMON_PARSER_UTILS_NAME ||
-            dependency.string("releaseId")?.let(::safeScriptSegment) != true ||
-            dependency.int("version")?.let { it > 0 } != true
-        ) return null
-        val code = dependency.verifyArtifact(rsa) ?: return null
-        totalBytes += code.toByteArray(Charsets.UTF_8).size
-        if (totalBytes > SCRIPT_BUNDLE_CONTENT_BYTES) return null
-    }
-    val dependencyContents = if (dependencies.size() == 0) {
-        emptyList()
-    } else {
-        val bundled = readBundledCommonUtils()
-        if (bundled.isBlank() || contentBytes + bundled.toByteArray(Charsets.UTF_8).size > SCRIPT_BUNDLE_CONTENT_BYTES) {
-            return null
+    val dependencyContents = when (dependencies.size()) {
+        0 -> emptyList()
+        1 -> {
+            val dependency = dependencies.get(0) as? JsonObject ?: return null
+            if (dependency.string("category") != "parsers" || dependency.string("name") != COMMON_PARSER_UTILS_NAME ||
+                dependency.string("releaseId")?.let(::safeScriptSegment) != true ||
+                dependency.int("version")?.let { it > 0 } != true
+            ) return null
+            val code = dependency.verifyArtifact(rsa) ?: return null
+            if (contentBytes + code.toByteArray(Charsets.UTF_8).size > SCRIPT_BUNDLE_CONTENT_BYTES) return null
+            val executable = if (dependencyScopeFields.none(dependency::has)) {
+                readBundledCommonUtils()
+            } else {
+                if (!dependency.isOfficialParserDependency()) return null
+                code
+            }
+            if (executable.isBlank() ||
+                contentBytes + executable.toByteArray(Charsets.UTF_8).size > SCRIPT_BUNDLE_CONTENT_BYTES
+            ) return null
+            listOf(executable)
         }
-        listOf(bundled)
+        else -> return null
     }
     return CachedScriptRelease(scriptKey, releaseId, content, raw, dependencyContents)
 }
+
+/** 部分声明无权替换内置工具。有作用域时只执行精确固定的官方全局轨道。 */
+private fun JsonObject.isOfficialParserDependency(): Boolean =
+    string("scriptKey") == COMMON_PARSER_UTILS_KEY && string("scopeKind") == "global" &&
+        string("scopeId") == "" && string("schoolSystemType") == "UNKNOWN" &&
+        (!has("targetType") || string("targetType") == "parser")
 
 private fun JsonObject.verifyArtifact(rsa: ScriptRsaSignature): String? {
     val content = string("content")?.takeIf { it.isNotBlank() } ?: return null

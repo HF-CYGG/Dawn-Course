@@ -147,6 +147,55 @@ class ScriptReleaseProtocolTest {
     }
 
     @Test
+    fun `官方全局工具执行精确签名内容 而旧签名包仍使用 APK 工具`() {
+        val legacy = signedSystemBundle("rel_legacy", "globalThis.demo = true;")
+        assertEquals(listOf(bundledCommonUtils()), verifySystemCache(legacy.toString())?.dependencies)
+
+        val scoped = legacy.deepCopy()
+        val officialCode = "globalThis.officialParserUtilityVersion = 7;"
+        val dependency = scoped.getAsJsonArray("dependencies")[0].asJsonObject.apply {
+            addProperty("scriptKey", "parser/parsers/common_parser_utils.js/global/")
+            addProperty("scopeKind", "global")
+            addProperty("scopeId", "")
+            addProperty("schoolSystemType", "UNKNOWN")
+            addProperty("targetType", "parser")
+            addProperty("version", 7)
+            signArtifact(officialCode)
+        }
+        fun verifySigned(bundle: JsonObject): CachedScriptRelease? =
+            verifySystemCache(signDocument(bundle, ScriptSignedDocument.BUNDLE).toString())
+        assertEquals(listOf(officialCode), verifySigned(scoped)?.dependencies)
+
+        for (field in listOf("scriptKey", "scopeKind", "scopeId", "schoolSystemType")) {
+            val invalid = scoped.deepCopy()
+            invalid.getAsJsonArray("dependencies")[0].asJsonObject.remove(field)
+            assertNull("缺少作用域字段 $field", verifySigned(invalid))
+        }
+        for ((field, value) in mapOf(
+            "scriptKey" to "parser/parsers/common_parser_utils.js/school/other",
+            "scopeKind" to "school",
+            "scopeId" to "other",
+            "schoolSystemType" to "ZF",
+            "targetType" to "extractor",
+            "sha256" to "0".repeat(64),
+            "signature" to signEphemeral("different content"),
+        )) {
+            val invalid = scoped.deepCopy()
+            invalid.getAsJsonArray("dependencies")[0].asJsonObject.addProperty(field, value)
+            assertNull("拒绝错误依赖字段 $field", verifySigned(invalid))
+        }
+        val invalidVersion = scoped.deepCopy()
+        invalidVersion.getAsJsonArray("dependencies")[0].asJsonObject.addProperty("version", 0)
+        assertNull(verifySigned(invalidVersion))
+        val duplicate = scoped.deepCopy()
+        duplicate.getAsJsonArray("dependencies").add(dependency.deepCopy())
+        assertNull(verifySigned(duplicate))
+        val tooLarge = scoped.deepCopy()
+        tooLarge.getAsJsonArray("dependencies")[0].asJsonObject.signArtifact("x".repeat(SCRIPT_BUNDLE_CONTENT_BYTES))
+        assertNull(verifySigned(tooLarge))
+    }
+
+    @Test
     fun `签名 active 元数据损坏时以同 release 重建并保留可信 previous stable`() {
         val root = temporaryFolder.newFolder()
         val cache = ScriptReleaseCache(root)
