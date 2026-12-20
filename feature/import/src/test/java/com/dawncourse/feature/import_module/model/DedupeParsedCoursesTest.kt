@@ -4,9 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * [dedupeParsedCourses] 契约：执行契约判出 `duplicate_ratio_high` 时，客户端按业务键
- * 二次去重补救本次导入。teacher / location 不参与键（不同采集分支清洗力度不同），
- * 保留首次出现的那条。
+ * 解析结果触发高重复率时，用同一套教室别名规则补救并保留真实冲突。
  */
 class DedupeParsedCoursesTest {
 
@@ -23,16 +21,17 @@ class DedupeParsedCoursesTest {
     ) = ParsedCourse(name, teacher, location, dayOfWeek, startSection, duration, startWeek, endWeek, weekType)
 
     @Test
-    fun `同一门课两份（teacher location 清洗力度不同）折叠为一条`() {
+    fun `地点别名折叠并保留教师与校区有差异的课程`() {
+        val original = course("传感器与检测技术", teacher = "张老师", location = "J1-402A机房")
+        val differentTeacher = original.copy(teacher = "李老师")
+        val anotherCampus = original.copy(location = "南校区 J1-402A机房")
         val input = listOf(
-            course("传感器与检测技术", teacher = "张磊", location = "A101"),
-            course("传感器与检测技术", teacher = "张磊 教学班:X 学分:3.0", location = "本部 A101"),
+            original, original.copy(location = "本部 J1-402A 机房"), differentTeacher, anotherCampus,
         )
 
         val result = dedupeParsedCourses(input)
 
-        assertEquals(1, result.size)
-        assertEquals("张磊", result.single().teacher) // 保留首次出现
+        assertEquals(listOf(original, differentTeacher, anotherCampus), result)
     }
 
     @Test
