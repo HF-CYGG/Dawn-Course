@@ -66,4 +66,20 @@ class UpdateInstallStateMachineTest {
         assertEquals(InstallHandoffPhase.INSTALLER_PROMPT_LAUNCHED, installerState.phase)
         assertTrue(restoreAvailableUpdate(installerState, expectedAttemptId = 7L) is UpdateUiState.Available)
     }
+    @Test
+    fun `清单失效只能清退同一前台安装或待授权交接并要求重查`() {
+        val ready = UpdateUiState.ReadyToInstall(updateInfo, updatePackage)
+        assertEquals(UPDATE_AUTHORIZATION_CHANGED_MESSAGE, installAuthorizationLost(ready, ready)?.message)
+        assertNull(installAuthorizationLost(ready.copy(), ready))
+
+        val awaiting = requireNotNull(beginInstallHandoff(ready, updatePackage, 7L, InstallHandoffPhase.AWAITING_PERMISSION))
+        val error = requireNotNull(installAuthorizationLost(awaiting, awaiting))
+        assertEquals(UPDATE_AUTHORIZATION_CHANGED_MESSAGE, error.message)
+        assertNull(error.fallbackDownloadPageUrl)
+        assertNull(installAuthorizationLost(awaiting.copy(attemptId = 8L), awaiting))
+        val launched = requireNotNull(markInstallerPromptLaunched(awaiting, 7L))
+        assertNull(installAuthorizationLost(launched, awaiting))
+        assertNull(installAuthorizationLost(launched, launched))
+    }
+
 }

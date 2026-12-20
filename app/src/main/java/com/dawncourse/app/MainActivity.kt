@@ -373,17 +373,38 @@ class MainActivity : ComponentActivity() {
                 pendingUpdateVersionCode = null
                 pendingInstallAttemptId = null
             }
+            var crashReport by remember { mutableStateOf<String?>(null) }
+            fun rememberPendingUpdate(updatePackage: DownloadedUpdatePackage, attemptId: Long) {
+                pendingUpdateFilePath = updatePackage.filePath
+                pendingUpdateFileName = updatePackage.fileName
+                pendingUpdateSha256 = updatePackage.expectedSha256
+                pendingUpdateVersionCode = updatePackage.expectedVersionCode
+                pendingInstallAttemptId = attemptId
+            }
+            fun isCurrentInstallAttempt(attemptId: Long, phase: InstallHandoffPhase): Boolean {
+                val current = updateViewModel.uiState.value as? UpdateUiState.InstallHandoff ?: return false
+                return pendingInstallAttemptId == attemptId && current.attemptId == attemptId && current.phase == phase
+            }
+            fun canHandOffUpdate(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                viewModel.exhaustedMuteRecoveries.value.isEmpty() && crashReport == null
+
             val systemInstallerLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
             ) {
                 // ACTION_VIEW 的结果不能作为安装成败依据；只要旧进程收到返回就恢复可重试入口。
-                val completedAttemptId = pendingInstallAttemptId
-                clearPendingUpdate()
-                completedAttemptId?.let(updateViewModel::restoreAvailableUpdate)
+                val completedAttemptId = pendingInstallAttemptId ?: return@rememberLauncherForActivityResult
+                if (isCurrentInstallAttempt(completedAttemptId, InstallHandoffPhase.INSTALLER_PROMPT_LAUNCHED)) {
+                    clearPendingUpdate()
+                    updateViewModel.restoreAvailableUpdate(completedAttemptId)
+                }
             }
             val unknownSourcePermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
             ) {
+                val installAttemptId = pendingInstallAttemptId ?: return@rememberLauncherForActivityResult
+                val phase = InstallHandoffPhase.AWAITING_PERMISSION
+                if (!isCurrentInstallAttempt(installAttemptId, phase)) return@rememberLauncherForActivityResult
+                val expectedHandoff = updateViewModel.uiState.value
                 val updatePackage = pendingUpdateFilePath?.let { filePath ->
                     DownloadedUpdatePackage(
                         filePath = filePath,
@@ -392,7 +413,6 @@ class MainActivity : ComponentActivity() {
                         expectedVersionCode = pendingUpdateVersionCode ?: -1L
                     )
                 }
-                val installAttemptId = pendingInstallAttemptId
                 lifecycleScope.launch {
                     try {
                         val installAction = updatePackage?.let { packageInfo ->
@@ -400,11 +420,28 @@ class MainActivity : ComponentActivity() {
                                 UpdateInstaller.prepare(this@MainActivity, packageInfo)
                             }.getOrNull()
                         }
+                        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                        if (!isCurrentInstallAttempt(installAttemptId, phase) ||
+                            updateViewModel.uiState.value !== expectedHandoff
+                        ) return@launch
+                        val stillAuthorized = updatePackage == null ||
+                            updateViewModel.hasCurrentInstallAuthorization(updatePackage)
+                        if (!isCurrentInstallAttempt(installAttemptId, phase) ||
+                            updateViewModel.uiState.value !== expectedHandoff
+                        ) return@launch
+                        if (!stillAuthorized) {
+                            clearPendingUpdate()
+                            updateViewModel.requireInstallRecheck(expectedHandoff)
+                            return@launch
+                        }
+                        if (!canHandOffUpdate()) {
+                            clearPendingUpdate()
+                            updateViewModel.restoreAvailableUpdate(installAttemptId)
+                            return@launch
+                        }
                         when (installAction) {
                             is UpdateInstallAction.LaunchInstaller -> {
-                                if (installAttemptId == null ||
-                                    !updateViewModel.markInstallerPromptLaunched(installAttemptId)
-                                ) {
+                                if (!updateViewModel.markInstallerPromptLaunched(installAttemptId)) {
                                     return@launch
                                 }
                                 runCatching { systemInstallerLauncher.launch(installAction.intent) }
@@ -425,7 +462,7 @@ class MainActivity : ComponentActivity() {
                                     getString(R.string.update_install_permission_required),
                                     Toast.LENGTH_LONG
                                 ).show()
-                                installAttemptId?.let(updateViewModel::restoreAvailableUpdate)
+                                updateViewModel.restoreAvailableUpdate(installAttemptId)
                             }
                             UpdateInstallAction.InvalidPackage, null -> {
                                 clearPendingUpdate()
@@ -434,12 +471,14 @@ class MainActivity : ComponentActivity() {
                                     getString(R.string.update_package_unavailable),
                                     Toast.LENGTH_LONG
                                 ).show()
-                                installAttemptId?.let(updateViewModel::restoreAvailableUpdate)
+                                updateViewModel.restoreAvailableUpdate(installAttemptId)
                             }
                         }
                     } catch (cancellation: CancellationException) {
-                        clearPendingUpdate()
-                        installAttemptId?.let(updateViewModel::restoreAvailableUpdate)
+                        if (isCurrentInstallAttempt(installAttemptId, phase)) {
+                            clearPendingUpdate()
+                            updateViewModel.restoreAvailableUpdate(installAttemptId)
+                        }
                         throw cancellation
                     }
                 }
@@ -449,7 +488,6 @@ class MainActivity : ComponentActivity() {
             //
             // 读取即清除文件（见 CrashReporter.readAndClear），保证同一份崩溃报告只弹一次。
             // 文件 IO 放到 Dispatchers.IO 执行，避免阻塞首帧渲染。
-            var crashReport by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(liveRootDrawn) {
                 if (!liveRootDrawn) return@LaunchedEffect
                 crashReport = withContext(Dispatchers.IO) {
@@ -940,10 +978,7 @@ class MainActivity : ComponentActivity() {
                                         lifecycle.currentStateFlow.first { lifecycleState ->
                                             lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
                                         }
-                                        pendingUpdateFilePath = state.updatePackage.filePath
-                                        pendingUpdateFileName = state.updatePackage.fileName
-                                        pendingUpdateSha256 = state.updatePackage.expectedSha256
-                                        pendingUpdateVersionCode = state.updatePackage.expectedVersionCode
+                                        if (updateViewModel.uiState.value !== state) return@LaunchedEffect
                                         val installAction = runSuspendCatching {
                                             UpdateInstaller.prepare(
                                                 this@MainActivity,
@@ -959,13 +994,26 @@ class MainActivity : ComponentActivity() {
                                             updateViewModel.restoreAvailableUpdate()
                                             return@LaunchedEffect
                                         }
+                                        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                                        if (updateViewModel.uiState.value !== state) return@LaunchedEffect
+                                        val stillAuthorized = updateViewModel.hasCurrentInstallAuthorization(state.updatePackage)
+                                        if (updateViewModel.uiState.value !== state) return@LaunchedEffect
+                                        if (!stillAuthorized) {
+                                            clearPendingUpdate()
+                                            updateViewModel.requireInstallRecheck(state)
+                                            return@LaunchedEffect
+                                        }
+                                        if (!canHandOffUpdate()) {
+                                            updateViewModel.restoreAvailableUpdate()
+                                            return@LaunchedEffect
+                                        }
                                         when (installAction) {
                                             is UpdateInstallAction.RequestPermission -> {
                                                 val attemptId = updateViewModel.markInstallHandoffStarted(
                                                     state.updatePackage,
                                                     InstallHandoffPhase.AWAITING_PERMISSION
                                                 ) ?: return@LaunchedEffect
-                                                pendingInstallAttemptId = attemptId
+                                                rememberPendingUpdate(state.updatePackage, attemptId)
                                                 runCatching {
                                                     unknownSourcePermissionLauncher.launch(installAction.intent)
                                                 }.onFailure {
@@ -983,7 +1031,7 @@ class MainActivity : ComponentActivity() {
                                                     state.updatePackage,
                                                     InstallHandoffPhase.INSTALLER_PROMPT_LAUNCHED
                                                 ) ?: return@LaunchedEffect
-                                                pendingInstallAttemptId = attemptId
+                                                rememberPendingUpdate(state.updatePackage, attemptId)
                                                 runCatching {
                                                     systemInstallerLauncher.launch(installAction.intent)
                                                 }

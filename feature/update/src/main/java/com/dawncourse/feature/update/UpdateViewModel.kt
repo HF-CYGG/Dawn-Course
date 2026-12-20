@@ -117,6 +117,15 @@ sealed interface UpdateEvent {
     data class ShowToast(val message: String) : UpdateEvent
 }
 
+/** 仅将仍在准备或待授权的同一次交接转为可重新检查的错误。 */
+internal fun installAuthorizationLost(current: UpdateUiState, expected: UpdateUiState): UpdateUiState.Error? {
+    if (current !== expected) return null
+    if (current !is UpdateUiState.ReadyToInstall &&
+        (current !is UpdateUiState.InstallHandoff || current.phase != InstallHandoffPhase.AWAITING_PERMISSION)
+    ) return null
+    return UpdateUiState.Error(UPDATE_AUTHORIZATION_CHANGED_MESSAGE)
+}
+
 /**
  * 根据入口决定更新检查失败后的安全 UI 状态。
  * 自动检查不能阻塞首页，手动检查只显示固定文案，避免泄露网络异常细节。
@@ -268,6 +277,16 @@ class UpdateViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** 由宿主在文件校验和前台恢复后读取现有清单授权。协程取消继续向上传播。 */
+    suspend fun hasCurrentInstallAuthorization(updatePackage: DownloadedUpdatePackage): Boolean =
+        repository.isInstallAuthorized(updatePackage)
+
+    /** 撤下过期安装入口，等待用户主动重查。旧交接的结果不改变当前界面。 */
+    fun requireInstallRecheck(expected: UpdateUiState) {
+        val error = installAuthorizationLost(_uiState.value, expected) ?: return
+        _uiState.value = error
     }
 
     /** 在启动外部授权页或安装器前原子消费 Ready 状态，避免重组或旋转重复启动。 */
