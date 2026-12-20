@@ -209,6 +209,8 @@ data class ImportUiState(
     /** 新建 Profile 时的展示名称。 */
     val newProfileName: String = "",
     val applyMode: ImportApplyMode = ImportApplyMode.MERGE,
+    /** 缺少完整来源证据的草稿只能新建学期或合并，不能按缺席课程生成删除。 */
+    val reviewAllowsReplace: Boolean = true,
     val targetCourses: List<Course> = emptyList(),
     val targetSectionTimes: List<SectionTime> = emptyList(),
     val targetSemester: Semester? = null,
@@ -393,6 +395,7 @@ class ImportViewModel @Inject constructor(
                 genericWebProvider = null,
                 smartWebImport = false,
                 parsedCourses = emptyList(),
+                reviewAllowsReplace = true,
                 commitFinished = false,
                 pendingChanges = null,
                 generatedSectionTimes = false,
@@ -2033,7 +2036,9 @@ class ImportViewModel @Inject constructor(
 
     /** 指定既有学期后读取只读检查基线。最终冲突与写入边界由事务夹住的预览复核。 */
     fun selectExistingDestination(profileId: Long, semesterId: Long, mode: ImportApplyMode) {
-        val target = _uiState.value.profileTargets.firstOrNull { it.profileId == profileId }
+        val state = _uiState.value
+        if (!state.reviewAllowsReplace && mode == ImportApplyMode.REPLACE) return
+        val target = state.profileTargets.firstOrNull { it.profileId == profileId }
             ?.semesters?.firstOrNull { it.semesterId == semesterId } ?: return
         val destination = ImportDestination.OverwriteSemester(profileId, target.semesterId)
         targetReadJob?.cancel()
@@ -2075,7 +2080,11 @@ class ImportViewModel @Inject constructor(
         }
         _uiState.update { it.copy(isLoading = true) }
         viewModelScope.launch {
-            val result = runSuspendCatching { importCommitRepository.previewChanges(request, state.applyMode).getOrThrow() }
+            val result = runSuspendCatching {
+                val preview = importCommitRepository.previewChanges(request, state.reviewApplyMode()).getOrThrow()
+                require(state.acceptsReviewChanges(preview))
+                preview
+            }
             _uiState.update {
                 result.fold(
                     onSuccess = { preview ->
@@ -2099,6 +2108,12 @@ class ImportViewModel @Inject constructor(
         val state = _uiState.value
         val preview = state.pendingChanges ?: return
         if (state.isLoading || state.commitFinished) return
+        if (!state.acceptsReviewChanges(preview)) {
+            _uiState.update {
+                it.copy(pendingChanges = null, resultText = application.getString(R.string.import_zhengfang_v9_merge_only))
+            }
+            return
+        }
         _uiState.update { it.copy(isLoading = true, pendingChanges = null) }
         viewModelScope.launch {
             val result = runSuspendCatching { importCommitRepository.commitChanges(preview, selectedIds) }
@@ -2278,6 +2293,7 @@ class ImportViewModel @Inject constructor(
         cloudTaskId: String? = null,
         sourceAcademicTerm: String? = null,
         schoolPreview: SchoolCatalogPreview? = null,
+        allowReplace: Boolean = true,
         isCurrent: (suspend () -> Boolean)? = null,
     ): Boolean {
         val sectionCount = courses.maxOf {
@@ -2301,6 +2317,8 @@ class ImportViewModel @Inject constructor(
                 weekCount = schoolPreview?.totalWeeks ?: courses.maxOf { it.endWeek.coerceIn(1, MAX_WEEKS) },
                 sectionTimes = previewTimes,
                 generatedSectionTimes = suggestion.isNotEmpty(),
+                reviewAllowsReplace = allowReplace,
+                applyMode = if (allowReplace) state.applyMode else ImportApplyMode.MERGE,
                 parsePipelineStage = if (cloudTaskId == null) ParsePipelineStage.IDLE else ParsePipelineStage.CLOUD_SUCCESS,
                 parseFailureType = "", latestLlmTaskId = cloudTaskId.orEmpty(), resultText = message,
             )

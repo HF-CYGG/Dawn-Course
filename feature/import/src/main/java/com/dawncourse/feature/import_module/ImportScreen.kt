@@ -2556,7 +2556,7 @@ private fun ImportDestinationSection(
     }
     DawnSectionCard(title = stringResource(R.string.import_destination_title)) {
         Text(
-            stringResource(R.string.import_destination_hint),
+            stringResource(if (uiState.reviewAllowsReplace) R.string.import_destination_hint else R.string.import_zhengfang_v9_merge_only),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -2608,7 +2608,7 @@ private fun ImportDestinationSection(
                             modifier = Modifier.semantics { contentDescription = mergeLabel },
                             enabled = editable,
                         )
-                        FilterChip(
+                        if (uiState.reviewAllowsReplace) FilterChip(
                             selected = selectedSemester && uiState.applyMode == ImportApplyMode.REPLACE,
                             onClick = { onSelectExisting(profile.profileId, semester.semesterId, ImportApplyMode.REPLACE) },
                             label = { Text(replace, modifier = Modifier.clearAndSetSemantics {}) },

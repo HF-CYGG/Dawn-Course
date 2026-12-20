@@ -4,6 +4,8 @@ import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.ImportCourseChange
+import com.dawncourse.core.domain.model.ImportApplyMode
+import com.dawncourse.core.domain.model.ImportChangePreview
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.MAX_SECTIONS
 import com.dawncourse.core.domain.model.MAX_WEEKS
@@ -61,6 +63,15 @@ internal fun LocalDate.toImportDatePickerMillis(): Long =
 internal fun Long.toImportSemesterStartMillis(zone: ZoneId): Long =
     Instant.ofEpochMilli(this).atOffset(ZoneOffset.UTC).toLocalDate()
         .atStartOfDay(zone).toInstant().toEpochMilli()
+
+/** 即使旧落点残留了覆盖模式，证据不足的草稿也只请求数据层的新增差异。 */
+internal fun ImportUiState.reviewApplyMode(): ImportApplyMode =
+    if (reviewAllowsReplace) applyMode else ImportApplyMode.MERGE
+
+/** 拒绝过期的覆盖差异，合并预览必须全部是新增项才能交给仓库事务复核。 */
+internal fun ImportUiState.acceptsReviewChanges(preview: ImportChangePreview): Boolean =
+    reviewAllowsReplace || (preview.mode == ImportApplyMode.MERGE &&
+        preview.changes.all { it.before == null && it.after != null })
 
 /** 草稿错误可逐项修正，教师与地点仍沿用业务模型的可选语义。 */
 internal fun Course.importProblems(weeks: Int, sections: Int): List<String> = buildList {

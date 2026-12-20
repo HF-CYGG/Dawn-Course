@@ -6,6 +6,9 @@ import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.DatedSectionTimes
 import com.dawncourse.core.domain.model.ImportCourseChange
 import com.dawncourse.core.domain.model.ImportApplyMode
+import com.dawncourse.core.domain.model.ImportChangePreview
+import com.dawncourse.core.domain.model.ImportCommitRequest
+import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
@@ -105,6 +108,27 @@ class ImportReviewPolicyTest {
             assertEquals(pickerMillis, state.reviewStartDate(localZone)?.toImportDatePickerMillis())
             assertEquals(localMillis, pickerMillis.toImportSemesterStartMillis(localZone))
         }
+    }
+
+    @Test
+    fun limitedWebReviewKeepsMissingTargetCourseOutOfTheCommit() {
+        val seen = ParsedCourse("合成甲", "", "", 1, 1, 2, 1, 10, 0).toDomainCourse()
+        val missing = seen.copy(id = 8L, name = "合成乙", semesterId = semester.id)
+        val request = ImportCommitRequest(
+            ImportDestination.OverwriteSemester(semester.profileId, semester.id),
+            NewSemesterSpec(semester.name, semester.startDate, semester.weekCount),
+            listOf(seen),
+        )
+        val addition = ImportCourseChange(id = 0, before = null, after = seen)
+        val removal = ImportCourseChange(id = 1, before = missing, after = null)
+        val limited = ImportUiState(applyMode = ImportApplyMode.REPLACE, reviewAllowsReplace = false)
+        val merge = ImportChangePreview(request, ImportApplyMode.MERGE, "合成版本", listOf(addition))
+
+        assertEquals(ImportApplyMode.MERGE, limited.reviewApplyMode())
+        assertTrue(limited.acceptsReviewChanges(merge))
+        assertFalse(limited.acceptsReviewChanges(merge.copy(mode = ImportApplyMode.REPLACE)))
+        assertFalse(limited.acceptsReviewChanges(merge.copy(changes = listOf(addition, removal))))
+        assertFalse(limited.acceptsReviewChanges(merge.copy(changes = listOf(addition.copy(before = missing)))))
     }
 
     @Test
