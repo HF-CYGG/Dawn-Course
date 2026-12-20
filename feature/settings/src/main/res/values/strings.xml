@@ -205,4 +205,12 @@
     <string name="settings_notification_reliability">调度可靠性</string>
     <string name="settings_bind_action">绑定</string>
     <string name="settings_unbind_action">解绑</string>
+    <string name="profile_management_manage_semesters">管理学期</string>
+    <string name="profile_management_delete_semester_title">删除学期</string>
+    <string name="profile_management_delete_semester_action">删除学期「%1$s」，开学日期 %2$s</string>
+    <string name="profile_management_delete_semester_warning">将永久删除课表「%1$s」中的学期「%2$s」（%3$s 开学）及其 %4$d 门课程、调整和导入记录。此操作无法撤销。</string>
+    <string name="profile_management_delete_semester_fallback">删除后，活动学期将切换为「%1$s」（%2$s 开学）。</string>
+    <string name="profile_management_delete_semester_no_fallback">删除后，此课表将没有学期。你可以在这里创建新学期。</string>
+    <string name="profile_management_success_delete_semester">已删除学期「%1$s」</string>
+    <string name="profile_management_failure_delete_semester">无法删除学期。请从当前列表重新选择学期并确认。</string>
 </resources>

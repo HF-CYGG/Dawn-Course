@@ -5,7 +5,10 @@ import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.ProfileCreationRequest
 import com.dawncourse.core.domain.model.ProfileDeletionImpact
 import com.dawncourse.core.domain.model.ProfileMutationResult
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.model.ScopeRevision
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SemesterDeletionImpact
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.TimetableProfileSummary
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
@@ -135,6 +138,97 @@ class ProfileManagementViewModelTest {
     }
 
     @Test
+    fun semesterDeletionCancelAndRetryStayInSamePickerAndSubmitOnlyCurrentConfirmation() = runBlocking {
+        val pendingPreview = CompletableDeferred<SemesterDeletionImpact?>()
+        val previewDuringExit = CompletableDeferred<SemesterDeletionImpact?>()
+        val pendingDelete = CompletableDeferred<ProfileMutationResult>()
+        val impact = SemesterDeletionImpact(
+            profileId = profile.id,
+            profileName = profile.name,
+            scope = ScheduleScope(profile.uuid, semester.id),
+            revision = ScopeRevision("generation", 1L),
+            semesterName = semester.name,
+            semesterStartDate = semester.startDate,
+            courseCount = 7,
+            isActive = true,
+            fallbackSemester = null,
+        )
+        val repository = FakeProfileRepository(
+            summary(), activeContext, mapOf(profile.id to listOf(semester)),
+            semesterDeletionImpact = impact,
+            pendingSemesterPreviews = listOf(pendingPreview, previewDuringExit).iterator(),
+            semesterDeletionResults = listOf(
+                pendingDelete,
+                CompletableDeferred<ProfileMutationResult>(
+                    ProfileMutationResult.Success(ActiveTimetableContext(profile.copy(activeSemesterId = null))),
+                ),
+            ).iterator(),
+        )
+        val viewModel = createViewModel(repository)
+
+        suspend fun confirmation(): SemesterDeletion.Confirmation = withTimeout(1_000L) {
+            val state = viewModel.uiState.first {
+                (it.dialog as? ProfileManagementDialog.SemesterPicker)?.deletion is SemesterDeletion.Confirmation
+            }
+            val picker = state.dialog as ProfileManagementDialog.SemesterPicker
+            picker.deletion as SemesterDeletion.Confirmation
+        }
+
+        viewModel.openSemesterPicker(profile.id)
+        viewModel.requestSemesterDeletion(profile.id + 1, semester.id)
+        assertTrue(repository.previewedSemesters.isEmpty())
+        viewModel.requestSemesterDeletion(profile.id, semester.id)
+        withTimeout(1_000L) {
+            viewModel.uiState.first { it.dialog == ProfileManagementDialog.SemesterPicker(profile.id, SemesterDeletion.Loading(semester.id)) }
+        }
+        viewModel.dismissDialog()
+        pendingPreview.complete(impact)
+        assertEquals(ProfileManagementDialog.SemesterPicker(profile.id), viewModel.uiState.value.dialog)
+
+        viewModel.requestSemesterDeletion(profile.id, semester.id)
+        withTimeout(1_000L) {
+            viewModel.uiState.first {
+                (it.dialog as? ProfileManagementDialog.SemesterPicker)?.deletion is SemesterDeletion.Loading
+            }
+        }
+        // 模拟返回退场期间读到预览，窗口完成退场后才调用关闭回调。
+        previewDuringExit.complete(impact)
+        val canceled = confirmation()
+        assertEquals(impact, canceled.impact)
+        viewModel.dismissDialog()
+        viewModel.confirmSemesterDeletion(canceled)
+        assertEquals(ProfileManagementDialog.SemesterPicker(profile.id), viewModel.uiState.value.dialog)
+        assertTrue(repository.deletedSemesters.isEmpty())
+
+        viewModel.requestSemesterDeletion(profile.id, semester.id)
+        val submitted = confirmation()
+        viewModel.confirmSemesterDeletion(canceled)
+        assertTrue(repository.deletedSemesters.isEmpty())
+        viewModel.confirmSemesterDeletion(submitted)
+        viewModel.confirmSemesterDeletion(submitted)
+        viewModel.dismissDialog()
+        assertEquals(listOf(impact), repository.deletedSemesters)
+        assertTrue(viewModel.uiState.value.isMutating)
+        pendingDelete.complete(ProfileMutationResult.Rejected("预览已过期"))
+        withTimeout(1_000L) {
+            viewModel.uiState.first { it.dialog == ProfileManagementDialog.SemesterPicker(profile.id, deletionFailed = true) }
+        }
+        viewModel.confirmSemesterDeletion(submitted)
+        assertEquals(listOf(impact), repository.deletedSemesters)
+
+        viewModel.requestSemesterDeletion(profile.id, semester.id)
+        viewModel.confirmSemesterDeletion(confirmation())
+        withTimeout(1_000L) {
+            viewModel.uiState.first {
+                it.dialog == ProfileManagementDialog.SemesterPicker(profile.id) &&
+                    it.semestersByProfile[profile.id]?.isEmpty() == true
+            }
+        }
+        assertEquals(List(4) { profile.id to semester.id }, repository.previewedSemesters)
+        assertEquals(listOf(impact, impact), repository.deletedSemesters)
+    }
+
+    @Test
     fun deletionRequiresPreviewAndShowsAllImpactCounts() = runBlocking {
         val second = profile.copy(
             id = 2L,
@@ -254,6 +348,9 @@ class ProfileManagementViewModelTest {
         private val deletionImpact: ProfileDeletionImpact? = null,
         private val pendingPreviews: Iterator<CompletableDeferred<ProfileDeletionImpact?>>? = null,
         private val pendingSemesterSelection: CompletableDeferred<ProfileMutationResult>? = null,
+        private val semesterDeletionImpact: SemesterDeletionImpact? = null,
+        private val pendingSemesterPreviews: Iterator<CompletableDeferred<SemesterDeletionImpact?>>? = null,
+        private val semesterDeletionResults: Iterator<CompletableDeferred<ProfileMutationResult>>? = null,
     ) : TimetableProfileRepository {
         private val profilesFlow = MutableStateFlow(initialSummaries.map(TimetableProfileSummary::profile))
         private val summariesFlow = MutableStateFlow(initialSummaries)
@@ -266,6 +363,8 @@ class ProfileManagementViewModelTest {
         val activeSemesters = mutableListOf<Pair<Long, Long?>>()
         val previewed = mutableListOf<Long>()
         val deleted = mutableListOf<Long>()
+        val previewedSemesters = mutableListOf<Pair<Long, Long>>()
+        val deletedSemesters = mutableListOf<SemesterDeletionImpact>()
 
         override fun observeProfiles(): Flow<List<TimetableProfile>> = profilesFlow
         override fun observeActiveContext(): Flow<ActiveTimetableContext?> = contextFlow
@@ -296,6 +395,20 @@ class ProfileManagementViewModelTest {
         override suspend fun rename(profileId: Long, name: String): ProfileMutationResult {
             renamed += profileId to name
             return ProfileMutationResult.Success(contextFlow.value ?: error("missing context"))
+        }
+        override suspend fun previewSemesterDeletion(profileId: Long, semesterId: Long): SemesterDeletionImpact? {
+            previewedSemesters += profileId to semesterId
+            if (pendingSemesterPreviews?.hasNext() == true) return pendingSemesterPreviews.next().await()
+            return semesterDeletionImpact?.takeIf { it.profileId == profileId && it.scope.semesterId == semesterId }
+        }
+        override suspend fun deleteSemester(confirmed: SemesterDeletionImpact): ProfileMutationResult {
+            deletedSemesters += confirmed
+            val result = requireNotNull(semesterDeletionResults).next().await()
+            if (result is ProfileMutationResult.Success) {
+                val semesters = semesterFlows.getValue(confirmed.profileId)
+                semesters.value = semesters.value.filterNot { it.id == confirmed.scope.semesterId }
+            }
+            return result
         }
         override suspend fun previewDeletion(profileId: Long): ProfileDeletionImpact? {
             previewed += profileId

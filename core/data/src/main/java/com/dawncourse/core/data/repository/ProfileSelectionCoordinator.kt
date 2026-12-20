@@ -18,7 +18,10 @@ import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.ProfileCreationRequest
 import com.dawncourse.core.domain.model.ProfileDeletionImpact
 import com.dawncourse.core.domain.model.ProfileMutationResult
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.model.ScopeRevision
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SemesterDeletionImpact
 import com.dawncourse.core.domain.model.SyncCredentials
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.model.TimetableProfile
@@ -303,6 +306,72 @@ class ProfileSelectionCoordinator @Inject constructor(
         success(created.first, created.second)
     }
 
+    /** 在同一数据库快照中读取目标及删除影响。 */
+    suspend fun previewSemesterDeletion(profileId: Long, semesterId: Long): SemesterDeletionImpact? =
+        withOperationalProfileMutation {
+            database.withTransaction {
+                val profile = profileDao.getProfileById(profileId) ?: return@withTransaction null
+                val semester = semesterDao.getSemesterById(semesterId)
+                    ?.takeIf { it.profileId == profile.id } ?: return@withTransaction null
+                semesterDeletionImpactLocked(profile, semester)
+            }
+        }
+
+    /** 提交前复核目标、数据和选择影响，保留 DataStore 中的当前课表 ID。 */
+    suspend fun deleteSemester(confirmed: SemesterDeletionImpact): ProfileMutationResult =
+        mutate(invalidateStartupSnapshot = true) {
+            val selectedId = activeSelectionStore.activeProfileId.first()
+            database.withTransaction {
+                val profile = profileDao.getProfileById(confirmed.profileId) ?: reject("课表已失效")
+                val semester = semesterDao.getSemesterById(confirmed.scope.semesterId)
+                    ?.takeIf { it.profileId == profile.id } ?: reject("学期已失效")
+                val current = semesterDeletionImpactLocked(profile, semester)
+                if (current != confirmed) reject("学期删除预览已失效")
+                val updated = if (confirmed.isActive) {
+                    val fallbackId = confirmed.fallbackSemester?.id
+                    profileDao.updateActiveSemesterId(profile.id, fallbackId)
+                    profile.copy(activeSemesterId = fallbackId)
+                } else profile
+                deleteSemesterDataLocked(profile, semester)
+                val selected = if (selectedId == profile.id) {
+                    updated
+                } else {
+                    selectedId?.let { profileDao.getProfileById(it) } ?: updated
+                }
+                success(selected, validSemester(selected))
+            }
+        }
+
+    private suspend fun semesterDeletionImpactLocked(
+        profile: TimetableProfileEntity,
+        semester: SemesterEntity,
+    ): SemesterDeletionImpact? {
+        val scope = ScheduleScope(profile.uuid, semester.id)
+        val revision = readLiveScopeRevisionLocked(scope) ?: return null
+        val isActive = profile.activeSemesterId == semester.id
+        // DAO 按开学日期、ID 升序排列，取末尾保证同日学期的回退也稳定。
+        val fallback = if (isActive) {
+            semesterDao.getSemestersByProfileOnce(profile.id).lastOrNull { it.id != semester.id }
+        } else null
+        return SemesterDeletionImpact(
+            profileId = profile.id,
+            profileName = profile.name,
+            scope = scope,
+            revision = revision,
+            semesterName = semester.name,
+            semesterStartDate = semester.startDate,
+            courseCount = courseDao.countBySemester(semester.id),
+            isActive = isActive,
+            fallbackSemester = fallback?.toDomain(),
+        )
+    }
+
+    /** 仅在调用方的 Room 快照内读取仍有效的学期修订，迁移生成的修订零同样有效。 */
+    private suspend fun readLiveScopeRevisionLocked(scope: ScheduleScope): ScopeRevision? =
+        database.scheduleChangeDao().read(scope.profileUuid, scope.semesterId)
+            ?.takeUnless { it.deleted }
+            ?.let { ScopeRevision(it.generation, it.revision) }
+
     suspend fun rename(profileId: Long, name: String): ProfileMutationResult = mutate {
         val normalized = name.trim().takeIf { it.isNotEmpty() } ?: reject("课表名称不能为空")
         val updated = database.withTransaction {
@@ -405,9 +474,15 @@ class ProfileSelectionCoordinator @Inject constructor(
             val profile = profileDao.getProfileById(existing.profileId)
                 ?: throw IllegalArgumentException("课表不存在")
             if (profile.activeSemesterId == existing.id) profileDao.updateActiveSemesterId(profile.id, null)
-            semesterDao.deleteCoursesForSemester(existing.id)
-            semesterDao.deleteSemester(existing)
+            deleteSemesterDataLocked(profile, existing)
         }
+    }
+
+    private suspend fun deleteSemesterDataLocked(profile: TimetableProfileEntity, semester: SemesterEntity) {
+        semesterDao.deleteCoursesForSemester(semester.id)
+        // Room 级联清理日期调整、绑定和导入批次及其回执。修订触发器保留删除事件供系统侧对账。
+        semesterDao.deleteSemester(semester)
+        database.eduSyncDao().deleteHistory(profile.uuid, semester.id)
     }
 
     suspend fun deleteAllSemesters() = withOperationalProfileMutation(invalidateStartupSnapshot = true) {

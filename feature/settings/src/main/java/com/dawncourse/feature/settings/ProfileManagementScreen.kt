@@ -1,6 +1,13 @@
 package com.dawncourse.feature.settings
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import com.dawncourse.core.ui.feedback.DawnHoldConfirmSheet
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
@@ -120,7 +127,10 @@ fun ProfileManagementScreen(
                 is ProfileManagementEvent.FormRejected -> resources.getString(event.error.stringResourceId())
                 is ProfileManagementEvent.MutationInconsistent ->
                     resources.getString(R.string.profile_management_inconsistent_state)
-                is ProfileManagementEvent.MutationRejected -> resources.getString(event.operation.failureStringResourceId())
+                is ProfileManagementEvent.MutationRejected -> {
+                    if (event.operation == ProfileMutationOperation.DELETE_SEMESTER) return@collect
+                    resources.getString(event.operation.failureStringResourceId())
+                }
                 is ProfileManagementEvent.MutationSucceeded -> resources.getString(
                     event.operation.successStringResourceId(),
                     event.label.orEmpty(),
@@ -148,6 +158,8 @@ fun ProfileManagementScreen(
         onSetActiveSemester = viewModel::setActiveSemester,
         onCreateSemester = viewModel::createSemester,
         onConfirmDeletion = viewModel::confirmDeletion,
+        onRequestSemesterDeletion = viewModel::requestSemesterDeletion,
+        onConfirmSemesterDeletion = viewModel::confirmSemesterDeletion,
     )
 }
 
@@ -172,6 +184,8 @@ fun ProfileManagementContent(
     onSetActiveSemester: (Long, Long) -> Unit,
     onCreateSemester: (Long, String, String, String) -> Unit,
     onConfirmDeletion: () -> Unit,
+    onRequestSemesterDeletion: (Long, Long) -> Unit,
+    onConfirmSemesterDeletion: (SemesterDeletion.Confirmation) -> Unit,
 ) {
     val surfaces = rememberDawnSurfacePalette()
     val reducedMotion = LocalReducedMotion.current
@@ -287,6 +301,8 @@ fun ProfileManagementContent(
         onSetActiveSemester = onSetActiveSemester,
         onCreateSemester = onCreateSemester,
         onConfirmDeletion = onConfirmDeletion,
+        onRequestSemesterDeletion = onRequestSemesterDeletion,
+        onConfirmSemesterDeletion = onConfirmSemesterDeletion,
     )
 }
 
@@ -487,6 +503,8 @@ private fun ProfileManagementDialogs(
     onSetActiveSemester: (Long, Long) -> Unit,
     onCreateSemester: (Long, String, String, String) -> Unit,
     onConfirmDeletion: () -> Unit,
+    onRequestSemesterDeletion: (Long, Long) -> Unit,
+    onConfirmSemesterDeletion: (SemesterDeletion.Confirmation) -> Unit,
 ) {
     when (val dialog = uiState.dialog) {
         ProfileManagementDialog.None -> Unit
@@ -505,12 +523,15 @@ private fun ProfileManagementDialogs(
             onConfirm = onConfirmRename,
         )
         is ProfileManagementDialog.SemesterPicker -> SemesterPickerDialog(
-            profileId = dialog.profileId,
+            dialog = dialog,
             semesters = uiState.semestersByProfile[dialog.profileId].orEmpty(),
             isMutating = uiState.isMutating,
+            canMutate = uiState.canMutate,
             onDismiss = onDismiss,
             onCreateSemester = onOpenCreateSemester,
             onSelect = onSetActiveSemester,
+            onRequestDeletion = onRequestSemesterDeletion,
+            onConfirmDeletion = onConfirmSemesterDeletion,
         )
         is ProfileManagementDialog.CreateSemester -> CreateSemesterDialog(
             profileId = dialog.profileId,
@@ -662,34 +683,59 @@ private fun RenameProfileDialog(
     }
 }
 
-/** 指定 Profile 的活动学期选择。 */
+/** 管理指定课表的学期，删除确认返回时保留过滤和滚动位置。 */
 @Composable
 private fun SemesterPickerDialog(
-    profileId: Long,
+    dialog: ProfileManagementDialog.SemesterPicker,
     semesters: List<ProfileSemesterUiModel>,
     isMutating: Boolean,
+    canMutate: Boolean,
     onDismiss: () -> Unit,
     onCreateSemester: (Long) -> Unit,
     onSelect: (Long, Long) -> Unit,
+    onRequestDeletion: (Long, Long) -> Unit,
+    onConfirmDeletion: (SemesterDeletion.Confirmation) -> Unit,
 ) {
+    val profileId = dialog.profileId
     var query by remember(profileId) { mutableStateOf("") }
-    val filtered = remember(semesters, query) { semesters.filter { it.name.contains(query.trim(), ignoreCase = true) } }
     val listState = rememberLazyListState(semesters.indexOfFirst { it.isActive }.coerceAtLeast(0))
+    val deletion = dialog.deletion
+    if (deletion != null) {
+        // NOTE: 预览到达时保留原窗口，让已经开始的返回退场仍能完成回调。
+        SemesterDeletionDialog(
+            deletion = deletion,
+            isMutating = isMutating,
+            canMutate = canMutate,
+            onDismiss = onDismiss,
+            onConfirm = onConfirmDeletion,
+        )
+        return
+    }
+    val filtered = remember(semesters, query) { semesters.filter { it.name.contains(query.trim(), ignoreCase = true) } }
     DawnFormSheet(
         onDismissRequest = onDismiss,
-        title = stringResource(R.string.profile_management_select_semester),
+        title = stringResource(R.string.profile_management_manage_semesters),
         isSaving = isMutating,
         scrollContent = false,
         actions = { enabled ->
             ProfileFormActions(
                 R.string.profile_management_create_semester, onDismiss, { onCreateSemester(profileId) }, enabled,
                 cancelLabel = R.string.profile_management_close,
+                confirmEnabled = canMutate,
             )
         },
     ) {
         val surfaces = rememberDawnSettingsSurfacePalette()
         val scheme = MaterialTheme.colorScheme
-        if (semesters.size >= 8 || query.isNotEmpty()) {
+        val reducedMotion = LocalReducedMotion.current
+        if (dialog.deletionFailed) {
+            Text(
+                text = stringResource(R.string.profile_management_failure_delete_semester),
+                color = scheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        if (semesters.isNotEmpty() && (semesters.size >= 8 || query.isNotEmpty())) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -709,26 +755,52 @@ private fun SemesterPickerDialog(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(filtered, key = { it.id }) { semester ->
+                    val date = semesterDateLabel(semester.startDate)
                     Surface(
-                        selected = semester.isActive,
-                        onClick = { onSelect(profileId, semester.id) },
-                        enabled = !isMutating,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = if (reducedMotion) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().animateItem(),
                         shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
                         color = surfaces.card,
                         contentColor = surfaces.onSurface,
                     ) {
                         Row(
-                            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(semester.name, modifier = Modifier.weight(1f))
-                            if (semester.isActive) {
+                            Row(
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).selectable(
+                                    selected = semester.isActive,
+                                    enabled = canMutate,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelect(profileId, semester.id) },
+                                ).padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(semester.name)
+                                    Text(
+                                        date,
+                                        style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (semester.isActive) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = scheme.primary)
+                                }
+                            }
+                            IconButton(
+                                onClick = { onRequestDeletion(profileId, semester.id) },
+                                enabled = canMutate,
+                                modifier = Modifier.size(48.dp),
+                            ) {
                                 Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = stringResource(R.string.profile_management_current),
-                                    tint = scheme.primary,
+                                    Icons.Default.DeleteForever,
+                                    contentDescription = stringResource(
+                                        R.string.profile_management_delete_semester_action,
+                                        semester.name,
+                                        date,
+                                    ),
                                 )
                             }
                         }
@@ -736,6 +808,53 @@ private fun SemesterPickerDialog(
                 }
             }
         }
+    }
+}
+
+/** 预览加载与确认共用窗口，退场或提交期间沿用弹窗的输入拦截。 */
+@Composable
+private fun SemesterDeletionDialog(
+    deletion: SemesterDeletion,
+    isMutating: Boolean,
+    canMutate: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (SemesterDeletion.Confirmation) -> Unit,
+) {
+    val confirmation = deletion as? SemesterDeletion.Confirmation
+    val impact = confirmation?.impact
+    DawnHoldConfirmSheet(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.profile_management_delete_semester_title),
+        message = if (impact == null) stringResource(R.string.profile_management_loading) else stringResource(
+            R.string.profile_management_delete_semester_warning,
+            impact.profileName, impact.semesterName, semesterDateLabel(impact.semesterStartDate), impact.courseCount,
+        ),
+        holdLabel = stringResource(R.string.sheets_v2_delete_hold),
+        targetKey = deletion,
+        isBusy = isMutating,
+        confirmEnabled = confirmation != null && canMutate,
+        onConfirm = { confirmation?.let(onConfirm) },
+    ) {
+        if (impact == null) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else if (impact.isActive) {
+            val fallback = impact.fallbackSemester
+            Text(
+                if (fallback == null) stringResource(R.string.profile_management_delete_semester_no_fallback)
+                else stringResource(R.string.profile_management_delete_semester_fallback, fallback.name, semesterDateLabel(fallback.startDate)),
+                style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun semesterDateLabel(startDate: Long): String {
+    val locale = LocalResources.current.configuration.locales[0]
+    val zoneId = ZoneId.systemDefault()
+    return remember(startDate, locale, zoneId) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+            .format(Instant.ofEpochMilli(startDate).atZone(zoneId).toLocalDate())
     }
 }
 
@@ -808,11 +927,12 @@ private fun ProfileFormActions(
     onConfirm: () -> Unit,
     enabled: Boolean,
     @StringRes cancelLabel: Int = R.string.profile_management_cancel,
+    confirmEnabled: Boolean = true,
 ) {
     DawnDialogActions(
         listOf(
             DawnDialogAction(stringResource(cancelLabel), onDismiss, DawnDialogActionKind.Cancel),
-            DawnDialogAction(stringResource(confirmLabel), onConfirm),
+            DawnDialogAction(stringResource(confirmLabel), onConfirm, enabled = confirmEnabled),
         ),
         actionsEnabled = enabled,
     )
@@ -943,6 +1063,7 @@ private fun ProfileMutationOperation.successStringResourceId(): Int = when (this
     ProfileMutationOperation.RENAME_PROFILE -> R.string.profile_management_success_rename
     ProfileMutationOperation.SET_ACTIVE_SEMESTER -> R.string.profile_management_success_set_semester
     ProfileMutationOperation.CREATE_SEMESTER -> R.string.profile_management_success_create_semester
+    ProfileMutationOperation.DELETE_SEMESTER -> R.string.profile_management_success_delete_semester
     ProfileMutationOperation.DELETE_PROFILE -> R.string.profile_management_success_delete
     ProfileMutationOperation.PREVIEW_DELETION -> R.string.profile_management_success_preview
 }
@@ -955,6 +1076,7 @@ private fun ProfileMutationOperation.failureStringResourceId(): Int = when (this
     ProfileMutationOperation.RENAME_PROFILE -> R.string.profile_management_failure_rename
     ProfileMutationOperation.SET_ACTIVE_SEMESTER -> R.string.profile_management_failure_set_semester
     ProfileMutationOperation.CREATE_SEMESTER -> R.string.profile_management_failure_create_semester
+    ProfileMutationOperation.DELETE_SEMESTER -> R.string.profile_management_failure_delete_semester
     ProfileMutationOperation.DELETE_PROFILE -> R.string.profile_management_failure_delete
     ProfileMutationOperation.PREVIEW_DELETION -> R.string.profile_management_failure_preview
 }

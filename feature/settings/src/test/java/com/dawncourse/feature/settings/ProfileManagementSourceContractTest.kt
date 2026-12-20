@@ -1,6 +1,7 @@
 package com.dawncourse.feature.settings
 
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +31,21 @@ class ProfileManagementSourceContractTest {
         assertTrue(source.contains("contentDescription = stringResource"))
         assertFalse(source.contains("NavController"))
         assertFalse(source.contains("confirmImport"))
+    }
+
+    @Test
+    fun semesterDeletionKeepsTheSameWindowFromLoadingToConfirmation() {
+        val source = screenSource.readText()
+        val picker = source.substringAfter("private fun SemesterPickerDialog(")
+            .substringBefore("private fun SemesterDeletionDialog(")
+        assertFalse(picker.contains("DawnActionDialog("))
+        assertEquals(1, Regex("SemesterDeletionDialog\\(").findAll(picker).count())
+        val deletionDialog = source.substringAfter("private fun SemesterDeletionDialog(")
+            .substringBefore("private fun semesterDateLabel(")
+        assertEquals(1, Regex("DawnHoldConfirmSheet\\(").findAll(deletionDialog).count())
+        assertTrue(deletionDialog.contains("onDismissRequest = onDismiss"))
+        assertTrue(deletionDialog.contains("confirmEnabled = confirmation != null && canMutate"))
+        assertTrue(deletionDialog.contains("onConfirm = { confirmation?.let(onConfirm) }"))
     }
 
     @Test

@@ -1,6 +1,10 @@
 package com.dawncourse.core.data.repository
 
 import android.content.Context
+import com.dawncourse.core.data.local.entity.SyncSourceBindingEntity
+import com.dawncourse.core.data.local.entity.EduSyncRunEntity
+import com.dawncourse.core.data.local.entity.ImportBatchEntity
+import com.dawncourse.core.data.local.entity.SharedImportReceiptEntity
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -932,6 +936,107 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         assertEquals(listOf(first.copy(courseId = restored.id)), calendar.observePolicy(semester).first().occurrenceOverrides)
     }
 
+    @Test
+    fun scopedSemesterDeletionRechecksPreviewAndOnlyRemovesTargetAggregate() = runBlocking {
+        val profile = insertProfile("课表 A", 0)
+        val other = insertProfile("课表 B", 1)
+        val older = insertSemester(profile)
+        val latest = database.semesterDao().insertSemester(SemesterEntity(
+            profileId = profile, name = "最近", startDate = 3L, weekCount = 20,
+        ))
+        val tiedLatest = database.semesterDao().insertSemester(SemesterEntity(
+            profileId = profile, name = "同日回退", startDate = 3L, weekCount = 20,
+        ))
+        val target = insertSemester(profile)
+        val foreign = insertSemester(other)
+        val activeContext = activateTestSemester(profile, target)
+        val profileUuid = activeContext.profile.uuid
+        val otherUuid = requireNotNull(database.timetableProfileDao().getProfileById(other)).uuid
+        database.timetableProfileDao().updateActiveSemesterId(other, foreign)
+        val repository = TimetableProfileRepositoryImpl(coordinator)
+
+        suspend fun seedAggregate(profileId: Long, uuid: String, semesterId: Long) {
+            val courseId = database.courseDao().insertCourse(course(semesterId, 0, false))
+            val adjustment = CourseOccurrenceOverride(
+                "调整-$semesterId", courseId, java.time.LocalDate.parse("2026-09-07"), cancelled = true,
+            )
+            database.courseCalendarDao().save(CourseCalendarPolicy(
+                occurrenceOverrides = listOf(adjustment),
+            ).encodePolicy(semesterId))
+            val id = "fixture-$semesterId"
+            val provider = SyncProviderType.WAKEUP.name
+            database.syncSourceBindingDao().insert(SyncSourceBindingEntity(id, profileId, semesterId, provider, 0L, 0L))
+            val revision = requireNotNull(database.scheduleChangeDao().read(uuid, semesterId))
+            database.eduSyncDao().insertRun(EduSyncRunEntity(
+                id, id, uuid, semesterId, "NOTIFYING", 0L, 0L, "DIFF", provider,
+                null, "fixture", revision.revision, null, 1, 0, revision.revision, null, null,
+            ))
+            database.importBatchDao().insert(ImportBatchEntity(id, semesterId, "{}"))
+            database.sharedImportReceiptDao().save(SharedImportReceiptEntity(
+                id, id, "digest", id, uuid, semesterId, 1, 0,
+                revision.generation, revision.revision, "request", "commit",
+            ))
+        }
+        seedAggregate(profile, profileUuid, target)
+        seedAggregate(profile, profileUuid, tiedLatest)
+        seedAggregate(other, otherUuid, foreign)
+        val oldPreview = requireNotNull(repository.previewSemesterDeletion(profile, target))
+        assertEquals(1, oldPreview.courseCount)
+        assertEquals(tiedLatest, oldPreview.fallbackSemester?.id)
+        assertEquals(null, repository.previewSemesterDeletion(other, target))
+        assertTrue(repository.deleteSemester(oldPreview.copy(profileId = other)) is ProfileMutationResult.Rejected)
+
+        val original = database.courseDao().getCoursesBySemesterOnce(target).single()
+        database.courseDao().updateCourse(original.copy(note = "确认后编辑"))
+        assertTrue(repository.deleteSemester(oldPreview) is ProfileMutationResult.Rejected)
+        assertEquals("确认后编辑", database.courseDao().getCoursesBySemesterOnce(target).single().note)
+        assertEquals(target, coordinator.getActiveContext()?.semester?.id)
+
+        val preview = requireNotNull(repository.previewSemesterDeletion(profile, target))
+        assertTrue(repository.deleteSemester(preview) is ProfileMutationResult.Success)
+        assertTrue(repository.deleteSemester(preview) is ProfileMutationResult.Rejected)
+        assertEquals(tiedLatest, coordinator.getActiveContext()?.semester?.id)
+        assertEquals(profile, activeStore.rawActiveProfileId.first())
+        assertEquals(listOf(older, latest, tiedLatest), repository.observeSemesters(profile).first().map { it.id })
+        assertTrue(database.courseDao().getCoursesBySemesterOnce(target).isEmpty())
+        assertEquals(null, database.courseCalendarDao().get(target))
+        assertEquals(null, database.syncSourceBindingDao().getBySemesterOnce(target))
+        assertEquals(null, database.eduSyncDao().run("fixture-$target"))
+        assertEquals(null, database.importBatchDao().get("fixture-$target"))
+        assertEquals(setOf(tiedLatest, foreign), database.sharedImportReceiptDao().all().map { it.semesterId }.toSet())
+        assertEquals(true, database.scheduleChangeDao().read(profileUuid, target)?.deleted)
+        for (semesterId in listOf(tiedLatest, foreign)) {
+            assertEquals(1, database.courseDao().getCoursesBySemesterOnce(semesterId).size)
+            assertEquals(1, database.courseCalendarDao().get(semesterId)?.decodePolicy()?.occurrenceOverrides?.size)
+            assertEquals(semesterId, database.syncSourceBindingDao().getBySemesterOnce(semesterId)?.semesterId)
+            assertEquals(semesterId, database.eduSyncDao().run("fixture-$semesterId")?.semesterId)
+        }
+        assertEquals(foreign, database.timetableProfileDao().getProfileById(other)?.activeSemesterId)
+    }
+
+    @Test
+    fun deletingNonActiveAndLastSemesterPreservesTimetableSelection() = runBlocking {
+        val profile = insertProfile("课表", 0)
+        val active = insertSemester(profile)
+        val inactive = insertSemester(profile)
+        activateTestSemester(profile, active)
+        val repository = TimetableProfileRepositoryImpl(coordinator)
+
+        val inactivePreview = requireNotNull(repository.previewSemesterDeletion(profile, inactive))
+        assertFalse(inactivePreview.isActive)
+        assertTrue(repository.deleteSemester(inactivePreview) is ProfileMutationResult.Success)
+        assertEquals(active, coordinator.getActiveContext()?.semester?.id)
+
+        val lastPreview = requireNotNull(repository.previewSemesterDeletion(profile, active))
+        assertTrue(lastPreview.isActive)
+        assertEquals(null, lastPreview.fallbackSemester)
+        assertTrue(repository.deleteSemester(lastPreview) is ProfileMutationResult.Success)
+        assertEquals(profile, activeStore.rawActiveProfileId.first())
+        assertEquals(profile, coordinator.getActiveContext()?.profile?.id)
+        assertEquals(null, coordinator.getActiveContext()?.semester)
+        assertTrue(repository.observeSemesters(profile).first().isEmpty())
+    }
+
     private suspend fun insertProfile(name: String, order: Int): Long = database.timetableProfileDao().insert(
         TimetableProfileEntity(uuid = UUID.randomUUID().toString(), name = name, sortOrder = order),
     )
@@ -939,6 +1044,12 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     private suspend fun insertSemester(profileId: Long): Long = database.semesterDao().insertSemester(
         SemesterEntity(profileId = profileId, name = "学期", startDate = 1L, weekCount = 20),
     )
+
+    private suspend fun activateTestSemester(profile: Long, semester: Long): ActiveTimetableContext {
+        activeStore.selectProfile(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        return requireNotNull(coordinator.getActiveContext())
+    }
 
     private fun course(semesterId: Long, originId: Long, modified: Boolean) = CourseEntity(
         semesterId = semesterId, name = "课程", teacher = "", location = "", dayOfWeek = 1,

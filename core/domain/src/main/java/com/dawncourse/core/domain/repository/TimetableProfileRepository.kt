@@ -7,6 +7,7 @@ import com.dawncourse.core.domain.model.ProfileDeletionImpact
 import com.dawncourse.core.domain.model.ProfileMutationResult
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SemesterDeletionImpact
 import com.dawncourse.core.domain.model.TimetableProfileSummary
 import kotlinx.coroutines.flow.Flow
 
@@ -42,6 +43,18 @@ interface TimetableProfileRepository {
 
     /** 在既有课表内原子创建并激活一个学期。 */
     suspend fun createSemester(profileId: Long, semester: NewSemesterSpec): ProfileMutationResult
+
+    /**
+     * 读取指定课表和学期的删除影响，归属不符或目标失效时返回 `null`。
+     * 读取与选择变更串行，数据读取异常由调用方处理。
+     */
+    suspend fun previewSemesterDeletion(profileId: Long, semesterId: Long): SemesterDeletionImpact?
+
+    /**
+     * 在同一选择互斥区间和数据事务中复核预览并删除目标学期。
+     * 已过期的预览会被拒绝。删除活动学期时仅在所属课表内回退。
+     */
+    suspend fun deleteSemester(confirmed: SemesterDeletionImpact): ProfileMutationResult
 
     /** 重命名课表。 */
     suspend fun rename(profileId: Long, name: String): ProfileMutationResult

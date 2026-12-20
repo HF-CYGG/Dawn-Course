@@ -207,7 +207,45 @@ class ProfileManagementViewModel private constructor(
     /** 打开指定课表的学期选择弹窗。 */
     fun openSemesterPicker(profileId: Long) {
         interactionState.update {
-            it.copy(dialog = ProfileManagementDialog.SemesterPicker(profileId))
+            if (it.isMutating) it else it.copy(dialog = ProfileManagementDialog.SemesterPicker(profileId))
+        }
+    }
+
+    /** 从当前管理列表读取真实影响，取消后的请求不得覆盖新的管理状态。 */
+    fun requestSemesterDeletion(profileId: Long, semesterId: Long) {
+        if (!uiState.value.canMutate) return
+        val current = interactionState.value
+        val picker = current.dialog as? ProfileManagementDialog.SemesterPicker ?: return
+        if (current.isMutating || picker.profileId != profileId || picker.deletion != null) return
+        val loading = SemesterDeletion.Loading(semesterId)
+        val loadingPicker = picker.copy(deletion = loading, deletionFailed = false)
+        if (!interactionState.compareAndSet(current, current.copy(dialog = loadingPicker))) return
+        scope.launch {
+            val impact = try {
+                profileRepository.previewSemesterDeletion(profileId, semesterId)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                null
+            }
+            interactionState.update {
+                if (it.dialog !== loadingPicker) it else it.copy(
+                    dialog = picker.copy(
+                        deletion = impact?.let { SemesterDeletion.Confirmation(it) },
+                        deletionFailed = impact == null,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 仅提交当前显示的预览，快照失效后必须重新选择删除目标。 */
+    fun confirmSemesterDeletion(confirmation: SemesterDeletion.Confirmation) {
+        val picker = interactionState.value.dialog as? ProfileManagementDialog.SemesterPicker ?: return
+        if (picker.deletion !== confirmation || interactionState.value.isMutating) return
+        val impact = confirmation.impact
+        performMutation(ProfileMutationOperation.DELETE_SEMESTER, impact.profileId, impact.semesterName) {
+            profileRepository.deleteSemester(impact)
         }
     }
 
@@ -310,8 +348,12 @@ class ProfileManagementViewModel private constructor(
     /** 关闭当前弹窗。学期选择实际写入时拦截重组前到达的关闭事件。 */
     fun dismissDialog() {
         interactionState.update {
-            if (it.dialog is ProfileManagementDialog.SemesterPicker && it.isMutating) it
-            else it.copy(dialog = ProfileManagementDialog.None)
+            val picker = it.dialog as? ProfileManagementDialog.SemesterPicker
+            when {
+                picker != null && it.isMutating -> it
+                picker?.deletion != null -> it.copy(dialog = picker.copy(deletion = null))
+                else -> it.copy(dialog = ProfileManagementDialog.None)
+            }
         }
     }
 
@@ -326,6 +368,7 @@ class ProfileManagementViewModel private constructor(
                     ProfileSemesterUiModel(
                         id = semester.id,
                         name = semester.name,
+                        startDate = semester.startDate,
                         weekCount = semester.weekCount,
                         isActive = semester.id == summary.profile.activeSemesterId,
                     )
@@ -357,15 +400,15 @@ class ProfileManagementViewModel private constructor(
                 null
             }
             interactionState.update {
+                val picker = it.dialog as? ProfileManagementDialog.SemesterPicker
                 it.copy(
                     isMutating = false,
-                    dialog = if (
-                        result is ProfileMutationResult.Success ||
-                        result is ProfileMutationResult.Inconsistent
-                    ) {
-                        ProfileManagementDialog.None
-                    } else {
-                        it.dialog
+                    dialog = when {
+                        operation == ProfileMutationOperation.DELETE_SEMESTER && picker != null ->
+                            picker.copy(deletion = null, deletionFailed = result !is ProfileMutationResult.Success)
+                            result is ProfileMutationResult.Success || result is ProfileMutationResult.Inconsistent ->
+                            ProfileManagementDialog.None
+                        else -> it.dialog
                     },
                 )
             }

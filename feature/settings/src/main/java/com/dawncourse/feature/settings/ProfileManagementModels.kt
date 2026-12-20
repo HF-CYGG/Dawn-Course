@@ -3,6 +3,7 @@ package com.dawncourse.feature.settings
 import androidx.compose.runtime.Immutable
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.ProfileCreationRequest
+import com.dawncourse.core.domain.model.SemesterDeletionImpact
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.ZoneId
@@ -172,10 +173,24 @@ sealed interface ProfileManagementDialog {
     data object None : ProfileManagementDialog
     data class Create(val draft: ProfileCreationDraft = ProfileCreationDraft()) : ProfileManagementDialog
     data class Rename(val profileId: Long, val currentName: String) : ProfileManagementDialog
-    data class SemesterPicker(val profileId: Long) : ProfileManagementDialog
+    /** 学期删除始终保留所属课表的管理上下文。 */
+    data class SemesterPicker(
+        val profileId: Long,
+        val deletion: SemesterDeletion? = null,
+        val deletionFailed: Boolean = false,
+    ) : ProfileManagementDialog
     data class CreateSemester(val profileId: Long) : ProfileManagementDialog
     data class DeletePreviewLoading(val profileId: Long) : ProfileManagementDialog
     data class DeleteConfirmation(val impact: ProfileDeletionImpactUiModel) : ProfileManagementDialog
+}
+
+/** 同一学期列表内的删除流程。 */
+sealed interface SemesterDeletion {
+    /** 查询期间允许返回，已退出的请求不会重新打开确认。 */
+    data class Loading(val semesterId: Long) : SemesterDeletion
+
+    /** 确认只提交这一次预览。 */
+    data class Confirmation(val impact: SemesterDeletionImpact) : SemesterDeletion
 }
 
 /** 多课表管理页面的唯一不可变状态。 */
@@ -205,6 +220,8 @@ data class ProfileManagementUiState(
 data class ProfileSemesterUiModel(
     val id: Long,
     val name: String,
+    /** 开学日期的 Epoch 毫秒值，用于区分同名学期。 */
+    val startDate: Long,
     val weekCount: Int,
     val isActive: Boolean,
 )
@@ -235,6 +252,8 @@ enum class ProfileMutationOperation {
     RENAME_PROFILE,
     SET_ACTIVE_SEMESTER,
     CREATE_SEMESTER,
+    /** 删除指定学期并回到所属课表的学期列表。 */
+    DELETE_SEMESTER,
     DELETE_PROFILE,
     PREVIEW_DELETION,
 }
