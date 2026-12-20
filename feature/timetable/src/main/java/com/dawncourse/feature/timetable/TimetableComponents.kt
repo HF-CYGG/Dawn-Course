@@ -1,6 +1,7 @@
 package com.dawncourse.feature.timetable
 
 import androidx.compose.material.icons.filled.Groups
+import com.dawncourse.core.ui.components.AnimatedDropdownMenu
 import com.dawncourse.core.ui.components.DawnListRow
 import com.dawncourse.core.ui.feedback.DawnSnapSheet
 import android.os.Trace
@@ -517,11 +518,32 @@ fun TimetableTopBar(
             IconButton(onClick = onSyncClick) {
                 Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.timetable_auto_update))
             }
-            IconButton(onClick = onImportClick) {
-                Icon(Icons.Default.CloudDownload, contentDescription = stringResource(R.string.timetable_import_courses))
-            }
-            IconButton(onClick = onAddClick) {
-                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.timetable_add_course))
+            var editingMenu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { editingMenu = true }) {
+                    Icon(Icons.Default.Add, stringResource(R.string.timetable_add_or_import))
+                }
+                AnimatedDropdownMenu(
+                    expanded = editingMenu,
+                    onDismissRequest = { editingMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.timetable_add_course)) },
+                        leadingIcon = { Icon(Icons.Default.Add, null) },
+                        onClick = {
+                            editingMenu = false
+                            onAddClick()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.timetable_import_courses)) },
+                        leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
+                        onClick = {
+                            editingMenu = false
+                            onImportClick()
+                        },
+                    )
+                }
             }
             if (onOpenCollaboration != null) {
                 IconButton(onClick = onOpenCollaboration) {
