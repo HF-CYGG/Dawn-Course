@@ -3,6 +3,7 @@ package com.dawncourse.core.data.repository
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.ImportApplyMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 导入收敛精确副本，同名同时间异师异地仍分别预览。 */
@@ -17,5 +18,39 @@ class ImportCommitResultCountingTest {
             ImportApplyMode.MERGE, emptySet(),
         )
         assertEquals(listOf(original, other), changes.map { it.after })
+    }
+
+    @Test
+    fun plainImportReusesColoredExactCopiesAndConfirmedTeacherCopies() {
+        val incoming = Course(name = "合成课程", teacher = "甲", location = "J3-413",
+            dayOfWeek = 1, startSection = 1, duration = 2, startWeek = 1, endWeek = 16)
+        val first = incoming.copy(id = 4, color = "#112233")
+        val second = first.copy(id = 5, color = "#445566")
+        val enriched = second.copy(teacher = "甲 教学班:01 考核方式:考试")
+
+        for (mode in ImportApplyMode.entries) {
+            assertTrue(planImportCourses(listOf(first, second), listOf(incoming), mode, emptySet()).isEmpty())
+            assertTrue(planImportCourses(listOf(first, enriched), listOf(incoming), mode, emptySet()).isEmpty())
+        }
+        val otherClass = incoming.copy(teacher = "甲 教学班:02 考核方式:考试")
+        val conflict = planImportCourses(listOf(first, enriched), listOf(otherClass), ImportApplyMode.MERGE, emptySet())
+        assertEquals(otherClass, conflict.single().after)
+    }
+
+    @Test
+    fun aliasMatchingRequiresAnUnambiguousGroupAndPreservesProtectedRows() {
+        val original = Course(id = 4, name = "合成课程", teacher = "甲", location = "本部 J3-413",
+            dayOfWeek = 1, startSection = 1, duration = 2, startWeek = 1, endWeek = 16)
+        val newSpelling = original.copy(id = 0, location = "J3-413", color = "#112233")
+        val candidates = listOf(newSpelling).asImportCandidates(1)
+        for (mode in ImportApplyMode.entries) {
+            assertTrue(planImportCourses(listOf(original), candidates, mode, emptySet()).isEmpty())
+            listOf(original.copy(locallyEdited = true), original.copy(note = "我的备注"), original).forEach { row ->
+                val protected = if (row == original) setOf(original.id) else emptySet()
+                val changes = planImportCourses(listOf(row), candidates, mode, protected)
+                assertEquals(newSpelling, changes.single().after)
+                assertEquals(null, changes.single().before)
+            }
+        }
     }
 }

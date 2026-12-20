@@ -250,11 +250,11 @@ class ImportCommitRepositoryImpl @Inject constructor(
         current = courseDao.getCoursesBySemesterOnce(semesterId).map { it.toDomain() },
         incoming = courses.asImportCandidates(semesterId),
         mode = mode,
-        protectedCourseIds = if (mode == ImportApplyMode.REPLACE) {
+        protectedCourseIds = run {
             val calendarIds = database.courseCalendarDao().get(semesterId)?.decodePolicy()
                 ?.occurrenceOverrides.orEmpty().mapTo(hashSetOf()) { it.courseId }
-            calendarIds + settingsRepository.settings.first().courseShortNames.keys
-        } else emptySet(),
+            calendarIds + settingsRepository.settings.first().courseIdsWithShortNames()
+        },
     )
 
     /** 应用重算后的具体差异，返回真实插入主键以供撤销。 */
