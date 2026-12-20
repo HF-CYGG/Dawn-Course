@@ -19,6 +19,7 @@ import com.dawncourse.core.data.repository.ImportCommitRepositoryImpl
 import com.dawncourse.core.data.repository.CourseCalendarRepositoryImpl
 import com.dawncourse.core.data.repository.ScheduleSnapshotRepositoryImpl
 import com.dawncourse.core.data.repository.SharedScheduleImportRepositoryImpl
+import com.dawncourse.core.data.repository.EduSyncRepositoryImpl
 import com.dawncourse.core.data.repository.SyncSourceBindingRepositoryImpl
 import com.dawncourse.core.data.repository.WebDavCredentialsRepositoryImpl
 import com.dawncourse.core.data.repository.WebDavSyncRepositoryImpl
@@ -48,6 +49,7 @@ import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.ScheduleOutboxRepository
 import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
 import com.dawncourse.core.domain.repository.SharedScheduleImportRepository
+import com.dawncourse.core.domain.edusync.EduSyncRepository
 import com.dawncourse.core.domain.repository.SyncSourceBindingRepository
 import com.dawncourse.core.domain.repository.WebDavCredentialsRepository
 import com.dawncourse.core.domain.repository.WebDavSyncRepository
@@ -230,6 +232,9 @@ abstract class RepositoryModule {
 
     @Binds
     abstract fun bindSharedScheduleImportRepository(impl: SharedScheduleImportRepositoryImpl): SharedScheduleImportRepository
+
+    @Binds
+    abstract fun bindEduSyncRepository(impl: EduSyncRepositoryImpl): EduSyncRepository
 
     @Binds
     abstract fun bindCourseCalendarRepository(impl: CourseCalendarRepositoryImpl): CourseCalendarRepository

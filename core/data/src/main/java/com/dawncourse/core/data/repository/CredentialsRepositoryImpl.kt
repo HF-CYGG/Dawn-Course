@@ -9,12 +9,14 @@ import com.dawncourse.core.domain.model.SyncCredentialType
 import com.dawncourse.core.domain.model.SyncCredentials
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.repository.CredentialsRepository
+import com.dawncourse.core.domain.util.runSuspendCatching
 import com.google.gson.Gson
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -137,7 +139,7 @@ class CredentialsRepositoryImpl @Inject constructor(
                 ?: throw IllegalArgumentException("目标 Profile 不存在")
             val snapshot = readSnapshot(profileFile(source.uuid)) ?: return@withLock
             require(snapshot.toDomain() != null) { "来源凭据不可解析" }
-            writeSnapshot(profileFile(target.uuid), snapshot)
+            writeSnapshot(profileFile(target.uuid), snapshot.copy(generation = UUID.randomUUID().toString()))
             changes.tryEmit(Unit)
             Unit
         }
@@ -172,6 +174,53 @@ class CredentialsRepositoryImpl @Inject constructor(
         .onStart { emit(Unit) }
         .mapLatest { getCredentials(profileId)?.provider }
         .distinctUntilChanged()
+
+    internal fun observeCredentialGeneration(profileUuid: String) = changes
+        .onStart { emit(Unit) }
+        .mapLatest {
+            runSuspendCatching {
+                withContext(Dispatchers.IO) {
+                    mutex.withLock { readCredentialIdentityLocked(profileUuid) }
+                }
+            }.getOrNull()
+        }
+        .distinctUntilChanged()
+
+    internal suspend fun <T> withCredentialGeneration(
+        profileUuid: String,
+        block: suspend (SyncProviderType?, String?) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            prepareStorageLocked()
+            val (provider, generation) = readCredentialIdentityLocked(profileUuid)
+            block(provider, generation)
+        }
+    }
+
+    private fun readCredentialIdentityLocked(profileUuid: String): Pair<SyncProviderType?, String?> {
+        val file = profileFile(profileUuid)
+        if (!file.exists()) {
+            check(!File(file.parentFile, file.name + BACKUP_SUFFIX).exists()) { "教务授权文件待恢复" }
+            return null to null
+        }
+        val snapshot = checkNotNull(readSnapshot(file)) { "无法读取教务授权" }
+        val provider = checkNotNull(snapshot.toDomain()) { "无法解析教务授权" }.provider
+        return provider to (snapshot.generation ?: encryptedFileGeneration(file))
+    }
+
+    /** 旧凭据在首次变更前以密文的摘要标识，不直接散列或暴露凭据内容。 */
+    private fun encryptedFileGeneration(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(4096)
+            var size = input.read(buffer)
+            while (size > 0) {
+                digest.update(buffer, 0, size)
+                size = input.read(buffer)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     private suspend fun prepareStorageLocked() {
         recoverBackupsLocked()
@@ -330,6 +379,7 @@ class CredentialsRepositoryImpl @Inject constructor(
         val username: String? = null,
         val secret: String? = null,
         val endpointUrl: String? = null,
+        val generation: String? = null,
     ) {
         fun toDomain(): SyncCredentials? {
             val parsedProvider = provider?.let { runCatching { SyncProviderType.valueOf(it) }.getOrNull() } ?: return null
@@ -345,6 +395,7 @@ class CredentialsRepositoryImpl @Inject constructor(
                 username = credentials.username,
                 secret = credentials.secret,
                 endpointUrl = credentials.endpointUrl,
+                generation = UUID.randomUUID().toString(),
             )
         }
     }
