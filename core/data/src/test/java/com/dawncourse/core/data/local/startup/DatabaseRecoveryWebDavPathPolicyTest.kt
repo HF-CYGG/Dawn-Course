@@ -1,5 +1,6 @@
 package com.dawncourse.core.data.local.startup
 
+import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.data.repository.BackupSnapshot
 import com.dawncourse.core.data.repository.WebDavSyncRepositoryImpl
 import com.dawncourse.core.data.repository.calendarGson
@@ -139,9 +140,11 @@ class DatabaseRecoveryWebDavPathPolicyTest {
         assertEquals(5, repository.fetchRemoteInfo().preview?.version)
         val chosen = repository.fetchRemoteInfo(WebDavBackupSource.Version(4))
         assertEquals(4, chosen.preview?.version)
+        assertEquals("backup_v4.json", chosen.preview?.fileName)
         // 另一次预览不会把先前确认的 v4 改绑到 v5。
         assertTrue(repository.fetchRemoteInfo().success)
         assertTrue(repository.downloadBackup(requireNotNull(chosen.restoreRevision)).success)
+        assertEquals(listOf(BackupRestoreMode.AllData), fixture.restoreModes)
         assertEquals(listOf("旧版合成"), fixture.restoredProfiles)
         assertEquals(current, fixture.files.getValue("backup_v5.json").body)
         assertEquals(legacy, fixture.files.getValue("backup_v4.json").body)
@@ -152,6 +155,7 @@ class DatabaseRecoveryWebDavPathPolicyTest {
         val files = mutableMapOf<String, RemoteFile>()
         val state = MutableStateFlow(LastSyncInfo())
         val restoredProfiles = mutableListOf<String>()
+        val restoreModes = mutableListOf<BackupRestoreMode>()
         var currentWrites = 0
             private set
         private val profile = TimetableProfile(1, "00000000-0000-0000-0000-000000000001", "合成课表")
@@ -193,8 +197,9 @@ class DatabaseRecoveryWebDavPathPolicyTest {
             return WebDavSyncRepositoryImpl(
                 buildSnapshot = { BackupSnapshot(AppSettings(), emptyList(), emptyList(), 0, listOf(profile), emptyList(),
                     profile.id, emptyList()) },
-                restoreSnapshot = { snapshot ->
+                restoreSnapshot = { snapshot, mode ->
                     restoredProfiles += snapshot.profiles.map { it.name }
+                    restoreModes += mode
                     Result.success(Unit)
                 },
                 webDavCredentialsRepository = object : WebDavCredentialsRepository {
