@@ -6,6 +6,7 @@ import com.dawncourse.core.domain.model.ImportCommitResult
 import com.dawncourse.core.domain.model.ImportApplyMode
 import com.dawncourse.core.domain.model.ImportChangePreview
 import com.dawncourse.core.domain.model.ImportChangeResult
+import com.dawncourse.core.domain.model.ImportUndoPreview
 
 /** 导入候选写入 Operational Model 的唯一事务入口。 */
 interface ImportCommitRepository {
@@ -32,6 +33,12 @@ interface ImportCommitRepository {
         selectedChangeIds: Set<Int>,
         isCurrent: () -> Boolean = { true },
     ): ImportChangeResult
+
+    /**
+     * 读取指定持久批次的当前归属和撤销资格。
+     * 批次不存在时成功返回 `null`，读取或归属校验失败时返回失败。
+     */
+    suspend fun previewUndo(batchId: String): Result<ImportUndoPreview?>
 
     /** 只在持久化批次的提交后状态仍匹配时还原该批次。 */
     suspend fun undo(batchId: String): ImportChangeResult

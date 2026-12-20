@@ -77,6 +77,16 @@ data class ImportChangePreview(
     val changes: List<ImportCourseChange>,
 )
 
+/** 已提交批次的实际归属及预览时的撤销资格。 */
+data class ImportUndoPreview(
+    /** 确认时原样交回，防止撤销在预览之后提交的另一批导入。 */
+    val batchId: String,
+    val profileName: String,
+    val semesterName: String,
+    /** 目标仍与提交后的状态一致，且满足该批次的选择约束。 */
+    val canUndo: Boolean,
+)
+
 /** 可安全撤销的提交结果。不同的后续修改会阻止撤销。 */
 sealed interface ImportChangeResult {
     data class Committed(val batchId: String, val changedCourseCount: Int) : ImportChangeResult

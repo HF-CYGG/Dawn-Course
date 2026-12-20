@@ -22,6 +22,7 @@ import com.dawncourse.core.domain.model.ImportCourseChange
 import com.dawncourse.core.domain.model.ImportCommitRequest
 import com.dawncourse.core.domain.model.ImportCommitResult
 import com.dawncourse.core.domain.model.ImportDestination
+import com.dawncourse.core.domain.model.ImportUndoPreview
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.repository.ImportCommitRepository
@@ -101,12 +102,29 @@ class ImportCommitRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun previewUndo(batchId: String): Result<ImportUndoPreview?> = runSuspendCatching {
+        mutationGate.withProfileMutation {
+            database.withTransaction {
+                val entry = database.importBatchDao().get(batchId) ?: return@withTransaction null
+                val batch = entry.readStoredBatch()
+                val profile = requireProfile(batch.profileId)
+                val semester = requireSemesterInProfile(entry.semesterId, profile.id)
+                ImportUndoPreview(
+                    batchId = entry.id,
+                    profileName = profile.name,
+                    semesterName = semester.name,
+                    canUndo = undoRejection(batch, profile, semester.id) == null,
+                )
+            }
+        }
+    }
+
     override suspend fun undo(batchId: String): ImportChangeResult = changeResult {
         mutationGate.withMutation {
             profileSelectionCoordinator.withProfileMutationLock {
                 val entry = database.importBatchDao().get(batchId)
                     ?: return@withProfileMutationLock ImportChangeResult.NoChanges
-                val batch = calendarGson.fromJson(entry.payload, StoredBatch::class.java)
+                val batch = entry.readStoredBatch()
                 val profile = requireProfile(batch.profileId)
                 val activeSelection = activeSelectionStore.rawActiveProfileId.first()
                 val priorSelection = batch.priorSelected?.takeIf { profileDao.getProfileById(it) != null }
@@ -116,20 +134,12 @@ class ImportCommitRepositoryImpl @Inject constructor(
                     withContext(NonCancellable) {
                         try {
                             database.withTransaction {
-                                require(batch.afterRevision == targetRevision(entry.semesterId)) {
-                                    "导入后的课程、学期或日期规则已变化，无法撤销"
-                                }
-                                if (batch.newProfile) {
-                                    require(
-                                        batch.createdProfile == profile &&
-                                            semesterDao.getSemestersByProfileOnce(profile.id).map { it.id } ==
-                                            listOf(entry.semesterId),
-                                    ) { "新建课表已有后续编辑，无法撤销" }
-                                }
+                                val semester = requireSemesterInProfile(entry.semesterId, profile.id)
+                                undoRejection(batch, profile, semester.id)
+                                    ?.let { throw IllegalArgumentException(it) }
                                 if (restoreSelection) setRawSelection(priorSelection)
                                 val previousSemester = batch.previousSemester
                                 if (previousSemester == null && batch.createdSemester) {
-                                    val semester = requireSemesterInProfile(entry.semesterId, profile.id)
                                     courseDao.deleteCoursesBySemester(semester.id)
                                     semesterDao.deleteSemester(semester)
                                     if (batch.newProfile) {
@@ -172,6 +182,26 @@ class ImportCommitRepositoryImpl @Inject constructor(
                 ImportChangeResult.Committed(batchId, batch.changedCourseCount)
             }
         }
+    }
+
+    private fun ImportBatchEntity.readStoredBatch(): StoredBatch =
+        requireNotNull(calendarGson.fromJson(payload, StoredBatch::class.java)) { "导入批次记录无效" }
+
+    /** 预览与提交共用修订核验，提交须在写入事务内重新读取目标状态。 */
+    private suspend fun undoRejection(
+        batch: StoredBatch,
+        profile: TimetableProfileEntity,
+        semesterId: Long,
+    ): String? {
+        if (batch.afterRevision != targetRevision(semesterId)) {
+            return "导入后的课程、学期或日期规则已变化，无法撤销"
+        }
+        if (batch.newProfile) {
+            val changed = batch.createdProfile != profile ||
+                semesterDao.getSemestersByProfileOnce(profile.id).map { it.id } != listOf(semesterId)
+            if (changed) return "新建课表已有后续编辑，无法撤销"
+        }
+        return null
     }
 
     /** 涉及学期、独立作息或活动选择的批次，封锁磁盘快照发布直到提交或补偿完成。 */
