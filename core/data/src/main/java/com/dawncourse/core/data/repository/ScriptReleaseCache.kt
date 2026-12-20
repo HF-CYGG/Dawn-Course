@@ -39,6 +39,14 @@ class ScriptReleaseCache(private val rootDirectory: File) {
         moveAtomically(temporary, target)
     }
 
+    /** 防止同一版本的后台下载覆盖刚隔离的失败状态。 */
+    @Synchronized
+    fun stageIfUsable(release: CachedScriptRelease): Boolean {
+        if (isQuarantined(release.scriptKey, release.releaseId)) return false
+        stage(release)
+        return true
+    }
+
     /** 读取指定 staging release。 */
     @Synchronized
     fun readStaging(scriptKey: String, releaseId: String): CachedScriptRelease? {
@@ -186,6 +194,20 @@ class ScriptReleaseCache(private val rootDirectory: File) {
     @Synchronized
     fun isQuarantined(scriptKey: String, releaseId: String): Boolean {
         return File(File(trackDirectory(scriptKey), QUARANTINE_DIRECTORY), releaseDirectoryName(releaseId)).exists()
+    }
+
+    /** 没有可回退版本时也阻止已证实失败的 active 再进入试运行。 */
+    @Synchronized
+    fun disqualifyActive(scriptKey: String, releaseId: String, reason: String): Boolean {
+        val track = trackDirectory(scriptKey)
+        if (readPointer(track, ACTIVE_POINTER) != releaseId) return false
+        val release = File(File(track, RELEASES_DIRECTORY), releaseDirectoryName(releaseId))
+        val quarantine = File(File(track, QUARANTINE_DIRECTORY), releaseDirectoryName(releaseId))
+        if (!release.isDirectory) return false
+        moveAtomically(release, quarantine)
+        File(quarantine, QUARANTINE_REASON_FILE).writeText(reason.take(120), Charsets.UTF_8)
+        Files.deleteIfExists(File(track, ACTIVE_POINTER).toPath())
+        return true
     }
 
     /** 通过指针读取 releases 中的不可变内容。 */
