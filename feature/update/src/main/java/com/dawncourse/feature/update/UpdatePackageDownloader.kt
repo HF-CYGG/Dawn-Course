@@ -25,17 +25,27 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+
+/** 无法从更新信息得到可执行下载请求时使用的安全提示。 */
+private const val INVALID_UPDATE_DOWNLOAD_MESSAGE = "更新信息缺少有效的 HTTPS 地址或 SHA-256，已停止下载"
 
 /** 下载并验证完成、可以交给系统安装器的 APK。 */
 data class DownloadedUpdatePackage(
@@ -49,7 +59,7 @@ data class DownloadedUpdatePackage(
 class UpdatePackageException(
     val userMessage: String,
     cause: Throwable? = null,
-    val fallbackDownloadPageUrl: String? = null
+    val fallbackDownloadPageUrl: String? = null,
 ) : Exception(userMessage, cause)
 
 /**
@@ -61,12 +71,16 @@ class UpdatePackageException(
 class UpdatePackageDownloader @Inject constructor(
     @param:ApplicationContext private val context: Context
 ) {
-    /** APK 下载允许更长读取时间，连接策略仍严格限定为 TLS。 */
+    /** APK 从签名直链出发，跳转只允许构建时批准的来源。 */
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .connectionSpecs(buildUpdateConnectionSpecs())
         .build()
+        .withApkRedirectPolicy(parseApprovedApkRedirectOrigins(BuildConfig.STATIC_ANDROID_APK_REDIRECT_ORIGINS))
+
+    // 旧 Activity 的 ViewModel 取消后，新的请求仍须等待同一缓存目录的写入结束。
+    private val downloadMutex = Mutex()
 
     /**
      * 下载并验证更新包（自动匹配 ABI、按序多源容灾、支持 HTTP Range 断点续传）。
@@ -78,10 +92,17 @@ class UpdatePackageDownloader @Inject constructor(
         updateInfo: UpdateInfo,
         onProgress: (Int?) -> Unit
     ): DownloadedUpdatePackage = withContext(Dispatchers.IO) {
+        downloadMutex.withLock { downloadLocked(updateInfo, onProgress) }
+    }
+
+    private suspend fun downloadLocked(
+        updateInfo: UpdateInfo,
+        onProgress: (Int?) -> Unit,
+    ): DownloadedUpdatePackage {
         val supportedAbis = Build.SUPPORTED_ABIS.orEmpty().toList()
         val downloadRequest = updateInfo.toApkDownloadRequest(supportedAbis = supportedAbis)
             ?: throw UpdatePackageException(
-                userMessage = "更新信息缺少有效的 HTTPS 地址或 SHA-256，已停止下载",
+                userMessage = INVALID_UPDATE_DOWNLOAD_MESSAGE,
                 fallbackDownloadPageUrl = updateInfo.downloadPageUrl?.takeIf(::isValidUpdateDownloadUrl)
             )
         val updateDirectory = File(context.cacheDir, UPDATE_PACKAGE_DIRECTORY).apply {
@@ -89,14 +110,14 @@ class UpdatePackageDownloader @Inject constructor(
                 throw UpdatePackageException("无法创建更新缓存目录，请检查设备存储空间")
             }
         }
-        downloadUpdateWithFailover(
+        return downloadUpdateWithFailover(
             httpClient = client,
             downloadRequest = downloadRequest,
             updateDirectory = updateDirectory,
             verifyIdentity = { apkFile, expectedVersionCode ->
                 verifyDownloadedApkIdentity(context, apkFile, expectedVersionCode)
             },
-            onProgress = onProgress
+            onProgress = onProgress,
         )
     }
 }
@@ -109,37 +130,43 @@ internal suspend fun downloadUpdateWithFailover(
     downloadRequest: ApkDownloadRequest,
     updateDirectory: File,
     verifyIdentity: (File, Long) -> Boolean,
-    onProgress: (Int?) -> Unit
+    onProgress: (Int?) -> Unit = {},
 ): DownloadedUpdatePackage {
+    // 在候选边界收敛为 OkHttp 已解析的地址，复用到实际请求、断点命名与成功清理。
+    val candidateUrls = downloadRequest.urls.ifEmpty { listOf(downloadRequest.url) }
+        .mapNotNull { it.toHttpUrlOrNull() }
+    if (candidateUrls.isEmpty()) {
+        throw UpdatePackageException(
+            userMessage = INVALID_UPDATE_DOWNLOAD_MESSAGE,
+            fallbackDownloadPageUrl = downloadRequest.downloadPageUrl,
+        )
+    }
     val finalFile = File(updateDirectory, downloadRequest.fileName)
     cleanupStaleUpdateFiles(updateDirectory, finalFile)
     val verificationContext = currentCoroutineContext()
 
     // 1. 同版本已验证文件直接复用，避免重复消耗流量。
-    if (finalFile.isFile &&
-        verifyDownloadedApkPayload(
-            finalFile,
-            downloadRequest.expectedSha256,
-            verificationContext::ensureActive
-        ) &&
-        verifyIdentity(finalFile, downloadRequest.expectedVersionCode)
-    ) {
-        verificationContext.ensureActive()
-        onProgress(100)
-        return finalFile.asDownloadedPackage(downloadRequest)
+    if (finalFile.isFile) {
+        if (downloadRequest.matchesExpectedSize(finalFile) && verifyDownloadedApkPayload(
+                finalFile,
+                downloadRequest.expectedSha256,
+                verificationContext::ensureActive
+            ) && verifyIdentity(finalFile, downloadRequest.expectedVersionCode)
+        ) {
+            verificationContext.ensureActive()
+            onProgress(100)
+            return finalFile.asDownloadedPackage(downloadRequest)
+        }
     }
     finalFile.delete()
 
-    val resumableSnapshotFile = resolveResumablePartFile(updateDirectory, downloadRequest.fileName)
-    val candidateUrls = downloadRequest.urls.ifEmpty { listOf(downloadRequest.url) }
     var lastFailure: Throwable? = null
 
     for ((index, targetUrl) in candidateUrls.withIndex()) {
-        currentCoroutineContext().ensureActive()
-        // 切换至备用镜像线路时清空断点快照，避免跨源续传拼接产生损坏文件。
-        if (index > 0 && resumableSnapshotFile.exists()) {
-            resumableSnapshotFile.delete()
-        }
+        verificationContext.ensureActive()
+        val resumeFiles = UpdateResumeFiles(updateDirectory, downloadRequest, targetUrl)
+        val savedSnapshot = resumeFiles.find()
+        var resumableSnapshotFile = savedSnapshot
         // 每次下载均使用独立临时文件隔离写入，防止并发任务相互覆写污染。
         val workFile = File.createTempFile(
             "${downloadRequest.fileName}.",
@@ -147,10 +174,9 @@ internal suspend fun downloadUpdateWithFailover(
             updateDirectory
         )
         try {
-            val snapshotBytes = if (resumableSnapshotFile.isFile) resumableSnapshotFile.length() else 0L
-            if (snapshotBytes in 1L until MAX_UPDATE_PACKAGE_BYTES) {
+            if (savedSnapshot != null) {
                 Files.copy(
-                    resumableSnapshotFile.toPath(),
+                    savedSnapshot.toPath(),
                     workFile.toPath(),
                     StandardCopyOption.REPLACE_EXISTING
                 )
@@ -161,29 +187,45 @@ internal suspend fun downloadUpdateWithFailover(
                 downloadRequest = downloadRequest,
                 partFile = workFile,
                 expectedFinalFileName = finalFile.name,
-                onProgress = onProgress
+                resumeSource = savedSnapshot?.let(resumeFiles::sourceOf),
+                onTransferSource = { source, append ->
+                    val target = resumeFiles.fileFor(source)
+                    if (!append || resumableSnapshotFile != target) resumableSnapshotFile?.delete()
+                    resumableSnapshotFile = target
+                },
+                onResumeRejected = {
+                    resumableSnapshotFile?.delete()
+                    resumableSnapshotFile = null
+                },
+                onProgress = onProgress,
             )
-            currentCoroutineContext().ensureActive()
+            verificationContext.ensureActive()
 
-            if (!verifyDownloadedApkPayload(
+            if (!downloadRequest.matchesExpectedSize(workFile) || !verifyDownloadedApkPayload(
                     workFile,
                     downloadRequest.expectedSha256,
                     verificationContext::ensureActive
                 )
             ) {
                 workFile.delete()
-                resumableSnapshotFile.delete()
-                throw UpdatePackageException("安装包完整性校验失败，已切换备用线路")
+                resumableSnapshotFile?.delete()
+                throw UpdatePackageException(
+                    "安装包完整性校验失败，已切换备用线路"
+                )
             }
             if (!verifyIdentity(workFile, downloadRequest.expectedVersionCode)) {
                 workFile.delete()
-                resumableSnapshotFile.delete()
-                throw UpdatePackageException("安装包的包名、版本或签名不匹配，已停止安装")
+                resumableSnapshotFile?.delete()
+                throw UpdatePackageException(
+                    "安装包的包名、版本或签名不匹配，已停止安装"
+                )
             }
             verificationContext.ensureActive()
 
             moveAtomicallyOrReplace(workFile, finalFile)
-            resumableSnapshotFile.delete()
+            candidateUrls.forEach { url ->
+                UpdateResumeFiles(updateDirectory, downloadRequest, url).find()?.delete()
+            }
             onProgress(100)
             return finalFile.asDownloadedPackage(downloadRequest)
         } catch (failure: CancellationException) {
@@ -197,7 +239,7 @@ internal suspend fun downloadUpdateWithFailover(
             } else {
                 workFile.delete()
                 if (failure is UpdatePackageException) {
-                    resumableSnapshotFile.delete()
+                    resumableSnapshotFile?.delete()
                 }
             }
         }
@@ -212,7 +254,7 @@ internal suspend fun downloadUpdateWithFailover(
     throw UpdatePackageException(
         userMessage = fallbackMessage,
         cause = lastFailure,
-        fallbackDownloadPageUrl = downloadRequest.downloadPageUrl
+        fallbackDownloadPageUrl = downloadRequest.downloadPageUrl,
     )
 }
 
@@ -221,14 +263,19 @@ internal suspend fun downloadUpdateWithFailover(
  */
 private suspend fun downloadSingleUrlWithResume(
     httpClient: OkHttpClient,
-    targetUrl: String,
+    targetUrl: HttpUrl,
     downloadRequest: ApkDownloadRequest,
     partFile: File,
     expectedFinalFileName: String,
-    onProgress: (Int?) -> Unit
+    resumeSource: String?,
+    onTransferSource: (String, Boolean) -> Unit,
+    onResumeRejected: () -> Unit,
+    onProgress: (Int?) -> Unit,
 ) {
     val existingBytes = if (partFile.isFile) partFile.length() else 0L
-    val resumeOffset = if (existingBytes in 1L until MAX_UPDATE_PACKAGE_BYTES) existingBytes else 0L
+    val resumeOffset = if (resumeSource != null && existingBytes in 1L until MAX_UPDATE_PACKAGE_BYTES) {
+        existingBytes
+    } else 0L
     if (resumeOffset == 0L && partFile.exists()) {
         partFile.delete()
     }
@@ -240,9 +287,12 @@ private suspend fun downloadSingleUrlWithResume(
         partFile = partFile,
         expectedFinalFileName = expectedFinalFileName,
         resumeOffset = resumeOffset,
+        resumeSource = resumeSource,
+        onTransferSource = onTransferSource,
         onProgress = onProgress
     )
     if (result == SingleAttemptOutcome.RETRY_FROM_ZERO) {
+        onResumeRejected()
         partFile.delete()
         val retryResult = executeDownloadRequest(
             httpClient = httpClient,
@@ -251,6 +301,8 @@ private suspend fun downloadSingleUrlWithResume(
             partFile = partFile,
             expectedFinalFileName = expectedFinalFileName,
             resumeOffset = 0L,
+            resumeSource = null,
+            onTransferSource = onTransferSource,
             onProgress = onProgress
         )
         if (retryResult != SingleAttemptOutcome.COMPLETED) {
@@ -269,13 +321,47 @@ private enum class SingleAttemptOutcome {
  */
 private suspend fun executeDownloadRequest(
     httpClient: OkHttpClient,
-    targetUrl: String,
+    targetUrl: HttpUrl,
     downloadRequest: ApkDownloadRequest,
     partFile: File,
     expectedFinalFileName: String,
     resumeOffset: Long,
-    onProgress: (Int?) -> Unit
-): SingleAttemptOutcome = suspendCancellableCoroutine { continuation ->
+    resumeSource: String?,
+    onTransferSource: (String, Boolean) -> Unit,
+    onProgress: (Int?) -> Unit,
+): SingleAttemptOutcome {
+    val responseClosed = CompletableDeferred<Unit>()
+    try {
+        return suspendCancellableCoroutine { continuation ->
+            try {
+                enqueueDownloadRequest(
+                    httpClient, targetUrl, downloadRequest, partFile, expectedFinalFileName,
+                    resumeOffset, resumeSource, onTransferSource, onProgress, responseClosed, continuation,
+                )
+            } catch (failure: Throwable) {
+                responseClosed.complete(Unit)
+                throw failure
+            }
+        }
+    } finally {
+        // cancel 唤醒协程时 OkHttp 仍可能在关闭输出流。等待回调退出后才能移动断点。
+        withContext(NonCancellable) { responseClosed.await() }
+    }
+}
+
+private fun enqueueDownloadRequest(
+    httpClient: OkHttpClient,
+    targetUrl: HttpUrl,
+    downloadRequest: ApkDownloadRequest,
+    partFile: File,
+    expectedFinalFileName: String,
+    resumeOffset: Long,
+    resumeSource: String?,
+    onTransferSource: (String, Boolean) -> Unit,
+    onProgress: (Int?) -> Unit,
+    responseClosed: CompletableDeferred<Unit>,
+    continuation: CancellableContinuation<SingleAttemptOutcome>,
+) {
     val progressReporter = DownloadProgressDeduplicator(onProgress)
     val requestBuilder = Request.Builder()
         .url(targetUrl)
@@ -283,14 +369,27 @@ private suspend fun executeDownloadRequest(
     if (resumeOffset > 0L) {
         requestBuilder.header("Range", "bytes=$resumeOffset-")
     }
-    val call = httpClient.newCall(requestBuilder.build())
+    // 每一跳都独立核对完整 URL 的摘要，只向创建断点的实际地址发送 Range。
+    val client = if (resumeOffset > 0L) {
+        httpClient.newBuilder().addNetworkInterceptor { chain ->
+            val request = chain.request()
+            chain.proceed(
+                if (request.header("Range") != null && updateResumeSource(request.url) != resumeSource) {
+                    request.newBuilder().removeHeader("Range").build()
+                } else request,
+            )
+        }.build()
+    } else httpClient
+    val call = client.newCall(requestBuilder.build())
     continuation.invokeOnCancellation {
         call.cancel()
     }
     call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
-            if (continuation.isActive) {
-                continuation.resumeWithException(e)
+            try {
+                if (continuation.isActive) continuation.resumeWithException(e)
+            } finally {
+                responseClosed.complete(Unit)
             }
         }
 
@@ -305,7 +404,9 @@ private suspend fun executeDownloadRequest(
                         return
                     }
                     if (!res.isSuccessful) {
-                        throw UpdatePackageException("安装包下载失败：HTTP ${res.code}")
+                        throw UpdatePackageException(
+                            "安装包下载失败：HTTP ${res.code}"
+                        )
                     }
                     if (!isValidUpdateDownloadUrl(res.request.url.toString())) {
                         throw UpdatePackageException("安装包重定向到了不安全的地址，已停止下载")
@@ -321,8 +422,9 @@ private suspend fun executeDownloadRequest(
                     val body = res.body
                         ?: throw UpdatePackageException("安装包下载响应为空，请稍后重试")
 
+                    val responseSource = updateResumeSource(res.request.url)
                     val isPartialContent = res.code == 206 && resumeOffset > 0L
-                    val validatedRangeTotal = if (isPartialContent) {
+                    val validatedRangeTotal = if (isPartialContent && responseSource == resumeSource) {
                         parseValidatedContentRangeTotal(res.header("Content-Range"), resumeOffset)
                     } else {
                         null
@@ -346,7 +448,13 @@ private suspend fun executeDownloadRequest(
                     if (totalLength > MAX_UPDATE_PACKAGE_BYTES) {
                         throw UpdatePackageException("安装包超过安全大小限制，已停止下载")
                     }
+                    val signedSize = downloadRequest.expectedFileSize
+                    if (signedSize > 0L && totalLength != signedSize) {
+                        throw UpdatePackageException("安装包响应与签名长度不一致，已停止下载")
+                    }
 
+                    // 输出开始接管临时文件后，快照归属才切换至本响应。
+                    if (call.isCanceled()) throw IOException("download_cancelled")
                     val initialPercent = if (totalLength > 0L) {
                         ((startBytes * 100L) / totalLength).coerceIn(0L, 99L).toInt()
                     } else {
@@ -356,6 +464,7 @@ private suspend fun executeDownloadRequest(
 
                     body.byteStream().use { input ->
                         FileOutputStream(partFile, appendMode).buffered().use { output ->
+                            onTransferSource(responseSource, appendMode)
                             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                             var downloadedBytes = startBytes
                             while (true) {
@@ -363,7 +472,9 @@ private suspend fun executeDownloadRequest(
                                 val read = input.read(buffer)
                                 if (read < 0) break
                                 downloadedBytes += read
-                                if (downloadedBytes > MAX_UPDATE_PACKAGE_BYTES) {
+                                if (downloadedBytes > MAX_UPDATE_PACKAGE_BYTES ||
+                                    signedSize > 0L && downloadedBytes > signedSize
+                                ) {
                                     throw UpdatePackageException("安装包超过安全大小限制，已停止下载")
                                 }
                                 output.write(buffer, 0, read)
@@ -387,13 +498,18 @@ private suspend fun executeDownloadRequest(
                 if (continuation.isActive) {
                     continuation.resumeWithException(failure)
                 }
+            } finally {
+                responseClosed.complete(Unit)
             }
         }
     })
 }
 
-/** 仅在本次独立临时文件推进了合法进度时保存为断点快照，避免遗留空文件或超限文件。 */
-private fun preserveOrDiscardPartialProgress(workFile: File, snapshotFile: File) {
+private fun preserveOrDiscardPartialProgress(workFile: File, snapshotFile: File?) {
+    if (snapshotFile == null) {
+        workFile.delete()
+        return
+    }
     val workBytes = if (workFile.isFile) workFile.length() else 0L
     val snapshotBytes = if (snapshotFile.isFile) snapshotFile.length() else 0L
     if (workBytes in 1L until MAX_UPDATE_PACKAGE_BYTES && workBytes > snapshotBytes) {

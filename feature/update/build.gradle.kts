@@ -12,9 +12,19 @@ android {
     defaultConfig {
         minSdk = 26
         consumerProguardFiles("proguard-rules.pro")
+        // 只嵌入经审核的公共 APK 跳转来源，签名地址本身仍由清单提供。
+        val redirectOrigins = providers.gradleProperty("STATIC_ANDROID_APK_REDIRECT_ORIGINS")
+            .orElse(providers.environmentVariable("STATIC_ANDROID_APK_REDIRECT_ORIGINS"))
+            .orElse("").get()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\r", "\\r")
+            .replace("\n", "\\n")
+        buildConfigField("String", "STATIC_ANDROID_APK_REDIRECT_ORIGINS", "\"$redirectOrigins\"")
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
     }
     compileOptions {

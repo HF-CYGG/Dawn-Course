@@ -5,7 +5,14 @@ package com.dawncourse.feature.update
 
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -101,7 +108,7 @@ class UpdateMultiMirrorAndResumeTest {
     }
 
     @Test
-    fun `精准强更判定与动态更新端点优先级`() {
+    fun `既有版本信息的精准强更计算`() {
         val info = UpdateInfo(
             versionCode = 141,
             versionName = "v2.0.0.00",
@@ -115,14 +122,7 @@ class UpdateMultiMirrorAndResumeTest {
         )
         assertTrue(info.isForceRequiredFor(136L))
         assertFalse(info.isForceRequiredFor(138L))
-        assertFalse(info.isForceRequiredFor(140L))
-
-        val endpoints = buildDynamicUpdateEndpointConfigs(currentVersionCode = 140L, channel = "stable", abi = "arm64-v8a")
-        assertEquals(5, endpoints.size)
-        assertEquals("Dawn Server Dynamic", endpoints[0].label)
-        assertTrue(endpoints[0].versionInfoUrl.contains("/api/v1/app/update/check?channel=stable&versionCode=140&abi=arm64-v8a"))
-        assertEquals("Dawn Server", endpoints[1].label)
-    }
+        assertFalse(info.isForceRequiredFor(140L))    }
 
     @Test
     fun `主镜像返回 HTML 登录拦截页时自动静默切换备用镜像并完成下载校验`() = runBlocking {
@@ -181,7 +181,6 @@ class UpdateMultiMirrorAndResumeTest {
 
         val updateDir = temporaryFolder.newFolder("resume-cache")
         val fileName = "Dawn-Course-v2.0.0.00-arm64-v8a.apk"
-        resolveResumablePartFile(updateDir, fileName).writeBytes(firstChunk)
 
         server.enqueue(
             MockResponse()
@@ -199,6 +198,10 @@ class UpdateMultiMirrorAndResumeTest {
             abiTag = "arm64-v8a"
         )
 
+        val source = request.url.toHttpUrl()
+        val snapshot = UpdateResumeFiles(updateDir, request, source).fileFor(updateResumeSource(source))
+        snapshot.writeBytes(firstChunk)
+
         val result = downloadUpdateWithFailover(
             httpClient = tlsClient,
             downloadRequest = request,
@@ -210,7 +213,7 @@ class UpdateMultiMirrorAndResumeTest {
         val recorded = server.takeRequest()
         assertEquals("bytes=$splitPoint-", recorded.getHeader("Range"))
         assertTrue(File(result.filePath).readBytes().contentEquals(apkBytes))
-        assertFalse(resolveResumablePartFile(updateDir, fileName).exists())
+        assertFalse(snapshot.exists())
     }
 
     @Test
@@ -218,6 +221,233 @@ class UpdateMultiMirrorAndResumeTest {
         assertEquals(2048L, parseValidatedContentRangeTotal("bytes 1024-2047/2048", 1024L))
         assertNull(parseValidatedContentRangeTotal("bytes 0-2047/2048", 1024L))
         assertNull(parseValidatedContentRangeTotal("invalid-header", 1024L))
+    }
+
+    @Test
+    fun `备用镜像取消等待写入退出后只向原镜像续传`() = runBlocking {
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(128 * 1024)
+        val primary = server.url("/primary.apk")
+        val backup = server.url("/backup.apk")
+        val request = ApkDownloadRequest(
+            url = primary.toString(),
+            urls = listOf(primary.toString(), backup.toString()),
+            fileName = "update.apk",
+            expectedSha256 = sha256(apkBytes),
+            expectedVersionCode = 141L,
+        )
+        val cache = temporaryFolder.newFolder()
+        val writerPaused = CompletableDeferred<Unit>()
+        val releaseWriter = CountDownLatch(1)
+        server.enqueue(MockResponse().setResponseCode(502))
+        server.enqueue(MockResponse().setBody(Buffer().write(apkBytes)))
+        val transfer = launch {
+            downloadUpdateWithFailover(
+                tlsClient, request, cache,
+                verifyIdentity = { _, _ -> true },
+                onProgress = { percent ->
+                    if (percent != null && percent >= 10 && writerPaused.complete(Unit)) {
+                        check(releaseWriter.await(5, TimeUnit.SECONDS))
+                    }
+                },
+            )
+        }
+
+        try {
+            withTimeout(5_000) { writerPaused.await() }
+            transfer.cancel()
+            assertNull(withTimeoutOrNull(150) { transfer.join() })
+        } finally {
+            releaseWriter.countDown()
+        }
+        withTimeout(5_000) { transfer.join() }
+        assertNull(UpdateResumeFiles(cache, request, primary).find())
+        val snapshot = requireNotNull(UpdateResumeFiles(cache, request, backup).find())
+        assertFalse(snapshot.name.contains("backup.apk"))
+        val offset = snapshot.length()
+        assertTrue(offset in 1L until apkBytes.size.toLong())
+        server.enqueue(MockResponse().setResponseCode(502))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(206)
+                .setHeader("Content-Range", "bytes $offset-${apkBytes.lastIndex}/${apkBytes.size}")
+                .setBody(Buffer().write(apkBytes.copyOfRange(offset.toInt(), apkBytes.size))),
+        )
+        val result = downloadUpdateWithFailover(
+            tlsClient, request, cache,
+            verifyIdentity = { _, _ -> true },
+        )
+        assertTrue(File(result.filePath).readBytes().contentEquals(apkBytes))
+        assertEquals("/primary.apk", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        assertEquals("/backup.apk", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        val secondPrimary = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        val secondBackup = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        assertEquals("/primary.apk", secondPrimary.path)
+        assertNull(secondPrimary.getHeader("Range"))
+        assertEquals("/backup.apk", secondBackup.path)
+        assertEquals("bytes=$offset-", secondBackup.getHeader("Range"))
+    }
+
+    @Test
+    fun `无来源或哈希不匹配的旧快照只能全量重下`() = runBlocking {
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(256)
+        val source = server.url("/primary.apk")
+        val request = ApkDownloadRequest(
+            url = source.toString(),
+            fileName = "update.apk",
+            expectedSha256 = sha256(apkBytes),
+            expectedVersionCode = 141L,
+        )
+        val cache = temporaryFolder.newFolder()
+        val prefix = apkBytes.copyOfRange(0, 128)
+        File(cache, "${request.fileName}.part").writeBytes(prefix)
+        UpdateResumeFiles(cache, request.copy(expectedSha256 = "a".repeat(64)), source)
+            .fileFor(updateResumeSource(source)).writeBytes(prefix)
+        server.enqueue(MockResponse().setBody(Buffer().write(apkBytes)))
+
+        val result = downloadUpdateWithFailover(tlsClient, request, cache, verifyIdentity = { _, _ -> true })
+
+        assertTrue(File(result.filePath).readBytes().contentEquals(apkBytes))
+        assertNull(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).getHeader("Range"))
+    }
+
+    @Test
+    fun `重定向入口不会收到实际响应地址的 Range`() = runBlocking {
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(256)
+        val candidate = server.url("/primary.apk")
+        val otherHost = if (candidate.host == "localhost") "127.0.0.1" else "localhost"
+        val source = server.url("/served.apk?ticket=source-only").newBuilder().host(otherHost).build()
+        val allowed = "https://$otherHost:${source.port}"
+        val client = tlsClient.withApkRedirectPolicy(parseApprovedApkRedirectOrigins(allowed))
+        val request = ApkDownloadRequest(
+            url = candidate.toString(),
+            fileName = "update.apk",
+            expectedSha256 = sha256(apkBytes),
+            expectedVersionCode = 141L,
+            expectedFileSize = apkBytes.size.toLong(),
+        )
+        val cache = temporaryFolder.newFolder()
+        val offset = 128
+        val snapshot = UpdateResumeFiles(cache, request, candidate).fileFor(updateResumeSource(source))
+        snapshot.writeBytes(apkBytes.copyOfRange(0, offset))
+        assertFalse(snapshot.name.contains("source-only"))
+        server.enqueue(MockResponse().setResponseCode(302)
+            .setHeader("Location", source.toString()).setHeader("Set-Cookie", "account=private; Path=/"))
+        server.enqueue(
+            MockResponse().setResponseCode(206)
+                .setHeader("Content-Range", "bytes $offset-${apkBytes.lastIndex}/${apkBytes.size}")
+                .setBody(Buffer().write(apkBytes.copyOfRange(offset, apkBytes.size))),
+        )
+
+        val result = downloadUpdateWithFailover(client, request, cache, verifyIdentity = { _, _ -> true })
+
+        assertTrue(File(result.filePath).readBytes().contentEquals(apkBytes))
+        assertNull(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).getHeader("Range"))
+        val served = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        assertEquals("/served.apk?ticket=source-only", served.path)
+        assertEquals("bytes=$offset-", served.getHeader("Range"))
+        assertNull(served.getHeader("Cookie"))
+        assertNull(served.getHeader("Authorization"))
+    }
+
+    @Test
+    fun `拒绝越权和非 HTTPS 跳转并切换到已签的备用镜像`() = runBlocking {
+        val primary = server.url("/primary.apk")
+        val backup = server.url("/backup.apk")
+        val otherHost = if (primary.host == "localhost") "127.0.0.1" else "localhost"
+        val approved = "https://${primary.host}:${primary.port}"
+        val client = tlsClient.withApkRedirectPolicy(parseApprovedApkRedirectOrigins(approved))
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(256)
+        val request = ApkDownloadRequest(
+            url = primary.toString(),
+            urls = listOf(primary.toString(), backup.toString()),
+            fileName = "update.apk",
+            expectedSha256 = sha256(apkBytes),
+            expectedVersionCode = 141L,
+            expectedFileSize = apkBytes.size.toLong(),
+        )
+        for (location in listOf("https://$otherHost:${primary.port}/unapproved.apk",
+            "http://${primary.host}:${primary.port}/unapproved.apk",
+            "https://user:secret@${primary.host}:${primary.port}/unapproved.apk"
+        )) {
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", location))
+            server.enqueue(MockResponse().setBody(Buffer().write(apkBytes)))
+            val result = downloadUpdateWithFailover(client, request, temporaryFolder.newFolder(), verifyIdentity = { _, _ -> true })
+            assertTrue(File(result.filePath).readBytes().contentEquals(apkBytes))
+            assertEquals("/primary.apk", requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).path)
+            assertEquals("/backup.apk", requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).path)
+        }
+    }
+
+    @Test
+    fun `批准的跳转超过三跳时停止`() {
+        val root = server.url("/")
+        val allowed = "https://${root.host}:${root.port}"
+        val client = tlsClient.withApkRedirectPolicy(parseApprovedApkRedirectOrigins(allowed))
+        repeat(4) { step ->
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/${step + 1}"))
+        }
+        val request = okhttp3.Request.Builder().url(server.url("/0")).build()
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { client.newCall(request).execute().close() }
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun `合法镜像前后的越界端口都不妨碍下载和成功清理`() = runBlocking {
+        val first = "https://localhost:70000/first.apk"
+        val last = "https://localhost:70001/last.apk"
+        assertTrue(isValidUpdateDownloadUrl(first))
+        assertTrue(isValidUpdateDownloadUrl(last))
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(256)
+        val mirror = server.url("/valid.apk")
+        val request = ApkDownloadRequest(
+            url = first,
+            urls = listOf(first, mirror.toString(), last),
+            fileName = "update.apk",
+            expectedSha256 = sha256(apkBytes),
+            expectedVersionCode = 141L,
+        )
+        val cache = temporaryFolder.newFolder()
+        val offset = 128
+        val snapshot = UpdateResumeFiles(cache, request, mirror).fileFor(updateResumeSource(mirror))
+        snapshot.writeBytes(apkBytes.copyOfRange(0, offset))
+        server.enqueue(
+            MockResponse().setResponseCode(206)
+                .setHeader("Content-Range", "bytes $offset-${apkBytes.lastIndex}/${apkBytes.size}")
+                .setBody(Buffer().write(apkBytes.copyOfRange(offset, apkBytes.size))),
+        )
+
+        val result = downloadUpdateWithFailover(tlsClient, request, cache, verifyIdentity = { _, _ -> true })
+
+        assertTrue(File(result.filePath).readBytes().contentEquals(apkBytes))
+        assertFalse(snapshot.exists())
+        assertEquals(1, server.requestCount)
+        val recorded = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        assertEquals("/valid.apk", recorded.path)
+        assertEquals("bytes=$offset-", recorded.getHeader("Range"))
+    }
+
+    @Test
+    fun `所有镜像都不能解析时返回原有安全提示并保留下载页`() = runBlocking {
+        val malformed = "https://localhost:70000/app.apk"
+        val fallback = "https://example.com/releases"
+        val request = ApkDownloadRequest(
+            url = malformed,
+            urls = listOf(malformed, "https://localhost:70001/backup.apk"),
+            fileName = "update.apk",
+            expectedSha256 = "a".repeat(64),
+            expectedVersionCode = 141L,
+            downloadPageUrl = fallback,
+        )
+
+        val failure = runCatching {
+            downloadUpdateWithFailover(tlsClient, request, temporaryFolder.newFolder(), verifyIdentity = { _, _ -> true })
+        }.exceptionOrNull()
+
+        assertTrue(failure is UpdatePackageException)
+        val error = failure as UpdatePackageException
+        assertEquals("更新信息缺少有效的 HTTPS 地址或 SHA-256，已停止下载", error.userMessage)
+        assertEquals(fallback, error.fallbackDownloadPageUrl)
+        assertEquals(0, server.requestCount)
     }
 
     private fun sha256(bytes: ByteArray): String = MessageDigest

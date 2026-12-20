@@ -7,6 +7,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.Locale
+import okhttp3.HttpUrl
 
 /** 应用内更新缓存目录，只允许 FileProvider 暴露该目录。 */
 internal const val UPDATE_PACKAGE_DIRECTORY = "update_packages"
@@ -38,7 +39,10 @@ internal data class ApkDownloadRequest(
     val expectedFileSize: Long = 0L,
     val abiTag: String = "universal",
     val downloadPageUrl: String? = null
-)
+) {
+    /** 在读取缓存和落盘前都校验长度，避免绕开当次响应的流式限制。 */
+    fun matchesExpectedSize(file: File): Boolean = expectedFileSize <= 0L || file.length() == expectedFileSize
+}
 
 /** 将高频字节读取进度压缩为不同的百分比值，未知长度也只通知一次。 */
 internal class DownloadProgressDeduplicator(
@@ -55,10 +59,31 @@ internal class DownloadProgressDeduplicator(
     }
 }
 
-/** 构造与单版本单架构绑定的固定断点续传临时文件路径。 */
-internal fun resolveResumablePartFile(updateDirectory: File, finalFileName: String): File {
-    return File(updateDirectory, "$finalFileName.part")
+/** 断点按候选镜像、预期包哈希和实际响应地址隔离，磁盘上只保存摘要。 */
+internal class UpdateResumeFiles(
+    private val directory: File,
+    request: ApkDownloadRequest,
+    candidateUrl: HttpUrl,
+) {
+    private val key = updateResumeDigest("${request.fileName}\n${request.expectedSha256}\n$candidateUrl")
+
+    fun fileFor(source: String): File = File(directory, "resume-$key-$source.part")
+
+    fun find(): File? = directory.listFiles { file ->
+        file.isFile && sourceOf(file) != null && file.length() in 1L until MAX_UPDATE_PACKAGE_BYTES
+    }?.maxByOrNull(File::lastModified)
+
+    fun sourceOf(file: File): String? = file.name.removePrefix("resume-$key-").removeSuffix(".part").takeIf {
+        file == fileFor(it) && it.length == 64 && it.all { char -> char in '0'..'9' || char in 'a'..'f' }
+    }
 }
+
+/** 使用规范化 HTTPS 地址定位实际响应文件，地址本身不进入缓存路径。 */
+internal fun updateResumeSource(url: HttpUrl): String = updateResumeDigest(url.toString())
+
+private fun updateResumeDigest(value: String): String =
+    MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString(separator = "") { "%02x".format(it.toInt() and 0xFF) }
 
 /**
  * 解析 HTTP 206 响应头中的 Content-Range（格式：bytes <start>-<end>/<total>），

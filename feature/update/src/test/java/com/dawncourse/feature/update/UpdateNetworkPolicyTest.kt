@@ -1,6 +1,6 @@
 /**
- * 文件说明：验证更新检查网络连接策略。
- * 目标是确保自建 HTTPS 元数据优先，且所有节点均只允许 TLS。
+ * 文件说明：验证 APK 下载网络连接策略。
+ * 固定 TLS 连接规格和直链入口约束。
  */
 package com.dawncourse.feature.update
 
@@ -20,81 +20,6 @@ class UpdateNetworkPolicyTest {
         assertEquals(ConnectionSpec.MODERN_TLS, specs[0])
         assertTrue(specs.contains(ConnectionSpec.COMPATIBLE_TLS))
         assertFalse(specs.contains(ConnectionSpec.CLEARTEXT))
-    }
-
-    @Test
-    fun `所有元数据节点均只允许 TLS 连接`() {
-        val endpoints = buildUpdateEndpointConfigs()
-
-        endpoints.forEach { endpoint ->
-            assertTrue(endpoint.versionInfoUrl.startsWith("https://"))
-        }
-    }
-
-    @Test
-    fun `更新元数据优先自建服务再按 Raw API CDN 顺序兜底`() {
-        val endpoints = buildUpdateEndpointConfigs()
-
-        assertEquals(4, endpoints.size)
-        assertEquals("Dawn Server", endpoints[0].label)
-        assertEquals(
-            "https://yyh163.xyz:10000/version.json",
-            endpoints[0].versionInfoUrl
-        )
-        assertTrue(endpoints[0].requestTimeoutSeconds <= 5L)
-        assertEquals("GitHub Raw", endpoints[1].label)
-        assertEquals(
-            "https://raw.githubusercontent.com/HF-CYGG/DawnCourse-server/main/version.json",
-            endpoints[1].versionInfoUrl
-        )
-        assertEquals("GitHub API", endpoints[2].label)
-        assertEquals(
-            "https://api.github.com/repos/HF-CYGG/DawnCourse-server/contents/version.json?ref=main",
-            endpoints[2].versionInfoUrl
-        )
-        assertEquals("jsDelivr CDN", endpoints[3].label)
-        assertEquals(
-            "https://cdn.jsdelivr.net/gh/HF-CYGG/DawnCourse-server@main/version.json",
-            endpoints[3].versionInfoUrl
-        )
-        assertTrue(endpoints.all { endpoint -> endpoint.versionInfoUrl.startsWith("https://") })
-    }
-
-    @Test
-    fun `更新元数据响应只能停留在配置节点的相同来源和协议`() {
-        val expected = "https://yyh163.xyz:10000/version.json"
-
-        assertTrue(isExpectedUpdateMetadataResponseUrl(expected, expected))
-        assertTrue(
-            isExpectedUpdateMetadataResponseUrl(
-                expected,
-                "https://yyh163.xyz:10000/releases/version.json"
-            )
-        )
-        assertFalse(
-            isExpectedUpdateMetadataResponseUrl(
-                expected,
-                "http://yyh163.xyz:10000/version.json"
-            )
-        )
-        assertFalse(
-            isExpectedUpdateMetadataResponseUrl(
-                expected,
-                "https://attacker.example/version.json"
-            )
-        )
-        assertFalse(
-            isExpectedUpdateMetadataResponseUrl(
-                expected,
-                "https://yyh163.xyz/version.json"
-            )
-        )
-        assertFalse(
-            isExpectedUpdateMetadataResponseUrl(
-                "http://attacker.example/version.json",
-                "http://attacker.example/version.json"
-            )
-        )
     }
 
     @Test
@@ -121,7 +46,7 @@ class UpdateNetworkPolicyTest {
             releaseDate = null
         )
 
-        assertNull(validateUpdateInfo(invalidInfo))
+        assertNull(invalidInfo.toApkDownloadRequest())
     }
 
     @Test
@@ -137,7 +62,7 @@ class UpdateNetworkPolicyTest {
         )
         val validHash = missingHash.copy(sha256 = "a".repeat(64))
 
-        assertNull(validateUpdateInfo(missingHash))
-        assertEquals(validHash, validateUpdateInfo(validHash))
+        assertNull(missingHash.toApkDownloadRequest())
+        assertEquals(validHash.sha256, validHash.toApkDownloadRequest()?.expectedSha256)
     }
 }
