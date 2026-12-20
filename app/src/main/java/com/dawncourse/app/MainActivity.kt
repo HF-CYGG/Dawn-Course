@@ -972,6 +972,7 @@ class MainActivity : ComponentActivity() {
                             // 导入页面
                             livePage("import") {
                                 ImportScreen(
+                                    qqGroup = officialQqGroup,
                                     onImportSuccess = {
                                         // 导入成功后返回上一页
                                         navController.popBackStack()
@@ -985,6 +986,7 @@ class MainActivity : ComponentActivity() {
                                 val id = entry.arguments?.getLong("requestId")
                                 val input = sharedTimetableRequests.pending.firstOrNull { it.id == id }
                                 ImportScreen(
+                                    qqGroup = officialQqGroup,
                                     sharedInput = input?.intent,
                                     onSharedInputConsumed = { input?.let { sharedTimetableRequests.consume(it.id) } },
                                     onImportSuccess = { navController.popBackStack() },
@@ -1036,6 +1038,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 SettingsScreen(
+                                    qqGroup = officialQqGroup,
                                     onBackClick = {
                                         navController.popBackStack()
                                     },
@@ -1118,6 +1121,7 @@ class MainActivity : ComponentActivity() {
                                 }),
                             ) { backStackEntry ->
                                 ImportScreen(
+                                    qqGroup = officialQqGroup,
                                     targetProfileId = backStackEntry.arguments?.getLong("targetProfileId") ?: 0L,
                                     onImportSuccess = {
                                         navController.popBackStack("timetable", inclusive = false)
