@@ -3,7 +3,6 @@ package com.dawncourse.core.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,7 +40,6 @@ import com.dawncourse.core.ui.R
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.theme.LocalWallpaperContrastColor
-import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.util.CourseColorUtils
 
 /**
@@ -49,7 +47,7 @@ import com.dawncourse.core.ui.util.CourseColorUtils
  *
  * 视觉原则：
  * - 自动按深/浅主题派生和谐课程色板，避免深色模式下浅色卡片刺眼
- * - 增加极细同色半透明描边与触达即缩（0.97）按压反馈，提升实体材质感
+ * - 保留课程色边界，点击反馈维持网格几何稳定
  * - 调课标记采用与卡片圆角同心的微胶囊，避免大圆角裁切
  */
 @Composable
@@ -64,7 +62,6 @@ fun TimetableCourseCard(
     val colorScheme = MaterialTheme.colorScheme
     val isDarkTheme = colorScheme.background.luminance() < 0.5f
     val displayName = settings.courseShortNames[course.id]?.takeIf(String::isNotBlank) ?: course.name
-    val interactionSource = remember { MutableInteractionSource() }
 
     // 1. 派生双态课程语义配色
     val rawColor = CourseColorUtils.parseColor(CourseColorUtils.getCourseColor(course))
@@ -128,15 +125,7 @@ fun TimetableCourseCard(
     }
 
     Surface(
-        modifier = modifier
-            .padding(2.dp)
-            .then(
-                if (onClick != null) {
-                    Modifier.pressScale(interactionSource = interactionSource, pressedScale = 0.965f)
-                } else {
-                    Modifier
-                },
-            ),
+        modifier = modifier.padding(2.dp),
         shape = cardShape,
         color = baseColor,
         border = border,
@@ -147,8 +136,8 @@ fun TimetableCourseCard(
                 .then(
                     if (onClick != null) {
                         Modifier.clickable(
-                            interactionSource = interactionSource,
-                            indication = androidx.compose.material3.ripple(bounded = true),
+                            interactionSource = null,
+                            indication = rememberDawnPressIndication(),
                             onClick = onClick,
                         )
                     } else {
