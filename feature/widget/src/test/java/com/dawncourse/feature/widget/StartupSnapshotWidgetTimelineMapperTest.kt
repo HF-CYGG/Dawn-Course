@@ -5,8 +5,13 @@ import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.StartupSnapshot
+import com.dawncourse.core.domain.model.StartupSnapshotRevision
+import com.dawncourse.core.domain.model.StartupSnapshotValidity
 import com.dawncourse.core.domain.model.TimetableProfile
+import com.dawncourse.core.domain.model.contentIdentity
 import com.dawncourse.core.domain.model.createStartupSnapshot
+import com.dawncourse.core.domain.model.validateForStartup
 import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
 import java.time.Instant
 import java.time.LocalDate
@@ -14,6 +19,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,12 +36,12 @@ class StartupSnapshotWidgetTimelineMapperTest {
     )
 
     @Test
-    fun `奇数周仅显示当天匹配课程且去重排序并转换 profile semester 字段`() {
+    fun `快照使用真实课次保留同名不同课堂并共享简称与明日投影`() {
         val today = LocalDate.of(2026, 9, 2)
         val snapshot = snapshot(
             courses = listOf(
                 course(id = 1L, name = "已结束", startSection = 1),
-                course(id = 10L, name = "重复课程", startSection = 2, location = ""),
+                course(id = 10L, name = "重复课程", startSection = 2, location = "实验楼 202"),
                 course(id = 11L, name = "重复课程", startSection = 2, location = "实验楼 201", teacher = "王老师", color = "#ff0000"),
                 course(id = 20L, name = "单周课程", startSection = 3, weekType = Course.WEEK_TYPE_ODD),
                 course(id = 21L, name = "双周课程", startSection = 4, weekType = Course.WEEK_TYPE_EVEN),
@@ -47,25 +53,77 @@ class StartupSnapshotWidgetTimelineMapperTest {
         val timeline = StartupSnapshotWidgetTimelineMapper().map(
             snapshot = snapshot,
             nowMillis = instantAt(today, "09:00"),
+            courseShortNames = mapOf(11L to "实验课", 22L to "预习课"),
         )
 
         assertEquals(9L, timeline.profileId)
         assertEquals(1, timeline.currentWeek)
-        assertEquals(listOf(11L, 20L), timeline.displayCourses.map(Course::id))
+        assertEquals(listOf(10L, 11L, 20L), timeline.displayCourses.map(Course::id))
         assertEquals(17L, timeline.displayCourses.first().semesterId)
-        assertEquals("王老师", timeline.displayCourses.first().teacher)
-        assertEquals("#ff0000", timeline.displayCourses.first().color)
+        assertEquals("王老师", timeline.displayCourses[1].teacher)
+        assertEquals("#ff0000", timeline.displayCourses[1].color)
         assertEquals(Course.WEEK_TYPE_ODD, timeline.displayCourses.last().weekType)
         assertEquals(sectionTimes, timeline.sectionTimes)
         assertEquals(7, timeline.sourceCourseCount)
-        assertEquals(instantAt(today, "09:40"), timeline.nextUpdateMillis)
+        assertEquals(instantAt(today, "09:10"), timeline.nextUpdateMillis)
+        assertEquals("实验课", timeline.rows[1].displayName)
+        assertEquals("实验课", timeline.displayItems[1].name)
+        assertEquals("预习课", timeline.tomorrowItems.single().name)
+        assertEquals(CourseLiveStatus.TOMORROW, timeline.tomorrowItems.single().status)
+        assertEquals(4, timeline.todayCourseCount)
+        assertEquals(1, timeline.tomorrowCourseCount)
         assertNull(timeline.emptyMessage)
+    }
+
+    @Test
+    fun `工厂因旧课程备注保留的同教室同排课双身份在快照中仍各自上课`() {
+        val base = course(31L, "实验课", startSection = 1)
+        val annotated = base.copy(id = 32L, note = "保留学生自己的备注")
+        val snapshot = snapshot(courses = listOf(base, annotated))
+        val today = LocalDate.of(2026, 9, 2)
+        val timeline = StartupSnapshotWidgetTimelineMapper().map(snapshot, instantAt(today, "08:20"))
+
+        assertEquals(listOf(31L, 32L), snapshot.courses.map { it.id })
+        assertEquals(listOf(31L, 32L), timeline.displayItems.map(WidgetCourseItem::courseId))
+        assertEquals(2, timeline.todayCourseCount)
+        assertTrue(timeline.displayItems.all {
+            it.status == CourseLiveStatus.LIVE &&
+                it.row.startAt?.toEpochMilli() == instantAt(today, "08:00") &&
+                it.row.endAt?.toEpochMilli() == instantAt(today, "08:45")
+        })
+    }
+
+    @Test
+    fun `旧快照保留全部身份且完整数据重建后与实时课次一致`() {
+        val original = course(31L, "实验课", startSection = 1)
+        val enriched = original.copy(id = 32L, teacher = "${original.teacher} 教学班:01 考核方式:考试")
+        val rebuilt = snapshot(courses = listOf(original, enriched))
+        val representative = rebuilt.courses.single()
+        // 旧工厂保留不同教师原文，但载荷无法证明该行是否曾有备注、编辑或其他保护依据。
+        val unsignedLegacy = rebuilt.copy(
+            protocolVersion = 2,
+            courses = listOf(representative, representative.copy(id = enriched.id, teacher = enriched.teacher)),
+        )
+        val legacy = unsignedLegacy.copy(revision = StartupSnapshotRevision.create(unsignedLegacy))
+        val date = LocalDate.of(2026, 9, 2)
+        val nowMillis = instantAt(date, "08:20")
+        val mapper = StartupSnapshotWidgetTimelineMapper()
+        val live = ResolveCourseOccurrencesUseCase()(
+            checkNotNull(rebuilt.semester).toSemester(), listOf(original, enriched), date, date, zoneId, sectionTimes,
+        )
+
+        assertEquals(StartupSnapshotValidity.VALID, legacy.validateForStartup(legacy.profile.id, nowMillis, zoneId.id))
+        assertEquals(listOf(31L, 32L), mapper.map(legacy, nowMillis).displayItems.map(WidgetCourseItem::courseId))
+        assertEquals(listOf(31L), live.map { it.id.courseId })
+        assertEquals(live.map { it.id.courseId }, mapper.map(rebuilt, nowMillis).displayItems.map(WidgetCourseItem::courseId))
+        assertNotEquals(legacy.contentIdentity(), rebuilt.contentIdentity())
     }
 
     @Test
     fun `双数周不会显示单周课程`() {
         val today = LocalDate.of(2026, 9, 9)
         val snapshot = snapshot(
+            createdDate = today,
             courses = listOf(
                 course(id = 1L, name = "单周课程", startSection = 2, weekType = Course.WEEK_TYPE_ODD),
                 course(id = 2L, name = "双周课程", startSection = 3, weekType = Course.WEEK_TYPE_EVEN),
@@ -121,6 +179,8 @@ class StartupSnapshotWidgetTimelineMapperTest {
         assertEquals(emptyList<Course>(), timeline.displayCourses)
         assertEquals(WidgetEmptyMessage.Label(R.string.widget_empty_day_finished), timeline.emptyMessage)
         assertNull(timeline.nextUpdateMillis)
+        assertTrue(timeline.isTodayFinished)
+        assertEquals(1, timeline.todayCourseCount)
     }
 
     @Test
@@ -134,7 +194,7 @@ class StartupSnapshotWidgetTimelineMapperTest {
 
         val timeline = StartupSnapshotWidgetTimelineMapper().map(
             snapshot = snapshot,
-            nowMillis = instantAt(today, "23:30"),
+            nowMillis = instantAt(today, "23:55"),
         )
 
         assertEquals(listOf(30L), timeline.displayCourses.map(Course::id))
@@ -150,17 +210,21 @@ class StartupSnapshotWidgetTimelineMapperTest {
         val date = start.plusWeeks(16).plusDays(2)
         val times = listOf(SectionTime("23:00", "24:00"))
         val course = course(id = 30L, name = "晚课", startSection = 1, startWeek = 17, endWeek = 17)
-        val snapshot = snapshot(semesterStart = start, weekCount = 16, courses = listOf(course), snapshotSectionTimes = times)
-        val now = Instant.ofEpochMilli(instantAt(date, "23:30"))
+        val snapshot = snapshot(
+            semesterStart = start, weekCount = 16, courses = listOf(course),
+            snapshotSectionTimes = times, createdDate = date,
+        )
+        val now = Instant.ofEpochMilli(instantAt(date, "23:55"))
         val midnight = date.plusDays(1).atStartOfDay(zoneId).toInstant()
+        val followingMidnight = date.plusDays(2).atStartOfDay(zoneId).toInstant()
 
         val cached = StartupSnapshotWidgetTimelineMapper().map(snapshot, now.toEpochMilli())
         val actual = ResolveCourseOccurrencesUseCase()(checkNotNull(snapshot.semester).toSemester(), listOf(course), date, date, zoneId, times)
         assertEquals(listOf(course.id), cached.displayCourses.map(Course::id))
-        assertEquals(listOf(course.id), selectWidgetOccurrences(WidgetPurpose.CURRENT, actual, date, now).map { it.id.courseId })
+        assertEquals(listOf(course.id), selectWidgetOccurrences(WidgetPurpose.CURRENT, actual, date, now, midnight).map { it.id.courseId })
         assertEquals(midnight.toEpochMilli(), cached.nextUpdateMillis)
         assertEquals(midnight.toEpochMilli(), nextOccurrenceBoundaryMillis(actual, now))
-        assertTrue(selectWidgetOccurrences(WidgetPurpose.CURRENT, actual, date.plusDays(1), midnight).isEmpty())
+        assertTrue(selectWidgetOccurrences(WidgetPurpose.CURRENT, actual, date.plusDays(1), midnight, followingMidnight).isEmpty())
         assertNull(nextOccurrenceBoundaryMillis(actual, midnight))
     }
 
@@ -173,7 +237,7 @@ class StartupSnapshotWidgetTimelineMapperTest {
             ),
             courses = listOf(course(id = 1L, name = "不应投影", startSection = 1)),
             settings = AppSettings(sectionTimes = sectionTimes),
-            createdAtEpochMillis = 0L,
+            createdAtEpochMillis = instantAt(LocalDate.of(2026, 9, 2), "00:00"),
             zoneId = zoneId.id,
         )
 
@@ -190,11 +254,59 @@ class StartupSnapshotWidgetTimelineMapperTest {
         assertNull(timeline.nextUpdateMillis)
     }
 
+    @Test
+    fun `本地午夜复用昨夜仍在上课的课次并在下课时结束`() {
+        val date = LocalDate.of(2026, 9, 2)
+        val nextDay = date.plusDays(1)
+        val snapshot = snapshot(
+            courses = listOf(course(30, "跨夜课", startSection = 1)),
+            snapshotSectionTimes = listOf(SectionTime("23:30", "00:30")),
+        )
+        val mapper = StartupSnapshotWidgetTimelineMapper()
+
+        val atMidnight = mapper.map(snapshot, instantAt(nextDay, "00:00"))
+        assertEquals(date, atMidnight.todayItems.single().row.originalDate)
+        assertEquals(50, atMidnight.todayItems.single().progressPercent)
+        assertEquals(instantAt(nextDay, "00:10"), atMidnight.nextUpdateMillis)
+        assertEquals(0, atMidnight.todayCourseCount)
+        assertEquals(instantAt(nextDay, "00:30"), mapper.map(snapshot, instantAt(nextDay, "00:29")).nextUpdateMillis)
+        assertTrue(mapper.map(snapshot, instantAt(nextDay, "00:30")).todayItems.isEmpty())
+    }
+
+    @Test
+    fun `无效作息仅保留节次身份且过期时清空所有展示项`() {
+        val today = LocalDate.of(2026, 9, 2)
+        val lateSnapshot = snapshot(
+            courses = listOf(
+                course(1, "待配置的晚课", startSection = 1),
+                course(2, "待配置的明日课", dayOfWeek = 4, startSection = 1),
+            ),
+            snapshotSectionTimes = listOf(SectionTime("23:00", "24:01")),
+        )
+        val mapper = StartupSnapshotWidgetTimelineMapper()
+        val available = mapper.map(lateSnapshot, instantAt(today, "23:30"))
+
+        assertEquals(1, available.todayItems.single().row.course.startSection)
+        assertEquals("", available.todayItems.single().startTimeText)
+        assertEquals("", available.todayItems.single().endTimeText)
+        assertEquals(1, available.tomorrowItems.size)
+        assertNull(available.nextUpdateMillis)
+
+        val expired = mapper.map(lateSnapshot, lateSnapshot.createdAtEpochMillis + StartupSnapshot.TTL_MILLIS)
+        assertNull(expired.profileId)
+        assertTrue(expired.rows.isEmpty() && expired.displayCourses.isEmpty())
+        assertTrue(expired.todayItems.isEmpty() && expired.tomorrowItems.isEmpty() && expired.displayItems.isEmpty())
+        assertEquals(0, expired.todayCourseCount)
+        assertEquals(0, expired.tomorrowCourseCount)
+        assertNull(expired.nextUpdateMillis)
+    }
+
     private fun snapshot(
         semesterStart: LocalDate = LocalDate.of(2026, 8, 31),
         weekCount: Int = 16,
         courses: List<Course>,
         snapshotSectionTimes: List<SectionTime> = sectionTimes,
+        createdDate: LocalDate = LocalDate.of(2026, 9, 2),
     ) = createStartupSnapshot(
         activeContext = ActiveTimetableContext(
             profile = TimetableProfile(id = 9L, uuid = "profile-9", name = "课表", activeSemesterId = 17L),
@@ -208,7 +320,7 @@ class StartupSnapshotWidgetTimelineMapperTest {
         ),
         courses = courses,
         settings = AppSettings(sectionTimes = snapshotSectionTimes),
-        createdAtEpochMillis = 0L,
+        createdAtEpochMillis = instantAt(createdDate, "00:00"),
         zoneId = zoneId.id,
     )
 
