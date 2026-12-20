@@ -1421,7 +1421,10 @@ private fun WebViewStep(
                     } else if (html.isBlank()) {
                         viewModel.updateResultText(noDataMessage)
                     } else {
-                        viewModel.parseGenericTimetable(html, genericProvider)
+                        viewModel.parseGenericTimetable(html, genericProvider, isCurrent = sameNavigation) {
+                            sameNavigation() &&
+                                parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation)) == html
+                        }
                     }
                 }
             } catch (cancellation: CancellationException) {

@@ -342,6 +342,8 @@ class ImportViewModel @Inject constructor(
     private var pendingLlmRepairContext: LlmRepairContext = LlmRepairContext()
     private var pendingWakeUpShareKey: String? = null
     private var pendingHtmlFile: LocalTimetableHtml? = null
+    // 本地解析的所有权只跨这次挂起调用，退出后的回执不能释放别的导入任务。
+    private var visibleWebParseOwner: Any? = null
     private var targetReadJob: Job? = null
     private var catalogReadJob: Job? = null
     // 本地脚本降级提示节流时间，避免一次提取触发多次相同提示
@@ -616,24 +618,66 @@ class ImportViewModel @Inject constructor(
     }
 
     /** 通用手动选择只运行对应的随包解析器，复用文件预览且不自动判定学校或学期。 */
-    internal fun parseGenericTimetable(html: String, provider: TimetableHtmlProvider) {
+    internal suspend fun parseGenericTimetable(
+        html: String,
+        provider: TimetableHtmlProvider,
+        isCurrent: () -> Boolean = { true },
+        sameCapture: suspend () -> Boolean = { true },
+    ) {
         val state = _uiState.value
         if (state.step != ImportStep.WebView || state.isLoading || state.webSchoolAdapter != null ||
-            state.genericWebProvider != provider
+            state.genericWebProvider != provider || !isCurrent()
         ) return
         if (html.isBlank() || html.length > 250_000) {
             updateResultText("未找到可读取的课表，请打开个人课表页面，或改用文件导入")
             return
         }
-        _uiState.update { it.copy(isLoading = true, parsePipelineStage = ParsePipelineStage.LOCAL_PARSING) }
-        viewModelScope.launch {
-            val result = runSuspendCatching {
-                val courses = withContext(Dispatchers.IO) {
-                    readGenericBuiltIn(html, provider)
-                }
-                showCourseReview(courses, "${provider.label}通用课表 · 请核对课程及学期", suggestTimes = false)
+        parseVisibleWebTimetable(isCurrent, sameCapture) { stillCurrent ->
+            val courses = withContext(Dispatchers.IO) {
+                readGenericBuiltIn(html, provider)
             }
-            result.exceptionOrNull()?.let(::showLocalFileFailure)
+            showCourseReview(
+                courses, "${provider.label}通用课表 · 请核对课程及学期", suggestTimes = false,
+                isCurrent = stillCurrent,
+            )
+        }
+    }
+
+    /** 导航代数和当前正文在发布预览前均须有效，包含读取本地设置的挂起窗口。 */
+    private suspend fun parseVisibleWebTimetable(
+        isCurrent: () -> Boolean,
+        sameCapture: suspend () -> Boolean,
+        message: String? = null,
+        readAndReview: suspend (suspend () -> Boolean) -> Boolean,
+    ) {
+        val state = _uiState.value
+        if (state.step != ImportStep.WebView || state.isLoading || !isCurrent()) return
+        val owner = Any()
+        visibleWebParseOwner = owner
+        _uiState.update {
+            it.copy(isLoading = true, resultText = message ?: it.resultText)
+        }
+        fun current() = visibleWebParseOwner === owner && _uiState.value.step == ImportStep.WebView && isCurrent()
+        try {
+            val result = runSuspendCatching {
+                readAndReview { current() && sameCapture() && current() }
+            }
+            if (current()) {
+                result.exceptionOrNull()?.let(::showLocalFileFailure)
+                if (result.getOrNull() == false) updateResultText("课表已切换，请重新提取")
+            }
+        } finally {
+            if (visibleWebParseOwner === owner) {
+                visibleWebParseOwner = null
+                _uiState.update {
+                    if (it.step == ImportStep.WebView) {
+                        it.copy(
+                            isLoading = false,
+                            resultText = if (it.resultText == message) "" else it.resultText,
+                        )
+                    } else it
+                }
+            }
         }
     }
 

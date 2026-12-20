@@ -23,7 +23,7 @@ class ImportDiagnosticPrivacyContractTest {
         assertTrue(eligibility.contains("SchoolCapturePolicy.canCapture(schoolAdapter, document.url)"))
         assertFalse(eligibility.contains("evaluateWebViewScript"))
         assertTrue(capture.contains("viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)"))
-        assertTrue(capture.contains("viewModel.parseGenericTimetable(html, genericProvider)"))
+        assertTrue(capture.contains("viewModel.parseGenericTimetable(html, genericProvider, isCurrent = sameNavigation)"))
         assertTrue(parser.contains("scriptSyncRepository.listParserCandidates(system.name)"))
         assertTrue(parser.contains("scriptSyncRepository.prepareScriptCandidate(candidate)"))
         assertTrue(parser.contains("it.scopeKind == \"system\" && it.scopeId == system.name"))
