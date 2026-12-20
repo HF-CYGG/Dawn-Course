@@ -83,6 +83,7 @@ import com.dawncourse.feature.import_module.model.toDomainCourse
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -338,6 +339,41 @@ class ImportViewModel @Inject constructor(
         lastBatchId = lastImportBatch(application),
     ).withReviewSourceDate())
     val uiState = _uiState.asStateFlow()
+
+    /** 起迪同步持有独立本地解析任务，页面离开时只撤销同一令牌的消费权。 */
+    private class QidiImportRead(val owner: QidiExtractionOwner) {
+        var job: Job? = null
+    }
+
+    private var qidiImportRead: QidiImportRead? = null
+
+    internal fun qidiParseState(owner: QidiExtractionOwner): ImportUiState? =
+        _uiState.value.takeIf { owner.isActive && qidiImportRead?.owner === owner }
+
+    internal fun cancelQidiParse(owner: QidiExtractionOwner) {
+        owner.invalidate()
+        val read = qidiImportRead?.takeIf { it.owner === owner } ?: return
+        qidiImportRead = null
+        read.job?.cancel()
+
+        _uiState.update {
+            it.copy(
+                parsedCourses = emptyList(),
+                isLoading = false,
+                resultText = "",
+            )
+        }
+    }
+
+    private fun launchQidiImportRead(read: QidiImportRead, run: suspend (() -> Boolean) -> Unit) {
+        if (read.job?.isActive == true || !read.owner.isActive) return
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            fun current() = qidiImportRead === read && read.owner.isActive
+            if (current()) run(::current)
+        }
+        read.job = job
+        job.start()
+    }
 
     // 暂存与弹窗展示相同的课表内容，用于用户确认后的实际提交。
     private var pendingLlmSample: SanitizedHtmlResult? = null
@@ -1083,6 +1119,85 @@ class ImportViewModel @Inject constructor(
             state.copy(parsedCourses = newCourses, resultText = "已删除 1 个课程")
         }
     }
+
+    /** 解析器和运行时只读取随包文件。 */
+    private fun bundledImportScript(path: String): String =
+        application.assets.open(path).use { it.readImportBytes().toString(Charsets.UTF_8) }
+
+    /**
+     * 解析 WebView 返回的 JSON/HTML 结果
+     *
+     * 智能识别策略：
+     * 1. 优先尝试作为 JSON 直接解析 (适配小爱课程表/内部格式)
+     * 2. 如果失败，尝试作为 HTML 使用内置脚本逐个解析 (适配正方、青果等教务)
+     */
+    internal fun parseResultFromWebView(
+        owner: QidiExtractionOwner,
+        sourceUrl: String,
+        raw: String,
+    ): Boolean {
+        val state = _uiState.value
+        if (!owner.isActive || qidiImportRead != null || state.webSchoolAdapter != null || state.isLoading) return false
+        val read = QidiImportRead(owner)
+        qidiImportRead = read
+        // 在订阅方轮询前清掉上次结果，避免主线程排队时消费旧课程。
+        _uiState.update { it.copy(isLoading = true, resultText = "正在解析…", parsedCourses = emptyList()) }
+        launchQidiImportRead(read) parse@{ current ->
+            var droppedCount = 0
+            try {
+                val courses = withContext(Dispatchers.IO) {
+                    if (qiangZhiApiEngine.isQiangZhiHost(sourceUrl)) {
+                        val htmlCourses = qiangZhiApiEngine.parseHtmlWithJsoup(raw)
+                        if (htmlCourses.isNotEmpty()) return@withContext htmlCourses
+                    }
+                    if (raw.contains("qiangzhi_direct")) return@withContext qiangZhiApiEngine.parseJson(raw)
+                    val decoded = readExportedCourses(raw)
+                    if (decoded.isNotEmpty()) return@withContext decoded
+
+                    val host = bundledImportScript("runtime/${ScriptEngine.SCRIPT_HOST_NAME}")
+                    for (entry in ParserSelectionPolicy.fallbackPlan()) {
+                        if (!current()) break
+                        val execution = runSuspendCatching {
+                            scriptEngine.parseHtml(
+                                script = bundledImportScript("parsers/${entry.scriptName}"),
+                                html = raw,
+                                harnessSource = host,
+                                dependencies = entry.dependencies.map { bundledImportScript("${it.category}/${it.name}") },
+                            )
+                        }.getOrNull() ?: continue
+                        droppedCount += execution.diagnostics.size
+                        val result = readExportedCourses(execution.raw)
+                        if (result.isNotEmpty()) {
+                            return@withContext if (execution.errorCode == ScriptEngine.ERROR_DUPLICATE_RATIO_HIGH) {
+                                dedupeParsedCourses(result)
+                            } else result
+                        }
+                    }
+                    emptyList()
+                }
+                if (!current()) return@parse
+                if (courses.isEmpty()) {
+                    updateResultText("未识别到课程，请确认已登录并打开个人课表")
+                    return@parse
+                }
+                if (sourceUrl.isNotBlank()) settingsRepository.setLastImportUrl(sourceUrl)
+                val note = if (droppedCount == 0) "" else "\n另有 $droppedCount 条记录的周次或节次无法识别"
+                showCourseReview(courses, "成功解析 ${courses.size} 个课程段$note", isCurrent = { current() })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (current()) updateResultText(importOperationFailureText())
+            } finally {
+                if (current()) _uiState.update { it.copy(isLoading = false) }
+            }
+        }
+        return true
+    }
+
+    private fun readExportedCourses(raw: String): List<ParsedCourse> =
+        parseParsedCoursesFromRaw(raw).ifEmpty {
+            convertXiaoaiCoursesToParsedCourses(parseXiaoaiProviderResult(raw).courses)
+        }
 
     /**
      * 解析 WebView 返回的 JSON/HTML 结果

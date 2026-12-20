@@ -126,6 +126,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.ImportApplyMode
 import com.dawncourse.core.domain.model.ImportChangePreview
@@ -152,7 +155,6 @@ import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
 import com.dawncourse.core.ui.theme.tabularNumbers
-import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
 import com.dawncourse.feature.import_module.model.ParsedCourse
 import com.dawncourse.feature.import_module.model.toDomainCourse
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -161,6 +163,8 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -235,7 +239,39 @@ private enum class StepState {
 /** 同步提示保留诊断原文的显示边界，重试提示只使用应用资源。 */
 private enum class QidiNoticeKind { ERROR, CLOUD_DIAGNOSTIC, CLOUD_RETRY }
 
-private data class QidiSyncNotice(val step: String, val kind: QidiNoticeKind, val reason: String = "")
+/** 重试回到产生失败的入口及其原步骤。 */
+private enum class QidiRetryEntry(val step: SyncStep) {
+    /** 学期已应用时手动提取。 */
+    ManualExtraction(SyncStep.Compare),
+
+    /** 学期选项耗尽时尝试在本机解析当前页面。 */
+    TermOptionsFallback(SyncStep.SelectTerm),
+}
+
+private data class QidiSyncNotice(
+    val step: String,
+    val kind: QidiNoticeKind,
+    val reason: String = "",
+    val document: QidiRetryDocument? = null,
+    val retryEntry: QidiRetryEntry? = null,
+)
+
+/** 仅当前文档仍对应原学年学期时，才可重试。 */
+private data class QidiRetryDocument(
+    val browser: WebView,
+    val epoch: Int,
+    val url: String,
+    val year: String,
+    val term: String,
+)
+
+private class QidiExtraction(val document: QidiRetryDocument, val retryEntry: QidiRetryEntry) {
+    val owner = QidiExtractionOwner()
+    var job: kotlinx.coroutines.Job? = null
+    var ownsProgress = false
+}
+
+private data class QidiScopedPreview(val extraction: QidiExtraction, val preview: ImportChangePreview)
 
 /** 启迪优先读取云端终态的机器码，兼容其他失败沿用的旧文案。 */
 internal fun ImportUiState.qidiCloudFailurePresentation(): CloudParseFailurePresentation? {
@@ -268,13 +304,21 @@ fun QidiAutoSyncScreen(
     var webView: WebView? by remember { mutableStateOf(null) }
     var pageEpoch by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    suspend fun captureCloudPreview(view: WebView, epoch: Int, url: String?): CloudTimetablePreview? {
-        fun samePage() = url != null && webView === view && pageEpoch == epoch && view.url == url
-        if (!samePage()) return null
-        return runSuspendCatching {
-            val raw = suspendEvaluateJs(view, WebViewEduFingerprintProbe.cloudPreviewScript)
-            if (samePage()) WebViewEduFingerprintProbe.decodeCloudPreview(raw) else null
-        }.getOrNull()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    fun ownsDocument(view: WebView, epoch: Int, url: String?): Boolean =
+        url != null && webView === view && pageEpoch == epoch && view.tag != null && view.url == url
+
+    /** 每次求值绑定当前主文档；调用方可继续限制多步提取所属的原文档。 */
+    suspend fun suspendEvaluateJs(view: WebView, script: String, belongsToRequest: () -> Boolean = { true }): String {
+        if (webView !== view || view.tag == null) throw CancellationException("网页文档已失效")
+        val epoch = pageEpoch
+        val url = view.url
+        fun current() = ownsDocument(view, epoch, url) && belongsToRequest()
+        if (!current()) throw CancellationException("网页文档已失效")
+        val result = evaluateWebViewScript(view, script, isCurrent = ::current)
+        // 失效回执直接结束旧流程，避免其空结果进入新页面的提取失败分支。
+        if (!current()) throw CancellationException("网页文档已失效")
+        return result
     }
     var credsForAutoFill by remember { mutableStateOf<com.dawncourse.core.domain.model.SyncCredentials?>(null) }
     var needManualLogin by remember { mutableStateOf(false) }
@@ -335,7 +379,9 @@ fun QidiAutoSyncScreen(
     // 未设置当前学期提示弹窗开关
     var showNoSemesterDialog by remember { mutableStateOf(false) }
     var showNeedInitialImportDialog by remember { mutableStateOf(false) }
-    var syncPreview by remember { mutableStateOf<ImportChangePreview?>(null) }
+    var activeExtraction by remember(viewModel, provider) { mutableStateOf<QidiExtraction?>(null) }
+    var syncPreview by remember { mutableStateOf<QidiScopedPreview?>(null) }
+    var termApplication by remember { mutableStateOf<Any?>(null) }
     var appliedSync by remember { mutableStateOf<ImportChangeResult.Committed?>(null) }
     var pendingParsedCourses by remember { mutableStateOf<List<ParsedCourse>>(emptyList()) }
     var syncNotice by remember { mutableStateOf<QidiSyncNotice?>(null) }
@@ -344,18 +390,61 @@ fun QidiAutoSyncScreen(
     val autoUpdateSupported = provider == SyncProviderType.ZF
     var pageStatePollingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var selectableOptionsFetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    lateinit var triggerParseFailureFlow: (String) -> Unit
+    lateinit var triggerParseFailureFlow: () -> Unit
 
     var loginErrorMessage by remember { mutableStateOf<String?>(null) }
 
-    LlmConsentDialog(
-        uiState = importUiState,
-        onDismiss = { importViewModel.cancelLlmConsent() },
-        onConfirm = { importViewModel.confirmLlmConsent() },
-        onCheckedChange = { importViewModel.updateLlmConsentChecked(it) },
-        onSchoolNameChange = { importViewModel.updateLlmConsentSchoolName(it) }
-    )
+    fun captureExtractionDocument(): QidiRetryDocument? {
+        val view = webView ?: return null
+        val url = view.url ?: return null
+        return QidiRetryDocument(view, pageEpoch, url, targetYear, targetTerm)
+            .takeIf { ownsDocument(view, it.epoch, url) }
+    }
 
+    fun ownsExtractionDocument(document: QidiRetryDocument) =
+        ownsDocument(document.browser, document.epoch, document.url) &&
+            document.year == targetYear && document.term == targetTerm
+
+    fun ownsExtraction(extraction: QidiExtraction) =
+        activeExtraction === extraction && extraction.owner.isActive && ownsExtractionDocument(extraction.document)
+
+    fun setExtractionProgress(extraction: QidiExtraction, busy: Boolean) {
+        if (activeExtraction !== extraction) return
+        extraction.ownsProgress = busy
+        loading = busy
+        showProgressDialog = busy
+    }
+
+    fun finishExtraction(extraction: QidiExtraction, cancelJob: Boolean = true) {
+        if (activeExtraction !== extraction) return
+        if (extraction.ownsProgress) setExtractionProgress(extraction, false)
+
+        activeExtraction = null
+        if (syncPreview?.extraction === extraction) syncPreview = null
+        importViewModel.cancelQidiParse(extraction.owner)
+        if (cancelJob) extraction.job?.cancel()
+    }
+
+    fun invalidateDocument() {
+        activeExtraction?.let { finishExtraction(it) }
+        termApplication = null
+        showNoSemesterDialog = false
+        showNeedInitialImportDialog = false
+        pageEpoch++
+    }
+
+    fun loadSyncPage(view: WebView, url: String) {
+        if (webView !== view || view.tag == null) return
+        invalidateDocument()
+        view.loadUrl(url)
+    }
+
+    DisposableEffect(viewModel, importViewModel, provider) {
+        onDispose { activeExtraction?.let { finishExtraction(it) } }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        invalidateDocument()
+    }
     fun appendLog(type: SyncLogType, liveOnly: Boolean = false, message: (Resources) -> String) {
         logItems.add(SyncLog(logItems.size, LocalTime.now().format(timeFormatter), message, type, liveOnly))
     }
@@ -387,8 +476,15 @@ fun QidiAutoSyncScreen(
         }
     }
 
-    fun reportError(reason: String) {
-        syncNotice = QidiSyncNotice(currentStep, QidiNoticeKind.ERROR, reason)
+    fun reportError(
+        reason: String,
+        retryDocument: QidiRetryDocument? = null,
+        retryEntry: QidiRetryEntry = QidiRetryEntry.ManualExtraction,
+    ) {
+        syncNotice = QidiSyncNotice(
+            currentStep, QidiNoticeKind.ERROR, reason, retryDocument,
+            retryEntry = retryEntry.takeIf { retryDocument != null },
+        )
     }
 
     fun applyOptionSnapshot(raw: String) {
@@ -426,15 +522,22 @@ fun QidiAutoSyncScreen(
     }
 
     fun applySelectedTermToPage(onApplied: () -> Unit = {}) {
-        val wv = webView
-        if (wv == null) {
+        val document = captureExtractionDocument()
+        if (document == null) {
             addLog(R.string.qidi_log_webview_not_ready, SyncLogType.WARNING)
             return
         }
-        if (selectedYear.isBlank() || selectedTerm.isBlank()) {
+        val year = selectedYear
+        val term = selectedTerm
+        if (year.isBlank() || term.isBlank()) {
             addLog(R.string.qidi_log_select_term_first, SyncLogType.WARNING)
             return
         }
+        activeExtraction?.let { finishExtraction(it) }
+        val request = Any()
+        termApplication = request
+        fun current() = termApplication === request &&
+            ownsDocument(document.browser, document.epoch, document.url)
         // 学期显示值映射：修复部分教务系统学期值为 3/12 的显示问题
         fun mapTermDisplay(value: String, label: String): String {
             if (label.isNotBlank() && label != value) return label
@@ -446,14 +549,15 @@ fun QidiAutoSyncScreen(
         }
         scope.launch {
             try {
+                if (!current()) return@launch
                 val js = """
                 (function(){
                   try{
                     // 修复：同时兼容 id 与 name 的学年学期下拉框
                     var y=document.querySelector('#xnm') || document.querySelector('select[name="xnm"]');
                     var t=document.querySelector('#xqm') || document.querySelector('select[name="xqm"]');
-                    if(y){ y.value='${escapeJs(selectedYear)}'; }
-                    if(t){ t.value='${escapeJs(selectedTerm)}'; }
+                    if(y){ y.value='${escapeJs(year)}'; }
+                    if(t){ t.value='${escapeJs(term)}'; }
                     if(y){
                       var e=document.createEvent('HTMLEvents');
                       e.initEvent('change', true, false);
@@ -468,15 +572,16 @@ fun QidiAutoSyncScreen(
                   }catch(e){ return 'fail'; }
                 })();
             """.trimIndent()
-                val res = suspendEvaluateJs(wv, js)
+                val res = suspendEvaluateJs(document.browser, js, ::current)
+                if (!current()) return@launch
                 val txt = parseJsReturn(res)
                 if (txt == "ok") {
-                    targetYear = selectedYear
-                    targetTerm = selectedTerm
-                    val yearLabel = availableYears.firstOrNull { it.first == selectedYear }?.second ?: selectedYear
-                    val termLabel = availableTerms.firstOrNull { it.first == selectedTerm }?.second ?: selectedTerm
+                    targetYear = year
+                    targetTerm = term
+                    val yearLabel = availableYears.firstOrNull { it.first == year }?.second ?: year
+                    val termLabel = availableTerms.firstOrNull { it.first == term }?.second ?: term
                     appliedYearLabel = yearLabel
-                    appliedTermLabel = mapTermDisplay(selectedTerm, termLabel)
+                    appliedTermLabel = mapTermDisplay(term, termLabel)
                     addLog(R.string.qidi_log_term_applied, SyncLogType.SUCCESS)
                     onApplied()
                 } else {
@@ -485,12 +590,16 @@ fun QidiAutoSyncScreen(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
-                addLog(R.string.qidi_log_term_apply_failed, SyncLogType.WARNING)
+                if (current()) addLog(R.string.qidi_log_term_apply_failed, SyncLogType.WARNING)
+            } finally {
+                if (termApplication === request) termApplication = null
             }
         }
     }
 
     fun startSyncFlow() {
+        if (loading) return
+        activeExtraction?.let { finishExtraction(it) }
         scope.launch {
             try {
             viewModel.resetSyncTarget()
@@ -559,7 +668,7 @@ fun QidiAutoSyncScreen(
             selectableOptionsFetchJob?.cancel()
             pageStatePollingJob?.cancel()
             addressBar = normalized
-            wv.loadUrl(normalized)
+            loadSyncPage(wv, normalized)
             addLog(R.string.qidi_log_endpoint_loading, SyncLogType.INFO)
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -574,230 +683,15 @@ fun QidiAutoSyncScreen(
         }
     }
 
-    fun startExtractFlow() {
-        scope.launch {
-            // 若用户直接进入提取步骤，兜底创建任务，避免漏记统计
-            showProgressDialog = true
-            currentStep = "注入脚本并提取课程"
-            addLog(R.string.qidi_log_extract_start, SyncLogType.ACTION)
-            loading = true
-            subTitle = "正在提取课程..."
-            val wv = webView ?: run {
-                loading = false
-                subTitle = "WebView 未初始化"
-                currentStep = "WebView 未初始化"
-                addLog(R.string.qidi_progress_web_unavailable, SyncLogType.ERROR)
-                reportError("WebView 未初始化")
-                return@launch
-            }
-            try {
-                val outputConsole = viewModel.getScriptContent("output_console.js", "js")
-                val courseUtils = viewModel.getScriptContent("course_utils.js", "js")
-                val qidiProvider = if (provider == SyncProviderType.QIDI) {
-                    // 起迪：尝试使用 provider 脚本
-                    runSuspendCatching {
-                        viewModel.getScriptContent("qidi_provider.js", "js")
-                    }.getOrNull()
-                } else null
-                addLog(R.string.qidi_log_parser_loaded, SyncLogType.INFO)
-                val js = buildString {
-                    append("(function(){try{\n")
-                    append("window.__dawnResult=null;window.__dawnReady=false;\n")
-                    append(outputConsole).append("\n;\n")
-                    append(courseUtils).append("\n;\n")
-                    if (qidiProvider != null) append(qidiProvider).append("\n;\n")
-                    if (provider == SyncProviderType.ZF) {
-                        val y = targetYear.trim()
-                        val q = targetTerm.trim()
-                        val termCode = when (q) {
-                            "1" -> "3"
-                            "2" -> "12"
-                            "3" -> "16"
-                            "12", "16" -> q
-                            else -> ""
-                        }
-                        val zfNavScript = viewModel.getScriptContent("zf_nav.js", "js")
-                            .replace("{{YEAR}}", y)
-                            .replace("{{TERM}}", termCode)
-                        append(zfNavScript).append("\n;\n")
-                    }
-                    val autoSyncExtractor = viewModel.getScriptContent("auto_sync_extractor.js", "js")
-                        .replace("{{IS_ZF}}", (provider == SyncProviderType.ZF).toString())
-                    append(autoSyncExtractor)
-                    append("\n}catch(e){window.__dawnResult=null;window.__dawnReady=true;}})();")
-                }
-                suspendEvaluateJs(wv, js)
-                addLog(R.string.qidi_log_extract_script_started, SyncLogType.ACTION)
-                var attempts = 0
-                var raw = ""
-                var cloudPreview: CloudTimetablePreview? = null
-                while (attempts < 40) {
-                    val epoch = pageEpoch
-                    val captureUrl = wv.url
-                    val r = suspendEvaluateJs(wv, "window.__dawnReady?window.__dawnResult:null")
-                    val parsed = parseJsReturn(r)
-                    if (parsed.isNotBlank()) {
-                        raw = parsed
-                        cloudPreview = captureCloudPreview(wv, epoch, captureUrl)
-                        break
-                    }
-                    if (attempts % 10 == 0) {
-                        addLog(R.string.qidi_log_page_data_wait, SyncLogType.INFO, attempts, 40)
-                    }
-                    attempts++
-                    kotlinx.coroutines.delay(300)
-                }
-                if (raw.isBlank()) {
-                    subTitle = "未能提取到有效内容，请确认已登录并处于课表页"
-                    loading = false
-                    currentStep = "未提取到有效内容"
-                    addLog(R.string.qidi_progress_no_content, SyncLogType.ERROR)
-                    reportError("未提取到有效内容")
-                    return@launch
-                }
-                addLog(R.string.qidi_log_page_data_received, SyncLogType.SUCCESS)
-                importViewModel.parseResultFromWebView(
-                    raw = raw,
-                    allowDiagnosticsUpload = true,
-                    visibleTimetableHtml = cloudPreview?.html.orEmpty(),
-                    isWebVpn = cloudPreview?.isWebVpn,
-                )
-                addLog(R.string.qidi_log_parse_started, SyncLogType.INFO)
-                var wait = 0
-                var parsed: List<ParsedCourse> = emptyList()
-                var cloudFailure: CloudParseFailurePresentation? = null
-                while (wait < 900) {
-                    val ui = importViewModel.uiState.value
-                    parsed = ui.parsedCourses
-                    if (parsed.isNotEmpty()) break
-                    when (ui.parsePipelineStage) {
-                        ParsePipelineStage.WAITING_USER_CONSENT -> {
-                            currentStep = "等待用户确认云端解析"
-                            subTitle = "解析脚本未识别课表，等待确认是否上传脱敏内容进行云端解析"
-                            if (wait % 25 == 0) {
-                                addLog(R.string.qidi_log_cloud_consent_pending, SyncLogType.WARNING)
-                            }
-                        }
-                        ParsePipelineStage.CLOUD_PARSING -> {
-                            currentStep = "云端解析中"
-                            if (wait % 25 == 0) {
-                                addLog(R.string.qidi_log_cloud_processing, SyncLogType.INFO)
-                            }
-                        }
-                        ParsePipelineStage.CLOUD_FAILED -> {
-                            cloudFailure = ui.qidiCloudFailurePresentation()
-                            break
-                        }
-                        ParsePipelineStage.LOCAL_PARSING -> {
-                            if (wait % 25 == 0) {
-                                currentStep = "本地解析中"
-                            }
-                        }
-                        else -> {
-                            if (ui.showLlmConsentDialog) {
-                                currentStep = "等待用户确认云端解析"
-                            } else if (ui.isLoading) {
-                                currentStep = "解析中"
-                            }
-                        }
-                    }
-                    if (ui.showLlmConsentDialog && ui.parsePipelineStage == ParsePipelineStage.IDLE) {
-                        currentStep = "等待用户确认云端解析"
-                    }
-                    if (wait % 10 == 0) {
-                        addLog(R.string.qidi_log_parse_wait, SyncLogType.INFO, wait, 900)
-                    }
-                    wait++
-                    kotlinx.coroutines.delay(200)
-                }
-                if (parsed.isEmpty()) {
-                    val ui = importViewModel.uiState.value
-                    val failure = cloudFailure ?: ui.qidiCloudFailurePresentation()
-                    if (failure != null) {
-                        presentCloudFailure(failure)
-                        return@launch
-                    }
-                    if (ui.parsePipelineStage == ParsePipelineStage.CLOUD_PARSING ||
-                        ui.parsePipelineStage == ParsePipelineStage.WAITING_USER_CONSENT ||
-                        ui.showLlmConsentDialog ||
-                        ui.isLoading
-                    ) {
-                        subTitle = "云端解析超时，请稍后重试"
-                        loading = false
-                        currentStep = "云端解析超时"
-                        addLog(R.string.qidi_log_cloud_timeout, SyncLogType.ERROR)
-                        reportError("云端解析等待超时")
-                        return@launch
-                    }
-                    subTitle = "解析失败或未发现课程"
-                    loading = false
-                    currentStep = "解析失败"
-                    addLog(R.string.qidi_error_parse_or_empty, SyncLogType.ERROR)
-                    reportError("解析失败或未发现课程")
-                    return@launch
-                }
-                currentStep = "对比课表"
-                addLog(R.string.qidi_log_parse_complete, SyncLogType.SUCCESS, parsed.size)
-                addLog(R.string.qidi_log_compare_start, SyncLogType.INFO)
-                pendingParsedCourses = parsed
-                val semesterId = viewModel.getCurrentSemesterId()
-                if (semesterId == null) {
-                    loading = false
-                    currentStep = "操作中止：未设置本地学期"
-                    subTitle = "请先在设置中配置当前学期"
-                    addLog(R.string.qidi_log_missing_current_term, SyncLogType.ERROR)
-                    // 丝滑收起底部面板，避免用户误判为闪退
-                    runSuspendCatching { sheetState.hide() }
-                    showProgressDialog = false
-                    showNoSemesterDialog = true
-                    return@launch
-                }
-                val existing = viewModel.getCoursesBySemester(semesterId)
-                if (existing.isEmpty()) {
-                    loading = false
-                    currentStep = "需要先导入课表"
-                    subTitle = "请先通过教务系统导入一次课表"
-                    addLog(R.string.qidi_log_initial_import_required, SyncLogType.WARNING)
-                    runSuspendCatching { sheetState.hide() }
-                    showProgressDialog = false
-                    showNeedInitialImportDialog = true
-                    return@launch
-                }
-                val preview = runSuspendCatching { viewModel.previewSyncChanges(parsed, provider) }.getOrElse {
-                    loading = false
-                    currentStep = "同步未完成"
-                    subTitle = "无法准备同步差异，请检查课表后重试"
-                    addLog(R.string.qidi_log_preview_failed, SyncLogType.ERROR)
-                    return@launch
-                }
-                loading = false
-                currentStep = if (preview.changes.isEmpty()) "课表无变动" else "等待确认同步"
-                subTitle = currentStep
-                showProgressDialog = false
-                runSuspendCatching { sheetState.hide() }
-                syncStep = SyncStep.Done
-                if (preview.changes.isEmpty()) showNoDiffDialog = true else syncPreview = preview
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                loading = false
-                subTitle = "提取失败：请重试或更换入口"
-                currentStep = "提取失败"
-                addLog(R.string.qidi_progress_extract_failed, SyncLogType.ERROR)
-                reportError("提取失败")
-            } finally {
-                loading = false
-                showProgressDialog = false
-            }
-        }
-    }
-
     fun fetchSelectableOptions() {
         val wv = webView
         if (wv == null) {
             addLog(R.string.qidi_log_webview_not_ready, SyncLogType.WARNING)
             return
         }
+        val epoch = pageEpoch
+        val url = wv.url
+        fun current() = ownsDocument(wv, epoch, url)
         selectableOptionsFetchJob?.cancel()
         selectableOptionsFetchJob = scope.launch {
             try {
@@ -830,7 +724,8 @@ fun QidiAutoSyncScreen(
                         return JSON.stringify({years:years,terms:terms,yearValue:yv,termValue:tv,url:location.href});
                       }catch(e){ return JSON.stringify({years:[],terms:[],yearValue:'',termValue:'',url:location.href||''}); }
                     })();
-                    """.trimIndent()
+                    """.trimIndent(),
+                    ::current,
                 )
                     val txt = parseJsReturn(res)
                     if (txt.isNotBlank()) {
@@ -855,7 +750,7 @@ fun QidiAutoSyncScreen(
                     }
                 }
                 addLog(R.string.qidi_log_term_options_empty, SyncLogType.WARNING)
-                triggerParseFailureFlow("未能正确读取学年学期选项")
+                triggerParseFailureFlow()
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -869,6 +764,9 @@ fun QidiAutoSyncScreen(
     fun pollPageStateIfNeeded() {
         if (syncStep != SyncStep.Login || needManualLogin || termReadFallbackTriggered) return
         val wv = webView ?: return
+        val epoch = pageEpoch
+        val url = wv.url
+        fun current() = ownsDocument(wv, epoch, url)
         pageStatePollingJob?.cancel()
         pageStatePollingJob = scope.launch {
             try {
@@ -945,7 +843,8 @@ fun QidiAutoSyncScreen(
                         });
                       }catch(e){ return JSON.stringify({hasSelect:false, hasTable:false, wrong:false, yzm:false, hasMenu:false}); }
                     })();
-                    """.trimIndent()
+                    """.trimIndent(),
+                    ::current,
                 )
                 val txt = parseJsReturn(res)
                 val hasSelect = txt.contains("\"hasSelect\":true")
@@ -981,7 +880,7 @@ fun QidiAutoSyncScreen(
                 
                 if (hasMenu) {
                     val openMenuJs = viewModel.getScriptContent("zf_open_menu.js", "js")
-                    suspendEvaluateJs(wv, openMenuJs)
+                    suspendEvaluateJs(wv, openMenuJs, ::current)
                 }
 
                     kotlinx.coroutines.delay(1000)
@@ -1013,190 +912,264 @@ fun QidiAutoSyncScreen(
         return parseJsReturn(result)
     }
 
-    suspend fun awaitParseResult(): List<ParsedCourse> {
-        var wait = 0
-        var parsed: List<ParsedCourse> = emptyList()
-        var cloudFailure: CloudParseFailurePresentation? = null
-        while (wait < 900) {
-            val ui = importViewModel.uiState.value
-            parsed = ui.parsedCourses
-            if (parsed.isNotEmpty()) break
-            when (ui.parsePipelineStage) {
-                ParsePipelineStage.WAITING_USER_CONSENT -> {
-                    currentStep = "等待用户确认云端解析"
-                    subTitle = "解析脚本未识别课表，等待确认是否上传脱敏内容进行云端解析"
-                    if (wait % 25 == 0) {
-                        addLog(R.string.qidi_log_cloud_consent_pending, SyncLogType.WARNING)
-                    }
-                }
-                ParsePipelineStage.CLOUD_PARSING -> {
-                    currentStep = "云端解析中"
-                    if (wait % 25 == 0) {
-                        addLog(R.string.qidi_log_cloud_processing, SyncLogType.INFO)
-                    }
-                }
-                ParsePipelineStage.CLOUD_FAILED -> {
-                    cloudFailure = ui.qidiCloudFailurePresentation()
-                    break
-                }
-                ParsePipelineStage.LOCAL_PARSING -> {
-                    if (wait % 25 == 0) {
-                        currentStep = "本地解析中"
-                    }
-                }
-                else -> {
-                    if (ui.showLlmConsentDialog) {
-                        currentStep = "等待用户确认云端解析"
-                    } else if (ui.isLoading) {
-                        currentStep = "解析中"
-                    }
-                }
+    suspend fun awaitParseResult(extraction: QidiExtraction): List<ParsedCourse> {
+        currentStep = "本地解析中"
+        val finished = withTimeoutOrNull(180_000) {
+            importViewModel.uiState.first {
+                !ownsExtraction(extraction) ||
+                    importViewModel.qidiParseState(extraction.owner)?.isLoading == false
             }
-            if (ui.showLlmConsentDialog && ui.parsePipelineStage == ParsePipelineStage.IDLE) {
-                currentStep = "等待用户确认云端解析"
-            }
-            if (wait % 10 == 0) {
-                addLog(R.string.qidi_log_parse_wait, SyncLogType.INFO, wait, 900)
-            }
-            wait++
-            kotlinx.coroutines.delay(200)
         }
-        if (parsed.isNotEmpty()) {
-            return parsed
-        }
-        val ui = importViewModel.uiState.value
-        val failure = cloudFailure ?: ui.qidiCloudFailurePresentation()
-        if (failure != null) {
-            presentCloudFailure(failure)
-            return emptyList()
-        }
-        if (
-            ui.parsePipelineStage == ParsePipelineStage.CLOUD_PARSING ||
-            ui.parsePipelineStage == ParsePipelineStage.WAITING_USER_CONSENT ||
-            ui.showLlmConsentDialog ||
-            ui.isLoading
-        ) {
-            subTitle = "云端解析超时，请稍后重试"
-            loading = false
-            currentStep = "云端解析超时"
-            addLog(R.string.qidi_log_cloud_timeout, SyncLogType.ERROR)
-            reportError("云端解析等待超时")
-            return emptyList()
-        }
-        subTitle = "解析失败或未发现课程"
+        if (!ownsExtraction(extraction)) return emptyList()
+        if (finished != null && finished.parsedCourses.isNotEmpty()) return finished.parsedCourses
         loading = false
         currentStep = "解析失败"
+        subTitle = if (finished == null) "本地解析超时，请重试" else "解析失败或未发现课程"
         addLog(R.string.qidi_error_parse_or_empty, SyncLogType.ERROR)
-        reportError("解析失败或未发现课程")
+        reportError(subTitle, extraction.document, extraction.retryEntry)
         return emptyList()
     }
 
-    suspend fun handleParsedCourses(parsed: List<ParsedCourse>) {
+    suspend fun handleParsedCourses(extraction: QidiExtraction, parsed: List<ParsedCourse>) {
+        if (!ownsExtraction(extraction)) return
         currentStep = "对比课表"
         addLog(R.string.qidi_log_parse_complete, SyncLogType.SUCCESS, parsed.size)
         addLog(R.string.qidi_log_compare_start, SyncLogType.INFO)
         pendingParsedCourses = parsed
         val semesterId = viewModel.getCurrentSemesterId()
+        if (!ownsExtraction(extraction)) return
         if (semesterId == null) {
             loading = false
             currentStep = "操作中止：未设置本地学期"
             subTitle = "请先在设置中配置当前学期"
             addLog(R.string.qidi_log_missing_current_term, SyncLogType.ERROR)
             runSuspendCatching { sheetState.hide() }
-            showProgressDialog = false
+            if (!ownsExtraction(extraction)) return
+            setExtractionProgress(extraction, false)
             showNoSemesterDialog = true
             return
         }
         val currentSemesterId = semesterId
         val existing = viewModel.getCoursesBySemester(currentSemesterId)
+        if (!ownsExtraction(extraction)) return
         if (existing.isEmpty()) {
             loading = false
             currentStep = "需要先导入课表"
             subTitle = "请先通过教务系统导入一次课表"
             addLog(R.string.qidi_log_initial_import_required, SyncLogType.WARNING)
             runSuspendCatching { sheetState.hide() }
-            showProgressDialog = false
+            if (!ownsExtraction(extraction)) return
+            setExtractionProgress(extraction, false)
             showNeedInitialImportDialog = true
             return
         }
         val preview = runSuspendCatching { viewModel.previewSyncChanges(parsed, provider) }.getOrElse {
+            if (!ownsExtraction(extraction)) return
             loading = false
             currentStep = "同步未完成"
             subTitle = "无法准备同步差异，请检查课表后重试"
             addLog(R.string.qidi_log_preview_failed, SyncLogType.ERROR)
-            showProgressDialog = false
             runSuspendCatching { sheetState.hide() }
             return
         }
+        if (!ownsExtraction(extraction)) return
         loading = false
         currentStep = if (preview.changes.isEmpty()) "课表无变动" else "等待确认同步"
         subTitle = currentStep
-        showProgressDialog = false
         runSuspendCatching { sheetState.hide() }
+        if (!ownsExtraction(extraction)) return
+        setExtractionProgress(extraction, false)
         syncStep = SyncStep.Done
-        if (preview.changes.isEmpty()) showNoDiffDialog = true else syncPreview = preview
+        if (preview.changes.isEmpty()) showNoDiffDialog = true else syncPreview = QidiScopedPreview(extraction, preview)
     }
 
-    triggerParseFailureFlow = { reason ->
-        val wv = webView
-        if (wv == null) {
+    fun canRetryExtraction(document: QidiRetryDocument, entry: QidiRetryEntry): Boolean {
+        val live = importViewModel.uiState.value
+        return ownsExtractionDocument(document) &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            autoUpdateSupported && syncStep == entry.step && !loading && !needManualLogin &&
+            activeExtraction == null && termApplication == null && !live.isLoading
+    }
+
+    fun startExtractFlow(expected: QidiRetryDocument? = null) {
+        val live = importViewModel.uiState.value
+        if (loading || activeExtraction != null || termApplication != null || live.isLoading) return
+        if (expected != null && !canRetryExtraction(expected, QidiRetryEntry.ManualExtraction)) return
+        val document = expected ?: captureExtractionDocument()
+        if (document == null) {
+            reportError(if (webView == null) "WebView 未初始化" else "未提取到有效内容")
+            return
+        }
+        val extraction = QidiExtraction(document, QidiRetryEntry.ManualExtraction)
+        activeExtraction = extraction
+        selectableOptionsFetchJob?.cancel()
+        pageStatePollingJob?.cancel()
+        syncNotice = null
+        setExtractionProgress(extraction, true)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val wv = document.browser
+            fun current() = ownsExtraction(extraction)
+            try {
+                if (!current()) return@launch
+                currentStep = "注入脚本并提取课程"
+                subTitle = "正在提取课程..."
+                addLog(R.string.qidi_log_extract_start, SyncLogType.ACTION)
+                val outputConsole = viewModel.getScriptContent("output_console.js", "js")
+                val courseUtils = viewModel.getScriptContent("course_utils.js", "js")
+                val qidiProvider = if (provider == SyncProviderType.QIDI) {
+                    // 起迪：尝试使用 provider 脚本
+                    runSuspendCatching {
+                        viewModel.getScriptContent("qidi_provider.js", "js")
+                    }.getOrNull()
+                } else null
+                addLog(R.string.qidi_log_parser_loaded, SyncLogType.INFO)
+                val js = buildString {
+                    append("(function(){try{\n")
+                    append("window.__dawnResult=null;window.__dawnReady=false;\n")
+                    append(outputConsole).append("\n;\n")
+                    append(courseUtils).append("\n;\n")
+                    if (qidiProvider != null) append(qidiProvider).append("\n;\n")
+                    if (provider == SyncProviderType.ZF) {
+                        val y = document.year.trim()
+                        val q = document.term.trim()
+                        val termCode = when (q) {
+                            "1" -> "3"
+                            "2" -> "12"
+                            "3" -> "16"
+                            "12", "16" -> q
+                            else -> ""
+                        }
+                        val zfNavScript = viewModel.getScriptContent("zf_nav.js", "js")
+                            .replace("{{YEAR}}", y)
+                            .replace("{{TERM}}", termCode)
+                        append(zfNavScript).append("\n;\n")
+                    }
+                    val autoSyncExtractor = viewModel.getScriptContent("auto_sync_extractor.js", "js")
+                        .replace("{{IS_ZF}}", (provider == SyncProviderType.ZF).toString())
+                    append(autoSyncExtractor)
+                    append("\n}catch(e){window.__dawnResult=null;window.__dawnReady=true;}})();")
+                }
+                if (!current()) return@launch
+                suspendEvaluateJs(wv, js, ::current)
+                if (!current()) return@launch
+                addLog(R.string.qidi_log_extract_script_started, SyncLogType.ACTION)
+                var attempts = 0
+                var raw = ""
+                while (attempts < 40 && current()) {
+                    val r = suspendEvaluateJs(wv, "window.__dawnReady?window.__dawnResult:null", ::current)
+                    if (!current()) return@launch
+                    val parsed = parseJsReturn(r)
+                    if (parsed.isNotBlank()) {
+                        raw = parsed
+                        break
+                    }
+                    if (attempts % 10 == 0) {
+                        addLog(R.string.qidi_log_page_data_wait, SyncLogType.INFO, attempts, 40)
+                    }
+                    attempts++
+                    kotlinx.coroutines.delay(300)
+                }
+                if (!current()) return@launch
+                if (raw.isBlank()) {
+                    subTitle = "未能提取到有效内容，请确认已登录并处于课表页"
+                    loading = false
+                    currentStep = "未提取到有效内容"
+                    addLog(R.string.qidi_progress_no_content, SyncLogType.ERROR)
+                    reportError("未提取到有效内容", document)
+                    return@launch
+                }
+                addLog(R.string.qidi_log_page_data_received, SyncLogType.SUCCESS)
+                if (!importViewModel.parseResultFromWebView(
+                        owner = extraction.owner,
+                        sourceUrl = document.url,
+                        raw = raw,
+                    )
+                ) return@launch
+                addLog(R.string.qidi_log_parse_started, SyncLogType.INFO)
+                val parsed = awaitParseResult(extraction)
+                if (parsed.isNotEmpty() && current()) handleParsedCourses(extraction, parsed)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                if (!current()) return@launch
+                subTitle = "提取失败：请重试或更换入口"
+                currentStep = "提取失败"
+                addLog(R.string.qidi_progress_extract_failed, SyncLogType.ERROR)
+                reportError("提取失败", document)
+            } finally {
+
+                if (syncPreview?.extraction !== extraction) finishExtraction(extraction, cancelJob = false)
+            }
+        }
+        extraction.job = job
+        job.start()
+    }
+
+    fun startTermOptionsFallback(expected: QidiRetryDocument? = null) {
+        val entry = QidiRetryEntry.TermOptionsFallback
+        if (expected != null && !canRetryExtraction(expected, entry)) return
+        val reason = "未能正确读取学年学期选项"
+        val document = expected ?: captureExtractionDocument()
+        if (document == null) {
             addLog(R.string.qidi_log_parse_recovery_webview_unavailable, SyncLogType.ERROR)
             reportError(reason)
-        } else if (termReadFallbackTriggered) {
+        } else if ((expected == null && termReadFallbackTriggered) || activeExtraction != null || termApplication != null) {
             addLog(R.string.qidi_log_parse_recovery_running, SyncLogType.INFO)
         } else {
             termReadFallbackTriggered = true
             selectableOptionsFetchJob?.cancel()
             pageStatePollingJob?.cancel()
-            scope.launch {
+            val extraction = QidiExtraction(document, entry)
+            activeExtraction = extraction
+            setExtractionProgress(extraction, true)
+            val job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    loading = true
-                    showProgressDialog = true
+                    if (!ownsExtraction(extraction)) return@launch
                     currentStep = "采集页面内容"
                     subTitle = reason
                     addLog(R.string.qidi_log_parse_after_term_failure, SyncLogType.WARNING)
                     importViewModel.updateWebUrl(addressBar)
-                    val epoch = pageEpoch
-                    val captureUrl = wv.url
                     val rawHtml = captureCurrentPageHtml()
+                    if (!ownsExtraction(extraction)) return@launch
                     if (rawHtml.isBlank()) {
                         loading = false
                         currentStep = "无法读取页面内容"
                         subTitle = "页面内容读取失败，请稍后重试"
                         addLog(R.string.qidi_error_page_content, SyncLogType.ERROR)
-                        reportError("页面内容读取失败，无法触发解析失败流程")
+                        reportError("页面内容读取失败，无法触发解析失败流程", document, entry)
                         return@launch
                     }
-                    val cloudPreview = captureCloudPreview(wv, epoch, captureUrl)
-                    importViewModel.parseResultFromWebView(
-                        raw = rawHtml,
-                        allowDiagnosticsUpload = true,
-                        failureTypeHint = "parser_empty",
-                        forceCloudRepair = true,
-                        visibleTimetableHtml = cloudPreview?.html.orEmpty(),
-                        isWebVpn = cloudPreview?.isWebVpn,
-                    )
+                    if (!ownsExtraction(extraction)) return@launch
+                    if (!importViewModel.parseResultFromWebView(
+                            owner = extraction.owner,
+                            sourceUrl = document.url,
+                            raw = rawHtml,
+                        )
+                    ) return@launch
                     addLog(R.string.qidi_log_page_sent_to_parser, SyncLogType.INFO)
-                    val parsed = awaitParseResult()
-                    if (parsed.isNotEmpty()) {
-                        handleParsedCourses(parsed)
+                    val parsed = awaitParseResult(extraction)
+                    if (parsed.isNotEmpty() && ownsExtraction(extraction)) {
+                        handleParsedCourses(extraction, parsed)
                     }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (_: Exception) {
+                    if (!ownsExtraction(extraction)) return@launch
                     loading = false
                     showProgressDialog = false
                     currentStep = "解析失败流程异常"
                     subTitle = "无法完成解析失败处理"
                     addLog(R.string.qidi_progress_parse_flow_failed, SyncLogType.ERROR)
-                    reportError("解析失败流程异常")
+                    reportError("解析失败流程异常", document, entry)
                 } finally {
-                    loading = false
-                    showProgressDialog = false
+                    if (syncPreview?.extraction !== extraction) finishExtraction(extraction, cancelJob = false)
                 }
             }
+            extraction.job = job
+            job.start()
         }
     }
+    triggerParseFailureFlow = { startTermOptionsFallback() }
 
     LaunchedEffect(provider) {
         appendLog(SyncLogType.INFO) { resources ->
@@ -1257,8 +1230,10 @@ fun QidiAutoSyncScreen(
             )
         }
     ) { paddingValues ->
-        syncNotice?.let { notice ->
-            val dismiss = { syncNotice = null }
+        syncNotice?.takeIf { it.document?.let(::ownsExtractionDocument) != false }?.let { notice ->
+            val dismiss = { if (syncNotice === notice) syncNotice = null }
+            val retryEntry = notice.retryEntry
+            val retryDocument = notice.document?.takeIf { retryEntry != null && canRetryExtraction(it, retryEntry) }
             val copyLabel = stringResource(R.string.qidi_error_copy)
             val retryable = notice.kind == QidiNoticeKind.CLOUD_RETRY
             val diagnosticOnly = notice.kind == QidiNoticeKind.CLOUD_DIAGNOSTIC
@@ -1279,6 +1254,20 @@ fun QidiAutoSyncScreen(
                 actions = { enabled ->
                     TextButton(onClick = dismiss, enabled = enabled) {
                         Text(stringResource(R.string.qidi_panel_close))
+                    }
+                    if (retryDocument != null && retryEntry != null) {
+                        TextButton(
+                            enabled = enabled,
+                            onClick = {
+                                if (syncNotice === notice && canRetryExtraction(retryDocument, retryEntry)) {
+                                    dismiss()
+                                    when (retryEntry) {
+                                        QidiRetryEntry.ManualExtraction -> startExtractFlow(retryDocument)
+                                        QidiRetryEntry.TermOptionsFallback -> startTermOptionsFallback(retryDocument)
+                                    }
+                                }
+                            },
+                        ) { Text(stringResource(R.string.qidi_extract_start)) }
                     }
                     Button(
                         enabled = enabled,
@@ -1346,7 +1335,7 @@ fun QidiAutoSyncScreen(
                             selectableOptionsFetchJob?.cancel()
                             pageStatePollingJob?.cancel()
                             addressBar = url
-                            wv.loadUrl(url)
+                            loadSyncPage(wv, url)
                             addLog(R.string.qidi_log_endpoint_opened_manually, SyncLogType.ACTION)
                             showEndpointDialog = false
                         },
@@ -1377,33 +1366,42 @@ fun QidiAutoSyncScreen(
                 }
             }
         }
-        syncPreview?.let { preview ->
+        syncPreview?.takeIf { ownsExtraction(it.extraction) }?.let { scopedPreview ->
+            val (extraction, preview) = scopedPreview
             ImportChangesDialog(
                 preview = preview,
                 target = preview.request.semester.name,
                 allowSelection = true,
-                onDismiss = { syncPreview = null },
-                onConfirm = { selected ->
+                onDismiss = { if (syncPreview === scopedPreview) finishExtraction(extraction) },
+                onConfirm = confirm@{ selected ->
+                    if (syncPreview !== scopedPreview || !ownsExtraction(extraction) || loading) return@confirm
                     syncPreview = null
-                    scope.launch {
-                        val action = runQidiUiAction(
-                            setBusy = { busy -> loading = busy; showProgressDialog = busy },
-                        ) { viewModel.commitSyncChanges(preview, selected) }
-                        when (val result = action.getOrNull()) {
-                            is ImportChangeResult.Committed -> {
-                                currentStep = "同步完成"
-                                subTitle = "已应用 ${result.changedCourseCount} 项变更"
-                                undoFeedbackRes = null
-                                appliedSync = result
+                    setExtractionProgress(extraction, true)
+                    val job = scope.launch(start = CoroutineStart.LAZY) {
+                        try {
+                            if (!ownsExtraction(extraction)) return@launch
+                            val action = runSuspendCatching { viewModel.commitSyncChanges(preview, selected, extraction.owner) }
+                            if (!ownsExtraction(extraction)) return@launch
+                            when (val result = action.getOrNull()) {
+                                is ImportChangeResult.Committed -> {
+                                    currentStep = "同步完成"
+                                    subTitle = "已应用 ${result.changedCourseCount} 项变更"
+                                    undoFeedbackRes = null
+                                    appliedSync = result
+                                }
+                                ImportChangeResult.NoChanges -> showNoDiffDialog = true
+                                else -> {
+                                    currentStep = "同步未完成"
+                                    subTitle = "写入失败，请重新获取并检查差异"
+                                    addLog(R.string.qidi_log_sync_write_failed, SyncLogType.ERROR)
+                                }
                             }
-                            ImportChangeResult.NoChanges -> showNoDiffDialog = true
-                            else -> {
-                                currentStep = "同步未完成"
-                                subTitle = "写入失败，请重新获取并检查差异"
-                                addLog(R.string.qidi_log_sync_write_failed, SyncLogType.ERROR)
-                            }
+                        } finally {
+                            finishExtraction(extraction, cancelJob = false)
                         }
                     }
+                    extraction.job = job
+                    job.start()
                 },
             )
         }
@@ -1646,12 +1644,15 @@ fun QidiAutoSyncScreen(
                                     shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
                                     onClick = {
                                         val wv = webView ?: return@OutlinedButton
+                                        val epoch = pageEpoch
+                                        val url = wv.url
+                                        fun current() = ownsDocument(wv, epoch, url)
                                         scope.launch {
                                             try {
                                                 val clickJs = viewModel.getScriptContent("zf_refresh_captcha_click.js", "js")
-                                                suspendEvaluateJs(wv, clickJs)
+                                                suspendEvaluateJs(wv, clickJs, ::current)
                                                 val srcJs = viewModel.getScriptContent("zf_refresh_captcha_src.js", "js")
-                                                val res = suspendEvaluateJs(wv, srcJs)
+                                                val res = suspendEvaluateJs(wv, srcJs, ::current)
                                                 val src = parseJsReturn(res).replace("\\/", "/")
                                                 if (src.isNotBlank()) {
                                                     captchaUrl = src
@@ -1676,11 +1677,14 @@ fun QidiAutoSyncScreen(
                                         }
                                         val wv = webView ?: return@Button
                                         val safe = escapeJs(code)
+                                        val epoch = pageEpoch
+                                        val url = wv.url
+                                        fun current() = ownsDocument(wv, epoch, url)
                                         scope.launch {
                                             try {
                                                 val baseJs = viewModel.getScriptContent("zf_submit_captcha.js", "js")
                                                 val js = baseJs.replace("{{CAPTCHA_CODE}}", safe)
-                                                suspendEvaluateJs(wv, js)
+                                                suspendEvaluateJs(wv, js, ::current)
                                                 addLog(R.string.qidi_log_captcha_submitted, SyncLogType.ACTION)
                                             } catch (cancellation: CancellationException) {
                                                 throw cancellation
@@ -1851,17 +1855,22 @@ fun QidiAutoSyncScreen(
                     .size(1.dp)
                     .alpha(0f),
                 onWebViewReady = { wv ->
+                    invalidateDocument()
                     webView = wv
                     webUserAgent = wv.settings.userAgentString
                     addLog(R.string.qidi_log_webview_ready, SyncLogType.INFO)
                 },
+                onDocumentInvalidated = { view -> if (webView === view) invalidateDocument() },
+                onWebViewReleased = { view ->
+                    if (webView === view) {
+                        invalidateDocument()
+                        webView = null
+                    }
+                },
                 onPageStarted = { url ->
-                    pageEpoch++
-                    val fallbackFlowActive = termReadFallbackTriggered && (
-                        importUiState.showLlmConsentDialog ||
-                            importUiState.isLoading ||
-                            importUiState.parsePipelineStage != ParsePipelineStage.IDLE
-                        )
+                    invalidateDocument()
+                    val live = importViewModel.uiState.value
+                    val fallbackFlowActive = termReadFallbackTriggered && live.isLoading
                     if (!fallbackFlowActive) {
                         loading = true
                     }
@@ -1879,19 +1888,19 @@ fun QidiAutoSyncScreen(
                     // WebView 回调 URL 是浏览器实际完成加载的地址；绝不能信任页面脚本
                     // 返回的 location.href 来决定是否注入密码或更新绑定入口。
                     val currentWebViewUrl = wv.url?.takeIf(String::isNotBlank) ?: callbackUrl
+                    val finishedEpoch = pageEpoch
+                    fun current() = ownsDocument(wv, finishedEpoch, currentWebViewUrl) &&
+                        activeExtraction?.ownsProgress != true
+                    if (!current()) return@WebViewBox
                     if (currentWebViewUrl.isNotBlank()) {
                         addressBar = currentWebViewUrl
                         importViewModel.updateWebUrl(currentWebViewUrl)
                     }
-                    val fallbackFlowActive = termReadFallbackTriggered && (
-                        importUiState.showLlmConsentDialog ||
-                            importUiState.isLoading ||
-                            importUiState.parsePipelineStage != ParsePipelineStage.IDLE
-                        )
-                    if (!fallbackFlowActive) {
+                    val fallbackFlowActive = termReadFallbackTriggered && importUiState.isLoading
+                    if (!fallbackFlowActive && activeExtraction?.ownsProgress != true) {
                         loading = false
                     }
-                    if (showProgressDialog && !fallbackFlowActive) {
+                    if (showProgressDialog && !fallbackFlowActive && activeExtraction?.ownsProgress != true) {
                         currentStep = "页面加载完成"
                         addLog(R.string.qidi_progress_page_loaded)
                     }
@@ -1901,9 +1910,9 @@ fun QidiAutoSyncScreen(
                             try {
                                 val pageStateScript = viewModel.getScriptContent("zf_page_state.js", "js")
                                 val res = suspendEvaluateJs(
-                                    wv,
-                                    pageStateScript
+                                    wv, pageStateScript, ::current,
                                 )
+                                if (!current()) return@launch
                                 val txt = parseJsReturn(res)
                                 val wrong = txt.contains("\"wrong\":true")
                                 val yzm = txt.contains("\"yzm\":true")
@@ -1933,7 +1942,7 @@ fun QidiAutoSyncScreen(
                                         triedJwglxtFallback = true
                                         endpointCheckFailed = false
                                         addressBar = fallbackUrl
-                                        wv.loadUrl(fallbackUrl)
+                                        loadSyncPage(wv, fallbackUrl)
                                         if (showProgressDialog) {
                                             currentStep = "尝试 /jwglxt 入口"
                                             addLog(R.string.qidi_log_login_portal_try_path, SyncLogType.ACTION)
@@ -1976,7 +1985,8 @@ fun QidiAutoSyncScreen(
                                                 addLog(R.string.qidi_log_autofill_invalid_portal, SyncLogType.WARNING)
                                             }
                                         } else {
-                                            val result = parseJsReturn(suspendEvaluateJs(wv, guardedScript))
+                                            val result = parseJsReturn(suspendEvaluateJs(wv, guardedScript, ::current))
+                                            if (!current()) return@launch
                                             if (result == "autofill_origin_mismatch") {
                                                 if (showProgressDialog) {
                                                     addLog(R.string.qidi_log_autofill_redirected, SyncLogType.INFO)
@@ -2005,7 +2015,7 @@ fun QidiAutoSyncScreen(
                                 if (!needManualLogin && !isKebiao && !hasSelect && (hasMenu || loggedIn)) {
                                     if (currentWebViewUrl.isNotBlank() && currentWebViewUrl != lastZfMenuJumpUrl) {
                                         val openMenuJs = viewModel.getScriptContent("zf_open_menu.js", "js")
-                                        suspendEvaluateJs(wv, openMenuJs)
+                                        suspendEvaluateJs(wv, openMenuJs, ::current)
                                         lastZfMenuJumpUrl = currentWebViewUrl
                                         addLog(R.string.qidi_log_timetable_page_opening, SyncLogType.ACTION)
                                     }
@@ -2072,7 +2082,8 @@ fun QidiAutoSyncScreen(
                                                 addLog(R.string.qidi_log_autofill_invalid_portal, SyncLogType.WARNING)
                                             }
                                         } else {
-                                            val result = parseJsReturn(suspendEvaluateJs(wv, guardedScript))
+                                            val result = parseJsReturn(suspendEvaluateJs(wv, guardedScript, ::current))
+                                            if (!current()) return@launch
                                             if (result == "autofill_origin_mismatch") {
                                                 if (showProgressDialog) {
                                                     addLog(R.string.qidi_log_autofill_redirected, SyncLogType.INFO)
@@ -2089,7 +2100,8 @@ fun QidiAutoSyncScreen(
                                     }
                                 }
                                 val stateJs = viewModel.getScriptContent("zf_check_table_state.js", "js")
-                                val res = suspendEvaluateJs(wv, stateJs)
+                                val res = suspendEvaluateJs(wv, stateJs, ::current)
+                                if (!current()) return@launch
                                 val txt = parseJsReturn(res)
                                 val hasSelect = txt.contains("\"hasSelect\":true")
                                 val hasTable = txt.contains("\"hasTable\":true")
@@ -2764,6 +2776,8 @@ private fun WebViewBox(
     provider: SyncProviderType,
     modifier: Modifier = Modifier,
     onWebViewReady: (WebView) -> Unit,
+    onDocumentInvalidated: (WebView) -> Unit,
+    onWebViewReleased: (WebView) -> Unit,
     onPageStarted: (String) -> Unit = {},
     onPageTitle: (String) -> Unit,
     onPageFinished: (WebView, String) -> Unit = {_, _ -> },
@@ -2775,7 +2789,11 @@ private fun WebViewBox(
             modifier = modifier.padding(top = 8.dp),
             factory = { context ->
             val wv = WebView(context)
-            wv.tag = { webViewGeneration++ }
+            wv.tag = {
+                onWebViewReleased(wv)
+                onPageError("网页脚本进程已重建")
+                webViewGeneration++
+            }
             val settings = wv.settings
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -2802,15 +2820,27 @@ private fun WebViewBox(
             }
             wv.webChromeClient = WebChromeClient()
             wv.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
+                    if (view.tag != null && request.isForMainFrame) onDocumentInvalidated(view)
+                    return false
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    if (view.tag != null && url == view.url) onDocumentInvalidated(view)
+                }
+
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
-                    onPageStarted(url)
+                    if (view.tag != null) onPageStarted(url)
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
-                    onPageTitle(view.title ?: "")
-                    onPageFinished(view, url)
+                    if (view.tag != null && view.url == url) {
+                        onPageTitle(view.title ?: "")
+                        onPageFinished(view, url)
+                    }
                 }
 
                 override fun onReceivedError(
@@ -2819,7 +2849,8 @@ private fun WebViewBox(
                     error: android.webkit.WebResourceError
                 ) {
                     super.onReceivedError(view, request, error)
-                    if (request.isForMainFrame) {
+                    if (view.tag != null && request.isForMainFrame && request.url.toString() == view.url) {
+                        onDocumentInvalidated(view)
                         onPageError(error.description?.toString().orEmpty())
                     }
                 }
@@ -2830,7 +2861,8 @@ private fun WebViewBox(
                     errorResponse: android.webkit.WebResourceResponse
                 ) {
                     super.onReceivedHttpError(view, request, errorResponse)
-                    if (request.isForMainFrame) {
+                    if (view.tag != null && request.isForMainFrame && request.url.toString() == view.url) {
+                        onDocumentInvalidated(view)
                         onPageError("HTTP ${errorResponse.statusCode}")
                     }
                 }
@@ -2839,22 +2871,22 @@ private fun WebViewBox(
                     view: WebView,
                     detail: android.webkit.RenderProcessGoneDetail
                 ): Boolean {
-                    onPageError("网页脚本进程已重建")
-                    return resetWebViewAfterRendererLoss(view)
+                    return view.tag == null || resetWebViewAfterRendererLoss(view)
                 }
             }
             onWebViewReady(wv)
             wv
-            }
+            },
+            onRelease = { view ->
+                onWebViewReleased(view)
+                if (view.tag != null) {
+                    view.tag = null
+                    view.destroy()
+                }
+            },
         )
     }
 }
-
-/**
- * 挂起执行 JS 并返回字符串
- */
-private suspend fun suspendEvaluateJs(webView: WebView, script: String): String =
-    evaluateWebViewScript(webView, script)
 
 /**
  * 解析 evaluateJavascript 返回的字符串（去除引号与转义）
@@ -2982,8 +3014,12 @@ class QidiSyncViewModel @Inject constructor(
         courseRepository.getCoursesBySemester(semesterId).first()
 
     /** 按用户看到的同一预览提交勾选的 ID。 */
-    suspend fun commitSyncChanges(preview: ImportChangePreview, selected: Set<Int>): ImportChangeResult =
-        importCommitRepository.commitChanges(preview, selected).also { result ->
+    internal suspend fun commitSyncChanges(
+        preview: ImportChangePreview,
+        selected: Set<Int>,
+        owner: QidiExtractionOwner,
+    ): ImportChangeResult =
+        importCommitRepository.commitChanges(preview, selected, isCurrent = { owner.isActive }).also { result ->
             if (result is ImportChangeResult.Committed) {
                 saveLastImportBatch(application, result.batchId)
                 broadcastImportChange(application)

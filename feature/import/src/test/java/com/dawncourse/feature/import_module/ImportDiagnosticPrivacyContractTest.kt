@@ -96,6 +96,18 @@ class ImportDiagnosticPrivacyContractTest {
     }
 
     /** 读取当前模块源码；兼容从仓库根或模块目录启动测试。 */
+    @Test
+    fun qidiParsingAndPreviewAreScopedToTheSameExtraction() {
+        val source = sourceFile("QidiAutoSyncScreen.kt")
+        val model = sourceFile("ImportViewModel.kt")
+        val preview = source.substringAfter("syncPreview?.takeIf").substringBefore("if (showNoSemesterDialog)")
+        val submit = preview.indexOf("commitSyncChanges(preview, selected, extraction.owner)")
+        assertTrue(preview.indexOf("!ownsExtraction(extraction)") in 0 until submit)
+        assertTrue(source.contains("importViewModel.qidiParseState(extraction.owner)?.isLoading == false"))
+        val cancellation = model.substringAfter("fun cancelQidiParse(").substringBefore("private fun launchQidiImportRead(")
+        assertTrue(cancellation.indexOf("it.owner === owner") in 0 until cancellation.indexOf("read.job?.cancel()"))
+    }
+
     private fun sourceFile(name: String): String {
         val candidates = listOf(
             File("src/main/java/com/dawncourse/feature/import_module/$name"),
