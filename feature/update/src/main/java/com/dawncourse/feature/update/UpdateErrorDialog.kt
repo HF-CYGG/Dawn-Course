@@ -182,6 +182,8 @@ fun UpdateErrorDialog(
                 if (safeDownloadUrl != null) {
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeDownloadUrl)))
+                    }.onSuccess {
+                        close(closeDismiss)
                     }.onFailure {
                         feedback?.showToast(browserError, FeedbackKind.ERROR)
                     }
