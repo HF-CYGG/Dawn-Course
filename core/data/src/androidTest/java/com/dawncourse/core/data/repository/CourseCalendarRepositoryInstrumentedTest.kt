@@ -54,7 +54,7 @@ class CourseCalendarRepositoryInstrumentedTest {
         database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         val snapshotRuntime = scheduleMutationTestRuntime(ActiveProfileSelectionStore(context.settingsDataStore))
         calendar = CourseCalendarRepositoryImpl(database, mutationGate, ResolveCourseOccurrencesUseCase(),
-            Provider { error("本组用例不读取活动范围") }, snapshotRuntime)
+            Provider { error("本组用例不读取活动范围") }, snapshotRuntime, Provider { error("本组用例不读取有效作息") })
         courses = CourseRepositoryImpl(database.courseDao(), database, Provider { error("本组用例不读取活动范围") },
             mutationGate, snapshotRuntime)
         runBlocking {

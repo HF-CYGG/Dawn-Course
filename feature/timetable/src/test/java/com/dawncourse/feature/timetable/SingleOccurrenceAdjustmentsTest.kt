@@ -107,9 +107,63 @@ class SingleOccurrenceAdjustmentsTest {
         assertNull(parseAdjustmentTimes("08:00", "08:00"))
     }
 
+    @Test
+    fun currentScheduleMustStillMatchTheSelectedOccurrenceEvenWhenItsIdIsUnchanged() {
+        val source = on(monday, CourseCalendarPolicy()).single()
+        val current = CourseCalendarPolicy(defaultSectionTimes = listOf(SectionTime("09:00", "10:00")))
+        assertEquals(source.id, on(monday, current).single().id)
+        val staleStop = CourseAdjustmentRequest(CourseAdjustmentKind.STOP, course, source, null, monday)
+        val rejected = assertThrows(CourseAdjustmentRejected::class.java) { apply(current, staleStop) }
+        assertTrue(rejected.message.orEmpty().contains("课次已变更"))
+        assertTrue(current.occurrenceOverrides.isEmpty())
+    }
+
+    @Test
+    fun makeupAndMoveRejectTheNewYorkDstGapOnAShanghaiDevice() {
+        val effective = ZoneId.of("America/New_York")
+        val springMonday = LocalDate.parse("2027-03-08")
+        val dstSunday = springMonday.plusDays(6)
+        val springSemester = semester.copy(startDate = springMonday.atStartOfDay(effective).toInstant().toEpochMilli())
+        val policy = CourseCalendarPolicy(timeZoneId = effective.id)
+        val source = resolve(springSemester, listOf(course), springMonday, springMonday, zone, times, policy).single()
+        val missing = LocalTime.of(2, 30)
+        val validStart = LocalTime.of(3, 30)
+        val end = LocalTime.of(4, 15)
+        val move = CourseAdjustmentRequest(CourseAdjustmentKind.MOVE, course, source, null, dstSunday, start = missing, end = end)
+        val makeup = move.copy(kind = CourseAdjustmentKind.ADD, source = null)
+
+        listOf(move, makeup).forEach { request ->
+            val rejected = assertThrows(CourseAdjustmentRejected::class.java) {
+                adjustments.apply(policy, springSemester, zone, times, request, "dst-gap")
+            }
+            assertTrue(rejected.message.orEmpty().contains("学期时区"))
+            val valid = adjustments.apply(policy, springSemester, zone, times, request.copy(start = validStart), "valid")
+            val actual = resolve(springSemester, listOf(course), dstSunday, dstSunday, zone, times, valid).single()
+            assertEquals(dstSunday.atTime(validStart).atZone(effective).toInstant(), actual.startAt)
+        }
+
+        val devicePolicy = policy.copy(timeZoneId = null)
+        val accepted = adjustments.apply(devicePolicy, springSemester, zone, times, makeup, "fallback-zone")
+        val deviceOccurrence = resolve(springSemester, listOf(course), dstSunday, dstSunday, zone, times, accepted).single()
+        assertEquals(dstSunday.atTime(missing).atZone(zone).toInstant(), deviceOccurrence.startAt)
+    }
+
+    @Test
+    fun makeupUsingDatedSectionTimesAlsoRejectsTheSemesterDstGap() {
+        val date = LocalDate.parse("2027-03-14")
+        val policy = CourseCalendarPolicy(
+            timeZoneId = "America/New_York",
+            datedSectionTimes = listOf(DatedSectionTimes(date, date, listOf(SectionTime("02:30", "04:15")))),
+        )
+        val request = CourseAdjustmentRequest(CourseAdjustmentKind.ADD, course, null, null, date)
+        val rejected = assertThrows(CourseAdjustmentRejected::class.java) { apply(policy, request) }
+        assertTrue(rejected.message.orEmpty().contains("学期时区"))
+        assertTrue(policy.occurrenceOverrides.isEmpty())
+    }
+
     private fun on(date: LocalDate, policy: CourseCalendarPolicy) =
         resolve(semester, listOf(course), date, date, zone, times, policy)
 
     private fun apply(policy: CourseCalendarPolicy, request: CourseAdjustmentRequest) =
-        adjustments.apply(policy, semester, course, zone, times, request, "new")
+        adjustments.apply(policy, semester, zone, times, request, "new")
 }

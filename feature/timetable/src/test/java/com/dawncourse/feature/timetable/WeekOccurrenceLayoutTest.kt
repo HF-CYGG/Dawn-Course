@@ -343,7 +343,7 @@ class WeekOccurrenceLayoutTest {
 
         val edited = listOf(tuesday, wednesday).fold(policy) { current, date ->
             SingleOccurrenceAdjustments(resolve).apply(
-                current, semester, template, zone, times,
+                current, semester, zone, times,
                 CourseAdjustmentRequest(
                     CourseAdjustmentKind.ADD, template, null, null, date,
                     start = LocalTime.of(14, 0), end = LocalTime.of(15, 0),

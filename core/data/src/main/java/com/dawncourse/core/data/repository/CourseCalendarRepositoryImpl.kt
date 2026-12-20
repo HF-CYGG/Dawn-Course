@@ -4,10 +4,12 @@ import androidx.room.withTransaction
 import com.dawncourse.core.data.local.AppDatabase
 import com.dawncourse.core.data.local.entity.CourseCalendarEntity
 import com.dawncourse.core.data.local.entity.toDomain
+import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.CourseOccurrenceId
 import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
 import com.dawncourse.core.domain.util.runSuspendCatching
@@ -30,6 +32,7 @@ class CourseCalendarRepositoryImpl @Inject constructor(
     private val resolveOccurrences: ResolveCourseOccurrencesUseCase,
     private val profileSelectionCoordinator: Provider<ProfileSelectionCoordinator>,
     private val startupSnapshotRuntime: StartupSnapshotRuntime,
+    private val settingsRepository: Provider<SettingsRepositoryImpl>,
 ) : CourseCalendarRepository {
     override fun observePolicy(semesterId: Long): Flow<CourseCalendarPolicy> =
         database.courseCalendarDao().observe(semesterId).map { it?.decodePolicy() ?: CourseCalendarPolicy() }
@@ -63,15 +66,52 @@ class CourseCalendarRepositoryImpl @Inject constructor(
         profileId: Long,
         semesterId: Long,
         expectedProfileUuid: String,
+        expectedCourse: Course?,
         transform: (CourseCalendarPolicy) -> CourseCalendarPolicy,
+    ): Result<Unit> = withActiveCalendarTransaction(profileId, semesterId, expectedProfileUuid) {
+        if (expectedCourse != null) requireCurrentCourse(semesterId, expectedCourse)
+        updatePolicyLocked(semesterId, transform)
+    }
+
+    override suspend fun updateCoursePolicyIfScopeActive(
+        profileId: Long,
+        semesterId: Long,
+        expectedProfileUuid: String,
+        expectedCourse: Course,
+        transform: (Semester, CourseCalendarPolicy, List<SectionTime>) -> CourseCalendarPolicy,
+    ): Result<Unit> = withActiveCalendarTransaction(profileId, semesterId, expectedProfileUuid) {
+        requireCurrentCourse(semesterId, expectedCourse)
+        val semester = database.semesterDao().getSemesterById(semesterId)?.toDomain()
+            ?: throw CourseCalendarRepository.UpdateRejected("目标学期已变化，请重新打开")
+        // 全局作息写入也走当前门禁，在规则落盘前不会再变化。
+        val fallback = settingsRepository.get().readCommittedSectionTimes()
+        updatePolicyLocked(semesterId) { latest -> transform(semester, latest, fallback) }
+    }
+
+    /** 从作用域检查到读取并提交最新日历始终在同一 Room 事务中。 */
+    private suspend fun withActiveCalendarTransaction(
+        profileId: Long,
+        semesterId: Long,
+        expectedProfileUuid: String,
+        write: suspend () -> Unit,
     ): Result<Unit> = runSuspendCatching {
         val updated = profileSelectionCoordinator.get().withActiveScopeTransaction(
             profileId, semesterId, invalidateStartupSnapshot = true,
         ) { profile ->
-            check(profile.uuid == expectedProfileUuid) { "活动课表已变化，请重新打开" }
-            updatePolicyLocked(semesterId, transform)
+            if (profile.uuid != expectedProfileUuid) {
+                throw CourseCalendarRepository.UpdateRejected("活动课表已变化，请重新打开")
+            }
+            write()
         }
-        checkNotNull(updated) { "活动课表或学期已变化，请重新打开" }
+        updated ?: throw CourseCalendarRepository.UpdateRejected("活动课表或学期已变化，请重新打开")
+    }
+
+    private suspend fun requireCurrentCourse(semesterId: Long, expected: Course) {
+        if (expected.semesterId != semesterId || expected.id <= 0L ||
+            database.courseDao().getCourseById(expected.id)?.toDomain() != expected
+        ) {
+            throw CourseCalendarRepository.UpdateRejected("课程已变化，请关闭后重新选择")
+        }
     }
 
     /** 非界面调用方仍可在指定学期上保存，复用恢复门禁。 */

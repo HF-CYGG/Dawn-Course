@@ -45,19 +45,21 @@ class SingleOccurrenceAdjustments @Inject constructor(
     internal fun apply(
         policy: CourseCalendarPolicy,
         semester: Semester,
-        course: Course,
-        zone: ZoneId,
+        deviceZone: ZoneId,
         fallbackTimes: List<SectionTime>,
         request: CourseAdjustmentRequest,
         adjustmentId: String,
     ): CourseCalendarPolicy {
+        val course = request.course
+        val zone = policy.resolveZone(deviceZone)
         val source = request.source
-        if (request.kind != CourseAdjustmentKind.ADD) {
-            if (source == null || source.id.courseId != course.id) reject("请先选择要调整的实际课次")
+        if (source == null && request.kind != CourseAdjustmentKind.ADD) reject("请先选择要调整的实际课次")
+        if (source != null) {
+            // 课次 ID 在改期或更换作息后仍可保持，须比较用户看到的完整发生信息。
             val visible = resolveOccurrences(
                 semester, listOf(course), source.actualDate, source.actualDate, zone, fallbackTimes, policy,
             )
-            if (visible.none { it.id == source.id }) reject("课次已变更，请关闭后重新选择")
+            if (source !in visible) reject("课次已变更，请关闭后重新选择")
         }
         val previous = source?.let { occurrence -> policy.adjustmentFor(occurrence) }
         if (request.kind != CourseAdjustmentKind.ADD && previous != request.expected) {
@@ -105,7 +107,7 @@ class SingleOccurrenceAdjustments @Inject constructor(
         })
 
         if (request.kind == CourseAdjustmentKind.MOVE || request.kind == CourseAdjustmentKind.ADD) {
-            validateClock(zone, adjustment)
+            validateClock(zone, adjustment, course, policy.sectionTimesOn(adjustment.actualDate, fallbackTimes))
             val expectedVariant = if (adjustment.additional) "extra-${adjustment.id}" else adjustment.sourceVariant
             val changed = resolveOccurrences(
                 semester, listOf(course), adjustment.actualDate, adjustment.actualDate, zone, fallbackTimes, updated,
@@ -129,16 +131,35 @@ class SingleOccurrenceAdjustments @Inject constructor(
         return policy.copy(occurrenceOverrides = overrides)
     }
 
-    private fun validateClock(zone: ZoneId, adjustment: CourseOccurrenceOverride) {
-        val start = adjustment.startTime
-        val end = adjustment.endTime
-        if (start == null && end == null) return
-        if (start == null || end == null || start == end) reject("请填写不同的开始和结束时间，或同时留空")
+    private fun validateClock(
+        zone: ZoneId,
+        adjustment: CourseOccurrenceOverride,
+        course: Course,
+        sectionTimes: List<SectionTime>,
+    ) {
+        val explicit = adjustment.startTime != null || adjustment.endTime != null
+        val start = if (explicit) adjustment.startTime else sectionTimes.getOrNull(course.startSection - 1)
+            ?.startTime?.let(::parseSectionClock)
+        val endIndex = course.startSection.toLong() + course.duration - 2
+        val scheduledEnd = if (!explicit && endIndex in 0L until sectionTimes.size.toLong()) {
+            sectionTimes[endIndex.toInt()].endTime
+        } else null
+        // 旧作息中的 24:00 表示次日午夜，留空时仍按目标日期的有效作息检查缺口。
+        val nextMidnight = scheduledEnd == "24:00"
+        val end = when {
+            explicit -> adjustment.endTime
+            nextMidnight -> LocalTime.MIDNIGHT
+            else -> scheduledEnd?.let(::parseSectionClock)
+        }
+        if (explicit && (start == null || end == null || start == end)) {
+            reject("请填写不同的开始和结束时间，或同时留空")
+        }
+        if (start == null || end == null) return
         val startDate = adjustment.actualDate
-        val endDate = if (end < start) startDate.plusDays(1) else startDate
+        val endDate = if (nextMidnight || end < start) startDate.plusDays(1) else startDate
         if (zone.rules.getValidOffsets(startDate.atTime(start)).isEmpty() ||
             zone.rules.getValidOffsets(endDate.atTime(end)).isEmpty()
-        ) reject("所填时刻在该日期的系统时区中不存在，请调整时间")
+        ) reject("上课时刻在该日期的学期时区中不存在，请调整时间")
     }
 
     private fun reject(message: String): Nothing = throw CourseAdjustmentRejected(message)

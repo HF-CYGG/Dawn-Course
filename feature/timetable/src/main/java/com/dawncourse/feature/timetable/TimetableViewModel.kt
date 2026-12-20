@@ -241,17 +241,16 @@ class TimetableViewModel @Inject constructor(
         scope: CourseAdjustmentScope,
         request: CourseAdjustmentRequest,
         onResult: (String?) -> Unit,
-    ) = mutateCourseAdjustment(scope, onResult) { semester ->
-        val course = repository.getCourseById(request.course.id)
-            ?.takeIf { it.semesterId == semester.id }
-            ?: throw CourseAdjustmentRejected("课程已从该学期移除，请关闭后重新选择")
-        val times = settingsRepository.settings.first().sectionTimes
-        val zone = ZoneId.systemDefault()
+    ) = mutateCourseAdjustment(onResult) {
         val id = newCourseAdjustmentId()
-        val transform: (CourseCalendarPolicy) -> CourseCalendarPolicy = { policy ->
-            singleOccurrenceAdjustments.apply(policy, semester, course, zone, times, request, id)
-        }
-        transform
+        calendarRepository.updateCoursePolicyIfScopeActive(
+            profileId = scope.profileId,
+            semesterId = scope.semesterId,
+            expectedProfileUuid = scope.profileUuid,
+            expectedCourse = request.course,
+        ) { semester, policy, fallbackTimes ->
+            singleOccurrenceAdjustments.apply(policy, semester, ZoneId.systemDefault(), fallbackTimes, request, id)
+        }.getOrThrow()
     }
 
     /** 撤销只删除确认时展示的对应规则，后写的同一规则保持原样。 */
@@ -259,35 +258,33 @@ class TimetableViewModel @Inject constructor(
         scope: CourseAdjustmentScope,
         expected: CourseOccurrenceOverride,
         onResult: (String?) -> Unit,
-    ) = mutateCourseAdjustment(scope, onResult) {
-        { policy: CourseCalendarPolicy -> singleOccurrenceAdjustments.undo(policy, expected) }
+    ) = mutateCourseAdjustment(onResult) {
+        val course = repository.getCourseById(expected.courseId)?.takeIf { it.semesterId == scope.semesterId }
+            ?: throw CourseAdjustmentRejected("课程已从该学期移除，请关闭后重新选择")
+        calendarRepository.updatePolicyIfScopeActive(
+            profileId = scope.profileId,
+            semesterId = scope.semesterId,
+            expectedProfileUuid = scope.profileUuid,
+            expectedCourse = course,
+        ) { singleOccurrenceAdjustments.undo(it, expected) }.getOrThrow()
     }
 
     private fun mutateCourseAdjustment(
-        scope: CourseAdjustmentScope,
         onResult: (String?) -> Unit,
-        prepare: suspend (Semester) -> ((CourseCalendarPolicy) -> CourseCalendarPolicy),
+        commit: suspend () -> Unit,
     ) {
         viewModelScope.launch {
-            val result = runSuspendCatching {
-                val active = timetableProfileRepository.getActiveContext()
-                val semester = active?.takeIf { it.profile.id == scope.profileId && it.profile.uuid == scope.profileUuid }
-                    ?.semester?.takeIf { it.id == scope.semesterId }
-                    ?: throw CourseAdjustmentRejected("活动课表已切换，请在目标课表重新操作")
-                val transform = prepare(semester)
-                calendarRepository.updatePolicyIfScopeActive(
-                    profileId = scope.profileId,
-                    semesterId = scope.semesterId,
-                    expectedProfileUuid = scope.profileUuid,
-                    transform = transform,
-                ).getOrThrow()
-            }
+            val result = runSuspendCatching { commit() }
             result.onSuccess {
                 // 日期规则观察流负责课表与闹钟对账，桌面刷新沿用已有仓储入口。
                 runSuspendCatching { widgetUpdateRepository.triggerUpdate() }
                 onResult(null)
             }.onFailure { error ->
-                onResult((error as? CourseAdjustmentRejected)?.message ?: "未保存课次调整，请刷新课表后再试")
+                val message = when (error) {
+                    is CourseAdjustmentRejected, is CourseCalendarRepository.UpdateRejected -> error.message
+                    else -> null
+                }
+                onResult(message ?: "未保存课次调整，请刷新课表后再试")
             }
         }
     }
