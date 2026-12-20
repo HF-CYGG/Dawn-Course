@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="next_stage_tools_no_semester_title">No semester selected</string>
+    <string name="next_stage_tools_manage_timetable">Manage timetables</string>
+    <string name="next_stage_tools_back">Back</string>
+    <string name="next_stage_transfer">Share and receive timetables</string>
+    <string name="next_stage_collaboration_title">Availability</string>
+    <string name="next_stage_select_semester">Choose a semester for this timetable.</string>
+    <string name="next_stage_share_expired">File unavailable. Select it again.</string>
+    <string name="next_stage_share_checking">Checking file access…</string>
+    <string name="next_stage_share_reselect">Select the shared file again</string>
+    <string name="next_stage_share_applied">This shared file has already been imported.</string>
+    <string name="next_stage_availability_member">Classmate %1$d</string>
+    <string name="next_stage_availability_limit">This workspace has reached its member limit.</string>
+</resources>

@@ -37,6 +37,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.rememberNavController
 import com.dawncourse.core.domain.model.AppThemeMode
 import com.dawncourse.core.ui.theme.DawnTheme
+import com.dawncourse.feature.transfer.codec.DawnShareCodec
 import com.dawncourse.feature.import_module.ImportScreen
 import com.dawncourse.feature.settings.SettingsScreen
 import com.dawncourse.feature.settings.ProfileManagementScreen
@@ -190,7 +191,7 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != Intent.ACTION_VIEW && intent?.action != Intent.ACTION_SEND) return
         lifecycleScope.launch {
             runSuspendCatching { importShareInput(intent, packageName, contentResolver) }
-                .getOrNull()?.let(sharedTimetableRequests::enqueue)
+                .getOrNull()?.let { input -> sharedTimetableRequests.enqueue(input, intent.flags) }
         }
     }
     /** Splash 只在首次可渲染决策提交到 Composition 后退出。 */
@@ -534,6 +535,7 @@ class MainActivity : ComponentActivity() {
                 val scheduleRevision = successState.scheduleRevision
                 val currentTimetable by rememberUpdatedState(requireNotNull(successState.timetable))
                 val currentTimetableContext by rememberUpdatedState(successState.activeTimetableContext)
+                val activeSectionTimes by rememberUpdatedState(settings.sectionTimes)
                 SideEffect { timetableActions?.updateActiveTimetable(successState.activeTimetableContext) }
 
                 // 只在实时 Root 已取得完整稳定聚合后替换整包快照；不和快照 UI 合并状态。
@@ -672,6 +674,7 @@ class MainActivity : ComponentActivity() {
                         // Navigation Host 导航主机
                         // 管理应用内的页面跳转
                         val navController = rememberNavController()
+                        val toolsSession = remember { DawnToolsSession() }
                         val sharedRequest = sharedTimetableRequests.pending.firstOrNull()
                         var widgetCourse by remember { mutableStateOf<CourseOccurrence?>(null) }
                         val widgetRequest = pendingWidgetCourse
@@ -732,6 +735,15 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             
+                            registerNextStageDestinations(
+                                feedback = feedback,
+                                navController = navController,
+                                context = this@MainActivity,
+                                timetable = { currentTimetableContext },
+                                fallbackSectionTimes = { activeSectionTimes },
+                                sharedTimetableRequests = sharedTimetableRequests,
+                                session = toolsSession,
+                            )
                             // 导入页面
                             livePage("import") {
                                 ImportScreen(
@@ -927,9 +939,14 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(sharedRequest?.id) {
                             val id = sharedRequest?.id ?: return@LaunchedEffect
                             val current = navController.currentBackStackEntry
-                            if (current?.destination?.route != "shared_timetable/{requestId}" ||
+                            val destination = if (sharedRequest.intent.type == DawnShareCodec.MIME_TYPE) {
+                                "transfer_preview"
+                            } else {
+                                "shared_timetable"
+                            }
+                            if (current?.destination?.route != "$destination/{requestId}" ||
                                 current.arguments?.getLong("requestId") != id
-                            ) navController.navigate("shared_timetable/$id")
+                            ) navController.navigate("$destination/$id")
                         }
                         widgetCourse?.let { occurrence ->
                             CourseDetailSheet(
@@ -1167,24 +1184,8 @@ class MainActivity : ComponentActivity() {
 }
 
 /** 在配置变更期间保留尚未交付给导入页的分享，已交付的输入不再重复解析。 */
-internal class SharedTimetableRequests : ViewModel() {
-    data class Request(val id: Long, val intent: Intent)
-
-    private var nextId = 0L
-    var pending by mutableStateOf<List<Request>>(emptyList())
-        private set
-
-    fun enqueue(intent: Intent) {
-        nextId += 1
-        pending = pending + Request(nextId, intent)
-    }
-
-    fun consume(id: Long) {
-        pending = pending.filterNot { it.id == id }
-    }
-}
-
 private val TIMETABLE_FILE_MIME_TYPES = setOf(
+    DawnShareCodec.MIME_TYPE,
     "text/calendar",
     "application/ics",
     "text/csv",
@@ -1220,7 +1221,7 @@ private suspend fun importShareInput(intent: Intent?, appPackage: String, resolv
 }
 
 /** 只比较授权边界所需的 scheme 与 provider，不解析文件路径。 */
-private fun isExternalContent(uri: Uri, appPackage: String): Boolean {
+internal fun isExternalContent(uri: Uri, appPackage: String): Boolean {
     val authority = uri.authority?.substringAfterLast('@') ?: return false
     return uri.scheme == ContentResolver.SCHEME_CONTENT && authority.isNotBlank() &&
         authority != appPackage && !authority.startsWith("$appPackage.")
