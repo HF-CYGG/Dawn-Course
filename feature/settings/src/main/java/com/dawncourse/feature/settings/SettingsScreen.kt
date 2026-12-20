@@ -138,9 +138,9 @@ fun SettingsScreen(
     val lastSyncDesc by viewModel.lastSyncDescription.collectAsStateWithLifecycle()
     // WebDAV 同步状态
     val webDavCredentials by viewModel.webDavCredentials.collectAsStateWithLifecycle()
-    val webDavRemoteInfo by viewModel.webDavRemoteInfo.collectAsStateWithLifecycle()
+    val webDavPreview by viewModel.webDavPreview.collectAsStateWithLifecycle()
+    val webDavCatalog by viewModel.webDavBackupCatalog.collectAsStateWithLifecycle()
     val webDavActionResult by viewModel.webDavActionResult.collectAsStateWithLifecycle()
-    val webDavSource by viewModel.webDavSource.collectAsStateWithLifecycle()
     val webDavArchiveId by viewModel.webDavLastArchivedId.collectAsStateWithLifecycle()
     val webDavBusy by viewModel.webDavBusy.collectAsStateWithLifecycle()
     // 本地备份弹窗状态
@@ -786,13 +786,13 @@ fun SettingsScreen(
                                         SettingsPage.WebDavSync -> WebDavSyncSettingsPage(
                                             settings = settings,
                                             credentials = webDavCredentials,
-                                            remoteInfo = webDavRemoteInfo,
+                                            remotePreview = webDavPreview,
                                             actionResult = webDavActionResult,
-                                            source = webDavSource,
                                             archivedId = webDavArchiveId,
                                             busy = webDavBusy,
                                             isBusy = { viewModel.webDavBusy.value },
                                             context = context,
+                                            catalog = webDavCatalog,
                                             onSave = { server, username, password, onSaved ->
                                                 if (ownsPage()) viewModel.saveWebDavCredentials(server, username, password, guard(onSaved))
                                             },
@@ -803,13 +803,13 @@ fun SettingsScreen(
                                             onSetAutoSyncIntervalValue = { if (ownsPage()) viewModel.setWebDavAutoSyncIntervalValue(it) },
                                             onSetAutoSyncIntervalUnit = { if (ownsPage()) viewModel.setWebDavAutoSyncIntervalUnit(it) },
                                             onSetAutoSyncWifiOnly = { if (ownsPage()) viewModel.setWebDavAutoSyncWifiOnly(it) },
-                                            onRefreshRemote = guard { viewModel.refreshWebDavRemoteInfo() },
+                                            onLoadCatalog = guard { viewModel.loadWebDavBackupCatalog() },
+                                            onPreviewBackup = { if (ownsPage()) viewModel.previewWebDavBackup(it) },
                                             onUpload = { if (ownsPage()) viewModel.uploadWebDavBackup(it) },
                                             onDismissUpload = { if (ownsPage()) viewModel.dismissWebDavUpload(it) },
-                                            onPreviewCurrent = guard { viewModel.selectCurrentWebDavBackup() },
-                                            onPreviewHistory = { if (ownsPage()) viewModel.previewWebDavHistory(it) },
-                                            onPreviewVersion = { if (ownsPage()) viewModel.previewWebDavVersion(it) },
-                                            onDownload = { if (ownsPage()) viewModel.downloadWebDavBackup(it) },
+                                            onDownload = { confirmed, mode ->
+                                                if (ownsPage()) viewModel.downloadWebDavBackup(confirmed, mode)
+                                            },
                                         )
                                         SettingsPage.About -> SettingsAboutPage(
                                             versionName = versionName,

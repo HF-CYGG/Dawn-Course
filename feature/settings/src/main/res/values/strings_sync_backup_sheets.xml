@@ -11,4 +11,17 @@
     <string name="sync_sheet_all_help">覆盖课程表、学期作息与应用设置</string>
     <string name="sync_sheet_courses_warning">将以这份备份替换本机的课表、学期、调课记录及学期规则。当前应用设置会保留。恢复后无法撤销。</string>
     <string name="sync_sheet_all_warning">将以这份备份替换本机的课表、学期、调课记录、学期规则和应用设置。恢复后无法撤销。</string>
+    <string name="sync_sheet_remote">远程</string>
+    <string name="sync_sheet_unconfigured">未配置</string>
+    <string name="sync_sheet_connectivity">连通性</string>
+    <string name="sync_sheet_backup">备份</string>
+    <string name="sync_sheet_uploaded_at">上次备份 %1$s</string>
+    <string name="sync_sheet_upload_help">将当前课表和应用设置上传到云端</string>
+    <string name="sync_sheet_cloud_restore_help">从最新快照、历史版本或指定编号恢复</string>
+    <string name="sync_sheet_cloud_catalog">选择云端快照</string>
+    <string name="sync_sheet_catalog_unavailable">暂时无法读取云端快照列表。</string>
+    <string name="sync_sheet_catalog_retry">重试</string>
+    <string name="sync_sheet_preview_latest">预览服务器最新备份</string>
+    <string name="sync_sheet_preview_unavailable">无法预览此快照，请检查连接或选择其他快照。</string>
+    <string name="sync_sheet_history">历史版本</string>
 </resources>

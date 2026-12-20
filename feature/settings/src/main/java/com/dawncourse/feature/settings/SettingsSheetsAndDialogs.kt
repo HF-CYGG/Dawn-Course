@@ -1,6 +1,15 @@
 package com.dawncourse.feature.settings
 
 import android.content.ClipData
+import androidx.compose.material.icons.outlined.PersonOutline
+import com.dawncourse.core.domain.model.WebDavBackupCatalog
+import com.dawncourse.core.domain.model.WebDavBackupEntry
+import com.dawncourse.core.ui.components.DawnSyncAccountItem
+import com.dawncourse.core.ui.components.DawnUnfold
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.ui.semantics.selected
 import androidx.compose.animation.animateColorAsState
@@ -414,107 +423,40 @@ private data class CloudPreviewRequest(
     val previous: WebDavSyncResult?,
 )
 
-
-@Composable
-private fun SyncSheetNote(
-    message: String,
-    modifier: Modifier = Modifier,
-    error: Boolean = false,
-    accent: Boolean = false,
-) {
-    val palette = rememberDawnSyncBackupPalette()
-    Text(
-        message,
-        if (error) modifier.semantics { liveRegion = LiveRegionMode.Polite } else modifier,
-        color = when {
-            error -> palette.danger
-            accent -> palette.accent
-            else -> palette.textSecondary
-        },
-        fontSize = 12.5.sp, lineHeight = 18.sp,
-    )
+/** 最新请求可以解析到常规版本文件；指定历史和具体版本按原请求精确匹配。 */
+internal fun WebDavBackupSource.acceptsResolvedSource(resolved: WebDavBackupSource): Boolean = when (this) {
+    WebDavBackupSource.Latest -> resolved is WebDavBackupSource.Version &&
+        resolved.version in 1..WebDavBackup.CURRENT_VERSION
+    else -> this == resolved
 }
 
-@Composable
-private fun SyncSheetConfirmation(
-    enabled: Boolean,
-    confirmLabel: String,
-    onCancel: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DawnSyncNeutralButton(
-            stringResource(CoreUiR.string.dawn_cancel), onCancel, Modifier.weight(1f), actionRow = true,
-        )
-        DawnSyncTonalButton(confirmLabel, onConfirm, Modifier.weight(1f), enabled = enabled, danger = true)
-    }
+/** 最新一行的版本、名称和日期全部取自同一次通过验证的 Latest 预览。 */
+internal fun SettingsWebDavPreview.verifiedLatestEntry(): WebDavBackupEntry? {
+    val verified = result?.takeIf { source == WebDavBackupSource.Latest && it.success } ?: return null
+    val resolved = verified.restoreRevision?.source?.takeIf(source::acceptsResolvedSource) ?: return null
+    val preview = verified.preview ?: return null
+    val fileName = preview.fileName?.takeIf(String::isNotBlank) ?: return null
+    return WebDavBackupEntry(resolved, fileName, preview.exportTime)
 }
 
-/** 本地与云端备份共用的明确预览，确认窗口显示完整学期名。 */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun BackupPreviewDetails(
-    preview: LocalBackupPreview,
-    formatter: SimpleDateFormat,
-    cloud: Boolean,
-    fullNames: Boolean,
-) {
-    val stamp = formatter.format(Date(preview.exportTime))
-    val version = if (cloud) {
-        stringResource(R.string.sheets_v2_format_version, preview.version)
-    } else {
-        val name = preview.appVersionName.ifBlank { stringResource(R.string.sheets_v2_unknown) }
-        stringResource(R.string.settings_app_version, name)
-    }
-    val scheme = MaterialTheme.colorScheme
-    Text(stringResource(R.string.sheets_v2_exported_at, stamp), style = MaterialTheme.typography.bodyMedium.tabularNumbers())
-    Text(version, style = MaterialTheme.typography.bodyMedium.tabularNumbers(), color = scheme.onSurfaceVariant)
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (cloud) {
-            DawnStatusPill(stringResource(R.string.sheets_v2_profile_count, preview.profileCount), scheme.primaryContainer, scheme.onPrimaryContainer)
-        }
-        DawnStatusPill(stringResource(R.string.sheets_v2_semester_count, preview.semesterCount), scheme.secondaryContainer, scheme.onSecondaryContainer)
-        DawnStatusPill(stringResource(R.string.sheets_v2_course_count, preview.courseCount), scheme.secondaryContainer, scheme.onSecondaryContainer)
-    }
-    if (cloud) {
-        SettingsNote(stringResource(R.string.sheets_v2_rule_count, preview.calendarPolicyCount, preview.dateExceptionCount))
-    }
-    val names = preview.semesterNames
-    if (fullNames && names.isNotEmpty()) {
-        SettingsNote(names.joinToString(" · "))
-    } else if (!fullNames && names.isNotEmpty()) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            names.take(3).forEach { name ->
-                DawnStatusPill(name, scheme.surfaceContainerHigh, scheme.onSurface)
-            }
-        }
-    } else if (!cloud && names.isEmpty()) {
-        SettingsNote(stringResource(R.string.sheets_v2_no_semester_names))
-    }
-}
+/** 目录里的候选仍按具体来源打开，已由最新一行显示的文件无需再列一次。 */
+internal fun WebDavBackupCatalog?.explicitCandidates(verifiedLatest: WebDavBackupEntry?): List<WebDavBackupEntry> =
+    this?.entries.orEmpty().filter { it.source != verifiedLatest?.source && it.source != WebDavBackupSource.Latest }
 
-/** WebDAV 设置页复用现有服务契约，页面返回由设置壳统一消费。 */
+/** 编辑期间绑定配置版本，旧窗口不能覆盖另一个作用域刚保存的新配置。 */
+private class WebDavEditTarget(val credentials: WebDavCredentials?)
+
 @Composable
 internal fun WebDavSyncSettingsPage(
     settings: AppSettings,
     credentials: WebDavCredentials?,
-    remoteInfo: WebDavSyncResult?,
+    remotePreview: SettingsWebDavPreview,
     actionResult: WebDavSyncResult?,
-    source: WebDavBackupSource,
     archivedId: String?,
     busy: Boolean,
     isBusy: () -> Boolean,
     context: Context,
+    catalog: WebDavBackupCatalog?,
     onSave: (serverUrl: String, username: String, password: String, onSaved: () -> Unit) -> Unit,
     onClear: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
@@ -523,206 +465,379 @@ internal fun WebDavSyncSettingsPage(
     onSetAutoSyncIntervalValue: (Int) -> Unit,
     onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
     onSetAutoSyncWifiOnly: (Boolean) -> Unit,
-    onRefreshRemote: () -> Unit,
+    onLoadCatalog: () -> Unit,
+    onPreviewBackup: (WebDavBackupSource) -> Unit,
     onUpload: (WebDavUploadRequest) -> Unit,
     onDismissUpload: (WebDavUploadRevision) -> Unit,
-    onPreviewCurrent: () -> Unit,
-    onPreviewHistory: (String) -> Unit,
-    onPreviewVersion: (Int) -> Unit,
-    onDownload: (WebDavSyncResult) -> Unit,
+    onDownload: (WebDavSyncResult, BackupRestoreMode) -> Unit,
 ) {
-    var showEditPanel by remember { mutableStateOf(false) }
-    var clearingAccount by remember { mutableStateOf(false) }
-    var restoreConfirmation by remember { mutableStateOf<WebDavSyncResult?>(null) }
-    var handledUpload by remember { mutableStateOf<WebDavUploadRevision?>(null) }
-    val latestRemote by rememberUpdatedState(remoteInfo)
-    val latestResult by rememberUpdatedState(actionResult)
     val ownsPage = LocalSettingsPageInteraction.current
     val active = ownsPage()
-    val usable = active && !busy
-    val zoneId = ZoneId.systemDefault()
-    val formatter = rememberBackupDateFormatter(zoneId)
-
-    LaunchedEffect(active, credentials, clearingAccount) {
-        if (!active || (clearingAccount && credentials == null)) {
-            showEditPanel = false
-            clearingAccount = false
-        }
-        if (!active) restoreConfirmation = null
-    }
-    // 切换编辑区时保留所选历史 ID，恢复与冲突确认也独立于连接卡片的生命周期。
-    val historyId = (source as? WebDavBackupSource.History)?.id
-    var historyText by remember(historyId) { mutableStateOf(historyId.orEmpty()) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        val configured = credentials
-        if (configured == null) {
-            DawnSectionCard(title = stringResource(R.string.sheets_v2_webdav_setup), icon = Icons.Default.Link) {
-                SettingsNote(stringResource(R.string.storage_webdav_setup_help))
-                Button(
-                    onClick = { if (ownsPage() && !isBusy()) showEditPanel = true },
-                    enabled = usable,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) { Text(stringResource(R.string.storage_webdav_add_account)) }
-            }
-        } else {
-            WebDavConnectionCard(configured, remoteInfo, busy, usable) {
-                if (ownsPage() && !isBusy()) showEditPanel = true
-            }
-            WebDavBackupCard(
-                remoteInfo = remoteInfo,
-                source = source,
-                archivedId = archivedId,
-                busy = !usable,
-                formatter = formatter,
-                historyText = historyText,
-                onHistoryChange = { historyText = it.take(128) },
-                onCopyId = { id ->
-                    if (ownsPage()) {
-                        context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
-                            clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.sheets_v2_history_id), id))
-                            Toast.makeText(context, R.string.sheets_v2_history_id_copied, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                },
-                onRefreshRemote = { if (ownsPage() && !isBusy()) onRefreshRemote() },
-                onUpload = { if (ownsPage() && !isBusy()) onUpload(WebDavUploadRequest.Manual) },
-                onPreviewCurrent = { if (ownsPage() && !isBusy()) onPreviewCurrent() },
-                onPreviewHistory = { if (ownsPage() && !isBusy()) onPreviewHistory(it) },
-                onPreviewVersion = { if (ownsPage() && !isBusy()) onPreviewVersion(it) },
-                onRestore = {
-                    val snapshot = latestRemote
-                    if (ownsPage() && !isBusy() && snapshot === remoteInfo && snapshot?.success == true &&
-                        snapshot.restoreRevision != null && snapshot.preview != null
-                    ) {
-                        restoreConfirmation = snapshot
-                    }
-                },
-            )
-            WebDavScheduleCard(
-                settings = settings,
-                busy = !usable,
-                formatter = formatter,
-                zoneId = zoneId,
-                onToggleAutoSync = { if (ownsPage() && !isBusy()) onToggleAutoSync(it) },
-                onSetAutoSyncMode = { if (ownsPage() && !isBusy()) onSetAutoSyncMode(it) },
-                onSetAutoSyncFixedAt = { if (ownsPage() && !isBusy()) onSetAutoSyncFixedAt(it) },
-                onSetAutoSyncIntervalValue = { if (ownsPage() && !isBusy()) onSetAutoSyncIntervalValue(it) },
-                onSetAutoSyncIntervalUnit = { if (ownsPage() && !isBusy()) onSetAutoSyncIntervalUnit(it) },
-            onSetAutoSyncWifiOnly = { if (ownsPage() && !isBusy()) onSetAutoSyncWifiOnly(it) },
-            )
+    val recoveryRequired = actionResult?.code == SyncErrorCode.RECOVERY_REQUIRED
+    val latestRecoveryRequired by rememberUpdatedState(recoveryRequired)
+    val usable = active && !busy && !recoveryRequired
+    val canSubmit = { ownsPage() && !isBusy() && !latestRecoveryRequired }
+    val latestRemotePreview by rememberUpdatedState(remotePreview)
+    val latestAction by rememberUpdatedState(actionResult)
+    val currentCredentials by rememberUpdatedState(credentials)
+    val formatter = rememberBackupDateFormatter()
+    val feedback = LocalDawnFeedback.current
+    val editFocus = remember { FocusRequester() }
+    val restoreFocus = remember { FocusRequester() }
+    var editor by remember { mutableStateOf<WebDavEditTarget?>(null) }
+    var catalogOpen by remember(credentials) { mutableStateOf(false) }
+    var pending by remember(credentials) { mutableStateOf<CloudPreviewRequest?>(null) }
+    var handledUpload by remember { mutableStateOf<WebDavUploadRevision?>(null) }
+    var uploading by remember { mutableStateOf(false) }
+    var lastUploadedAt by remember(credentials) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(active) {
+        if (!active) {
+            editor = null
+            catalogOpen = false
+            pending = null
         }
     }
-    // 冲突确认从当前操作结果取得，而非由一次性副作用复制，弹层重开仍会核对同一个 revision。
-    val uploadConflict = actionResult
-    val uploadRevision = uploadConflict?.uploadRevision
-    if (!active) return
-    if (uploadConflict != null && uploadRevision != null && handledUpload != uploadRevision) {
-        val dismiss: () -> Unit = {
-            if (ownsPage() && !isBusy() && latestResult?.uploadRevision == uploadRevision && handledUpload != uploadRevision) {
+    LaunchedEffect(credentials, editor) {
+        if (editor?.let { it.credentials != credentials } == true) editor = null
+    }
+    LaunchedEffect(busy, actionResult, uploading) {
+        if (uploading && !busy && !isBusy()) {
+            if (actionResult?.success == true) lastUploadedAt = actionResult.remoteLastModified ?: actionResult.localLastModified
+            uploading = false
+        }
+    }
+    val startUpload: (WebDavUploadRequest) -> Unit = { request ->
+        if (canSubmit()) {
+            uploading = true
+            onUpload(request)
+        }
+    }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (recoveryRequired) BackupRecoveryBanner()
+        DawnSyncSection(stringResource(R.string.sync_sheet_remote)) {
+            val openEditor = { if (canSubmit()) editor = WebDavEditTarget(credentials) }
+            DawnSyncAccountItem(
+                title = credentials?.username ?: stringResource(R.string.sync_sheet_unconfigured),
+                subtitle = stringResource(R.string.sync_sheet_connectivity),
+                icon = Icons.Outlined.PersonOutline,
+                state = when {
+                    credentials == null -> DawnSyncConnectionState.Unconfigured
+                    remotePreview.result?.success == true -> DawnSyncConnectionState.Connected
+                    else -> DawnSyncConnectionState.Disconnected
+                },
+                trailing = {
+                    if (credentials == null) {
+                        DawnSyncTonalButton(
+                            stringResource(R.string.storage_webdav_add_account), openEditor,
+                            Modifier.focusRequester(editFocus), enabled = usable,
+                        )
+                    } else {
+                        DawnSyncNeutralButton(
+                            stringResource(R.string.sheets_v2_edit), openEditor,
+                            Modifier.focusRequester(editFocus), enabled = usable,
+                        )
+                    }
+                },
+                enabled = usable,
+            )
+            DawnSyncListItem(
+                title = stringResource(R.string.sync_sheet_backup_file),
+                // 只显示本应用的远端文件名。地址可含私有目录、查询参数或凭据信息。
+                subtitle = if (credentials == null) null else "backup_v${WebDavBackup.CURRENT_VERSION}.json",
+                showDivider = true, monoSubtitle = true,
+            )
+            DawnSyncListItem(
+                title = stringResource(R.string.sync_sheet_backup),
+                subtitle = lastUploadedAt?.let { stringResource(R.string.sync_sheet_uploaded_at, formatter.format(Date(it))) }
+                    ?: stringResource(R.string.sync_sheet_upload_help),
+                onClick = { startUpload(WebDavUploadRequest.Manual) },
+                trailing = if (uploading && busy) {
+                    { DawnSyncConnectionIndicator(DawnSyncConnectionState.Checking) }
+                } else null,
+                showDivider = true, enabled = usable && credentials != null,
+            )
+            DawnSyncListItem(
+                title = stringResource(R.string.sync_sheet_restore),
+                subtitle = stringResource(R.string.sync_sheet_cloud_restore_help),
+                onClick = {
+                    if (canSubmit()) {
+                        pending = null
+                        catalogOpen = true
+                        onLoadCatalog()
+                    }
+                },
+                showChevron = true, showDivider = true, enabled = usable && credentials != null,
+                modifier = Modifier.focusRequester(restoreFocus),
+            )
+        }
+        WebDavScheduleCard(
+            settings = settings, busy = !usable || credentials == null, formatter = formatter,
+            zoneId = ZoneId.systemDefault(),
+            onToggleAutoSync = { if (canSubmit()) onToggleAutoSync(it) },
+            onSetAutoSyncMode = { if (canSubmit()) onSetAutoSyncMode(it) },
+            onSetAutoSyncFixedAt = { if (canSubmit()) onSetAutoSyncFixedAt(it) },
+            onSetAutoSyncIntervalValue = { if (canSubmit()) onSetAutoSyncIntervalValue(it) },
+            onSetAutoSyncIntervalUnit = { if (canSubmit()) onSetAutoSyncIntervalUnit(it) },
+            onSetAutoSyncWifiOnly = { if (canSubmit()) onSetAutoSyncWifiOnly(it) },
+        )
+    }
+
+    if (!active || recoveryRequired) return
+    val uploadRevision = actionResult?.uploadRevision
+    if (actionResult != null && uploadRevision != null && uploadRevision != handledUpload) {
+        val dismissConflict = {
+            if (canSubmit() && latestAction?.uploadRevision == uploadRevision && handledUpload != uploadRevision) {
                 handledUpload = uploadRevision
                 onDismissUpload(uploadRevision)
             }
         }
-        DawnActionDialog(
-            title = stringResource(R.string.sheets_v2_overwrite_title),
-            icon = Icons.Default.Warning,
-            onDismissRequest = dismiss,
-            onClose = dismiss,
-            isSaving = busy,
-            footer = { enabled ->
-                DawnDialogActions(
-                    actions = listOf(
-                        DawnDialogAction(
-                            label = stringResource(R.string.sheets_v2_force_upload),
-                            onClick = {
-                                if (ownsPage() && !isBusy() && latestResult?.uploadRevision == uploadRevision &&
-                                    handledUpload != uploadRevision
-                                ) {
-                                    handledUpload = uploadRevision
-                                    onUpload(WebDavUploadRequest.Confirm(uploadRevision))
-                                }
-                            },
-                            kind = DawnDialogActionKind.Destructive,
-                        ),
-                        // 取消须在点击时消费当前令牌，排在末尾可在纵排时沉底。
-                        DawnDialogAction(
-                            label = stringResource(CoreUiR.string.dawn_cancel),
-                            onClick = dismiss,
-                            kind = DawnDialogActionKind.Secondary,
-                        ),
-                    ),
-                    actionsEnabled = enabled,
-                )
-            },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                uploadConflict.remoteLastModified?.let {
-                    Text(
-                        stringResource(R.string.sheets_v2_exported_at, formatter.format(Date(it))),
-                        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
-                    )
+        DawnSyncSheet(stringResource(R.string.sheets_v2_overwrite_title), dismissConflict, isBusy = busy) { enabled, dismiss ->
+            actionResult.remoteLastModified?.let { stamp ->
+                SyncSheetNote(stringResource(R.string.sheets_v2_exported_at, formatter.format(Date(stamp))))
+            }
+            SyncSheetNote(stringResource(R.string.sheets_v2_overwrite_warning), error = true)
+            SyncSheetConfirmation(enabled, stringResource(R.string.sheets_v2_force_upload), dismiss) {
+                if (canSubmit() && latestAction?.uploadRevision == uploadRevision && handledUpload != uploadRevision) {
+                    handledUpload = uploadRevision
+                    startUpload(WebDavUploadRequest.Confirm(uploadRevision))
                 }
-                SettingsNote(stringResource(R.string.sheets_v2_overwrite_warning), error = true)
             }
         }
-    } else if (showEditPanel) {
-        WebDavAccountForm(
-            credentials = credentials,
-            busy = busy,
-            canSubmit = { ownsPage() && !isBusy() },
-            onDismiss = { if (ownsPage() && !isBusy()) showEditPanel = false },
-            onSave = { endpoint, name, secret ->
-                onSave(endpoint, name, secret) { showEditPanel = false }
-            },
-            onClear = {
-                clearingAccount = true
-                onClear()
-            },
-        )
-    } else {
-        restoreConfirmation?.let { snapshot ->
-            snapshot.preview?.let { preview ->
-                val canRestore = !busy && snapshot === remoteInfo && snapshot.restoreRevision != null
-                val dismiss = { restoreConfirmation = null }
-                DawnActionDialog(
-                    title = stringResource(R.string.sheets_v2_cloud_confirm),
-                    icon = Icons.Default.Warning,
-                    onDismissRequest = dismiss,
-                    onClose = dismiss,
-                    isSaving = busy,
-                    footer = { enabled ->
-                        SettingsConfirmationActions(
-                            confirmLabel = R.string.sheets_v2_confirm_download,
-                            onDismiss = dismiss,
-                            actionsEnabled = enabled,
-                            confirmEnabled = canRestore,
-                            destructive = true,
-                        ) {
-                            // 再次检查最新预览的对象身份，仅提交展示过的快照和其中的 restoreRevision。
-                            if (ownsPage() && !isBusy() && restoreConfirmation === snapshot &&
-                                snapshot === latestRemote && snapshot.restoreRevision != null
-                            ) {
-                                restoreConfirmation = null
-                                onDownload(snapshot)
-                            }
-                        }
-                    },
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        snapshot.restoreRevision?.let {
-                            Text(webDavSourceLabel(it.source), style = MaterialTheme.typography.titleSmall.tabularNumbers())
-                        }
-                        BackupPreviewDetails(preview, formatter, cloud = true, fullNames = true)
-                        SettingsNote(stringResource(R.string.sheets_v2_cloud_restore_warning), error = true)
-                        if (snapshot !== remoteInfo) SettingsNote(stringResource(R.string.sheets_v2_preview_changed), error = true)
+    } else if (editor != null) {
+        val target = requireNotNull(editor)
+        key(target) {
+            WebDavAccountForm(
+                credentials = target.credentials,
+                busy = busy,
+                canSubmit = { canSubmit() && editor === target && currentCredentials == target.credentials },
+                onDismiss = { if (editor === target) editor = null },
+                onSave = { endpoint, username, password ->
+                    onSave(endpoint, username, password) { if (editor === target) editor = null }
+                },
+                onClear = onClear,
+            )
+        }
+    } else if (catalogOpen && credentials != null) {
+        val request = pending
+        val snapshot = remotePreview.result?.takeIf { result ->
+            val revision = result.restoreRevision
+            !busy && request != null && remotePreview.source == request.source && currentCredentials == credentials &&
+                result !== request.previous && result.success && revision != null &&
+                request.source.acceptsResolvedSource(revision.source) && result.preview != null
+        }
+        val returnFocus = rememberDawnFeedbackFocusReturn(restoreFocus)
+        var restoreMode by remember(snapshot) { mutableStateOf<BackupRestoreMode?>(null) }
+        val reducedMotion = LocalReducedMotion.current
+        val verifiedLatest = remotePreview.verifiedLatestEntry()
+        // 目录与恢复选项复用同一个 DawnSyncSheet 窗口，避免前一个抽屉无退场直接消失。
+        DawnSyncSheet(
+            title = stringResource(
+                when {
+                    snapshot == null -> R.string.sync_sheet_cloud_catalog
+                    restoreMode == null -> R.string.sync_sheet_restore
+                    else -> R.string.sync_sheet_confirm_restore
+                },
+            ),
+            onDismissRequest = { pending = null; catalogOpen = false },
+            returnFocusRequester = restoreFocus,
+        ) { enabled, _ ->
+            AnimatedContent(
+                targetState = snapshot,
+                transitionSpec = {
+                    DawnMotionTokens.cardStepTransform(
+                        forward = targetState != null,
+                        reducedMotion = reducedMotion,
+                    )
+                },
+                contentKey = { it != null },
+                label = "WebDavCatalogToRestore",
+            ) { currentSnapshot ->
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (currentSnapshot != null) {
+                        val preview = requireNotNull(currentSnapshot.preview)
+                        val displayName = (preview.fileName ?: request?.fileName)?.takeIf {
+                            it.isNotBlank() && !it.startsWith("content:", ignoreCase = true) && '/' !in it && '\\' !in it
+                        } ?: stringResource(R.string.sync_sheet_backup_file)
+                        RestoreOptionsContent(
+                            preview = preview,
+                            displayName = displayName,
+                            selected = restoreMode,
+                            enabled = enabled,
+                            canRestore = {
+                                canSubmit() && latestRemotePreview.result === currentSnapshot && pending === request &&
+                                    latestRemotePreview.source == request?.source && currentCredentials == credentials &&
+                                    currentSnapshot.restoreRevision != null
+                            },
+                            onSelectMode = { restoreMode = it },
+                            onRestore = { mode ->
+                                returnFocus()
+                                pending = null
+                                catalogOpen = false
+                                onDownload(currentSnapshot, mode)
+                            },
+                        )
+                    } else {
+                        WebDavCatalogContent(
+                            catalog = catalog,
+                            verifiedLatest = verifiedLatest,
+                            busy = busy,
+                            previewFailed = request != null && !busy,
+                            enabled = enabled,
+                            formatter = formatter,
+                            archivedId = archivedId,
+                            onRetryCatalog = {
+                                if (canSubmit() && currentCredentials == credentials) {
+                                    pending = null
+                                    onLoadCatalog()
+                                }
+                            },
+                            onCopy = { id ->
+                                if (ownsPage()) {
+                                    context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
+                                        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.sheets_v2_history_id), id))
+                                        feedback?.showToast(context.getString(R.string.sheets_v2_history_id_copied), FeedbackKind.SUCCESS)
+                                    }
+                                }
+                            },
+                            onPickVerifiedLatest = {
+                                if (canSubmit() && currentCredentials == credentials && latestRemotePreview === remotePreview) {
+                                    // 沿用刚展示的文件和修订。实际恢复仍由仓库复核目标与摘要。
+                                    pending = CloudPreviewRequest(WebDavBackupSource.Latest, verifiedLatest?.fileName, null)
+                                }
+                            },
+                            onPick = { source, fileName ->
+                                if (canSubmit() && currentCredentials == credentials) {
+                                    pending = CloudPreviewRequest(source, fileName, latestRemotePreview.result)
+                                    onPreviewBackup(source)
+                                }
+                            },
+                        )
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun WebDavCatalogContent(
+    catalog: WebDavBackupCatalog?,
+    verifiedLatest: WebDavBackupEntry?,
+    busy: Boolean,
+    previewFailed: Boolean,
+    enabled: Boolean,
+    formatter: SimpleDateFormat,
+    archivedId: String?,
+    onRetryCatalog: () -> Unit,
+    onCopy: (String) -> Unit,
+    onPickVerifiedLatest: () -> Unit,
+    onPick: (WebDavBackupSource, String?) -> Unit,
+) {
+    var historyId by remember { mutableStateOf("") }
+    val entries = catalog?.entries.orEmpty()
+    val failureReason = catalog?.message?.takeIf { it.isNotBlank() }
+    val catalogProblem = failureReason != null || catalog?.success != true
+    val canPick = enabled && !busy
+    if (busy) {
+        Row(
+            Modifier.padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DawnSyncConnectionIndicator(DawnSyncConnectionState.Checking)
+            SyncSheetNote(stringResource(R.string.sheets_v2_cloud_busy))
+        }
+    } else if (previewFailed) {
+        SyncSheetNote(stringResource(R.string.sync_sheet_preview_unavailable), error = true)
+    }
+    if (!busy && catalogProblem) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SyncSheetNote(
+                failureReason ?: stringResource(R.string.sync_sheet_catalog_unavailable),
+                Modifier.weight(1f), error = catalog?.success != true,
+            )
+            DawnSyncTonalButton(stringResource(R.string.sync_sheet_catalog_retry), onRetryCatalog, enabled = canPick)
+        }
+    }
+    DawnSyncSection("") {
+        DawnSyncListItem(
+            stringResource(
+                if (verifiedLatest == null) R.string.sync_sheet_preview_latest else R.string.sheets_v2_latest_backup,
+            ),
+            verifiedLatest?.summary(formatter),
+            onClick = if (verifiedLatest == null) ({ onPick(WebDavBackupSource.Latest, null) })
+            else onPickVerifiedLatest,
+            trailing = { SyncSheetNote(stringResource(R.string.sync_sheet_restore), accent = true) },
+            enabled = canPick,
+        )
+        catalog.explicitCandidates(verifiedLatest).forEach { entry ->
+            DawnSyncListItem(
+                title = when (val source = entry.source) {
+                    is WebDavBackupSource.Version -> stringResource(R.string.sheets_v2_version_file, source.version)
+                    else -> stringResource(R.string.sync_sheet_history)
+                },
+                subtitle = entry.summary(formatter),
+                onClick = { onPick(entry.source, entry.fileName) },
+                trailing = { SyncSheetNote(stringResource(R.string.sync_sheet_restore)) },
+                showDivider = true, enabled = canPick,
+            )
+        }
+    }
+    // 老服务可能没有目录能力。仍由既有预览接口判定这些手工来源是否存在。
+    if (!busy && (catalogProblem || entries.none { WebDavBackupSource.Latest.acceptsResolvedSource(it.source) })) {
+        var manualVersions by remember { mutableStateOf(false) }
+        DawnSyncSection("") {
+            DawnSyncListItem(
+                stringResource(R.string.sheets_v2_old_version),
+                onClick = { manualVersions = !manualVersions },
+                showChevron = true, enabled = canPick,
+            )
+            DawnUnfold(expanded = manualVersions) {
+                Column {
+                    for (version in WebDavBackup.CURRENT_VERSION downTo 1) {
+                        DawnSyncListItem(
+                            stringResource(R.string.sheets_v2_version_file, version),
+                            onClick = { onPick(WebDavBackupSource.Version(version), "backup_v$version.json") },
+                            showDivider = true, enabled = canPick,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    DawnSyncSection("") {
+        SyncFormRow(
+            stringResource(R.string.sheets_v2_history_id), historyId,
+            { if (it.length <= 64) historyId = it },
+            enabled = canPick, monospace = true,
+        )
+        DawnSyncListItem(
+            stringResource(R.string.sheets_v2_history),
+            onClick = {
+                val id = historyId.trim().lowercase()
+                if (id.matches(HistoryBackupId)) onPick(WebDavBackupSource.History(id), "history_$id.json")
+            },
+            showDivider = true, enabled = canPick && historyId.trim().lowercase().matches(HistoryBackupId),
+        )
+        if (archivedId != null && archivedId.matches(HistoryBackupId)) {
+            DawnSyncListItem(
+                stringResource(R.string.sheets_v2_archived_id), archivedId,
+                onClick = { onCopy(archivedId) },
+                monoSubtitle = true, showDivider = true, enabled = canPick,
+            )
+        }
+    }
+}
+
+private fun WebDavBackupEntry.summary(formatter: SimpleDateFormat): String =
+    lastModifiedMillis?.let { "$fileName · ${formatter.format(Date(it))}" } ?: fileName
+
+private val HistoryBackupId = Regex("[0-9a-f]{64}")
+
 
 /** 表单草稿只放在内存中，错误文案不回显地址和凭据。 */
 @Composable
@@ -840,171 +955,6 @@ private fun StorageAccountField(
             },
         )
     }
-}
-
-/** 连接状态使用真实预览结果；未检查或找不到历史对象时不冒称已连接。 */
-@Composable
-private fun WebDavConnectionCard(
-    credentials: WebDavCredentials,
-    remoteInfo: WebDavSyncResult?,
-    busy: Boolean,
-    canEdit: Boolean,
-    onEdit: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val (status, tint) = when {
-        busy -> R.string.storage_webdav_checking to scheme.primary
-        remoteInfo?.success == true -> R.string.storage_webdav_reachable to
-            if (scheme.surface.luminance() < 0.5f) Color(0xFF88D0A5) else Color(0xFF246842)
-        remoteInfo?.code == SyncErrorCode.AUTH_FAILED -> R.string.storage_webdav_auth_failed to scheme.error
-        remoteInfo?.code == SyncErrorCode.NETWORK_ERROR -> R.string.storage_webdav_unreachable to scheme.error
-        remoteInfo?.success == false -> R.string.storage_webdav_check_failed to scheme.error
-        else -> R.string.storage_webdav_configured to scheme.onSurfaceVariant
-    }
-    DawnSectionCard(title = stringResource(R.string.storage_webdav_account)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(shape = RoundedCornerShape(DawnDesignTokens.RadiusSmall), color = scheme.secondaryContainer) {
-                Icon(
-                    Icons.Default.Cloud, contentDescription = null,
-                    tint = scheme.onSecondaryContainer, modifier = Modifier.padding(8.dp).size(20.dp),
-                )
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(credentials.username, style = MaterialTheme.typography.bodyMedium)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                ) {
-                    Box(Modifier.size(8.dp).background(tint, CircleShape))
-                    Text(stringResource(status), color = tint, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-        FilledTonalButton(onClick = onEdit, enabled = canEdit, modifier = Modifier.align(Alignment.End)) {
-            Text(stringResource(R.string.sheets_v2_edit))
-        }
-    }
-}
-
-/** 云端版本、历史 ID 和备份/恢复入口属于同一张卡。 */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun WebDavBackupCard(
-    remoteInfo: WebDavSyncResult?,
-    source: WebDavBackupSource,
-    archivedId: String?,
-    busy: Boolean,
-    formatter: SimpleDateFormat,
-    historyText: String,
-    onHistoryChange: (String) -> Unit,
-    onCopyId: (String) -> Unit,
-    onRefreshRemote: () -> Unit,
-    onUpload: () -> Unit,
-    onPreviewCurrent: () -> Unit,
-    onPreviewHistory: (String) -> Unit,
-    onPreviewVersion: (Int) -> Unit,
-    onRestore: () -> Unit,
-) {
-    var showLegacyVersions by remember { mutableStateOf(false) }
-    val latestBusy by rememberUpdatedState(busy)
-    val scheme = MaterialTheme.colorScheme
-    DawnSectionCard(title = stringResource(R.string.sheets_v2_cloud_title), icon = Icons.Default.Cloud) {
-        val backupSource = remoteInfo?.restoreRevision?.source ?: source
-        DawnStatusPill(webDavSourceLabel(backupSource), scheme.secondaryContainer, scheme.onSecondaryContainer)
-        val remoteTimestamp = remoteInfo?.remoteLastModified
-        val status = when {
-            busy -> stringResource(R.string.sheets_v2_cloud_busy)
-            remoteInfo == null -> stringResource(R.string.sheets_v2_cloud_preview_hint)
-            !remoteInfo.success -> remoteInfo.message
-            remoteTimestamp == null -> stringResource(R.string.sheets_v2_cloud_empty)
-            else -> stringResource(R.string.sheets_v2_exported_at, formatter.format(Date(remoteTimestamp)))
-        }
-        SettingsNote(status, error = !busy && remoteInfo?.success == false)
-
-        archivedId?.let { id ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.sheets_v2_archived_id), style = MaterialTheme.typography.labelMedium)
-                Text(id, style = MaterialTheme.typography.bodyMedium.tabularNumbers())
-                TextButton(onClick = { onCopyId(id) }) { Text(stringResource(R.string.sheets_v2_copy_id)) }
-            }
-        }
-        OutlinedTextField(
-            value = historyText,
-            onValueChange = onHistoryChange,
-            label = { Text(stringResource(R.string.sheets_v2_history_id)) },
-            singleLine = true,
-            enabled = !busy,
-            shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-            textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            FilterChip(
-                selected = source == WebDavBackupSource.Latest, onClick = onPreviewCurrent, enabled = !busy,
-                label = { Text(stringResource(R.string.sheets_v2_latest)) },
-            )
-            FilterChip(
-                selected = source is WebDavBackupSource.History, onClick = { onPreviewHistory(historyText) },
-                enabled = !busy && historyText.isNotBlank(),
-                label = { Text(stringResource(R.string.sheets_v2_history)) },
-            )
-            Box {
-                FilterChip(
-                    selected = source is WebDavBackupSource.Version,
-                    onClick = { showLegacyVersions = true }, enabled = !busy,
-                    label = { Text(stringResource(R.string.sheets_v2_old_version)) },
-                    trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
-                )
-                AnimatedDropdownMenu(
-                    expanded = showLegacyVersions && !busy,
-                    onDismissRequest = { showLegacyVersions = false },
-                    transformOrigin = TransformOrigin(0.8f, 0f),
-                ) {
-                    for (version in WebDavBackup.CURRENT_VERSION - 1 downTo 1) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    stringResource(R.string.sheets_v2_version_file, version),
-                                    style = MaterialTheme.typography.bodyLarge.tabularNumbers(),
-                                )
-                            },
-                            enabled = showLegacyVersions && !busy,
-                            onClick = {
-                                if (showLegacyVersions && !latestBusy) {
-                                    showLegacyVersions = false
-                                    onPreviewVersion(version)
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        }
-        if (source != WebDavBackupSource.Latest) {
-            TextButton(onClick = onRefreshRemote, enabled = !busy) { Text(stringResource(R.string.sheets_v2_refresh_source)) }
-        }
-        DawnDialogActions(
-            listOf(
-                DawnDialogAction(stringResource(R.string.sheets_v2_backup_now), onUpload),
-                DawnDialogAction(
-                    label = stringResource(R.string.sheets_v2_review_restore),
-                    onClick = onRestore,
-                    kind = DawnDialogActionKind.Secondary,
-                    enabled = remoteInfo?.success == true && remoteInfo.restoreRevision != null && remoteInfo.preview != null,
-                ),
-            ),
-            actionsEnabled = !busy,
-        )
-    }
-}
-
-/** 显示本次预览命中的实际文件或历史 ID。 */
-@Composable
-private fun webDavSourceLabel(source: WebDavBackupSource): String = when (source) {
-    WebDavBackupSource.Latest -> stringResource(R.string.sheets_v2_latest_backup)
-    is WebDavBackupSource.Version -> stringResource(R.string.sheets_v2_version_file, source.version)
-    is WebDavBackupSource.History -> stringResource(R.string.sheets_v2_named_history, source.id)
 }
 
 /** 固定时刻和间隔设置均沿用现有回调；选中的日期只在 UI 边界使用 UTC 表示。 */
@@ -1298,4 +1248,43 @@ private fun SettingsConfirmationActions(
         ),
         actionsEnabled = actionsEnabled,
     )
+}
+
+@Composable
+private fun SyncSheetNote(
+    message: String,
+    modifier: Modifier = Modifier,
+    error: Boolean = false,
+    accent: Boolean = false,
+) {
+    val palette = rememberDawnSyncBackupPalette()
+    Text(
+        message,
+        if (error) modifier.semantics { liveRegion = LiveRegionMode.Polite } else modifier,
+        color = when {
+            error -> palette.danger
+            accent -> palette.accent
+            else -> palette.textSecondary
+        },
+        fontSize = 12.5.sp, lineHeight = 18.sp,
+    )
+}
+
+@Composable
+private fun SyncSheetConfirmation(
+    enabled: Boolean,
+    confirmLabel: String,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DawnSyncNeutralButton(
+            stringResource(CoreUiR.string.dawn_cancel), onCancel, Modifier.weight(1f), actionRow = true,
+        )
+        DawnSyncTonalButton(confirmLabel, onConfirm, Modifier.weight(1f), enabled = enabled, danger = true)
+    }
 }

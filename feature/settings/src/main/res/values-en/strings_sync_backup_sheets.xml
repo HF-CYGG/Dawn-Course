@@ -11,4 +11,17 @@
     <string name="sync_sheet_all_help">Replace timetables, term schedules and app settings</string>
     <string name="sync_sheet_courses_warning">This backup replaces local timetables, terms, rescheduled lessons and term rules. App settings are kept. This cannot be undone.</string>
     <string name="sync_sheet_all_warning">This backup replaces local timetables, terms, rescheduled lessons, term rules and app settings. This cannot be undone.</string>
+    <string name="sync_sheet_remote">Remote</string>
+    <string name="sync_sheet_unconfigured">Not configured</string>
+    <string name="sync_sheet_connectivity">Connectivity</string>
+    <string name="sync_sheet_backup">Back up</string>
+    <string name="sync_sheet_uploaded_at">Last backup %1$s</string>
+    <string name="sync_sheet_upload_help">Upload current timetables and app settings</string>
+    <string name="sync_sheet_cloud_restore_help">Restore the latest, a previous version or a snapshot ID</string>
+    <string name="sync_sheet_cloud_catalog">Choose a cloud snapshot</string>
+    <string name="sync_sheet_catalog_unavailable">Unable to read the cloud snapshot list.</string>
+    <string name="sync_sheet_catalog_retry">Retry</string>
+    <string name="sync_sheet_preview_latest">Preview the latest server backup</string>
+    <string name="sync_sheet_preview_unavailable">Unable to preview this snapshot. Check the connection or select another snapshot.</string>
+    <string name="sync_sheet_history">Previous snapshot</string>
 </resources>
