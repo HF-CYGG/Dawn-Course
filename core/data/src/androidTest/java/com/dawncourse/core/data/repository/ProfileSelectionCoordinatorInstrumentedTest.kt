@@ -1,5 +1,6 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.domain.model.TeachingDayOverride
 import androidx.room.withTransaction
 import com.dawncourse.core.domain.model.ScheduleScope
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
@@ -656,6 +657,82 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             expectedSemester = recreated.semester, expectedGeneration = recreated.generation,
         ) { it.copy(teachingDayOverrides = emptyList()) }.getOrThrow()
         assertEquals(CourseCalendarPolicy(defaultSectionTimes = times), calendar.observePolicy(semesterId).first())
+    }
+
+    @Test
+    fun queuedCourseEditRejectsOccurrenceWriteBasedOnThePreviousCourse() = runBlocking {
+        val profile = insertProfile("课次调整", 0)
+        val semester = insertSemester(profile)
+        val active = activateTestSemester(profile, semester)
+        val repository = courseRepository()
+        val calendar = calendarRepository()
+        val id = repository.insertCourse(course(semester, 0L, false).toDomain())
+        val original = requireNotNull(repository.getCourseById(id))
+        val changed = requireNotNull(database.courseDao().getCourseById(id)).copy(dayOfWeek = 2)
+        val initial = CourseCalendarPolicy(timeZoneId = "Asia/Shanghai")
+        calendar.savePolicy(semester, initial).getOrThrow()
+        var transformed = false
+
+        val (saving, changedRevision) = mutationGate.withMutation {
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                calendar.updateCoursePolicyIfScopeActive(profile, semester, active.profile.uuid, original) { _, policy, _ ->
+                    transformed = true
+                    val stop = CourseOccurrenceOverride("过期停课", id, LocalDate.parse("2027-03-08"), cancelled = true)
+                    policy.copy(occurrenceOverrides = listOf(stop))
+                }
+            }
+            // 同一个主键仍在学期内，先提交的原地编辑应使旧课次请求失效。
+            database.withTransaction { database.courseDao().updateCourse(changed) }
+            waiting to requireNotNull(database.scheduleChangeDao().read(active.profile.uuid, semester))
+        }
+
+        val rejected = saving.await().exceptionOrNull()
+        assertTrue(rejected is CourseCalendarRepository.UpdateRejected)
+        assertTrue(rejected?.message.orEmpty().contains("课程已变化"))
+        assertFalse(transformed)
+        assertEquals(initial, calendar.observePolicy(semester).first())
+        assertEquals(changed, database.courseDao().getCourseById(id))
+        assertEquals(changedRevision, database.scheduleChangeDao().read(active.profile.uuid, semester))
+    }
+
+    @Test
+    fun occurrenceCommitReceivesTheLatestSemesterCalendarAndCommittedFallback() = runBlocking {
+        val profile = insertProfile("有效排程", 0)
+        val date = LocalDate.parse("2027-03-08")
+        val zone = ZoneId.of("Asia/Shanghai")
+        val semester = database.semesterDao().insertSemester(
+            SemesterEntity(profileId = profile, name = "春季", startDate = date.atStartOfDay(zone).toInstant().toEpochMilli(), weekCount = 16),
+        )
+        val active = activateTestSemester(profile, semester)
+        val repository = courseRepository()
+        val calendar = calendarRepository()
+        val id = repository.insertCourse(course(semester, 0L, false).toDomain())
+        val original = requireNotNull(repository.getCourseById(id))
+        val latestStart = date.minusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val semesterRow = requireNotNull(database.semesterDao().getSemesterById(semester))
+        val policy = CourseCalendarPolicy(timeZoneId = zone.id, teachingDayOverrides = listOf(TeachingDayOverride(date.plusDays(1))))
+        val fallback = listOf(SectionTime("08:30", "09:10"), SectionTime("09:20", "10:00"))
+        val (settingsWrite, saving) = mutationGate.withMutation {
+            val settingsWrite = async(start = CoroutineStart.UNDISPATCHED) { persistedSettings.setSectionTimes(fallback) }
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                calendar.updateCoursePolicyIfScopeActive(profile, semester, active.profile.uuid, original) { current, latest, times ->
+                    assertEquals(latestStart, current.startDate)
+                    assertEquals(policy, latest)
+                    assertEquals(fallback, times)
+                    latest.copy(occurrenceOverrides = listOf(CourseOccurrenceOverride("换教室", id, date, location = "新教室")))
+                }
+            }
+            database.withTransaction {
+                database.semesterDao().updateSemester(semesterRow.copy(startDate = latestStart))
+                database.courseCalendarDao().save(policy.encodePolicy(semester))
+            }
+            settingsWrite to waiting
+        }
+        settingsWrite.await()
+        saving.await().getOrThrow()
+        val stored = calendar.observePolicy(semester).first()
+        assertEquals("新教室", stored.occurrenceOverrides.single().location)
+        assertEquals(policy, stored.copy(occurrenceOverrides = emptyList()))
     }
 
     @Test
