@@ -80,14 +80,25 @@ fun TimetableCourseCard(
         palette.container
     } else {
         if (isWallpaperSet) {
-            colorScheme.surface.copy(alpha = 0.62f)
+            // 有壁纸时抬升非本周卡片底色不透明度，避免与文字透明叠加导致难以辨认。
+            colorScheme.surface.copy(alpha = 0.78f)
         } else {
+    val effectiveSurface = if (isWallpaperSet && wallpaperContrast != Color.Unspecified) {
+        // 按壁纸采样对比度推导真实底层明暗，防止主题 surface 在合成校验时反向否定壁纸文字色。
+        if (wallpaperContrast.luminance() >= 0.5f) Color(0xFF141416) else Color.White
+    } else {
+        colorScheme.surface
+    }
             colorScheme.surfaceContainerHighest.copy(alpha = 0.50f)
         }
     }
 
     // 2. 动态校验文本对比度（有壁纸且半透明时确保文字仍清晰可读）
-    val contentAlpha = if (isCurrentWeek) 1f else 0.58f
+    val contentAlpha = when {
+        isCurrentWeek -> 1f
+        isWallpaperSet -> 0.72f
+        else -> 0.58f
+    }
     val wallpaperContrast = LocalWallpaperContrastColor.current
     val preferredTextColor = if (isCurrentWeek) {
         if (isWallpaperSet && settings.cardAlpha < 0.45f && wallpaperContrast != Color.Unspecified) {
@@ -100,7 +111,7 @@ fun TimetableCourseCard(
     }
     val resolvedTextColor = resolveCourseTextColor(
         baseColor = baseColor,
-        surfaceColor = colorScheme.surface,
+        surfaceColor = effectiveSurface,
         fallback = preferredTextColor,
     ).copy(alpha = contentAlpha)
     val resolvedSecondaryColor = resolvedTextColor.copy(alpha = (contentAlpha * 0.78f).coerceAtLeast(0.45f))
