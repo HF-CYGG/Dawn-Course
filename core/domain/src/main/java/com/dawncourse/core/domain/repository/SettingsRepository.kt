@@ -300,6 +300,9 @@ interface SettingsRepository {
      */
     suspend fun setLastImportUrl(url: String)
 
+    /** 为编辑表单读取已落盘的简称，读取失败继续传播，以免把失败当作已清空。 */
+    suspend fun getCourseShortName(courseId: Long): String?
+
     /** 保存指定课程的显示简称。传入空白或 null 时恢复显示原名。 */
     suspend fun setCourseShortName(courseId: Long, shortName: String?)
 

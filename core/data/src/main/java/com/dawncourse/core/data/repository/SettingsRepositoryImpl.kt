@@ -599,6 +599,9 @@ class SettingsRepositoryImpl @Inject constructor(
         dataStore.edit { it[PreferencesKeys.BACKGROUND_BRIGHTNESS] = brightness }
     }
 
+    override suspend fun getCourseShortName(courseId: Long): String? =
+        dataStore.data.first().readCourseShortNames()[courseId]
+
     override suspend fun setCourseShortName(courseId: Long, shortName: String?) {
         require(courseId > 0L) { "课程 ID 必须是已保存的主键" }
         val normalized = shortName?.trim()?.takeIf { it.isNotEmpty() }
