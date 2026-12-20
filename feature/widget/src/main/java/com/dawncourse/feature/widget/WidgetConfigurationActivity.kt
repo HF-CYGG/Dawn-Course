@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
@@ -25,9 +24,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -42,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -65,7 +67,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.flowWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -74,6 +75,9 @@ import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.AppThemeMode
 import com.dawncourse.core.domain.repository.OperationalDataReadiness
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.feedback.DawnFeedbackController
+import com.dawncourse.core.ui.feedback.DawnFeedbackHost
+import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnTheme
@@ -97,6 +101,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** 启动器创建或重新配置一个已绑定的 Glance 组件。 */
 class WidgetConfigurationActivity : ComponentActivity() {
+    private val feedback = DawnFeedbackController()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -114,26 +120,18 @@ class WidgetConfigurationActivity : ComponentActivity() {
         fun dismissConfiguration() {
             if (configuration.canDismiss) finish()
         }
-        onBackPressedDispatcher.addCallback(this) { dismissConfiguration() }
-        configuration.load { readWidgetConfiguration(appContext, id) }
-
-        // 旋转时在途操作留在 ViewModel，由当前启动的 Activity 交付启动器结果。
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                val outcome = configuration.state.filterIsInstance<WidgetConfigurationState.Finished>().first()
-                if (isFinishing) return@repeatOnLifecycle
-                when (outcome) {
-                    WidgetConfigurationState.Finished.SAVED -> setResult(RESULT_OK, result)
-                    WidgetConfigurationState.Finished.INVALID_WIDGET -> Unit
-                    WidgetConfigurationState.Finished.FAILED -> Toast.makeText(
-                        this@WidgetConfigurationActivity,
-                        R.string.widget_config_failed,
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-                finish()
+        fun refreshExistingWidget() {
+            if (isFinishing) return
+            configuration.refresh {
+                // 刷新前重新校验实例，用户可能已在桌面移除它。
+                if (!belongsToWidgetProvider(appContext, id)) return@refresh false
+                WidgetSyncManager.enqueueImmediateWidgetUpdateAndAwait(appContext)
+                true
             }
         }
+        val onRefresh = if (intent.action == ACTION_RECONFIGURE) ::refreshExistingWidget else null
+        onBackPressedDispatcher.addCallback(this) { dismissConfiguration() }
+        configuration.load { readWidgetConfiguration(appContext, id) }
 
         // 主题独立读取偏好，首帧仍可用默认主题显示配置进度。
         val themeSettings = flow {
@@ -148,30 +146,54 @@ class WidgetConfigurationActivity : ComponentActivity() {
                 AppThemeMode.DARK -> true
             }
             DawnTheme(appSettings = settings, darkTheme = darkTheme) {
-                val state by configuration.state.collectAsState()
-                if (state !is WidgetConfigurationState.Finished) {
-                    WidgetConfigurationDialog(
-                        form = state as? WidgetConfigurationState.Editing,
-                        onProfileSelect = configuration::selectProfile,
-                        onPurposeSelect = configuration::selectPurpose,
-                        onCancel = ::dismissConfiguration,
-                        onSave = {
-                            if (!isFinishing) {
-                                configuration.save { glanceId, draft ->
-                                    saveWidgetConfiguration(appContext, id, glanceId, draft)
+                DawnFeedbackHost(feedback) {
+                    // 旋转后由当前宿主交付结果。失败提示只在 Activity 已可见时开始计时。
+                    LaunchedEffect(configuration) {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            val outcome = configuration.state.filterIsInstance<WidgetConfigurationState.Finished>().first()
+                            if (isFinishing) return@repeatOnLifecycle
+                            when (outcome) {
+                                WidgetConfigurationState.Finished.SAVED -> setResult(RESULT_OK, result)
+                                WidgetConfigurationState.Finished.INVALID_WIDGET -> Unit
+                                WidgetConfigurationState.Finished.FAILED -> {
+                                    feedback.showToast(getString(R.string.widget_config_failed), FeedbackKind.ERROR)
+                                        .awaitDismissed()
                                 }
                             }
-                        },
-                    )
+                            // 退到后台也会清除提示。此时等下次前台重新显示，再完成取消结果。
+                            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !isFinishing) finish()
+                        }
+                    }
+                    val state by configuration.state.collectAsState()
+                    if (state is WidgetConfigurationState.Finished) {
+                        Box(Modifier.fillMaxSize())
+                    } else {
+                        WidgetConfigurationDialog(
+                            form = state as? WidgetConfigurationState.Editing,
+                            onProfileSelect = configuration::selectProfile,
+                            onPurposeSelect = configuration::selectPurpose,
+                            onCancel = ::dismissConfiguration,
+                            onRefresh = onRefresh,
+                            onSave = {
+                                if (!isFinishing) {
+                                    configuration.save { glanceId, draft ->
+                                        saveWidgetConfiguration(appContext, id, glanceId, draft)
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
     }
 
     companion object {
+        private const val ACTION_RECONFIGURE = "com.dawncourse.widget.RECONFIGURE"
+
         /** 齿轮按组件实例启动独立任务，宿主首次添加仍使用系统配送的配置 Intent。 */
         fun intentFor(context: Context, id: Int): Intent = Intent(context, WidgetConfigurationActivity::class.java)
-            .setAction("com.dawncourse.widget.RECONFIGURE")
+            .setAction(ACTION_RECONFIGURE)
             .setData(Uri.parse("dawncourse://widget-config/$id"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_TASK_ON_HOME)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
@@ -215,6 +237,12 @@ private suspend fun saveWidgetConfiguration(
     return true
 }
 
+/** 保存与手动刷新共用互斥状态，分别显示任务进度。 */
+private enum class WidgetConfigurationOperation(@StringRes val progressLabel: Int) {
+    SAVE(R.string.widget_config_saving),
+    REFRESH(R.string.widget_config_refreshing),
+}
+
 /** 配置结果和草稿在同一个 Activity 的配置变更之间保留。 */
 private sealed interface WidgetConfigurationState {
     data object Loading : WidgetConfigurationState
@@ -224,13 +252,14 @@ private sealed interface WidgetConfigurationState {
         val previousProfileId: Long?,
         val profiles: List<Pair<Long, String>>?,
         val draft: WidgetBinding,
-        val isSaving: Boolean = false,
+        val operation: WidgetConfigurationOperation? = null,
+        @StringRes val refreshMessage: Int? = null,
     ) : WidgetConfigurationState
 
     enum class Finished : WidgetConfigurationState { SAVED, INVALID_WIDGET, FAILED }
 }
 
-/** 保存锁在启动协程前生效，旋转与重复点击共用同一状态。 */
+/** 操作锁在启动协程前生效，旋转与重复点击共用同一状态。 */
 private class WidgetConfigurationViewModel : ViewModel() {
     private val mutableState = MutableStateFlow<WidgetConfigurationState>(WidgetConfigurationState.Loading)
     val state = mutableState.asStateFlow()
@@ -239,14 +268,14 @@ private class WidgetConfigurationViewModel : ViewModel() {
     val canDismiss: Boolean
         get() = when (val current = mutableState.value) {
             WidgetConfigurationState.Loading -> true
-            is WidgetConfigurationState.Editing -> !current.isSaving
+            is WidgetConfigurationState.Editing -> current.operation == null
             is WidgetConfigurationState.Finished -> false
         }
 
     fun load(read: suspend () -> WidgetConfigurationState.Editing) {
         if (loadStarted) return
         loadStarted = true
-        launchOperation(read)
+        launchOperation(block = read)
     }
 
     fun selectProfile(profileId: Long?) = editDraft { copy(profileId = profileId) }
@@ -255,13 +284,13 @@ private class WidgetConfigurationViewModel : ViewModel() {
 
     private fun editDraft(edit: WidgetBinding.() -> WidgetBinding) {
         val form = mutableState.value as? WidgetConfigurationState.Editing ?: return
-        if (!form.isSaving) mutableState.value = form.copy(draft = form.draft.edit())
+        if (form.operation == null) mutableState.value = form.copy(draft = form.draft.edit())
     }
 
     fun save(persist: suspend (GlanceId, WidgetBinding) -> Boolean) {
         val form = mutableState.value as? WidgetConfigurationState.Editing ?: return
-        if (form.isSaving) return
-        mutableState.value = form.copy(isSaving = true)
+        if (form.operation != null) return
+        mutableState.value = form.copy(operation = WidgetConfigurationOperation.SAVE)
         launchOperation {
             if (persist(form.glanceId, form.draft)) {
                 WidgetConfigurationState.Finished.SAVED
@@ -271,16 +300,33 @@ private class WidgetConfigurationViewModel : ViewModel() {
         }
     }
 
-    /** 外部操作单独取消时结束当前面板，销毁作用域引发的取消继续传播。 */
-    private fun launchOperation(block: suspend () -> WidgetConfigurationState) {
+    /** 手动刷新只请求重投，成功或失败都保留当前草稿。 */
+    fun refresh(enqueue: suspend () -> Boolean) {
+        val form = mutableState.value as? WidgetConfigurationState.Editing ?: return
+        if (form.operation != null) return
+        mutableState.value = form.copy(operation = WidgetConfigurationOperation.REFRESH, refreshMessage = null)
+        launchOperation(failureState = form.copy(refreshMessage = R.string.widget_config_failed)) {
+            if (enqueue()) {
+                form.copy(refreshMessage = R.string.widget_config_refresh_requested)
+            } else {
+                WidgetConfigurationState.Finished.INVALID_WIDGET
+            }
+        }
+    }
+
+    /** 操作失败返回调用方定义的状态，销毁作用域引发的取消继续传播。 */
+    private fun launchOperation(
+        failureState: WidgetConfigurationState = WidgetConfigurationState.Finished.FAILED,
+        block: suspend () -> WidgetConfigurationState,
+    ) {
         viewModelScope.launch {
             mutableState.value = try {
                 block()
             } catch (cancellation: CancellationException) {
-                if (isActive) mutableState.value = WidgetConfigurationState.Finished.FAILED
+                if (isActive) mutableState.value = failureState
                 throw cancellation
             } catch (_: Exception) {
-                WidgetConfigurationState.Finished.FAILED
+                failureState
             }
         }
     }
@@ -294,22 +340,38 @@ private fun WidgetConfigurationDialog(
     onProfileSelect: (Long?) -> Unit,
     onPurposeSelect: (WidgetPurpose) -> Unit,
     onCancel: () -> Unit,
+    onRefresh: (() -> Unit)?,
     onSave: () -> Unit,
 ) {
-    val isSaving = form?.isSaving == true
-    val saveEnabled = form != null && !isSaving
+    val progressLabel = form?.operation?.progressLabel
+    val refreshMessage = form?.refreshMessage
+    val formEnabled = form != null && progressLabel == null
     val reducedMotion = LocalReducedMotion.current
     val saveInteraction = remember { MutableInteractionSource() }
     DawnActionDialog(
         onDismissRequest = onCancel,
         title = stringResource(R.string.widget_config_title),
-        isSaving = isSaving,
-        footer = if (isSaving) {
-            { _ -> WidgetConfigurationProgress(R.string.widget_config_saving) }
-        } else {
-            null
+        isSaving = progressLabel != null,
+        footer = when {
+            progressLabel != null -> { _ -> WidgetConfigurationProgress(progressLabel) }
+            refreshMessage != null -> { _ ->
+                Text(
+                    text = stringResource(refreshMessage),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            else -> null
         },
         actions = { actionsEnabled ->
+            if (onRefresh != null) {
+                TextButton(
+                    onClick = onRefresh,
+                    enabled = actionsEnabled && formEnabled,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.widget_action_refresh)) }
+            }
             TextButton(
                 onClick = onCancel,
                 enabled = actionsEnabled,
@@ -317,9 +379,9 @@ private fun WidgetConfigurationDialog(
             ) { Text(stringResource(android.R.string.cancel)) }
             Button(
                 onClick = onSave,
-                enabled = saveEnabled,
+                enabled = actionsEnabled && formEnabled,
                 interactionSource = saveInteraction,
-                modifier = Modifier.heightIn(min = 48.dp).pressScale(saveInteraction, enabled = saveEnabled),
+                modifier = Modifier.heightIn(min = 48.dp).pressScale(saveInteraction, enabled = actionsEnabled && formEnabled),
                 shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
             ) { Text(stringResource(R.string.widget_config_save)) }
         },
@@ -381,7 +443,7 @@ private fun WidgetConfigurationChoices(
     onPurposeSelect: (WidgetPurpose) -> Unit,
 ) {
     val options = form.profiles.orEmpty()
-    val enabled = !form.isSaving
+    val enabled = form.operation == null
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         WidgetConfigurationGroup(
             title = R.string.widget_config_profile,

@@ -2,5 +2,7 @@
 <resources>
     <string name="widget_config_loading">正在读取课表…</string>
     <string name="widget_config_saving">正在更新桌面课程表…</string>
+    <string name="widget_config_refreshing">正在请求刷新…</string>
+    <string name="widget_config_refresh_requested">已请求刷新桌面课程表</string>
     <string name="widget_config_profiles_unavailable">暂时无法读取课表列表。仍可使用下方选项。</string>
 </resources>

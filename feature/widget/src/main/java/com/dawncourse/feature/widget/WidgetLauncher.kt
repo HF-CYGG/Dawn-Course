@@ -4,6 +4,10 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.util.Log
+import androidx.glance.GlanceId
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import com.dawncourse.feature.widget.worker.WidgetSyncManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,10 +59,45 @@ object WidgetLauncher {
         PinRequestResult.FAILED
     }
 
+    /** 在应用内手动触发一次桌面小组件强制刷新。 */
+    fun refreshNow(context: Context) {
+        WidgetSyncManager.enqueueImmediateWidgetUpdate(context.applicationContext)
+    }
+
+    /** 打开首个已添加到桌面的小组件配置页；无实例或启动失败时返回 false。 */
+    fun openConfiguration(context: Context): Boolean = try {
+        val id = getWidgetIds(context).firstOrNull() ?: return false
+        context.startActivity(WidgetConfigurationActivity.intentFor(context, id))
+        true
+    } catch (failure: RuntimeException) {
+        Log.w(TAG, "open DawnWidget configuration failed", failure)
+        false
+    }
+
     /** 查询与添加共用 Manifest 注册的同一个 provider。 */
     internal fun getWidgetIds(context: Context): IntArray =
         checkNotNull(context.getSystemService(AppWidgetManager::class.java)) { "Widget 实例服务不可用" }
             .getAppWidgetIds(provider(context))
+
+    /**
+     * 覆盖升级时沿用平台绑定的实例 ID，Glance 的类名注册表可能仍保存旧包的混淆名。
+     * 暂时无法确认的实例保留为 null，交付方继续处理其余实例并安排复核。
+     */
+    internal fun getBoundGlanceIds(context: Context): Map<Int, GlanceId?> {
+        val platform = AppWidgetManager.getInstance(context)
+        val component = provider(context)
+        val glance = GlanceAppWidgetManager(context)
+        return platform.getAppWidgetIds(component).associateWith { id ->
+            try {
+                if (platform.getAppWidgetInfo(id)?.provider == component) glance.getGlanceIdBy(id) else null
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: RuntimeException) {
+                Log.w(TAG, "resolve bound Widget failed type=${failure.javaClass.simpleName}")
+                null
+            }
+        }
+    }
 
     private fun provider(context: Context) = ComponentName(context, DawnWidgetReceiver::class.java)
 }
