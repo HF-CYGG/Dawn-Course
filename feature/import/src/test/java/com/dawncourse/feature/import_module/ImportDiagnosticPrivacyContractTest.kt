@@ -16,7 +16,7 @@ class ImportDiagnosticPrivacyContractTest {
         val capture = screen.substringAfter("onClick = extract@{").substringBefore("Text(\"一键提取\")")
         val parser = viewModel.substringAfter("private suspend fun trySmartParsers(")
             .substringBefore("internal fun invalidateSmartTimetableConsent")
-        assertTrue(dialog.contains("Text(\"智能识别\""))
+        assertTrue(dialog.contains("R.string.directory_smart"))
         assertTrue(screen.contains("onSmart = viewModel::openSmartTimetable"))
         assertTrue(capture.contains("SchoolCapturePolicy.canCapture(schoolAdapter"))
         assertTrue(capture.contains("viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)"))
