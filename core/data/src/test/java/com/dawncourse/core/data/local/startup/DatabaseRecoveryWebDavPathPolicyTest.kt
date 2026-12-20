@@ -304,6 +304,96 @@ class DatabaseRecoveryWebDavPathPolicyTest {
         assertEquals(legacy, fixture.files.getValue("backup_v4.json").body)
     }
 
+    @Test
+    fun depthOneCatalogSelectsOnlySupportedDirectFilesAndStillRequiresFreshPreview() = runBlocking {
+        val fixture = FakeWebDav()
+        val directory = "/dav/DawnCourseBackup/"
+        val historyId = "a".repeat(64)
+        fixture.propfindCode = 207
+        fixture.propfindBody = multiStatus(
+            davResource(directory, type = "<d:collection/>"),
+            davResource("${directory}backup_v5.json"),
+            davResource("https://dav.example.invalid${directory}history_${historyId}.json"),
+            davResource("https://other.example.invalid${directory}backup_v4.json"),
+            davResource("${directory}sub/backup_v4.json"),
+            davResource("${directory}sub/%2E%2E/backup_v4.json"),
+            davResource("${directory}backup_v4.json?other=1"),
+            davResource("${directory}backup_v3.json", type = "<d:collection/>"),
+            davResource("${directory}backup_v2.json", status = 404),
+            davResource("${directory}backup_v99.json"),
+        )
+        val repository = fixture.repository()
+        val catalog = repository.loadBackupCatalog()
+        assertTrue(catalog.success)
+        assertEquals(
+            setOf(WebDavBackupSource.Version(5), WebDavBackupSource.History(historyId)),
+            catalog.entries.map { it.source }.toSet(),
+        )
+        assertTrue(catalog.entries.all { it.lastModifiedMillis != null })
+        assertEquals(listOf("PROPFIND"), fixture.requests.map { it.method })
+        assertEquals("1", fixture.requests.single().header("Depth"))
+        assertEquals(directory, fixture.requests.single().url.encodedPath)
+        assertFalse(repository.downloadBackup().success)
+
+        fixture.files["backup_v5.json"] = RemoteFile(fixture.backup("课程备份"), "\"v5\"")
+        val source = catalog.entries.first { it.source is WebDavBackupSource.Version }.source
+        val revision = requireNotNull(repository.fetchRemoteInfo(source).restoreRevision)
+        assertTrue(repository.downloadBackup(revision, BackupRestoreMode.CoursesOnly).success)
+        assertEquals(listOf(BackupRestoreMode.CoursesOnly), fixture.restoreModes)
+        assertEquals(0, fixture.currentWrites)
+    }
+
+    @Test
+    fun restrictedInvalidOrOversizedCatalogFallsBackToProbedVersionsOnly() = runBlocking {
+        val inputs = listOf(
+            403 to "",
+            405 to "",
+            207 to "无效目录",
+            207 to "<!DOCTYPE d:multistatus>" + multiStatus(davResource("/dav/DawnCourseBackup/", type = "<d:collection/>")),
+            207 to " ".repeat(512 * 1024 + 1),
+        )
+        for ((status, body) in inputs) {
+            val fixture = FakeWebDav()
+            fixture.propfindCode = status
+            fixture.propfindBody = body
+            fixture.files["backup_v4.json"] = RemoteFile(fixture.backup("旧版", version = 4), "\"legacy\"")
+            fixture.files["history_${"b".repeat(64)}.json"] = RemoteFile("历史", "\"archive\"")
+            val catalog = fixture.repository().loadBackupCatalog()
+            assertTrue(catalog.success)
+            assertEquals(listOf(WebDavBackupSource.Version(4)), catalog.entries.map { it.source })
+            assertNotNull(catalog.message)
+            assertEquals(listOf("PROPFIND") + List(5) { "HEAD" }, fixture.requests.map { it.method })
+        }
+    }
+
+    @Test
+    fun depthZeroConnectionChecksCollectionWithoutRequiringABackup() = runBlocking {
+        val fixture = FakeWebDav()
+        fixture.propfindCode = 207
+        fixture.propfindBody = multiStatus(davResource("/dav/DawnCourseBackup/", type = "<d:collection/>"))
+        assertTrue(fixture.repository().checkConnection())
+        assertEquals("PROPFIND", fixture.requests.single().method)
+        assertEquals("0", fixture.requests.single().header("Depth"))
+        assertTrue(fixture.files.isEmpty())
+
+        val denied = FakeWebDav().apply { propfindCode = 401 }
+        assertFalse(denied.repository().checkConnection())
+        assertEquals(1, denied.requests.size)
+    }
+
+    private fun multiStatus(vararg responses: String): String =
+        """<d:multistatus xmlns:d="DAV:">${responses.joinToString("")}</d:multistatus>"""
+
+    private fun davResource(href: String, type: String = "", status: Int = 200): String = """
+        <d:response>
+          <d:href>$href</d:href>
+          <d:propstat>
+            <d:prop><d:resourcetype>$type</d:resourcetype><d:getlastmodified>Tue, 15 Dec 2026 12:00:00 GMT</d:getlastmodified></d:prop>
+            <d:status>HTTP/1.1 $status Status</d:status>
+          </d:propstat>
+        </d:response>
+    """.trimIndent()
+
     /** 用 OkHttp 拦截器构造条件写入，测试中不访问网络或 Room。 */
     private class FakeWebDav {
         val files = mutableMapOf<String, RemoteFile>()
@@ -311,6 +401,8 @@ class DatabaseRecoveryWebDavPathPolicyTest {
         val restoredProfiles = mutableListOf<String>()
         val restoreModes = mutableListOf<BackupRestoreMode>()
         val requests = mutableListOf<Request>()
+        var propfindCode = 405
+        var propfindBody = ""
         var currentWrites = 0
             private set
         private val profile = TimetableProfile(1, "00000000-0000-0000-0000-000000000001", "合成课表")
@@ -335,7 +427,8 @@ class DatabaseRecoveryWebDavPathPolicyTest {
                 val name = request.url.pathSegments.last()
                 val previous = files[name]
                 val code = when (request.method) {
-                    "GET" -> if (previous == null) 404 else 200
+                    "GET", "HEAD" -> if (previous == null) 404 else 200
+                    "PROPFIND" -> propfindCode
                     "PUT" -> if (request.header("If-None-Match") == "*" && previous != null ||
                         request.header("If-Match")?.let { it != previous?.etag } == true
                     ) 412 else {
@@ -349,7 +442,7 @@ class DatabaseRecoveryWebDavPathPolicyTest {
                     else -> error("意外的请求方法")
                 }
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("Synthetic")
-                    .body(previous?.body.orEmpty().toResponseBody())
+                    .body((if (request.method == "PROPFIND") propfindBody else previous?.body.orEmpty()).toResponseBody())
                     .apply { if (request.method == "GET") previous?.let { header("ETag", it.etag) } }
                     .build()
             }.build()
