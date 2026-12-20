@@ -1,5 +1,9 @@
 package com.dawncourse.feature.import_module
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import com.dawncourse.core.ui.feedback.DawnFeedbackWindowSlot
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.focusable
@@ -798,7 +802,14 @@ private fun DirectoryIndex(
     }
 }
 
-/** 通用入口由用户选择随包提供方，直接进入手动网址和本地解析流程。 */
+@Composable
+private fun DirectorySheetHandle() {
+    Box(Modifier.padding(vertical = 10.dp).size(width = 36.dp, height = 4.dp)
+        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape))
+}
+
+/** 通用入口只提供现有解析器；树维入口复用智能识别。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun GenericTimetableDialog(
     onDismiss: () -> Unit,
@@ -806,42 +817,67 @@ internal fun GenericTimetableDialog(
     onSmart: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    DawnActionDialog(
-        title = stringResource(R.string.review_v2_choose_system),
+    val palette = rememberDawnSettingsSurfacePalette()
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        onClose = onDismiss,
-        actions = { enabled ->
-            TextButton(onClick = onDismiss, enabled = enabled) { Text(stringResource(R.string.review_v2_return)) }
-        },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color.Transparent,
+        tonalElevation = 0.dp,
+        dragHandle = null,
+        scrimColor = scheme.scrim.copy(
+            alpha = if (scheme.background.luminance() < 0.5f) 0.48f else 0.20f,
+        ),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(
-                onClick = onSmart,
-                interactionSource = interaction,
-                modifier = Modifier.fillMaxWidth().pressScale(interaction),
-                shape = RoundedCornerShape(DawnDesignTokens.RadiusLarge),
-                color = scheme.primaryContainer,
-                border = dawnCardBorder(scheme.primary.copy(alpha = 0.22f)),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.TipsAndUpdates, contentDescription = null, tint = scheme.onPrimaryContainer)
-                    Text("智能识别", style = MaterialTheme.typography.titleMedium)
-                    DawnStatusPill(stringResource(R.string.review_v2_recommended), scheme.surface, scheme.onSurface)
-                    Text(stringResource(R.string.review_v2_smart_hint), style = MaterialTheme.typography.bodyMedium)
+        DawnFeedbackWindowSlot()
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+                .clip(RoundedCornerShape(32.dp)).background(palette.block)
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 14.dp).padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { DirectorySheetHandle() }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.review_v2_choose_system), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Clear, stringResource(R.string.directory_close)) }
+            }
+            Surface(onClick = onSmart, shape = RoundedCornerShape(DawnDesignTokens.RadiusLarge), color = palette.inset) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.TipsAndUpdates, null, Modifier.size(36.dp), tint = scheme.primary)
+                    Column(Modifier.weight(1f)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(stringResource(R.string.directory_smart), style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
+                            ImportRecommendation()
+                        }
+                        Text(stringResource(R.string.directory_smart_hint), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    }
                 }
             }
-            TimetableHtmlProvider.entries.forEach { provider ->
-                Surface(
-                    onClick = { onChoose(provider) }, modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-                    color = rememberDawnSurfacePalette().cardBackground,
-                    border = dawnCardBorder(),
-                ) {
-                    Text(provider.label, Modifier.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.bodyLarge)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(DawnDesignTokens.RadiusLarge)).background(palette.inset)) {
+                TimetableHtmlProvider.entries.forEach { provider ->
+                    val title = when (provider) {
+                        TimetableHtmlProvider.ZHENGFANG -> R.string.directory_zhengfang
+                        TimetableHtmlProvider.QIANGZHI -> R.string.directory_qiangzhi
+                        TimetableHtmlProvider.KINGOSOFT -> R.string.directory_kingosoft
+                    }
+                    DirectoryProviderRow(stringResource(title), stringResource(R.string.directory_provider_hint)) { onChoose(provider) }
+                    ImportGroupDivider(start = 14.dp)
                 }
+                DirectoryProviderRow(stringResource(R.string.directory_shuwei), stringResource(R.string.directory_shuwei_hint), onSmart)
             }
         }
+    }
+}
+
+@Composable
+private fun DirectoryProviderRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

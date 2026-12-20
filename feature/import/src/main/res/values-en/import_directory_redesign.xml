@@ -4,6 +4,15 @@
     <string name="directory_recent">Recently used</string>
     <string name="directory_no_match">No results for “%1$s”</string>
     <string name="directory_try_generic">Try a generic academic system</string>
+    <string name="directory_close">Close</string>
+    <string name="directory_smart">Smart detection</string>
+    <string name="directory_smart_hint">Detect the academic system and extraction method</string>
+    <string name="directory_provider_hint">Use the corresponding system parser</string>
+    <string name="directory_shuwei">Shuwei academic system</string>
+    <string name="directory_shuwei_hint">Use smart detection or file import</string>
+    <string name="directory_zhengfang">Zhengfang academic system</string>
+    <string name="directory_qiangzhi">Qiangzhi academic system</string>
+    <string name="directory_kingosoft">Kingosoft academic system</string>
     <string name="directory_index_label">School alphabet index</string>
     <string name="directory_index_jump">Jump by letter</string>
 </resources>
