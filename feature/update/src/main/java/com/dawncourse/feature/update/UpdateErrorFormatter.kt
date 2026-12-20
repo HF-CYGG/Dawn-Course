@@ -18,8 +18,40 @@ data class UpdateEndpointRequestException(
     val endpointUrl: String,
     val stage: String,
     val detail: String,
-    override val cause: Throwable? = null
+    override val cause: Throwable? = null,
+    val httpStatus: Int? = null,
 ) : Exception(detail, cause)
+
+/** 供用户复制的诊断只使用固定节点名、阶段和结构化 HTTP 状态。 */
+internal fun safeUpdateCheckDiagnostic(failure: Throwable): String {
+    val details = (failure as? UpdateRepository.UpdateCheckException)?.debugDetails.orEmpty()
+    if (details.isEmpty()) return "检查更新 · ${safeUpdateFailureCategory(failure)}"
+    return details.joinToString("\n") { detail ->
+        val node = when (detail.endpointLabel) {
+            "Dawn Server Dynamic", "Dawn Server", "GitHub Raw", "GitHub API", "jsDelivr CDN" ->
+                detail.endpointLabel
+            else -> "更新节点"
+        }
+        val category = when (detail.stage) {
+            "http" -> detail.httpStatus?.takeIf { it in 100..599 }?.let { "HTTP $it" } ?: "HTTP 响应"
+            "redirect" -> "来源校验"
+            "validation" -> "元数据校验"
+            else -> safeUpdateFailureCategory(detail.cause ?: detail)
+        }
+        "$node · $category"
+    }
+}
+
+/** 仅映射可信异常类型与下载器内部生成的状态。 */
+internal fun safeUpdateFailureCategory(failure: Throwable): String = when (failure) {
+    is UpdatePackageException -> failure.diagnosticLog ?: "下载或校验"
+    is javax.net.ssl.SSLException -> "TLS 连接"
+    is java.net.SocketTimeoutException -> "连接或读取超时"
+    is java.net.UnknownHostException -> "域名解析"
+    is com.google.gson.JsonParseException -> "元数据解析"
+    is java.io.IOException -> "网络或文件读写"
+    else -> "更新请求"
+}
 
 /**
  * 格式化更新检查错误信息，用于弹窗展示与一键复制。

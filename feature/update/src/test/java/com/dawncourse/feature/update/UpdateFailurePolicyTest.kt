@@ -1,6 +1,8 @@
 package com.dawncourse.feature.update
 
+import java.net.SocketTimeoutException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,5 +24,24 @@ class UpdateFailurePolicyTest {
     @Test
     fun `自动检查失败回到空闲状态`() {
         assertEquals(UpdateUiState.Idle, updateFailureState(isManual = false))
+    }
+
+    @Test
+    fun `诊断仅显示受控节点和真实 HTTP 状态并保留独立安全摘要`() {
+        val hidden = "secret=private"
+        val failure = UpdateRepository.UpdateCheckException(
+            userMessage = hidden,
+            debugDetails = listOf(
+                UpdateEndpointRequestException("Dawn Server", hidden, "http", hidden, httpStatus = 503),
+                UpdateEndpointRequestException(hidden, hidden, hidden, hidden, SocketTimeoutException(hidden)),
+            ),
+        )
+        val diagnostic = safeUpdateCheckDiagnostic(failure)
+        assertEquals("Dawn Server · HTTP 503\n更新节点 · 连接或读取超时", diagnostic)
+        val manual = updateFailureState(isManual = true, diagnosticLog = diagnostic) as UpdateUiState.Error
+        assertFalse(manual.message.contains(hidden))
+        assertFalse(manual.message.contains("HTTP 503"))
+        assertEquals(diagnostic, manual.diagnosticLog)
+        assertEquals(UpdateUiState.Idle, updateFailureState(isManual = false, diagnosticLog = diagnostic))
     }
 }

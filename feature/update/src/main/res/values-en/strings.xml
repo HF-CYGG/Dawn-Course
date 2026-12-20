@@ -58,4 +58,9 @@
     <string name="update_sheet_retry_download">Retry download</string>
     <string name="update_sheet_try_later">Try again later</string>
     <string name="update_sheet_browser_download">Download in browser</string>
+    <string name="update_sheet_diagnostics">Technical details</string>
+    <string name="update_sheet_diag_expanded">Expanded</string>
+    <string name="update_sheet_diag_collapsed">Collapsed</string>
+    <string name="update_sheet_copy_log">Copy full log</string>
+    <string name="update_sheet_copy_failed">Could not copy the diagnostic log</string>
 </resources>

@@ -10,6 +10,8 @@ import androidx.compose.ui.unit.dp
 /** 更新画报、诊断、悬浮胶囊及关于页共用的冷灰色阶。 */
 @Immutable
 data class DawnUpdatePalette(
+    /** 页面基底。 */
+    val surfaceL0: Color,
     /** 抽屉与分组卡片表面。 */
     val surfaceL1: Color,
     /** 轨道、诊断栏与图标表面。 */
@@ -59,6 +61,7 @@ object DawnUpdateTokens {
 }
 
 private val DarkDawnUpdatePalette = DawnUpdatePalette(
+    surfaceL0 = Color(0xFF0E1015),
     surfaceL1 = Color(0xFF161920),
     surfaceL2 = Color(0xFF1E222B),
     hairline = Color(0xFFFFFFFF).copy(alpha = 0.065f),
@@ -79,6 +82,7 @@ private val DarkDawnUpdatePalette = DawnUpdatePalette(
 )
 
 private val LightDawnUpdatePalette = DawnUpdatePalette(
+    surfaceL0 = Color(0xFFF4F5F8),
     surfaceL1 = Color(0xFFFFFFFF),
     surfaceL2 = Color(0xFFF1F3F7),
     hairline = Color(0xFF10141C).copy(alpha = 0.07f),

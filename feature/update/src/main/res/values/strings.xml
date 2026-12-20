@@ -58,4 +58,9 @@
     <string name="update_sheet_retry_download">重试下载</string>
     <string name="update_sheet_try_later">稍后再试</string>
     <string name="update_sheet_browser_download">在浏览器中下载</string>
+    <string name="update_sheet_diagnostics">查看技术诊断详情</string>
+    <string name="update_sheet_diag_expanded">已展开</string>
+    <string name="update_sheet_diag_collapsed">已收起</string>
+    <string name="update_sheet_copy_log">复制完整日志</string>
+    <string name="update_sheet_copy_failed">无法复制诊断日志</string>
 </resources>

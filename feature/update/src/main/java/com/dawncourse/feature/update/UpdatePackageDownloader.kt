@@ -60,6 +60,7 @@ class UpdatePackageException(
     val userMessage: String,
     cause: Throwable? = null,
     val fallbackDownloadPageUrl: String? = null,
+    internal val diagnosticLog: String? = null,
 ) : Exception(userMessage, cause)
 
 /** 下载器在真实传输与校验边界发布的状态。 */
@@ -181,6 +182,7 @@ internal suspend fun downloadUpdateWithFailover(
     finalFile.delete()
 
     var lastFailure: Throwable? = null
+    val diagnostics = mutableListOf<String>()
 
     for ((index, targetUrl) in candidateUrls.withIndex()) {
         verificationContext.ensureActive()
@@ -233,14 +235,14 @@ internal suspend fun downloadUpdateWithFailover(
                 workFile.delete()
                 resumableSnapshotFile?.delete()
                 throw UpdatePackageException(
-                    "安装包完整性校验失败，已切换备用线路"
+                    "安装包完整性校验失败，已切换备用线路", diagnosticLog = "长度 / SHA-256 / APK 文件头"
                 )
             }
             if (!verifyIdentity(workFile, downloadRequest.expectedVersionCode)) {
                 workFile.delete()
                 resumableSnapshotFile?.delete()
                 throw UpdatePackageException(
-                    "安装包的包名、版本或签名不匹配，已停止安装"
+                    "安装包的包名、版本或签名不匹配，已停止安装", diagnosticLog = "APK 身份校验"
                 )
             }
             verificationContext.ensureActive()
@@ -257,6 +259,7 @@ internal suspend fun downloadUpdateWithFailover(
             throw failure
         } catch (failure: Throwable) {
             lastFailure = failure
+            diagnostics += "下载线路 ${index + 1} · ${safeUpdateFailureCategory(failure)}"
             if (index == candidateUrls.lastIndex && failure !is UpdatePackageException) {
                 preserveOrDiscardPartialProgress(workFile, resumableSnapshotFile)
             } else {
@@ -278,6 +281,7 @@ internal suspend fun downloadUpdateWithFailover(
         userMessage = fallbackMessage,
         cause = lastFailure,
         fallbackDownloadPageUrl = downloadRequest.downloadPageUrl,
+        diagnosticLog = diagnostics.joinToString("\n"),
     )
 }
 
@@ -433,7 +437,7 @@ private fun enqueueDownloadRequest(
                     }
                     if (!res.isSuccessful) {
                         throw UpdatePackageException(
-                            "安装包下载失败：HTTP ${res.code}"
+                            "安装包下载失败：HTTP ${res.code}", diagnosticLog = "HTTP ${res.code}"
                         )
                     }
                     if (!isValidUpdateDownloadUrl(res.request.url.toString())) {

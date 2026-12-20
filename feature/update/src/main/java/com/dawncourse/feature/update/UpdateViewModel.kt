@@ -67,6 +67,7 @@ sealed class UpdateUiState {
         val message: String,
         val fallbackDownloadPageUrl: String? = null,
         val retry: UpdateErrorRetry? = null,
+        val diagnosticLog: String? = null,
         val failedUpdate: UpdateInfo? = null,
         val presentationId: Long = 0L,
     ) : UpdateUiState()
@@ -176,9 +177,13 @@ sealed interface UpdateEvent {
  * 根据入口决定更新检查失败后的安全 UI 状态。
  * 自动检查不能阻塞首页，手动检查只显示固定文案，避免泄露网络异常细节。
  */
-internal fun updateFailureState(isManual: Boolean): UpdateUiState =
+internal fun updateFailureState(isManual: Boolean, diagnosticLog: String? = null): UpdateUiState =
     if (isManual) {
-        UpdateUiState.Error(UPDATE_CHECK_FAILURE_MESSAGE, retry = UpdateErrorRetry.Check)
+        UpdateUiState.Error(
+            UPDATE_CHECK_FAILURE_MESSAGE,
+            retry = UpdateErrorRetry.Check,
+            diagnosticLog = diagnosticLog,
+        )
     } else {
         UpdateUiState.Idle
     }
@@ -341,12 +346,12 @@ class UpdateViewModel @Inject constructor(
         viewModelScope.launch {
             val result = runSuspendCatching {
                 repository.checkUpdate(currentVersionCode = currentVersionCode)
-            }.getOrElse {
-                publishCheckOrDownloadOutcome(updateFailureState(isManual))
+            }.getOrElse { failure ->
+                publishCheckOrDownloadOutcome(updateFailureState(isManual, safeUpdateCheckDiagnostic(failure)))
                 return@launch
             }
             val settings = runSuspendCatching { settingsRepository.settings.first() }.getOrElse {
-                publishCheckOrDownloadOutcome(updateFailureState(isManual))
+                publishCheckOrDownloadOutcome(updateFailureState(isManual, "检查更新 · 设置读取"))
                 return@launch
             }
             val ignoredVersion = settings.ignoredUpdateVersion
@@ -371,9 +376,9 @@ class UpdateViewModel @Inject constructor(
                     // 自动检查且无更新（或已忽略），保持空闲
                     _uiState.value = UpdateUiState.Idle
                 }
-            }.onFailure {
-                // Repository 失败仅显示固定提示，不将异常细节传入 UI。
-                publishCheckOrDownloadOutcome(updateFailureState(isManual))
+            }.onFailure { failure ->
+                // 摘要保持固定文案，诊断只使用受控分类。
+                publishCheckOrDownloadOutcome(updateFailureState(isManual, safeUpdateCheckDiagnostic(failure)))
             }
         }
         return true
@@ -449,6 +454,7 @@ class UpdateViewModel @Inject constructor(
                                 ?: updateInfo.downloadPageUrl)?.takeIf(::isValidUpdateDownloadUrl),
                             retry = updateInfo.toApkDownloadRequest(Build.SUPPORTED_ABIS.orEmpty().toList())
                                 ?.let { UpdateErrorRetry.Download(updateInfo) },
+                            diagnosticLog = safeUpdateFailureCategory(failure),
                             failedUpdate = updateInfo,
                         ))
                     }

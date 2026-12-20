@@ -1176,6 +1176,7 @@ class MainActivity : ComponentActivity() {
                                         onDismiss = { updateViewModel.dismissDialog(state) },
                                         fallbackDownloadPageUrl = state.fallbackDownloadPageUrl,
                                         onRetry = if (state.retry != null) ({ retryError() }) else null,
+                                        diagnosticLog = state.diagnosticLog,
                                         isDownloadError = state.failedUpdate != null,
                                         onCloseAction = { action ->
                                             when (action) {
