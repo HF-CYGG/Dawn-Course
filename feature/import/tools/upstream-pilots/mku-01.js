@@ -29,6 +29,9 @@
 function scheduleHtmlParser(jsonText) {
   const input = JSON.parse(jsonText);
   if (!Array.isArray(input.rows) || !input.rows.length || input.rows.length > 2000) throw new Error("invalid_rows");
+  // 自动适配只替换这两个经边界和实测形状回放的分钟数。
+  const sectionMinutes = 45;
+  const breakMinutes = 10;
   function weekSet(text) {
     const values = new Set();
     for (const piece of text.split(/[,，、]/)) {
@@ -52,7 +55,7 @@ function scheduleHtmlParser(jsonText) {
   }
   const formatClock = value => String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
 
-  // 只有返回的连堂时刻与上游已知 45/10 作息吻合时才推导，不使用静态兜底表。
+  // 只有返回的连堂时刻与上游声明的课长及休息时长吻合时才推导，不使用静态兜底表。
   function sectionTimes(blocks) {
     if (!Array.isArray(blocks) || blocks.length > 64) return undefined;
     const times = [];
@@ -62,10 +65,10 @@ function scheduleHtmlParser(jsonText) {
       const end = clock(block.end);
       const count = block.to - block.from + 1;
       if (block.from !== times.length + 1 || count < 1 || block.to > 64 || start < previousEnd ||
-          end - start !== count * 45 + (count - 1) * 10) return undefined;
+          end - start !== count * sectionMinutes + (count - 1) * breakMinutes) return undefined;
       for (let index = 0; index < count; index++) {
-        const minute = start + index * 55;
-        times.push({startTime: formatClock(minute), endTime: formatClock(minute + 45)});
+        const minute = start + index * (sectionMinutes + breakMinutes);
+        times.push({startTime: formatClock(minute), endTime: formatClock(minute + sectionMinutes)});
       }
       previousEnd = end;
     }
