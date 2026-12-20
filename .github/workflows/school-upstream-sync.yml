@@ -126,3 +126,41 @@ jobs:
         with:
           path: ${{ runner.temp }}/school-upstream-scheduled/inventory.json
           key: ${{ steps.scheduled-inventory.outputs.cache-primary-key }}
+
+  publish:
+    needs: candidate
+    # 仅仓库默认分支的日同步及无覆盖的手动运行可接触签发密钥。
+    if: ${{ vars.DAWN_UPSTREAM_PUBLISH_ENABLED == 'true'
+      && github.repository == 'HF-CYGG/Dawn-Course'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch'
+      && !inputs.shiguang_commit && !inputs.qingyu_commit)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: school-upstream-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: school-upstream-candidate
+          path: ${{ runner.temp }}/school-upstream-candidate
+      - name: 自动签发并核对国内服务下载
+        env:
+          DAWN_UPSTREAM_SIGNING_KEY: ${{ secrets.DAWN_UPSTREAM_SIGNING_KEY }}
+          DAWN_UPSTREAM_VERIFY_PUBLIC_KEY: ${{ vars.DAWN_UPSTREAM_VERIFY_PUBLIC_KEY }}
+          DAWN_UPSTREAM_PUBLISH_TOKEN: ${{ secrets.DAWN_UPSTREAM_PUBLISH_TOKEN }}
+        shell: bash
+        run: |
+          node feature/import/tools/upstream-release/distribute.cjs \
+            "$RUNNER_TEMP/school-upstream-candidate" "$RUNNER_TEMP/school-upstream-distribution"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: school-upstream-distribution
+          path: ${{ runner.temp }}/school-upstream-distribution/distribution.json
+          if-no-files-found: ignore

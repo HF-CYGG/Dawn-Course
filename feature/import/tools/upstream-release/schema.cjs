@@ -141,6 +141,14 @@ function validateAdapter(row, version) {
         (sourceRevision === null || repository !== null && /^[a-f0-9]{40}$/.test(sourceRevision)) &&
         (!repositories.length || repositories.includes(repository) && new Set(repositories).size === repositories.length &&
             repositories.every(value => allowedRepositories.includes(value))), '上游仓库身份无效');
+    if (row.issuedSource != null) {
+        const issued = row.issuedSource;
+        assert(isObject(issued) && Object.keys(issued).length === 3 && allowedRepositories.includes(issued.repository) &&
+            /^[a-f0-9]{40}$/.test(text(issued.revision, 40, 'issuedSource.revision')) &&
+            /^[A-Za-z0-9_.-]{1,128}$/.test(text(issued.releaseId, 128, 'issuedSource.releaseId')) &&
+            issued.releaseId !== '.' && !issued.releaseId.includes('..') &&
+            (!row.captureRecipe || issued.releaseId === row.releaseId), '历史签发出处与制品不一致');
+    }
     for (const field of ['entryCheckedOn', 'parserCheckedOn']) {
         const date = optionalText(row, field, 10);
         if (date !== null) validDate(date);

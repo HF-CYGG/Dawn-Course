@@ -23,3 +23,17 @@
 | report.json | 比较来源、索引及资产和适配记录的新增、变更与撤回，另含实体冲突与待复核入口 |
 
 可按 identities.json 的格式补充人工对照。来源代码和学校名同时匹配时应用已确认的映射。规范学校、身份、校区、教务类型、名称及可用登录地址一致，且脚本和作息摘要均一致的记录共享入口和 `sourceRepositories`。不同脚本或作息保留单独的来源记录和入口。草稿中的 `entryCheckedOn` 记录上游登记的提交日期，实际入口与解析待实测。
+
+## 自动签发和国内分发
+
+日同步在 GitHub 上锁定拾光和轻屿的 `main`，运行候选与离线回放门禁。默认分支的发布任务需要仓库变量 `DAWN_UPSTREAM_PUBLISH_ENABLED=true`，以及 `school-upstream-release` 环境中的 `DAWN_UPSTREAM_SIGNING_KEY`、`DAWN_UPSTREAM_PUBLISH_TOKEN` 和 `DAWN_UPSTREAM_VERIFY_PUBLIC_KEY`。校验公钥必须与正式 APK 的 `SCRIPT_VERIFY_PUBLIC_KEY` 相同，可配置 SPKI PEM 或 Base64 DER。手动指定任一上游提交只能生成候选。
+
+目前两仓的闽南科技学院 MKU 正式登记可自动评估。工具只在仓库、学校、入口、资产和已知脚本结构一致时提取课长和课间两个数字，再通过 Dawn 的固定采集契约和受信模板生成纯解析器。作息回放检查连堂起止、跳周、单双周、重叠课段和作息不一致时的行为。浏览器脚本始终保留为候选资产。两源生成同一制品时保留双方来源。不同制品分别记录，超出 APK 已支持的单一 MKU 入口时，另一来源仍待验证。CUG 仍受现有回环试点限制。其他学校只有在现行客户端具有已确认的采集和解析能力后，才可能进入自动签发。
+
+分发从 `https://yyh163.xyz:10000/scripts/school-directory/` 读取并验证现行签名状态，以现行修订向 `/api/v1/scripts/upstream/publish` 提交 CAS。已有撤回状态持续生效。验证失败保留已签发 pin，活跃来源仅展示本轮验证通过且生成现行制品的仓库，签发出处另存审计。签名目录内容相同时复用现行修订，临近有效期时更新信封。无新制品的观测请求带有现行目录信封、`manifest: null` 和 `bundles: []`。
+
+发布确认后，CI 逐字节核对公众路径上的签名目录与所有现行 bundle，并向 `/api/v1/scripts/upstream/download-check` 回报同一修订的真实结果。`school-upstream-distribution` 产物内的 `distribution.json` 记录源提交、候选摘要、等待原因、已签发修订、下载检查及回报状态。诊断文件仅包含公开的身份、摘要、状态和受控错误码。
+
+离线验收用临时签名密钥、内存服务和回环 HTTP。先按本页开头重放双源锁定镜像，再将候选目录设为 `DAWN_UPSTREAM_TEST_CANDIDATE`。将本轮待验证候选目录设为 `DAWN_UPSTREAM_TEST_LIVE_CANDIDATE` 可同时复核本轮投影和签发。CI 将两项都设为实际流程产物。
+
+    node --test feature/import/tools/upstream-release/*.test.cjs
