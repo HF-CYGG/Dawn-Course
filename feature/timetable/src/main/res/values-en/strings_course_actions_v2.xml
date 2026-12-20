@@ -114,4 +114,5 @@
     <string name="course_v2_short_name_optional">Short name (optional)</string>
     <string name="course_v2_retry_short_name">Retry short name</string>
     <string name="course_v2_short_name_partial_save">The course was saved. The short name is still pending. You can retry or return to the timetable.</string>
+    <string name="course_v2_conflicts_changed">The conflicting courses changed. Review the latest information before saving again.</string>
 </resources>

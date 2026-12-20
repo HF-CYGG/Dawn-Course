@@ -188,8 +188,8 @@ internal fun TimetableScreen(
     var showAdjustmentRecords by remember(adjustmentScope) { mutableStateOf(false) }
     var showToday by rememberSaveable { mutableStateOf(false) }
     var requestedWeek by rememberSaveable { mutableStateOf<TimetableWeekRequest?>(null) }
-    // 选中的课程 ID，用于显示调课弹窗
-    var rescheduleCourseId by remember { mutableStateOf<Long?>(null) }
+    // 调课入口持有用户实际选中的课程快照。
+    var rescheduleCourse by remember(adjustmentScope) { mutableStateOf<Course?>(null) }
     // 待删除的课程列表（用于显示确认弹窗）
     var coursesToDelete by remember { mutableStateOf<List<Course>?>(null) }
     // 待删除的目标课程（用于区分“仅删除本时段”）
@@ -325,7 +325,7 @@ internal fun TimetableScreen(
         // 局部弹窗打开时停用课表手势和打开今日列表的无障碍动作。
         val canSwipeBetweenViews = !wide && readyState != null && selectedCourse == null &&
             adjustmentTarget == null && makeupSlot == null && !showAdjustmentRecords &&
-            rescheduleCourseId == null && coursesToDelete == null
+            rescheduleCourse == null && coursesToDelete == null
         val openToday: (() -> Unit)? = if (canSwipeBetweenViews && !todayListVisible) {
             { switchPage(true) }
         } else null
@@ -682,7 +682,7 @@ internal fun TimetableScreen(
             },
             onRescheduleClick = {
                 // 使用 currentSelectedCourse 作为稳定快照，避免回调触发时 state 已被清空导致空指针。
-                rescheduleCourseId = currentSelectedCourse.id
+                rescheduleCourse = currentSelectedCourse
                 selectedCourse = null
             },
             onUndoRescheduleClick = {
@@ -760,12 +760,13 @@ internal fun TimetableScreen(
     }
     
     // 调课弹窗
-    val currentRescheduleCourseId = rescheduleCourseId
-    if (currentRescheduleCourseId != null) {
+    val currentRescheduleCourse = rescheduleCourse
+    if (currentRescheduleCourse != null && adjustmentScope != null) {
         CourseRescheduleSheet(
-            courseId = currentRescheduleCourseId,
+            course = currentRescheduleCourse,
+            scope = adjustmentScope,
             initialWeek = displayedWeek,
-            onDismissRequest = { rescheduleCourseId = null }
+            onDismissRequest = { rescheduleCourse = null },
         )
     }
 }

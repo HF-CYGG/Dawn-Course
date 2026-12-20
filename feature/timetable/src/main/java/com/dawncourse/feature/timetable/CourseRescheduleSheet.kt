@@ -72,21 +72,23 @@ import com.dawncourse.core.ui.theme.*
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CourseRescheduleSheet(
-    courseId: Long,
+internal fun CourseRescheduleSheet(
+    course: Course,
+    scope: CourseAdjustmentScope,
     initialWeek: Int = 1,
     onDismissRequest: () -> Unit,
     viewModel: CourseRescheduleViewModel = hiltViewModel()
 ) {
-    LaunchedEffect(courseId, viewModel) {
-        viewModel.loadCourse(courseId)
+    val courseId = course.id
+    LaunchedEffect(course, scope, viewModel) {
+        viewModel.loadCourse(course, scope)
     }
 
     val uiState by viewModel.uiState.collectAsState()
-    var currentStep by remember(courseId, viewModel) { mutableStateOf(RescheduleStep.SELECT_WEEKS) }
-    var sessionOpen by remember(courseId, viewModel) { mutableStateOf(true) }
+    var currentStep by remember(courseId, scope, viewModel) { mutableStateOf(RescheduleStep.SELECT_WEEKS) }
+    var sessionOpen by remember(courseId, scope, viewModel) { mutableStateOf(true) }
     // 同一页重开时 VM 可能仍有上次选择，等 loadCourse 清空选周后才开放本次操作。
-    var waitingForDraftReset by remember(courseId, viewModel) {
+    var waitingForDraftReset by remember(courseId, scope, viewModel) {
         mutableStateOf(viewModel.uiState.value.let { it.originalCourse?.id == courseId && it.selectedWeeks.isNotEmpty() })
     }
     LaunchedEffect(courseId, viewModel, uiState.originalCourse?.id, uiState.selectedWeeks) {
@@ -94,7 +96,7 @@ fun CourseRescheduleSheet(
     }
     val latestDismiss by rememberUpdatedState(onDismissRequest)
     val reducedMotion = LocalReducedMotion.current
-    DisposableEffect(courseId, viewModel) {
+    DisposableEffect(courseId, scope, viewModel) {
         onDispose { sessionOpen = false }
     }
 
@@ -110,8 +112,9 @@ fun CourseRescheduleSheet(
             latestDismiss()
         }
     }
+    val requestClose = { if (!viewModel.uiState.value.saving) close() }
     val back: () -> Unit = {
-        if (sessionOpen) {
+        if (sessionOpen && !viewModel.uiState.value.saving) {
             when (currentStep) {
                 RescheduleStep.SELECT_WEEKS -> close()
                 RescheduleStep.SET_TIME_LOCATION -> currentStep = RescheduleStep.SELECT_WEEKS
@@ -121,13 +124,16 @@ fun CourseRescheduleSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = close,
+        onDismissRequest = requestClose,
         shape = RoundedCornerShape(
             topStart = DawnDesignTokens.RadiusSheet, topEnd = DawnDesignTokens.RadiusSheet,
         ),
         sheetMaxWidth = 600.dp,
         containerColor = rememberDawnSurfacePalette().pageBackground,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden || !viewModel.uiState.value.saving },
+        ),
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
     ) {
         // 返回交给向导推进栈，第一步才关闭整张面板。
@@ -171,7 +177,7 @@ fun CourseRescheduleSheet(
                         }
                         DawnSheetHeader(
                             title = stringResource(currentStep.titleResource()),
-                            onClose = close,
+                            onClose = requestClose,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -234,7 +240,8 @@ fun CourseRescheduleSheet(
                     val scopeError = if (uiState.scopeInvalidated && uiState.originalCourse?.id == courseId) {
                         stringResource(R.string.course_v2_reschedule_scope_changed)
                     } else null
-                    (scopeError ?: uiState.operationError)?.let { message ->
+                    val conflictError = if (uiState.conflictsChanged) stringResource(R.string.course_v2_conflicts_changed) else null
+                    (scopeError ?: conflictError ?: uiState.operationError)?.let { message ->
                         key(message) {
                             Box(
                                 Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = errorMaxHeight)
@@ -261,7 +268,7 @@ fun CourseRescheduleSheet(
                             onConfirm = {
                                 val current = activeState(step)
                                 if (current != null && current.hasMatchingWeeks() && canConfirmReschedule(current)) {
-                                    viewModel.confirmReschedule(close)
+                                    viewModel.confirmReschedule(uiState.conflictInfo.conflictCourses.toSet(), close)
                                 }
                             },
                         )

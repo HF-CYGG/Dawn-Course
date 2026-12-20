@@ -114,4 +114,5 @@
     <string name="course_v2_short_name_optional">简称（可选）</string>
     <string name="course_v2_retry_short_name">重试保存简称</string>
     <string name="course_v2_short_name_partial_save">课程已保存，简称未保存。可重试保存简称，或返回课表。</string>
+    <string name="course_v2_conflicts_changed">冲突课程已变化，请核对最新提示后重新保存。</string>
 </resources>
