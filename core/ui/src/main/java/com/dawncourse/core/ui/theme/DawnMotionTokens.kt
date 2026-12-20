@@ -365,7 +365,7 @@ fun Context.isSystemReducedMotionEnabled(): Boolean = runCatching {
 
 /** 观察系统动画时长缩放，并在宿主恢复时重新读取设置。 */
 @Composable
-internal fun rememberSystemReducedMotion(): Boolean {
+fun rememberSystemReducedMotion(): Boolean {
     val context = LocalContext.current
     var reducedMotion by remember(context) { mutableStateOf(context.isSystemReducedMotionEnabled()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
