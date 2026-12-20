@@ -54,6 +54,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -128,6 +130,7 @@ import java.time.format.DateTimeFormatter
 import java.time.ZoneId
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -153,6 +156,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import com.dawncourse.core.ui.components.DawnEasedBottomBar
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.components.DawnUnfold
+import com.dawncourse.core.ui.components.dawnModalDismissGesture
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
@@ -270,7 +274,7 @@ fun ImportScreen(
         } catch (_: android.content.ActivityNotFoundException) {
             filePickerPending = false
             schoolFileId = null
-            viewModel.updateResultText(context.getString(R.string.import_v2_file_picker_error))
+            viewModel.updateResultText(resources.getString(R.string.import_v2_file_picker_error))
         }
     }
 
@@ -302,7 +306,7 @@ fun ImportScreen(
         when {
             file != null -> viewModel.importLocalFile(file)
             !text.isNullOrBlank() -> viewModel.importSharedText(text)
-            else -> viewModel.updateResultText("分享没有可读取的课表文件或文本")
+            else -> viewModel.updateResultText(resources.getString(R.string.import_v2_share_empty))
         }
         onSharedInputConsumed()
     }
@@ -408,9 +412,35 @@ fun ImportScreen(
     }
 
     val reducedMotion = LocalReducedMotion.current
+    val leftToRight = LocalLayoutDirection.current == LayoutDirection.Ltr
     val surfaces = rememberDawnSurfacePalette()
     val currentState = uiState
+    val windowInfo = LocalWindowInfo.current
+    val hostView = LocalView.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val onTopBarBack = {
+        if (viewModel.uiState.value.step == ImportStep.Input) onImportSuccess()
+        else viewModel.setStep(ImportStep.Input)
+    }
+    // 标题下拉在松手时复查步骤、前窗和键盘，保留原生弹窗、网页和输入法的返回顺序。
+    fun canDismissFromTitle(state: ImportUiState): Boolean =
+        state.step != ImportStep.WebView && !state.isLoading && !undoPending && !filePickerPending &&
+            undoTarget == null && qiangZhiDialogStep == null && state.pendingChanges == null &&
+            !state.showWakeUpShareConsent
+
     val settingsPalette = rememberDawnSettingsSurfacePalette()
+    val targetTopBarColor = if (currentState.step == ImportStep.Input) settingsPalette.page else surfaces.pageBackground
+    val targetContainerColor = if (currentState.step == ImportStep.Review) surfaces.pageBackground else settingsPalette.page
+    val topBarContainerColor by animateColorAsState(
+        targetValue = targetTopBarColor,
+        animationSpec = DawnMotionTokens.quickColorTween(reducedMotion),
+        label = "importTopBarColor",
+    )
+    val scaffoldContainerColor by animateColorAsState(
+        targetValue = targetContainerColor,
+        animationSpec = DawnMotionTokens.quickColorTween(reducedMotion),
+        label = "importContainerColor",
+    )
     val currentUndoBatch = undoPreview?.takeIf { it.canUndo && it.batchId == latestBatchId }
     var lastUndoBatch by remember { mutableStateOf(currentUndoBatch) }
     if (currentUndoBatch != null) SideEffect { lastUndoBatch = currentUndoBatch }
@@ -419,28 +449,35 @@ fun ImportScreen(
     Scaffold(
         topBar = {
             if (currentState.step != ImportStep.WebView) TopAppBar(
+                expandedHeight = if (currentState.step == ImportStep.Input) 56.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
                 title = {
-                    AnimatedContent(
-                        targetState = currentState.step,
-                        transitionSpec = {
-                            DawnMotionTokens.horizontalStepTransform(targetState.ordinal > initialState.ordinal, reducedMotion)
-                        },
-                        label = "importStepTitle",
-                    ) { step ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .dawnModalDismissGesture(enabled = canDismissFromTitle(currentState)) {
+                                if (!windowInfo.isWindowFocused || !canDismissFromTitle(viewModel.uiState.value)) {
+                                    return@dawnModalDismissGesture
+                                }
+                                val imeVisible = ViewCompat.getRootWindowInsets(hostView)
+                                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                                if (imeVisible) keyboard?.hide() else onTopBarBack()
+                            },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
                         Text(
-                            text = stringResource(step.importTitle()),
+                            text = stringResource(currentState.step.importTitle()),
                             modifier = Modifier.semantics { heading() },
                             fontWeight = FontWeight.SemiBold,
+                            style = if (currentState.step == ImportStep.Input) MaterialTheme.typography.titleMedium
+                            else MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
                 navigationIcon = {
                     IconButton(
                         enabled = (currentState.step == ImportStep.Input && !undoPending) || !currentState.isLoading,
-                        onClick = {
-                            if (viewModel.uiState.value.step == ImportStep.Input) onImportSuccess()
-                            else viewModel.setStep(ImportStep.Input)
-                        },
+                        onClick = onTopBarBack,
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.import_v2_back))
                     }
@@ -465,20 +502,22 @@ fun ImportScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = surfaces.pageBackground,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = topBarContainerColor,
                 ),
             )
         },
         contentWindowInsets = if (currentState.step == ImportStep.WebView) WindowInsets(0, 0, 0, 0)
         else ScaffoldDefaults.contentWindowInsets,
-        containerColor = surfaces.pageBackground,
+        containerColor = scaffoldContainerColor,
     ) { padding ->
         AnimatedContent(
             targetState = currentState.step,
             modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
             transitionSpec = {
-                DawnMotionTokens.horizontalStepTransform(targetState.ordinal > initialState.ordinal, reducedMotion)
+                DawnMotionTokens.cardStepTransform(
+                    forward = (targetState.ordinal > initialState.ordinal) == leftToRight,
+                    reducedMotion = reducedMotion,
+                )
             },
             label = "importStepContent",
         ) { step ->

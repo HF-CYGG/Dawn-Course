@@ -139,6 +139,7 @@
     <string name="import_v2_export_write_error">保存失败，请重试</string>
     <string name="import_v2_no_data">未识别到课程数据。请确认已登录教务系统、已打开个人课表，并等待页面加载完成。</string>
     <string name="import_v2_file_picker_error">无法打开课表文件选择器</string>
+    <string name="import_v2_share_empty">分享没有可读取的课表文件或文本</string>
     <string name="import_v2_qiangzhi_missing_fields">强智 API 导入失败：请填写教务系统地址、学号和密码</string>
     <string name="import_v2_school_capture_failed">无法读取该校课表，请核对学期或改用文件导入</string>
     <string name="import_v2_extract_failed">课表提取失败，请稍后重试</string>

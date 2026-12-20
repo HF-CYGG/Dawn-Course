@@ -1361,6 +1361,7 @@ class ImportViewModel @Inject constructor(
                 generatedSectionTimes = suggestion.isNotEmpty(),
                 reviewAllowsReplace = allowReplace,
                 applyMode = if (allowReplace) state.applyMode else ImportApplyMode.MERGE,
+                pendingChanges = null,
                 resultText = message,
             )
         }

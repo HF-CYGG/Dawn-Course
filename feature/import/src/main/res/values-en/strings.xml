@@ -139,6 +139,7 @@
     <string name="import_v2_export_write_error">Could not save the copy. Try again.</string>
     <string name="import_v2_no_data">No courses found. Sign in, open your personal timetable, and wait for the page to finish loading.</string>
     <string name="import_v2_file_picker_error">Could not open the timetable file picker</string>
+    <string name="import_v2_share_empty">No readable timetable file or text was found in the shared content.</string>
     <string name="import_v2_qiangzhi_missing_fields">Qiangzhi API import failed: enter the portal URL, student ID, and password.</string>
     <string name="import_v2_school_capture_failed">Could not read this school’s timetable. Check the term or import a file instead.</string>
     <string name="import_v2_extract_failed">Could not extract the timetable. Try again later.</string>
