@@ -12,4 +12,5 @@
     <string name="next_stage_share_applied">此共享文件已处理。</string>
     <string name="next_stage_availability_member">同学 %1$d</string>
     <string name="next_stage_availability_limit">已达到工作台人数上限。</string>
+    <string name="next_stage_alarm">智能课程闹钟</string>
 </resources>

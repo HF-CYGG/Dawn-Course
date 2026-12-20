@@ -1,5 +1,6 @@
 package com.dawncourse.app
 
+import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
 import android.annotation.SuppressLint
 import androidx.compose.runtime.State
 import android.content.Intent
@@ -166,6 +167,9 @@ class MainActivity : ComponentActivity() {
     private var pendingWidgetCourse by mutableStateOf<WidgetCourseLink.Request?>(null)
     private val officialQqGroup: String?
         get() = getString(R.string.official_qq_group).trim().takeIf { it.matches(Regex("[1-9][0-9]{4,14}")) }
+
+    @Inject
+    lateinit var scheduleSnapshots: Lazy<ScheduleSnapshotRepository>
 
     private val sharedTimetableRequests by lazy { ViewModelProvider(this)[SharedTimetableRequests::class.java] }
     private var timetableActions: TimetableViewModel? = null
@@ -796,6 +800,7 @@ class MainActivity : ComponentActivity() {
                                 context = this@MainActivity,
                                 timetable = { currentTimetableContext },
                                 fallbackSectionTimes = { activeSectionTimes },
+                                scheduleSnapshots = { scheduleSnapshots.get() },
                                 sharedTimetableRequests = sharedTimetableRequests,
                                 session = toolsSession,
                             )

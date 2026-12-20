@@ -12,4 +12,5 @@
     <string name="next_stage_share_applied">This shared file has already been imported.</string>
     <string name="next_stage_availability_member">Classmate %1$d</string>
     <string name="next_stage_availability_limit">This workspace has reached its member limit.</string>
+    <string name="next_stage_alarm">Smart class alarm</string>
 </resources>

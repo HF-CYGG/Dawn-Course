@@ -1,5 +1,8 @@
 package com.dawncourse.app
 
+import com.dawncourse.feature.alarm.SmartAlarmRoute
+import com.dawncourse.feature.alarm.SmartAlarmController
+import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,6 +64,7 @@ internal class DawnToolsSession {
 
 /** 工具目的地的导航模板。 */
 private enum class DawnToolDestination(val route: String) {
+    SmartAlarm("smart_alarm"),
     TransferHub("transfer_hub?profileId={profileId}"),
     TransferPreview("transfer_preview/{requestId}"),
     Collaboration("collaborate_hub"),
@@ -98,6 +102,7 @@ internal fun NavGraphBuilder.registerNextStageDestinations(
     feedback: DawnFeedbackController,
     timetable: () -> ActiveTimetableContext?,
     fallbackSectionTimes: () -> List<SectionTime>,
+    scheduleSnapshots: () -> ScheduleSnapshotRepository,
     sharedTimetableRequests: SharedTimetableRequests,
     session: DawnToolsSession,
     transferTransportHosts: TransferTransportHosts = TransferTransportHosts(
@@ -127,6 +132,26 @@ internal fun NavGraphBuilder.registerNextStageDestinations(
         navController.navigate("collaborate_hub") { launchSingleTop = true }
     }
 
+    toolDestination(DawnToolDestination.SmartAlarm) {
+        val scope = timetable()?.scopeOrNull()
+        if (scope == null) {
+            ScopedToolMessage(
+                stringResource(R.string.next_stage_alarm),
+                stringResource(R.string.next_stage_select_semester),
+                cardTitle = stringResource(R.string.next_stage_tools_no_semester_title),
+                actionLabel = stringResource(R.string.next_stage_tools_manage_timetable),
+                onAction = { navController.navigate("profile_manager") },
+                onBack = { navController.popBackStack() },
+            )
+        } else {
+            val controller = remember {
+                SmartAlarmController(context.applicationContext, scheduleSnapshots())
+            }
+            SmartAlarmRoute(controller, scope, ZoneId.systemDefault(), fallbackSectionTimes()) {
+                navController.popBackStack()
+            }
+        }
+    }
     toolDestination(
         DawnToolDestination.TransferHub,
         arguments = listOf(navArgument("profileId") { type = NavType.LongType; defaultValue = 0L }),

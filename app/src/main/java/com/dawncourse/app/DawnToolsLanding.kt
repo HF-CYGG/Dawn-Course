@@ -1,5 +1,6 @@
 package com.dawncourse.app
 
+import com.dawncourse.core.ui.components.DawnTopBarScaffold
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,20 @@ import com.dawncourse.core.ui.theme.tabularNumbers
 /** 仅在活动课表已选学期时组成工具作用域。 */
 internal fun ActiveTimetableContext.scopeOrNull(): ScheduleScope? =
     semester?.let { ScheduleScope(profile.uuid, it.id) }
+
+/** 统一展示缺学期、文件失效和变更回执，调用方可添加明确的恢复入口。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ScopedToolMessage(
+    title: String,
+    message: String,
+    cardTitle: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    onBack: () -> Unit,
+) {
+    DawnTopBarScaffold(title, onBack) { ScopedToolMessageContent(message, onBack, cardTitle, actionLabel, onAction) }
+}
 
 /** 外层已有工具顶栏时可复用消息卡片。 */
 @OptIn(ExperimentalLayoutApi::class)

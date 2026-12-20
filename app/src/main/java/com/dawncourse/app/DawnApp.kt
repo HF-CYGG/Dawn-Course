@@ -13,6 +13,18 @@ import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.feature.timetable.notification.CourseStatusSurface
 import com.dawncourse.feature.timetable.notification.FollowedCourseNotification
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
+import com.dawncourse.app.schedule.ScheduleEffectsWork
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.model.ScheduleSnapshot
+import com.dawncourse.core.domain.repository.OperationalDataReadiness
+import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
+import com.dawncourse.core.domain.repository.ScheduleRevisionClaim
+import com.dawncourse.core.domain.repository.SettingsRepository
+import com.dawncourse.feature.alarm.invalidateStoredSmartAlarmPlans
+import com.dawncourse.feature.alarm.SmartAlarmHost
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.flow.first
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -31,7 +44,36 @@ import javax.inject.Inject
  * 所有使用 Hilt 的模块都必须依赖此类。
  */
 @HiltAndroidApp
-class DawnApp : Application(), Configuration.Provider {
+class DawnApp : Application(), Configuration.Provider, SmartAlarmHost {
+    @Inject
+    lateinit var scheduleSnapshots: Lazy<ScheduleSnapshotRepository>
+
+    @Inject
+    lateinit var settingsRepository: Lazy<SettingsRepository>
+
+    override suspend fun readCommittedAlarmDay(scope: ScheduleScope, date: LocalDate): ScheduleSnapshot? = withContext(Dispatchers.IO) {
+        val gate = databaseStartupRuntime.get()
+        if (gate.awaitReadiness(1_700) != OperationalDataReadiness.READY) return@withContext null
+        val fallback = settingsRepository.get().settings.first().sectionTimes
+        val snapshot = scheduleSnapshots.get().readSnapshot(scope, date, date, ZoneId.systemDefault(), fallback).getOrThrow()
+        snapshot.takeIf { gate.readiness() == OperationalDataReadiness.READY }
+    }
+
+    override suspend fun requestAlarmReconciliation(scope: ScheduleScope) {
+        ScheduleEffectsWork.signal(this, scope = scope)
+    }
+
+    override suspend fun withCurrentAlarmSnapshot(snapshot: ScheduleSnapshot, start: () -> Unit): Boolean {
+        val gate = databaseStartupRuntime.get()
+        if (gate.readiness() != OperationalDataReadiness.READY) return false
+        val result = scheduleSnapshots.get().claimAtRevision(snapshot.scope, snapshot.revision, snapshot.fallbackSectionTimes) {
+            if (gate.readiness() != OperationalDataReadiness.READY) false else {
+                start()
+                true
+            }
+        }.getOrThrow()
+        return result is ScheduleRevisionClaim.Current && result.value
+    }
 
     /** Hilt 为 WorkManager 创建带依赖的 Worker。 */
     @Inject
@@ -111,7 +153,14 @@ class DawnApp : Application(), Configuration.Provider {
                                             Log.w(TAG, "clear recovery-safe course status failed type=${failure.javaClass.simpleName}")
                                         }
                                 },
-                                invalidateSnapshot = { startupSnapshotRuntime.get().invalidate() },
+                                invalidateSnapshot = {
+                                    startupSnapshotRuntime.get().invalidate()
+                                    runSuspendCatching {
+                                        invalidateStoredSmartAlarmPlans(this@DawnApp)
+                                    }.onFailure { failure ->
+                                        Log.w(TAG, "invalidate stored alarm plans failed type=${failure.javaClass.simpleName}")
+                                    }
+                                },
                             )
                         }
                     }
