@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -22,6 +23,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.dawncourse.core.domain.model.DividerType
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.ui.components.BatchGenerateTimeDialog
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import androidx.compose.ui.graphics.Color
@@ -387,25 +389,15 @@ fun TimetableSettingsScreen(
     }
 
     if (showBatchUpdateDurationDialog) {
-        AlertDialog(
+        DawnConfirmDialog(
             onDismissRequest = { showBatchUpdateDurationDialog = false },
-            title = { Text("批量更新课程时长") },
-            text = { Text("确定要将所有现有课程的时长都修改为 ${settings.defaultCourseDuration} 节吗？\n\n此操作将覆盖所有课程的当前时长，且不可撤销。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.updateAllCoursesDuration(settings.defaultCourseDuration)
-                        showBatchUpdateDurationDialog = false
-                    }
-                ) {
-                    Text("确定")
-                }
+            title = stringResource(R.string.sheets_v2_batch_title),
+            message = stringResource(R.string.sheets_v2_batch_warning, settings.defaultCourseDuration),
+            destructive = true,
+            onConfirm = {
+                viewModel.updateAllCoursesDuration(settings.defaultCourseDuration)
+                showBatchUpdateDurationDialog = false
             },
-            dismissButton = {
-                TextButton(onClick = { showBatchUpdateDurationDialog = false }) {
-                    Text("取消")
-                }
-            }
         )
     }
 }
