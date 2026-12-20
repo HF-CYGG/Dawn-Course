@@ -598,6 +598,38 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 绑定启迪教务账号。
+     *
+     * @param endpoint 教务系统入口地址（形如 https://jw.example.edu.cn）
+     * @param username 用户名
+     * @param password 密码
+     */
+    fun bindQidiCredentials(endpoint: String, username: String, password: String) =
+        bindSchoolCredentials(SyncProviderType.QIDI, endpoint, username, password)
+
+    /**
+     * 绑定正方教务账号（用户名+密码+入口地址）
+     */
+    fun bindZfCredentials(endpoint: String, username: String, password: String) =
+        bindSchoolCredentials(SyncProviderType.ZF, endpoint, username, password)
+
+    /** 绑定编辑器提交的是打开时选中的档案。结果仅投递给本次提交的表单。 */
+    internal fun bindEduCredentials(
+        provider: SyncProviderType,
+        endpoint: String,
+        username: String,
+        password: String,
+        expectedProfileId: Long,
+        onResult: (CredentialBindingUiEvent) -> Unit,
+    ) {
+        if (provider != SyncProviderType.ZF && provider != SyncProviderType.QIDI) {
+            onResult(CredentialBindingUiEvent.Rejected)
+            return
+        }
+        bindSchoolCredentials(provider, endpoint, username, password, expectedProfileId, onResult)
+    }
+
     /** 确认时原样提交控件显示的代际，账号即使按同一类型换绑也会使旧确认失效。 */
     internal fun unbindEduCredentials(
         target: EduUnbindTarget,
@@ -616,55 +648,36 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 绑定起迪教务账号（已弃用）
-     *
-     * @param endpoint 教务系统入口地址（形如 https://jw.example.edu.cn）
-     * @param username 用户名
-     * @param password 密码
-     */
-    fun bindQidiCredentials(endpoint: String, username: String, password: String) {
+    private fun bindSchoolCredentials(
+        provider: SyncProviderType,
+        endpoint: String,
+        username: String,
+        password: String,
+        expectedProfileId: Long? = null,
+        onResult: (CredentialBindingUiEvent) -> Unit = {},
+    ) {
         viewModelScope.launch {
-            val profileId = runSuspendCatching { activeProfileId() }.getOrElse {
+            val profileId = expectedProfileId ?: runSuspendCatching { activeProfileId() }.getOrElse {
                 uiEventChannel.send(SettingsUiEvent.OperationFailed); return@launch
             } ?: return@launch
             val normalized = normalizeEndpointInput(endpoint)
             val creds = SyncCredentials(
-                provider = SyncProviderType.QIDI,
+                provider = provider,
                 type = SyncCredentialType.PASSWORD,
                 username = username.trim(),
                 secret = password,
                 endpointUrl = normalized
             )
-            val result = runSuspendCatching { publishCredentialBindingResult(
-                syncSourceBindingRepository.saveCredentialsAndRebindIfActive(profileId, creds),
-                CredentialBindingUiEvent.Saved,
-            ) }
-            if (result.isFailure) uiEventChannel.send(SettingsUiEvent.OperationFailed)
-        }
-    }
-
-    /**
-     * 绑定正方教务账号（用户名+密码+入口地址）
-     */
-    fun bindZfCredentials(endpoint: String, username: String, password: String) {
-        viewModelScope.launch {
-            val profileId = runSuspendCatching { activeProfileId() }.getOrElse {
-                uiEventChannel.send(SettingsUiEvent.OperationFailed); return@launch
-            } ?: return@launch
-            val normalized = normalizeEndpointInput(endpoint)
-            val creds = SyncCredentials(
-                provider = SyncProviderType.ZF,
-                type = SyncCredentialType.PASSWORD,
-                username = username.trim(),
-                secret = password,
-                endpointUrl = normalized
-            )
-            val result = runSuspendCatching { publishCredentialBindingResult(
-                syncSourceBindingRepository.saveCredentialsAndRebindIfActive(profileId, creds),
-                CredentialBindingUiEvent.Saved,
-            ) }
-            if (result.isFailure) uiEventChannel.send(SettingsUiEvent.OperationFailed)
+            val result = runSuspendCatching {
+                syncSourceBindingRepository.saveCredentialsAndRebindIfActive(profileId, creds)
+            }.getOrElse {
+                onResult(CredentialBindingUiEvent.Rejected)
+                uiEventChannel.send(SettingsUiEvent.OperationFailed)
+                return@launch
+            }
+            val event = credentialBindingUiEvent(result, CredentialBindingUiEvent.Saved)
+            onResult(event)
+            _credentialBindingEvents.emit(event)
         }
     }
 

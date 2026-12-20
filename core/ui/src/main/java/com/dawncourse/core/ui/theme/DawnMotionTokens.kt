@@ -226,6 +226,12 @@ object DawnMotionTokens {
     internal fun courseSheetReboundSpec(): FiniteAnimationSpec<Float> =
         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f)
 
+    /** 同步设置中开关与轻量分段控件共用的微弹弹簧。 */
+    fun <T> syncControlSpring(): FiniteAnimationSpec<T> = spring(
+        dampingRatio = 0.82f,
+        stiffness = 420f,
+    )
+
     /** 浮于页面或抽屉上的主交互使用带回弹的按压弹簧。 */
     internal fun elasticPressSpring(): FiniteAnimationSpec<Float> =
         spring(dampingRatio = 0.593f, stiffness = 311f)

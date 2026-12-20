@@ -1,5 +1,19 @@
 package com.dawncourse.feature.settings
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.ui.feedback.DawnConfirmDialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.ClipData
@@ -145,14 +159,7 @@ internal fun SettingsDialogManager(
                 onDismiss()
             },
         )
-        SettingsDialogState.BindZf -> BindAccountDialog(
-            title = stringResource(R.string.sheets_v2_bind_zf),
-            onDismiss = onDismiss,
-            onConfirm = { endpoint, username, password ->
-                viewModel.bindZfCredentials(endpoint = endpoint, username = username, password = password)
-                onDismiss()
-            },
-        )
+        SettingsDialogState.BindZf -> EduAccountBindingSheetContent(onDismiss, viewModel, forceZf = true)
         is SettingsDialogState.UnbindConfirm -> {
             val active by viewModel.activeTimetableContext.collectAsStateWithLifecycle()
             val bound by viewModel.boundProvider.collectAsStateWithLifecycle()
@@ -1141,59 +1148,289 @@ private fun WebDavScheduleCard(
     }
 }
 
-/**
- * 绑定教务账号对话框。
- *
- * 负责收集入口地址、学号与密码，并在提交时进行正方入口校验。
- *
- * @param title 对话框标题
- * @param onDismiss 关闭回调
- * @param onConfirm 校验通过后的提交回调
- */
+/** 标签和编辑值分别对齐。使用系统密码输入语义和单行滚动。 */
 @Composable
-internal fun BindAccountDialog(
-    title: String,
-    onDismiss: () -> Unit,
-    onConfirm: (endpoint: String, username: String, password: String) -> Unit
+private fun SyncFormRow(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean,
+    showDivider: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    secret: Boolean = false,
+    monospace: Boolean = false,
+    placeholder: String? = null,
 ) {
-    var endpoint by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var attempted by remember { mutableStateOf(false) }
-    var submitted by remember { mutableStateOf(false) }
-    val issue = storageRequiredField(endpoint, username, password)
-        ?: R.string.sheets_v2_zf_address_error.takeUnless { isZfEndpoint(endpoint) }
-    DawnFormSheet(
-        title = title,
-        onDismissRequest = onDismiss,
-        error = if (attempted) issue?.let { stringResource(it) } else null,
-        actions = { enabled ->
-            DawnDialogActions(
-                listOf(
-                    DawnDialogAction(stringResource(CoreUiR.string.dawn_cancel), onDismiss, DawnDialogActionKind.Cancel),
-                    DawnDialogAction(stringResource(R.string.sheets_v2_bind), {
-                        // 保留原正方入口判定，仍提交原始输入给现有绑定流程。
-                        attempted = true
-                        if (issue == null && !submitted) {
-                            submitted = true
-                            onConfirm(endpoint, username, password)
-                        }
-                    }),
-                ),
-                actionsEnabled = enabled && !submitted,
+    val palette = rememberDawnSyncBackupPalette()
+    val labelWidth = if (LocalDensity.current.fontScale < 1.4f) 72.dp else 104.dp
+    val style = TextStyle(
+        color = palette.textPrimary, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.End,
+        fontFamily = if (monospace) FontFamily.Monospace else null,
+    )
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label, Modifier.width(labelWidth).semantics { hideFromAccessibility() },
+                color = palette.textPrimary, fontSize = 14.sp,
+                lineHeight = 20.sp,
             )
-        },
-    ) {
-        StorageAccountField(
-            endpoint, { endpoint = it }, R.string.sheets_v2_zf_endpoint, enabled = true,
-            keyboardType = KeyboardType.Uri, placeholder = stringResource(R.string.sheets_v2_zf_example),
-        )
-        StorageAccountField(username, { username = it }, R.string.sheets_v2_student_number, enabled = true)
-        StorageAccountField(
-            password, { password = it }, R.string.sheets_v2_password, enabled = true,
-            keyboardType = KeyboardType.Password, secret = true,
-        )
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label },
+                enabled = enabled,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                cursorBrush = SolidColor(palette.accent),
+                textStyle = style,
+                decorationBox = { field ->
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterEnd) {
+                        if (value.isEmpty() && placeholder != null) {
+                            Text(placeholder, style = style.copy(color = palette.textSecondary), maxLines = 1)
+                        }
+                        field()
+                    }
+                },
+            )
+        }
+        if (showDivider) {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = palette.hairline)
+        }
     }
+}
+
+/** App 与设置共享同一敏感窗口，持久化始终走设置 ViewModel 和活动档案约束。 */
+@Composable
+fun EduAccountBindingSheet(
+    onDismiss: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel(),
+    returnFocusRequester: FocusRequester? = null,
+) {
+    EduAccountBindingSheetContent(onDismiss, viewModel, forceZf = false, returnFocusRequester = returnFocusRequester)
+}
+
+/** 打开的绑定表单只归属当时的档案和活动学期。 */
+private data class EduBindingScope(
+    val profileId: Long,
+    val profileUuid: String,
+    val semesterId: Long?,
+)
+
+private fun ActiveTimetableContext?.bindingScope(): EduBindingScope? =
+    this?.let { EduBindingScope(it.profile.id, it.profile.uuid, it.semester?.id) }
+
+@Composable
+private fun EduAccountBindingSheetContent(
+    onDismiss: () -> Unit,
+    viewModel: SettingsViewModel,
+    forceZf: Boolean,
+    returnFocusRequester: FocusRequester? = null,
+) {
+    val activeContext by viewModel.activeTimetableContext.collectAsStateWithLifecycle()
+    val bound by viewModel.boundProvider.collectAsStateWithLifecycle()
+    val observedUnbind by viewModel.eduUnbindTarget.collectAsStateWithLifecycle()
+    val currentScope = activeContext.bindingScope()
+    var targetScope by remember { mutableStateOf(currentScope) }
+    var provider by remember { mutableStateOf<SyncProviderType?>(null) }
+    val selectedProvider = provider ?: if (!forceZf && bound == SyncProviderType.QIDI) SyncProviderType.QIDI
+        else SyncProviderType.ZF
+    var endpoint by remember(selectedProvider) { mutableStateOf("") }
+    var account by remember(selectedProvider) { mutableStateOf("") }
+    var password by remember(selectedProvider) { mutableStateOf("") }
+    var submitting by remember { mutableStateOf(false) }
+    var unbindTarget by remember { mutableStateOf<EduUnbindTarget?>(null) }
+    var attempted by remember(selectedProvider) { mutableStateOf(false) }
+    var failed by remember(selectedProvider) { mutableStateOf(false) }
+    val editing = bound == selectedProvider && (bound == SyncProviderType.ZF || bound == SyncProviderType.QIDI)
+    val visibleUnbind = observedUnbind?.takeIf { it.matches(activeContext, bound) }
+    val unbinding = unbindTarget
+    val issue = storageRequiredField(endpoint, account, password) ?: when (selectedProvider) {
+        SyncProviderType.ZF -> R.string.sync_sheet_zf_invalid.takeUnless { isZfEndpoint(endpoint) }
+        else -> R.string.sync_sheet_edu_invalid.takeUnless { isEduNetworkEndpoint(endpoint) }
+    }
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    val returnFocus = rememberDawnFeedbackFocusReturn(returnFocusRequester)
+    fun closeSheet() {
+        returnFocus()
+        latestDismiss()
+    }
+    LaunchedEffect(currentScope) {
+        if (targetScope == null) targetScope = currentScope
+        else if (currentScope != targetScope) closeSheet()
+    }
+    fun ownsScope(): Boolean =
+        targetScope != null && targetScope == viewModel.activeTimetableContext.value.bindingScope()
+
+    val mounted = remember { mutableStateOf(true) }
+    DisposableEffect(Unit) {
+        mounted.value = true
+        onDispose { mounted.value = false }
+    }
+    DawnSyncSheet(
+        title = stringResource(if (unbinding == null) R.string.sync_sheet_bind_account else R.string.sheets_v2_unbind_title),
+        onDismissRequest = onDismiss,
+        isBusy = submitting,
+        securePolicy = SecureFlagPolicy.SecureOn,
+        returnFocusRequester = returnFocusRequester,
+        headerAction = if (unbinding == null) { interactive ->
+            DawnSyncTonalButton(
+                stringResource(R.string.sheets_v2_bind),
+                onClick = {
+                    val scope = targetScope
+                    if (!submitting && scope != null && ownsScope()) {
+                        attempted = true
+                        failed = false
+                        if (issue == null) {
+                            submitting = true
+                            provider = selectedProvider
+                            viewModel.bindEduCredentials(selectedProvider, endpoint, account, password, scope.profileId) { result ->
+                                if (mounted.value && ownsScope()) {
+                                    submitting = false
+                                    if (result == CredentialBindingUiEvent.Saved) {
+                                        password = ""
+                                        closeSheet()
+                                    } else {
+                                        failed = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                enabled = interactive && targetScope != null && currentScope == targetScope,
+            )
+        } else null,
+    ) { enabled, _ ->
+        val reducedMotion = LocalReducedMotion.current
+        AnimatedContent(
+            targetState = unbinding,
+            transitionSpec = { DawnMotionTokens.cardTabTransform(reducedMotion) },
+            contentKey = { it != null },
+            label = "EduAccountUnbindConfirm",
+        ) { targetUnbind ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (targetUnbind != null) {
+                    val currentTarget = currentScope == targetScope && visibleUnbind == targetUnbind
+                    val providerLabel = stringResource(
+                        if (targetUnbind.provider == SyncProviderType.ZF) R.string.sync_sheet_zf else R.string.sync_sheet_qidi,
+                    )
+                    SyncSheetNote(
+                        stringResource(R.string.sheets_v2_unbind_warning, providerLabel),
+                        Modifier.padding(horizontal = 6.dp), error = true,
+                    )
+                    if (!currentTarget || failed) {
+                        SyncSheetNote(stringResource(R.string.sync_sheet_unbind_failed), error = true)
+                    }
+                    SyncSheetConfirmation(
+                        enabled && currentTarget, stringResource(R.string.sheets_v2_unbind),
+                        onCancel = { if (!submitting) { unbindTarget = null; failed = false } },
+                        onConfirm = {
+                            if (!submitting && unbindTarget === targetUnbind && ownsScope() &&
+                                viewModel.canUnbindEduCredentials(targetUnbind)) {
+                                submitting = true
+                                failed = false
+                                viewModel.unbindEduCredentials(targetUnbind) { result ->
+                                    if (mounted.value && ownsScope()) {
+                                        submitting = false
+                                        if (result == CredentialBindingUiEvent.Cleared) {
+                                            closeSheet()
+                                        } else failed = true
+                                    }
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    SyncProviderSegment(selectedProvider, enabled) { provider = it }
+                    DawnSyncSection("") {
+                        SyncFormRow(
+                            stringResource(R.string.sheets_v2_zf_endpoint), endpoint, { endpoint = it; failed = false },
+                            enabled, keyboardType = KeyboardType.Uri,
+                        )
+                        SyncFormRow(
+                            stringResource(R.string.sheets_v2_student_number), account, { account = it; failed = false },
+                            enabled, showDivider = true,
+                        )
+                        SyncFormRow(
+                            stringResource(R.string.sheets_v2_password), password, { password = it; failed = false },
+                            enabled, showDivider = true, keyboardType = KeyboardType.Password, secret = true,
+                        )
+                    }
+                    if (attempted && (issue != null || failed)) {
+                        SyncSheetNote(
+                            stringResource(issue ?: R.string.sync_sheet_bind_failed),
+                            Modifier.padding(horizontal = 6.dp), error = true,
+                        )
+                    }
+                    SyncSheetNote(stringResource(R.string.sync_sheet_bind_hint), Modifier.padding(horizontal = 6.dp))
+                    if (editing && !forceZf) {
+                        DawnSyncSection("") {
+                            DawnSyncListItem(
+                                stringResource(R.string.sync_sheet_unbind),
+                                onClick = {
+                                    if (!submitting && visibleUnbind != null && ownsScope() &&
+                                        viewModel.canUnbindEduCredentials(visibleUnbind)) {
+                                        failed = false
+                                        unbindTarget = visibleUnbind
+                                    }
+                                },
+                                danger = true, enabled = enabled && currentScope == targetScope && visibleUnbind != null,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncProviderSegment(selected: SyncProviderType, enabled: Boolean, onSelect: (SyncProviderType) -> Unit) {
+    val palette = rememberDawnSyncBackupPalette()
+    val reduced = LocalReducedMotion.current
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup(), contentAlignment = Alignment.CenterStart) {
+        val choiceWidth = maxWidth / 2
+        val offset by animateDpAsState(
+            if (selected == SyncProviderType.ZF) 0.dp else choiceWidth,
+            if (reduced) snap() else DawnMotionTokens.syncControlSpring(), label = "syncProviderThumb",
+        )
+        Box(Modifier.fillMaxWidth().height(37.dp).background(palette.surfaceL2, RoundedCornerShape(12.dp)))
+        Box(
+            Modifier.width(choiceWidth - 6.dp).height(31.dp)
+                .graphicsLayer { translationX = direction * (offset + 3.dp).toPx() }
+                .background(palette.surfaceL1, RoundedCornerShape(9.dp)),
+        )
+        Row(Modifier.fillMaxWidth()) {
+            for (provider in listOf(SyncProviderType.ZF, SyncProviderType.QIDI)) {
+                Box(
+                    Modifier.weight(1f).heightIn(min = 48.dp).selectable(
+                        selected = provider == selected, enabled = enabled, role = Role.RadioButton,
+                        onClick = { onSelect(provider) },
+                    ).padding(horizontal = 6.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(if (provider == SyncProviderType.ZF) R.string.sync_sheet_zf else R.string.sync_sheet_qidi),
+                        color = if (provider == selected) palette.textPrimary else palette.textSecondary,
+                        fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 18.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun isEduNetworkEndpoint(raw: String): Boolean {
+    val value = raw.trim()
+    val url = if ("://" in value) value else "https://$value"
+    val uri = Uri.parse(url)
+    return URLUtil.isNetworkUrl(url) && !uri.host.isNullOrBlank() && uri.userInfo == null
 }
 
 /**

@@ -26,4 +26,13 @@
     <string name="sync_sheet_history">Previous snapshot</string>
     <string name="sync_sheet_clear_title">Clear all data</string>
     <string name="sync_sheet_clear_local_warning">Permanently remove all local terms, courses, rescheduled lessons and academic account links, and reset app settings. This cannot be undone. Cloud WebDAV backups are unaffected.</string>
+    <string name="sync_sheet_bind_account">Link academic account</string>
+    <string name="sync_sheet_zf">Zhengfang</string>
+    <string name="sync_sheet_qidi">Qidi</string>
+    <string name="sync_sheet_zf_invalid">Enter a valid Zhengfang portal address.</string>
+    <string name="sync_sheet_edu_invalid">Enter a valid academic portal address.</string>
+    <string name="sync_sheet_bind_failed">Linking failed. Check the details and try again.</string>
+    <string name="sync_sheet_bind_hint">Credentials are encrypted and stored on this device.</string>
+    <string name="sync_sheet_unbind">Unlink account</string>
+    <string name="sync_sheet_unbind_failed">Unable to unlink the selected account. Go back and check the current account.</string>
 </resources>
