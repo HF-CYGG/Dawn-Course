@@ -67,20 +67,26 @@ class UpdateRepository @Inject constructor(
     suspend fun downloadUpdate(
         updateInfo: UpdateInfo,
         onProgress: (Int?) -> Unit
+    ): Result<DownloadedUpdatePackage> = downloadUpdateWithStatus(updateInfo, {}, onProgress)
+
+    /** 在实际进入校验或切换下载路线时发布状态，仍沿用原下载安全边界。 */
+    internal suspend fun downloadUpdateWithStatus(
+        updateInfo: UpdateInfo,
+        onStatus: (UpdateDownloadStatus) -> Unit,
+        onProgress: (Int?) -> Unit = {},
     ): Result<DownloadedUpdatePackage> {
         return try {
             val current = readTrustedUpdate(refresh = false)
             if (current != updateInfo) {
                 throw UpdatePackageException(UPDATE_AUTHORIZATION_CHANGED_MESSAGE)
             }
-            Result.success(packageDownloader.get().download(updateInfo, onProgress))
+            Result.success(packageDownloader.get().downloadWithStatus(updateInfo, onStatus, onProgress))
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
             Result.failure(failure)
         }
     }
-
     private companion object {
         // 保留既有 UI 对「没有更高版本」的结果路径，也避免把无 APK 误报为网络故障。
         val noApkUpdate = UpdateInfo(0, "", title = null, content = null, downloadUrl = "", releaseDate = null)

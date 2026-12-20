@@ -10,8 +10,12 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -97,6 +101,18 @@ object DawnMotionTokens {
 
     /** 减弱动画模式下的统一步进淡入淡出时长（毫秒） */
     const val DURATION_REDUCED_MS = 150
+
+    /** 更新画报和诊断抽屉与底页深度联动的时长。 */
+    const val DURATION_UPDATE_SHEET_MS = 360
+
+    /** 更新按钮背景从可用、下载到就绪的变形时长。 */
+    const val DURATION_UPDATE_CTA_COLOR_MS = 240
+
+    /** 后台更新胶囊的入场和退场共用同一组弹簧参数。 */
+    fun <T> updateLivePillSpring(): FiniteAnimationSpec<T> = spring(
+        dampingRatio = 0.82f,
+        stiffness = 460f,
+    )
 
     /** 卡片步骤和标签替换的总时长。 */
     const val DURATION_CARD_STEP_MS = 200
@@ -364,6 +380,20 @@ fun Modifier.pressScale(
     interactionSource, enabled, pressedScale,
     tween(DawnMotionTokens.DURATION_PRESS_MS, easing = DawnMotionTokens.EaseOutStrong),
 )
+
+/** 更新中的小图标仅补间绘制层角度；减弱动态效果时保留静态图标。 */
+@Composable
+fun Modifier.dawnUpdateSpin(): Modifier {
+    if (LocalReducedMotion.current) return this
+    val spin = rememberInfiniteTransition(label = "updateStatusSpin")
+    val degrees by spin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(850, easing = LinearEasing)),
+        label = "updateStatusDegrees",
+    )
+    return graphicsLayer { rotationZ = degrees }
+}
 
 /** 浮层主交互沿用同一交互源和取消机制，只切换视觉弹簧。 */
 fun Modifier.dawnElasticPressScale(

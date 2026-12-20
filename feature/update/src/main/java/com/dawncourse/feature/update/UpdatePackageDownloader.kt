@@ -62,6 +62,15 @@ class UpdatePackageException(
     val fallbackDownloadPageUrl: String? = null,
 ) : Exception(userMessage, cause)
 
+/** 下载器在真实传输与校验边界发布的状态。 */
+internal sealed interface UpdateDownloadStatus {
+    /** 本次传输的百分比与采样速率；未知总长度仍可测量速率。 */
+    data class Transfer(val percent: Int?, val bytesPerSecond: Long? = null) : UpdateDownloadStatus
+
+    /** 已开始校验本地缓存或刚传完的 APK。 */
+    data object Verifying : UpdateDownloadStatus
+}
+
 /**
  * 更新包下载器。
  *
@@ -82,21 +91,29 @@ class UpdatePackageDownloader @Inject constructor(
     // 旧 Activity 的 ViewModel 取消后，新的请求仍须等待同一缓存目录的写入结束。
     private val downloadMutex = Mutex()
 
+    /** 下载并验证更新包，保留百分比回调入口。 */
+    suspend fun download(
+        updateInfo: UpdateInfo,
+        onProgress: (Int?) -> Unit
+    ): DownloadedUpdatePackage = downloadWithStatus(updateInfo, onProgress = onProgress)
+
     /**
      * 下载并验证更新包（自动匹配 ABI、按序多源容灾、支持 HTTP Range 断点续传）。
      *
      * @param updateInfo 已通过版本检查的远端元数据
      * @param onProgress 下载百分比；响应未提供长度时为 null
      */
-    suspend fun download(
+    internal suspend fun downloadWithStatus(
         updateInfo: UpdateInfo,
-        onProgress: (Int?) -> Unit
+        onStatus: (UpdateDownloadStatus) -> Unit = {},
+        onProgress: (Int?) -> Unit = {},
     ): DownloadedUpdatePackage = withContext(Dispatchers.IO) {
-        downloadMutex.withLock { downloadLocked(updateInfo, onProgress) }
+        downloadMutex.withLock { downloadLocked(updateInfo, onStatus, onProgress) }
     }
 
     private suspend fun downloadLocked(
         updateInfo: UpdateInfo,
+        onStatus: (UpdateDownloadStatus) -> Unit,
         onProgress: (Int?) -> Unit,
     ): DownloadedUpdatePackage {
         val supportedAbis = Build.SUPPORTED_ABIS.orEmpty().toList()
@@ -117,6 +134,7 @@ class UpdatePackageDownloader @Inject constructor(
             verifyIdentity = { apkFile, expectedVersionCode ->
                 verifyDownloadedApkIdentity(context, apkFile, expectedVersionCode)
             },
+            onStatus = onStatus,
             onProgress = onProgress,
         )
     }
@@ -130,6 +148,7 @@ internal suspend fun downloadUpdateWithFailover(
     downloadRequest: ApkDownloadRequest,
     updateDirectory: File,
     verifyIdentity: (File, Long) -> Boolean,
+    onStatus: (UpdateDownloadStatus) -> Unit = {},
     onProgress: (Int?) -> Unit = {},
 ): DownloadedUpdatePackage {
     // 在候选边界收敛为 OkHttp 已解析的地址，复用到实际请求、断点命名与成功清理。
@@ -147,6 +166,7 @@ internal suspend fun downloadUpdateWithFailover(
 
     // 1. 同版本已验证文件直接复用，避免重复消耗流量。
     if (finalFile.isFile) {
+        onStatus(UpdateDownloadStatus.Verifying)
         if (downloadRequest.matchesExpectedSize(finalFile) && verifyDownloadedApkPayload(
                 finalFile,
                 downloadRequest.expectedSha256,
@@ -164,6 +184,7 @@ internal suspend fun downloadUpdateWithFailover(
 
     for ((index, targetUrl) in candidateUrls.withIndex()) {
         verificationContext.ensureActive()
+        onStatus(UpdateDownloadStatus.Transfer(percent = null))
         val resumeFiles = UpdateResumeFiles(updateDirectory, downloadRequest, targetUrl)
         val savedSnapshot = resumeFiles.find()
         var resumableSnapshotFile = savedSnapshot
@@ -197,9 +218,11 @@ internal suspend fun downloadUpdateWithFailover(
                     resumableSnapshotFile?.delete()
                     resumableSnapshotFile = null
                 },
+                onStatus = onStatus,
                 onProgress = onProgress,
             )
             verificationContext.ensureActive()
+            onStatus(UpdateDownloadStatus.Verifying)
 
             if (!downloadRequest.matchesExpectedSize(workFile) || !verifyDownloadedApkPayload(
                     workFile,
@@ -270,6 +293,7 @@ private suspend fun downloadSingleUrlWithResume(
     resumeSource: String?,
     onTransferSource: (String, Boolean) -> Unit,
     onResumeRejected: () -> Unit,
+    onStatus: (UpdateDownloadStatus) -> Unit,
     onProgress: (Int?) -> Unit,
 ) {
     val existingBytes = if (partFile.isFile) partFile.length() else 0L
@@ -289,6 +313,7 @@ private suspend fun downloadSingleUrlWithResume(
         resumeOffset = resumeOffset,
         resumeSource = resumeSource,
         onTransferSource = onTransferSource,
+        onStatus = onStatus,
         onProgress = onProgress
     )
     if (result == SingleAttemptOutcome.RETRY_FROM_ZERO) {
@@ -303,6 +328,7 @@ private suspend fun downloadSingleUrlWithResume(
             resumeOffset = 0L,
             resumeSource = null,
             onTransferSource = onTransferSource,
+            onStatus = onStatus,
             onProgress = onProgress
         )
         if (retryResult != SingleAttemptOutcome.COMPLETED) {
@@ -328,6 +354,7 @@ private suspend fun executeDownloadRequest(
     resumeOffset: Long,
     resumeSource: String?,
     onTransferSource: (String, Boolean) -> Unit,
+    onStatus: (UpdateDownloadStatus) -> Unit,
     onProgress: (Int?) -> Unit,
 ): SingleAttemptOutcome {
     val responseClosed = CompletableDeferred<Unit>()
@@ -336,7 +363,7 @@ private suspend fun executeDownloadRequest(
             try {
                 enqueueDownloadRequest(
                     httpClient, targetUrl, downloadRequest, partFile, expectedFinalFileName,
-                    resumeOffset, resumeSource, onTransferSource, onProgress, responseClosed, continuation,
+                    resumeOffset, resumeSource, onTransferSource, onStatus, onProgress, responseClosed, continuation,
                 )
             } catch (failure: Throwable) {
                 responseClosed.complete(Unit)
@@ -358,6 +385,7 @@ private fun enqueueDownloadRequest(
     resumeOffset: Long,
     resumeSource: String?,
     onTransferSource: (String, Boolean) -> Unit,
+    onStatus: (UpdateDownloadStatus) -> Unit,
     onProgress: (Int?) -> Unit,
     responseClosed: CompletableDeferred<Unit>,
     continuation: CancellableContinuation<SingleAttemptOutcome>,
@@ -455,12 +483,8 @@ private fun enqueueDownloadRequest(
 
                     // 输出开始接管临时文件后，快照归属才切换至本响应。
                     if (call.isCanceled()) throw IOException("download_cancelled")
-                    val initialPercent = if (totalLength > 0L) {
-                        ((startBytes * 100L) / totalLength).coerceIn(0L, 99L).toInt()
-                    } else {
-                        null
-                    }
-                    progressReporter.report(initialPercent)
+                    val sampler = DownloadTransferSampler(startBytes, totalLength, onStatus)
+                    progressReporter.report(sampler.percent(startBytes))
 
                     body.byteStream().use { input ->
                         FileOutputStream(partFile, appendMode).buffered().use { output ->
@@ -478,15 +502,8 @@ private fun enqueueDownloadRequest(
                                     throw UpdatePackageException("安装包超过安全大小限制，已停止下载")
                                 }
                                 output.write(buffer, 0, read)
-                                progressReporter.report(
-                                    if (totalLength > 0L) {
-                                        ((downloadedBytes * 100L) / totalLength)
-                                            .coerceIn(0L, 99L)
-                                            .toInt()
-                                    } else {
-                                        null
-                                    }
-                                )
+                                progressReporter.report(sampler.percent(downloadedBytes))
+                                sampler.sample(downloadedBytes)
                             }
                         }
                     }
@@ -505,6 +522,36 @@ private fun enqueueDownloadRequest(
     })
 }
 
+/** 使用当前请求写出的字节差，断点已有字节只进入百分比。 */
+internal class DownloadTransferSampler(
+    startBytes: Long,
+    private val totalLength: Long,
+    private val emit: (UpdateDownloadStatus.Transfer) -> Unit,
+    private val nanoTime: () -> Long = System::nanoTime,
+) {
+    private var lastBytes = startBytes
+    private var lastNanos = nanoTime()
+
+    init {
+        emit(UpdateDownloadStatus.Transfer(percent(startBytes)))
+    }
+
+    fun percent(bytes: Long): Int? = if (totalLength > 0L) {
+        ((bytes * 100L) / totalLength).coerceIn(0L, 99L).toInt()
+    } else null
+
+    fun sample(bytes: Long) {
+        val now = nanoTime()
+        val elapsed = now - lastNanos
+        if (elapsed < 250_000_000L) return
+        val bytesPerSecond = ((bytes - lastBytes) * 1_000_000_000.0 / elapsed).toLong()
+        lastNanos = now
+        lastBytes = bytes
+        emit(UpdateDownloadStatus.Transfer(percent(bytes), bytesPerSecond))
+    }
+}
+
+/** 仅在本次独立临时文件推进了合法进度时保存为断点快照，避免遗留空文件或超限文件。 */
 private fun preserveOrDiscardPartialProgress(workFile: File, snapshotFile: File?) {
     if (snapshotFile == null) {
         workFile.delete()

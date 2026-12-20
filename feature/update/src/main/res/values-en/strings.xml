@@ -32,4 +32,26 @@
     <string name="update_error_copied">Copied to clipboard</string>
     <string name="update_error_browser_download">Download in browser</string>
     <string name="update_error_browser_unavailable">No browser available</string>
+    <string name="update_sheet_package_size">%1$.1f MB</string>
+    <string name="update_sheet_now">Update now</string>
+    <string name="update_sheet_now_size">Update now · %1$s</string>
+    <string name="update_sheet_later">Remind me later</string>
+    <string name="update_sheet_skip">Skip this version</string>
+    <string name="update_sheet_downloading">Downloading</string>
+    <string name="update_sheet_download_background">Download in background</string>
+    <string name="update_sheet_verify_background">Continue in background</string>
+    <string name="update_sheet_verifying">Verifying SHA-256 integrity…</string>
+    <string name="update_sheet_install">Install %1$s</string>
+    <string name="update_sheet_install_later">Install later</string>
+    <string name="update_sheet_percent">%1$d%%</string>
+    <string name="update_speed_mb">%1$.1f MB/s</string>
+    <string name="update_speed_kb">%1$.1f KB/s</string>
+    <string name="update_note_feature">New</string>
+    <string name="update_note_improvement">Improved</string>
+    <string name="update_note_fix">Fixed</string>
+    <string name="update_note_general">Update</string>
+    <string name="update_sheet_pill_downloading">Downloading %1$s</string>
+    <string name="update_sheet_pill_verifying">Verifying package…</string>
+    <string name="update_sheet_pill_ready">%1$s is ready</string>
+    <string name="update_sheet_pill_install">Install</string>
 </resources>

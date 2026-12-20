@@ -32,4 +32,26 @@
     <string name="update_error_copied">已复制到剪贴板</string>
     <string name="update_error_browser_download">浏览器下载</string>
     <string name="update_error_browser_unavailable">未找到可用浏览器</string>
+    <string name="update_sheet_package_size">%1$.1f MB</string>
+    <string name="update_sheet_now">立即更新</string>
+    <string name="update_sheet_now_size">立即更新 · %1$s</string>
+    <string name="update_sheet_later">稍后提醒</string>
+    <string name="update_sheet_skip">跳过此版本</string>
+    <string name="update_sheet_downloading">正在下载</string>
+    <string name="update_sheet_download_background">转入后台下载</string>
+    <string name="update_sheet_verify_background">收起至后台</string>
+    <string name="update_sheet_verifying">正在校验 SHA-256 完整性…</string>
+    <string name="update_sheet_install">安装 %1$s</string>
+    <string name="update_sheet_install_later">稍后安装</string>
+    <string name="update_sheet_percent">%1$d%%</string>
+    <string name="update_speed_mb">%1$.1f MB/s</string>
+    <string name="update_speed_kb">%1$.1f KB/s</string>
+    <string name="update_note_feature">新增</string>
+    <string name="update_note_improvement">优化</string>
+    <string name="update_note_fix">修复</string>
+    <string name="update_note_general">更新</string>
+    <string name="update_sheet_pill_downloading">正在下载 %1$s</string>
+    <string name="update_sheet_pill_verifying">正在校验安装包…</string>
+    <string name="update_sheet_pill_ready">%1$s 已就绪</string>
+    <string name="update_sheet_pill_install">安装</string>
 </resources>

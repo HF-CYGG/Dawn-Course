@@ -13,7 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 /**
@@ -26,33 +27,45 @@ sealed class UpdateUiState {
     /** 正在检查更新 */
     data object Checking : UpdateUiState()
     /** 发现新版本可用 */
-    data class Available(val updateInfo: UpdateInfo) : UpdateUiState()
+    data class Available(val updateInfo: UpdateInfo, val isSheetVisible: Boolean = true) : UpdateUiState()
     /** 正在应用内下载更新包（支持用户将弹窗收起到后台继续下载） */
     data class Downloading(
         val updateInfo: UpdateInfo,
         val progressPercent: Int?,
-        val isBackgrounded: Boolean = false
+        val isBackgrounded: Boolean = false,
+        val bytesPerSecond: Long? = null,
+        val sessionId: Long = 0L,
+    ) : UpdateUiState()
+    /** APK 已进入本地负载和身份校验。 */
+    data class Verifying(
+        val updateInfo: UpdateInfo,
+        val isBackgrounded: Boolean = false,
+        val sessionId: Long = 0L,
     ) : UpdateUiState()
     /** 更新包已完成全部校验，可以交给系统安装器 */
     data class ReadyToInstall(
         val updateInfo: UpdateInfo,
-        val updatePackage: DownloadedUpdatePackage
+        val updatePackage: DownloadedUpdatePackage,
+        val isBackgrounded: Boolean = false,
+        val sessionId: Long = 0L,
     ) : UpdateUiState()
     /** APK 已交给未知来源授权页或系统安装器，防止配置变化重复拉起。 */
     data class InstallHandoff(
         val updateInfo: UpdateInfo,
         val updatePackage: DownloadedUpdatePackage,
         val attemptId: Long,
-        val phase: InstallHandoffPhase
+        val phase: InstallHandoffPhase,
+        val sessionId: Long = 0L,
     ) : UpdateUiState()
-    /** 已经是最新版本（仅在手动检查时显示详情） */
+    /** 已经是最新版本（仅在手动检查时显示详情）。 */
     data class VersionInfo(val updateInfo: UpdateInfo) : UpdateUiState()
-    /** 无可用更新（保留状态，暂未使用） */
+    /** 无可用更新。 */
     data class NoUpdate(val currentVersion: String) : UpdateUiState()
-    /** 检查或下载过程出错（可选携带安全的下载落地页供浏览器兜底） */
+    /** 检查或下载失败。 */
     data class Error(
         val message: String,
-        val fallbackDownloadPageUrl: String? = null
+        val fallbackDownloadPageUrl: String? = null,
+        val failedUpdate: UpdateInfo? = null,
     ) : UpdateUiState()
 }
 
@@ -69,12 +82,13 @@ internal fun beginInstallHandoff(
     phase: InstallHandoffPhase
 ): UpdateUiState.InstallHandoff? {
     val readyState = state as? UpdateUiState.ReadyToInstall ?: return null
-    if (readyState.updatePackage != updatePackage) return null
+    if (readyState.isBackgrounded || readyState.updatePackage != updatePackage) return null
     return UpdateUiState.InstallHandoff(
         updateInfo = readyState.updateInfo,
         updatePackage = updatePackage,
         attemptId = attemptId,
-        phase = phase
+        phase = phase,
+        sessionId = readyState.sessionId,
     )
 }
 
@@ -89,6 +103,25 @@ internal fun markInstallerPromptLaunched(
         return null
     }
     return handoff.copy(phase = InstallHandoffPhase.INSTALLER_PROMPT_LAUNCHED)
+}
+
+/** 抢占授权返回时，仅当前已验证的待授权包可复位到手动安装入口。 */
+internal fun restoreReadyAfterPermission(
+    state: UpdateUiState,
+    attemptId: Long,
+    verifiedPackage: DownloadedUpdatePackage,
+    expectedPhase: InstallHandoffPhase = InstallHandoffPhase.AWAITING_PERMISSION,
+): UpdateUiState.ReadyToInstall? {
+    val handoff = state as? UpdateUiState.InstallHandoff ?: return null
+    if (handoff.attemptId != attemptId || handoff.phase != expectedPhase ||
+        handoff.updatePackage != verifiedPackage
+    ) return null
+    return UpdateUiState.ReadyToInstall(
+        handoff.updateInfo,
+        handoff.updatePackage,
+        isBackgrounded = !handoff.updateInfo.isForce,
+        sessionId = handoff.sessionId,
+    )
 }
 
 internal fun restoreAvailableUpdate(
@@ -109,14 +142,6 @@ internal fun restoreAvailableUpdate(
     return UpdateUiState.Available(updateInfo)
 }
 
-/**
- * 更新相关的一次性事件
- * 用于 UI 显示 Toast 等提示
- */
-sealed interface UpdateEvent {
-    data class ShowToast(val message: String) : UpdateEvent
-}
-
 /** 仅将仍在准备或待授权的同一次交接转为可重新检查的错误。 */
 internal fun installAuthorizationLost(current: UpdateUiState, expected: UpdateUiState): UpdateUiState.Error? {
     if (current !== expected) return null
@@ -124,6 +149,15 @@ internal fun installAuthorizationLost(current: UpdateUiState, expected: UpdateUi
         (current !is UpdateUiState.InstallHandoff || current.phase != InstallHandoffPhase.AWAITING_PERMISSION)
     ) return null
     return UpdateUiState.Error(UPDATE_AUTHORIZATION_CHANGED_MESSAGE)
+}
+
+/** 由应用宿主映射为临时反馈的更新事件。 */
+sealed interface UpdateEvent {
+    /** 写入忽略版本的偏好失败。 */
+    data class IgnoreVersionFailed(val message: String) : UpdateEvent
+
+    /** 下载已切换到后台继续。 */
+    data class DownloadBackgrounded(val message: String) : UpdateEvent
 }
 
 /**
@@ -143,6 +177,96 @@ private const val UPDATE_CHECK_FAILURE_MESSAGE = "检查更新失败，请检查
 /** 忽略版本设置写入失败的通用提示。 */
 private const val IGNORE_VERSION_FAILURE_MESSAGE = "忽略版本设置未保存，请稍后重试"
 
+/** 在真实下载阶段间切换，从当前状态继承后台标记。 */
+internal fun applyDownloadStatus(
+    state: UpdateUiState,
+    updateInfo: UpdateInfo,
+    status: UpdateDownloadStatus,
+): UpdateUiState? {
+    val backgrounded = activeDownloadBackground(state, updateInfo) ?: return null
+    val sessionId = state.downloadSessionId() ?: return null
+    return when (status) {
+        is UpdateDownloadStatus.Transfer -> UpdateUiState.Downloading(
+            updateInfo, status.percent, backgrounded, status.bytesPerSecond, sessionId,
+        )
+        UpdateDownloadStatus.Verifying -> UpdateUiState.Verifying(updateInfo, backgrounded, sessionId)
+    }
+}
+
+/** 非当前下载状态的迟到回调无权恢复抽屉或覆盖其余流程。 */
+internal fun activeDownloadBackground(state: UpdateUiState, updateInfo: UpdateInfo): Boolean? =
+    when (state) {
+        is UpdateUiState.Downloading -> state.isBackgrounded.takeIf { state.updateInfo === updateInfo }
+        is UpdateUiState.Verifying -> state.isBackgrounded.takeIf { state.updateInfo === updateInfo }
+        else -> null
+    }
+
+/** 同一个版本重复下载时，关闭动画仍须匹配原下载会话。 */
+internal fun UpdateUiState.downloadSessionId(): Long? = when (this) {
+    is UpdateUiState.Downloading -> sessionId
+    is UpdateUiState.Verifying -> sessionId
+    is UpdateUiState.ReadyToInstall -> sessionId
+    else -> null
+}
+
+private fun UpdateUiState.downloadInfo(): UpdateInfo? = when (this) {
+    is UpdateUiState.Downloading -> updateInfo
+    is UpdateUiState.Verifying -> updateInfo
+    is UpdateUiState.ReadyToInstall -> updateInfo
+    else -> null
+}
+
+/** 后台关闭可以跨真实传输阶段，无法消费另一次同版本下载。 */
+internal fun backgroundUpdateAfterClose(
+    current: UpdateUiState,
+    expected: UpdateUiState,
+): UpdateUiState? {
+    val info = expected.downloadInfo() ?: return null
+    if (current.downloadSessionId() != expected.downloadSessionId()) return null
+    return updateDownloadVisibility(current, info, backgrounded = true)?.takeUnless { it == current }
+}
+
+/** 校验延迟执行的发布或错误关闭，成功值将移除相应窗口。 */
+internal fun dismissUpdateAfterClose(current: UpdateUiState, expected: UpdateUiState): UpdateUiState? {
+    if (expected.downloadSessionId() != null) return backgroundUpdateAfterClose(current, expected)
+    if (current !== expected) return null
+    return when (current) {
+        is UpdateUiState.VersionInfo -> UpdateUiState.Idle
+        is UpdateUiState.Available -> current.takeIf { it.isSheetVisible && !it.updateInfo.isForce }
+            ?.copy(isSheetVisible = false)
+        is UpdateUiState.Error -> current.failedUpdate?.takeIf(UpdateInfo::isForce)
+            ?.let { UpdateUiState.Available(it) } ?: UpdateUiState.Idle
+        else -> null
+    }
+}
+
+/** 前后台切换只影响相同版本的下载、校验或就绪展示。 */
+internal fun updateDownloadVisibility(
+    state: UpdateUiState,
+    updateInfo: UpdateInfo,
+    backgrounded: Boolean,
+): UpdateUiState? {
+    if (backgrounded && updateInfo.isForce) return null
+    return when (state) {
+        is UpdateUiState.Downloading -> state.copy(isBackgrounded = backgrounded).takeIf { state.updateInfo === updateInfo }
+        is UpdateUiState.Verifying -> state.copy(isBackgrounded = backgrounded).takeIf { state.updateInfo === updateInfo }
+        is UpdateUiState.ReadyToInstall -> state.copy(isBackgrounded = backgrounded).takeIf { state.updateInfo === updateInfo }
+        else -> null
+    }
+}
+
+/** 与工作线程共享实时阶段，防止主线程尚未显示校验时仍允许取消。 */
+private enum class DownloadPhase {
+    /** 正在等待下载器接管缓存目录，尚未进入传输。 */
+    PENDING,
+    /** 下载任务正在请求响应或写入数据。 */
+    TRANSFER,
+    /** 正在校验本地负载与身份。 */
+    VERIFYING,
+    /** 已接受取消请求，等待下载器结束并保存断点。 */
+    CANCELLED,
+}
+
 /**
  * 更新模块 ViewModel
  * 负责管理更新检查的逻辑和 UI 状态
@@ -160,9 +284,12 @@ class UpdateViewModel @Inject constructor(
 
     /** 当前下载任务；用于阻止重复下载并支持用户取消。 */
     private var downloadJob: Job? = null
+    private var downloadPhase: AtomicReference<DownloadPhase>? = null
+    private var isIgnoringVersion = false
 
     /** 单调递增的外部安装交接 ID；只在 ViewModel 主线程访问。 */
     private var nextInstallAttemptId = 1L
+    private var nextDownloadSessionId = 1L
 
     // UI 状态流
     private val _uiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
@@ -177,9 +304,12 @@ class UpdateViewModel @Inject constructor(
      * @param isManual 是否为手动触发检查（手动触发时，即使无更新也会提示）
      * @param currentVersionCode 当前应用版本号
      */
-    fun checkUpdate(isManual: Boolean = false, currentVersionCode: Long) {
+    fun checkUpdate(isManual: Boolean = false, currentVersionCode: Long): Boolean {
+        if (isIgnoringVersion) return false
+        val current = _uiState.value
+        if (current != UpdateUiState.Idle && !(isManual && current is UpdateUiState.VersionInfo)) return false
+        _uiState.value = UpdateUiState.Checking
         viewModelScope.launch {
-            _uiState.value = UpdateUiState.Checking
             val result = runSuspendCatching {
                 repository.checkUpdate(currentVersionCode = currentVersionCode)
             }.getOrElse {
@@ -217,66 +347,96 @@ class UpdateViewModel @Inject constructor(
                 _uiState.value = updateFailureState(isManual)
             }
         }
+        return true
     }
 
-    /**
-     * 忽略指定版本
-     * 用户点击“忽略此版本”后调用，将该版本号记录到设置中，不再提示
-     */
-    fun ignoreVersion(versionCode: Int) {
-        viewModelScope.launch {
-            val result = runSuspendCatching {
-                settingsRepository.setIgnoredUpdateVersion(versionCode)
-            }
-            if (result.isFailure) {
-                _eventFlow.emit(UpdateEvent.ShowToast(IGNORE_VERSION_FAILURE_MESSAGE))
-            }
-            _uiState.value = UpdateUiState.Idle
+    /** 用户可通过更新入口重新打开已收起的发现、下载、校验和安装抽屉。 */
+    fun openUpdateOrCheck(currentVersionCode: Long): Boolean {
+        val current = _uiState.value
+        if (current is UpdateUiState.Available && !current.isSheetVisible) {
+            _uiState.value = current.copy(isSheetVisible = true)
+            return true
         }
+        return restoreForegroundDownload(current) || checkUpdate(true, currentVersionCode)
     }
 
-    /** 在应用内下载并验证更新包。 */
-    fun downloadUpdate(updateInfo: UpdateInfo) {
-        if (downloadJob?.isActive == true) return
-        downloadJob = viewModelScope.launch {
-            val activeDownloadJob = coroutineContext[Job]
-            _uiState.value = UpdateUiState.Downloading(updateInfo, progressPercent = 0)
+    /** 仅当前发布抽屉可以忽略其非强制版本。 */
+    fun ignoreVersion(available: UpdateUiState.Available): Boolean {
+        if (_uiState.value !== available || !available.isSheetVisible ||
+            available.updateInfo.isForce || isIgnoringVersion
+        ) return false
+        isIgnoringVersion = true
+        _uiState.value = UpdateUiState.Idle
+        viewModelScope.launch {
+            val result = try {
+                runSuspendCatching { settingsRepository.setIgnoredUpdateVersion(available.updateInfo.versionCode) }
+            } finally {
+                isIgnoringVersion = false
+            }
+            if (result.isFailure) _eventFlow.emit(UpdateEvent.IgnoreVersionFailed(IGNORE_VERSION_FAILURE_MESSAGE))
+        }
+        return true
+    }
+
+    /** 当前发布抽屉显式启动下载；安装授权使用独立的 Ready 操作。 */
+    fun downloadUpdate(available: UpdateUiState.Available) {
+        if (_uiState.value === available && available.isSheetVisible) startDownload(available.updateInfo)
+    }
+
+    private fun startDownload(updateInfo: UpdateInfo): Boolean {
+        if (downloadPhase != null) return false
+        val sessionId = nextDownloadSessionId++
+        val phase = AtomicReference(DownloadPhase.PENDING)
+        downloadPhase = phase
+        _uiState.value = UpdateUiState.Downloading(updateInfo, progressPercent = null, sessionId = sessionId)
+        val job = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val owner = coroutineContext[Job]
             try {
-                repository.downloadUpdate(updateInfo) { progressPercent ->
-                    // OkHttp 回调位于工作线程；统一投递回 ViewModel 主线程后再读取状态。
+                repository.downloadUpdateWithStatus(updateInfo, onStatus = { status ->
+                    val nextPhase = when (status) {
+                        is UpdateDownloadStatus.Transfer -> DownloadPhase.TRANSFER
+                        UpdateDownloadStatus.Verifying -> DownloadPhase.VERIFYING
+                    }
+                    phase.updateAndGet { previous ->
+                        if (previous == DownloadPhase.CANCELLED) previous else nextPhase
+                    }
+                    // 下载回调可以来自 OkHttp 或 IO 线程，只有当前任务能在主线程投递。
                     viewModelScope.launch {
-                        val currentState = _uiState.value
-                        if (downloadJob === activeDownloadJob &&
-                            currentState is UpdateUiState.Downloading
-                        ) {
-                            _uiState.value = currentState.copy(progressPercent = progressPercent)
+                        if (downloadPhase === phase && owner?.isActive == true) {
+                            applyDownloadStatus(_uiState.value, updateInfo, status)?.let { _uiState.value = it }
                         }
                     }
-                }.onSuccess { updatePackage ->
-                    if (downloadJob === activeDownloadJob) {
-                        _uiState.value = UpdateUiState.ReadyToInstall(updateInfo, updatePackage)
+                }).onSuccess { updatePackage ->
+                    val backgrounded = activeDownloadBackground(_uiState.value, updateInfo)
+                    if (downloadPhase === phase && owner?.isActive == true && backgrounded != null) {
+                        _uiState.value = UpdateUiState.ReadyToInstall(updateInfo, updatePackage, backgrounded, sessionId)
                     }
                 }.onFailure { failure ->
-                    if (downloadJob === activeDownloadJob) {
+                    if (downloadPhase === phase && owner?.isActive == true) {
                         val packageException = failure as? UpdatePackageException
-                        val message = packageException?.userMessage
-                            ?: "安装包下载失败，请稍后重试"
-                        val fallbackUrl = packageException?.fallbackDownloadPageUrl
-                            ?: updateInfo.downloadPageUrl?.takeIf(::isValidUpdateDownloadUrl)
                         _uiState.value = UpdateUiState.Error(
-                            message = message,
-                            fallbackDownloadPageUrl = fallbackUrl
+                            message = packageException?.userMessage ?: "安装包下载失败，请稍后重试",
+                            fallbackDownloadPageUrl = (packageException?.fallbackDownloadPageUrl
+                                ?: updateInfo.downloadPageUrl)?.takeIf(::isValidUpdateDownloadUrl),
+                            failedUpdate = updateInfo,
                         )
                     }
                 }
-            } catch (_: CancellationException) {
-                // 用户关闭更新弹窗时由 dismissDialog() 明确回到 Idle，无需再覆盖状态。
             } finally {
-                if (downloadJob === activeDownloadJob) {
+                if (downloadPhase === phase) {
                     downloadJob = null
+                    downloadPhase = null
+                    if (phase.get() == DownloadPhase.CANCELLED) {
+                        val backgrounded = activeDownloadBackground(_uiState.value, updateInfo)
+                        if (backgrounded != null) {
+                            _uiState.value = UpdateUiState.Available(updateInfo, isSheetVisible = !backgrounded)
+                        }
+                    }
                 }
             }
         }
+        if (downloadPhase === phase) downloadJob = job
+        return true
     }
 
     /** 由宿主在文件校验和前台恢复后读取现有清单授权。协程取消继续向上传播。 */
@@ -322,26 +482,64 @@ class UpdateViewModel @Inject constructor(
         _uiState.value = availableState
     }
 
-    /**
-     * 将进行中的更新下载转入后台，关闭弹窗但不中断传输（下载完成后会自动拉起安装）。
-     */
-    fun minimizeDownloadToBackground() {
-        val currentState = _uiState.value
-        if (currentState is UpdateUiState.Downloading && !currentState.updateInfo.isForce) {
-            _uiState.value = currentState.copy(isBackgrounded = true)
-            viewModelScope.launch {
-                _eventFlow.emit(UpdateEvent.ShowToast("已转入后台下载，完成后将自动提示安装"))
-            }
+    /** 恢复任务抢占授权结果时，保留同一已验证包并等待用户再次点击安装。 */
+    fun deferUnlaunchedInstall(
+        attemptId: Long,
+        verifiedPackage: DownloadedUpdatePackage,
+        expectedPhase: InstallHandoffPhase = InstallHandoffPhase.AWAITING_PERMISSION,
+    ): Boolean {
+        val ready = restoreReadyAfterPermission(_uiState.value, attemptId, verifiedPackage, expectedPhase) ?: return false
+        _uiState.value = ready
+        return true
+    }
+
+    /** 首次安装准备被抢占，非强制包收起等待用户恢复。 */
+    fun deferReadyInstall(expected: UpdateUiState.ReadyToInstall) {
+        if (_uiState.value === expected && !expected.updateInfo.isForce) {
+            _uiState.value = expected.copy(isBackgrounded = true)
         }
     }
 
-    /**
-     * 关闭弹窗
-     * 重置状态为空闲并取消前台下载任务（保留已下载 .part 以便下次续传）。
-     */
-    fun dismissDialog() {
-        downloadJob?.cancel()
-        downloadJob = null
-        _uiState.value = UpdateUiState.Idle
+    /** 仅当前前台的非强制传输可取消，原任务完成断点清理后才开放重试。 */
+    fun cancelDownload(expected: UpdateUiState.Downloading) {
+        val current = _uiState.value as? UpdateUiState.Downloading ?: return
+        if (current.sessionId != expected.sessionId || current.updateInfo !== expected.updateInfo ||
+            current.isBackgrounded || current.updateInfo.isForce
+        ) return
+        if (downloadPhase?.compareAndSet(DownloadPhase.TRANSFER, DownloadPhase.CANCELLED) == true) {
+            downloadJob?.cancel()
+        }
+    }
+
+    /** 延迟到关闭完成后消费动作，下载状态允许在同一次会话中推进。 */
+    fun minimizeDownloadToBackground(expected: UpdateUiState): Boolean {
+        val current = _uiState.value
+        val minimized = backgroundUpdateAfterClose(current, expected) ?: return false
+        _uiState.value = minimized
+        if (current !is UpdateUiState.ReadyToInstall) {
+            viewModelScope.launch {
+                _eventFlow.emit(UpdateEvent.DownloadBackgrounded("已转入后台下载，可通过顶部胶囊查看"))
+            }
+        }
+        return true
+    }
+
+    /** 胶囊只可恢复所示会话；阶段推进不使同一胶囊失效。 */
+    fun restoreForegroundDownload(expected: UpdateUiState): Boolean {
+        val current = _uiState.value
+        val info = expected.downloadInfo() ?: return false
+        if (current.downloadSessionId() != expected.downloadSessionId()) return false
+        val foreground = updateDownloadVisibility(current, info, backgrounded = false) ?: return false
+        if (foreground == current) return false
+        _uiState.value = foreground
+        return true
+    }
+
+    /** 成功时移除原窗口，失败时由抽屉恢复交互和底页深度。 */
+    fun dismissDialog(expected: UpdateUiState): Boolean {
+        if (expected.downloadSessionId() != null) return minimizeDownloadToBackground(expected)
+        val next = dismissUpdateAfterClose(_uiState.value, expected) ?: return false
+        _uiState.value = next
+        return true
     }
 }

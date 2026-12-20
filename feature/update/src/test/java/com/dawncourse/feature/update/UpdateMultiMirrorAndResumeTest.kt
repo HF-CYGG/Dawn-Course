@@ -224,6 +224,44 @@ class UpdateMultiMirrorAndResumeTest {
     }
 
     @Test
+    fun `真实校验失败切换到传输状态且缓存复用先校验`() = runBlocking {
+        val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(16)
+        val mainUrl = server.url("/main.apk").toString()
+        val request = ApkDownloadRequest(
+            url = mainUrl,
+            urls = listOf(mainUrl, server.url("/backup.apk").toString()),
+            fileName = "update.apk",
+            expectedSha256 = sha256(apkBytes),
+            expectedVersionCode = 141L,
+        )
+        val cache = temporaryFolder.newFolder()
+        server.enqueue(MockResponse().setBody(Buffer().write(apkBytes.copyOf().apply { this[4] = 1 })))
+        server.enqueue(MockResponse().setBody(Buffer().write(apkBytes)))
+        val statuses = mutableListOf<UpdateDownloadStatus>()
+        val identityChecks = mutableListOf<UpdateDownloadStatus>()
+
+        repeat(2) {
+            downloadUpdateWithFailover(
+                tlsClient, request, cache,
+                verifyIdentity = { _, _ ->
+                    identityChecks += statuses.last()
+                    true
+                },
+                onStatus = { statuses += it },
+            )
+        }
+
+        val phaseChecks = statuses.map { it is UpdateDownloadStatus.Verifying }
+        assertEquals(listOf(false, true, false, true), phaseChecks.fold(mutableListOf<Boolean>()) { phases, verifying ->
+            if (phases.lastOrNull() != verifying) phases += verifying
+            phases
+        })
+        assertEquals(3, phaseChecks.count { it })
+        assertEquals(List(2) { UpdateDownloadStatus.Verifying }, identityChecks)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun `备用镜像取消等待写入退出后只向原镜像续传`() = runBlocking {
         val apkBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(128 * 1024)
         val primary = server.url("/primary.apk")
