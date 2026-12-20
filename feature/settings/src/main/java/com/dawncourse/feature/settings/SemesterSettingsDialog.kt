@@ -1,5 +1,6 @@
 package com.dawncourse.feature.settings
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,6 +20,8 @@ import com.dawncourse.core.ui.components.DawnDatePickerContent
 import com.dawncourse.core.ui.components.DawnFormRow
 import com.dawncourse.core.ui.components.DawnFormSheet
 import com.dawncourse.core.ui.components.DawnSheetBackHandler
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.tabularNumbers
 import java.time.Instant
 import java.time.LocalDate
@@ -87,6 +90,9 @@ private fun SemesterMetadataSheet(
         val picker = if (step == SemesterFormStep.Date) {
             rememberScheduleDatePickerState(date ?: LocalDate.now(zone))
         } else null
+        var lastPicker by remember { mutableStateOf<DatePickerState?>(null) }
+        // 退场动画期间保留上一帧日历状态，避免步骤切回时日历区瞬间闪空。
+        SideEffect { if (picker != null) lastPicker = picker }
         val weekCount = weeks.toInt()
         val warnsAboutCourses = weekCount < maxCourseWeek
         val canSave = name.isNotBlank()
@@ -174,59 +180,73 @@ private fun SemesterMetadataSheet(
                     true
                 }
             }
-            when (step) {
-                SemesterFormStep.Fields -> {
-                    val nameLabel = stringResource(R.string.profile_management_semester_name)
-                    DawnFormRow(
-                        label = nameLabel,
-                        supportingText = if (!canSave) {
-                            stringResource(R.string.profile_management_error_empty_semester_name)
-                        } else null,
-                    ) {
-                        BasicTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = nameLabel },
-                            enabled = !saving,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.End,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        )
-                    }
-                    HorizontalDivider()
-                    DawnFormRow(label = stringResource(R.string.profile_v2_semester_weeks)) {
-                        Text(
-                            stringResource(R.string.profile_v2_semester_week_count, weekCount),
-                            color = if (warnsAboutCourses) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelLarge.tabularNumbers(),
-                        )
-                    }
-                    Slider(
-                        value = weeks,
-                        onValueChange = { weeks = it },
-                        enabled = !saving,
-                        valueRange = 10f..30f,
-                        steps = 19,
+            val reducedMotion = LocalReducedMotion.current
+            AnimatedContent(
+                targetState = step,
+                transitionSpec = {
+                    DawnMotionTokens.cardStepTransform(
+                        forward = targetState != SemesterFormStep.Fields,
+                        reducedMotion = reducedMotion,
                     )
-                    if (warnsAboutCourses) {
-                        ScheduleSaveError(stringResource(R.string.profile_v2_semester_weeks_warning))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    SettingsDateButton(label = dateLabel, date = date, enabled = !saving) {
-                        focus.clearFocus()
-                        step = SemesterFormStep.Date
+                },
+                label = "SemesterFormStep",
+            ) { currentStep ->
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (currentStep) {
+                        SemesterFormStep.Fields -> {
+                            val nameLabel = stringResource(R.string.profile_management_semester_name)
+                            DawnFormRow(
+                                label = nameLabel,
+                                supportingText = if (!canSave) {
+                                    stringResource(R.string.profile_management_error_empty_semester_name)
+                                } else null,
+                            ) {
+                                BasicTextField(
+                                    value = name,
+                                    onValueChange = { name = it },
+                                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = nameLabel },
+                                    enabled = !saving,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.End,
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                )
+                            }
+                            HorizontalDivider()
+                            DawnFormRow(label = stringResource(R.string.profile_v2_semester_weeks)) {
+                                Text(
+                                    stringResource(R.string.profile_v2_semester_week_count, weekCount),
+                                    color = if (warnsAboutCourses) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+                                )
+                            }
+                            Slider(
+                                value = weeks,
+                                onValueChange = { weeks = it },
+                                enabled = !saving,
+                                valueRange = 10f..30f,
+                                steps = 19,
+                            )
+                            if (warnsAboutCourses) {
+                                ScheduleSaveError(stringResource(R.string.profile_v2_semester_weeks_warning))
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            SettingsDateButton(label = dateLabel, date = date, enabled = !saving) {
+                                focus.clearFocus()
+                                step = SemesterFormStep.Date
+                            }
+                        }
+                        SemesterFormStep.Date -> (picker ?: lastPicker)?.let { DawnDatePickerContent(it) }
+                        SemesterFormStep.ConfirmShorterWeeks -> Text(
+                            stringResource(R.string.profile_v2_semester_confirm_message, maxCourseWeek, weekCount),
+                            style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                        )
                     }
                 }
-                SemesterFormStep.Date -> if (picker != null) DawnDatePickerContent(picker)
-                SemesterFormStep.ConfirmShorterWeeks -> Text(
-                    stringResource(R.string.profile_v2_semester_confirm_message, maxCourseWeek, weekCount),
-                    style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
-                )
             }
         }
     }
