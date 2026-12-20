@@ -56,6 +56,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.enableEdgeToEdge
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.dawncourse.core.domain.model.AppThemeMode
 import com.dawncourse.core.ui.theme.DawnTheme
@@ -995,6 +996,7 @@ class MainActivity : ComponentActivity() {
 
                             // 设置页面
                             livePage("settings") { entry ->
+                                val topEntry by navController.currentBackStackEntryAsState()
                                 val provider = timetableActions?.boundProvider?.collectAsStateWithLifecycle()?.value
                                 val eduTarget = observeActiveEduSyncTarget(currentTimetableContext?.scopeOrNull(), provider) {
                                     eduSync.get()
@@ -1039,8 +1041,11 @@ class MainActivity : ComponentActivity() {
                                 }
                                 SettingsScreen(
                                     qqGroup = officialQqGroup,
+                                    isNavigationTop = {
+                                        topEntry?.id == entry.id && navController.currentBackStackEntry?.id == entry.id
+                                    },
                                     onBackClick = {
-                                        navController.popBackStack()
+                                        if (navController.currentBackStackEntry?.id == entry.id) navController.popBackStack()
                                     },
                                     onCheckUpdate = {
                                         if (canHandOffUpdate() &&
