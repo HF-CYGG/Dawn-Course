@@ -8,6 +8,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.res.stringResource
 import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.ui.components.DawnInlineBanner
+import com.dawncourse.core.ui.feedback.FeedbackKind
 import kotlin.math.roundToInt
 
 /** 消费主页面的权限入口和系统能力，保留各通知偏好原有语义。 */
@@ -90,14 +92,12 @@ internal fun SettingsNotificationSection(
         )
         SettingsExpandable(visible = autoMuteDndCapability.shouldRequestPolicyAccess) {
             // 权限只在"打开开关那一刻"申请过一次；用户当时取消或事后撤销都必须仍有入口。
-            SettingRow(
+            DawnInlineBanner(
+                kind = FeedbackKind.WARNING,
                 title = stringResource(R.string.settings_dnd_permission),
-                description = stringResource(R.string.settings_dnd_missing),
-                icon = { Icon(Icons.Default.Security, null) },
-                action = { SettingsHealthPill(available = false) },
-                onClick = onRequestAutoMutePermission,
-                showArrow = true,
-                showDivider = onOpenReminderDiagnostics != null,
+                detail = stringResource(R.string.settings_dnd_missing),
+                actionLabel = stringResource(R.string.sheets_v2_permission_grant),
+                onAction = onRequestAutoMutePermission,
             )
         }
         if (onOpenReminderDiagnostics != null) {
