@@ -6,11 +6,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -363,13 +358,10 @@ private fun DiagnosticsMessage(@StringRes message: Int?) {
     var lastMessage by remember { mutableStateOf<Int?>(null) }
     SideEffect { if (message != null) lastMessage = message }
     val reduced = LocalReducedMotion.current
-    val fadeDuration = if (reduced) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_QUICK_MS
     AnimatedVisibility(
         visible = message != null,
-        enter = if (reduced) fadeIn(tween(fadeDuration))
-            else fadeIn(tween(fadeDuration)) + expandVertically(DawnMotionTokens.smoothSpring()),
-        exit = if (reduced) fadeOut(tween(fadeDuration))
-            else fadeOut(tween(fadeDuration)) + shrinkVertically(DawnMotionTokens.snappySpring()),
+        enter = DawnMotionTokens.cardExpandEnter(reduced),
+        exit = DawnMotionTokens.cardExpandExit(reduced),
     ) {
         val displayed = message ?: lastMessage
         if (displayed != null) {

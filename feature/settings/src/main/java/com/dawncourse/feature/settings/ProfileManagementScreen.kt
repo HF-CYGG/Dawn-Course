@@ -616,8 +616,8 @@ private fun CreateProfileDialog(
             val reducedMotion = LocalReducedMotion.current
             AnimatedVisibility(
                 visible = draft.mode == ProfileCreationMode.WITH_SEMESTER,
-                enter = settingsExpand(reducedMotion),
-                exit = settingsCollapse(reducedMotion),
+                enter = DawnMotionTokens.cardExpandEnter(reducedMotion),
+                exit = DawnMotionTokens.cardExpandExit(reducedMotion),
             ) {
                 SemesterFields(
                     name = draft.semesterName,
