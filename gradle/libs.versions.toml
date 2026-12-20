@@ -10,6 +10,8 @@ androidx-test-runner = "1.7.0" # Android instrumentation runner
 espresso-core = "3.7.0" # UI 测试框架
 lifecycle-runtime-ktx = "2.11.0" # Lifecycle KTX (ViewModel, LiveData 等)
 activity-compose = "1.13.0" # Compose Activity 支持
+camerax = "1.6.2" # Dawn Transfer 前台扫码
+zxing = "3.5.4" # 离线二维码编解码
 compose-bom = "2026.08.00" # Compose Bill of Materials (BOM) 版本控制
 hilt = "2.60.1" # Hilt 依赖注入框架
 room = "2.8.4" # Room 数据库框架
@@ -59,6 +61,13 @@ ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 # Lifecycle
 lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle-runtime-ktx" }
 activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activity-compose" }
+
+# 离线二维码与相机
+camera-core = { group = "androidx.camera", name = "camera-core", version.ref = "camerax" }
+camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
+camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
+camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 
 # Compose (通过 BOM 管理版本)
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
