@@ -1110,7 +1110,7 @@ fun SettingsScreen(
     }
 
     SettingsDialogManager(
-        dialogState = dialogState,
+        dialogState = if (clearDataDialogVisible) SettingsDialogState.ClearAllData else dialogState,
         settings = settings,
         viewModel = viewModel,
         context = context,
