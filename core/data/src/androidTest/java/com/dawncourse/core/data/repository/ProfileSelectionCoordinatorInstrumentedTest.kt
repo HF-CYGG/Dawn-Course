@@ -1087,6 +1087,75 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun courseEditShortNameRetryUsesActualSplitIdsAndKeepsOtherNames() = runBlocking {
+        val profile = insertProfile("简称课表", 0)
+        val semester = insertSemester(profile)
+        activeStore.selectProfile(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        val profileUuid = requireNotNull(coordinator.getActiveContext()).profile.uuid
+        val repository = courseRepository()
+        val originalId = repository.insertCourse(course(semester, 0L, false).toDomain())
+        val otherId = repository.insertCourse(course(semester, 0L, false).toDomain().copy(name = "其他课程"))
+        persistedSettings.setCourseShortName(originalId, "旧简称")
+        persistedSettings.setCourseShortName(otherId, "保留")
+        val original = requireNotNull(repository.getCourseById(originalId))
+        val result = repository.saveCourseEditIfScopeActive(
+            profile, profileUuid, original,
+            listOf(original.copy(endWeek = 7), original.copy(id = 0L, startWeek = 9)),
+            approvedConflicts = setOf(requireNotNull(repository.getCourseById(otherId))),
+        ) as CourseRepository.ScopedEditResult.Saved
+        val output = result.receipt.persisted
+        assertEquals(2, output.map { it.id }.distinct().size)
+        assertTrue(output.all { it.id > 0 && it.id != originalId })
+        assertEquals(null, repository.getCourseById(originalId))
+        assertEquals(output, output.map { repository.getCourseById(it.id) })
+
+        val unavailablePreferences = AlwaysFailingWriteDataStore()
+        val failingRepository = courseRepository(
+            SettingsRepositoryImpl(ApplicationProvider.getApplicationContext<Context>(), unavailablePreferences, mutationGate),
+        )
+        val failed = runCatching { failingRepository.saveCourseEditShortName(result.receipt, "新简称") }
+        assertTrue(failed.exceptionOrNull() is IOException)
+        assertEquals(1, unavailablePreferences.writeCount)
+        assertEquals(mapOf(originalId to "旧简称", otherId to "保留"), persistedSettings.settings.first().courseShortNames)
+        val committedCourses = database.courseDao().getCoursesBySemesterOnce(semester)
+        val inactiveProfile = insertProfile("另一张课表", 1)
+        activeStore.selectProfile(inactiveProfile)
+        assertTrue(runCatching { repository.saveCourseEditShortName(result.receipt, "过期简称") }.isFailure)
+        assertEquals(mapOf(originalId to "旧简称", otherId to "保留"), persistedSettings.settings.first().courseShortNames)
+        activeStore.selectProfile(profile)
+
+        repository.saveCourseEditShortName(result.receipt, " 新简称 ")
+        assertEquals(output.associate { it.id to "新简称" } + (otherId to "保留"), persistedSettings.settings.first().courseShortNames)
+        assertEquals(committedCourses, database.courseDao().getCoursesBySemesterOnce(semester))
+        repository.saveCourseEditShortName(result.receipt, " ")
+        assertEquals(mapOf(otherId to "保留"), persistedSettings.settings.first().courseShortNames)
+    }
+
+    @Test
+    fun changedCourseRejectsStaleEditAndShortNameReceipt() = runBlocking {
+        val profile = insertProfile("原课表", 0)
+        val semester = insertSemester(profile)
+        activeStore.selectProfile(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        val profileUuid = requireNotNull(coordinator.getActiveContext()).profile.uuid
+        val repository = courseRepository()
+        val id = repository.insertCourse(course(semester, 0L, false).toDomain())
+        val original = requireNotNull(repository.getCourseById(id))
+        val result = repository.saveCourseEditIfScopeActive(
+            profile, profileUuid, original, listOf(original.copy(name = "已改名")),
+            approvedConflicts = emptySet(),
+        ) as CourseRepository.ScopedEditResult.Saved
+        assertEquals(id, result.receipt.persisted.single().id)
+        assertTrue(repository.saveCourseEditIfScopeActive(profile, profileUuid, original, listOf(original), emptySet())
+            is CourseRepository.ScopedEditResult.Rejected)
+        repository.updateCourse(result.receipt.persisted.single().copy(location = "后续调整"))
+        assertTrue(runCatching { repository.saveCourseEditShortName(result.receipt, "过期简称") }.isFailure)
+        assertEquals(null, persistedSettings.getCourseShortName(id))
+        assertEquals("后续调整", repository.getCourseById(id)?.location)
+    }
+
+    @Test
     fun scopedCourseDeleteRestoresSnapshotIntoLatestPolicyAndRejectsConflicts() = runBlocking {
         val profile = insertProfile("A", 0)
         val semester = insertSemester(profile)
