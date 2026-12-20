@@ -96,6 +96,8 @@ import com.dawncourse.feature.import_module.model.findTimetableTerms
 import com.dawncourse.feature.import_module.catalog.SchoolCapturePolicy
 import com.dawncourse.feature.import_module.catalog.SchoolNavigation
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
+import com.dawncourse.feature.import_module.catalog.SchoolScheduleCapture
+import com.dawncourse.feature.import_module.catalog.ZhengfangReviewKind
 import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
 import com.dawncourse.core.ui.components.BatchGenerateTimeDialog
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
@@ -960,6 +962,21 @@ internal fun importDiagnosticRetry(
     else -> ImportDiagnosticRetry.Extract.takeIf { canExtract }
 }
 
+/** 共用正方确认界面，回执仍交给各自入口的来源校验与预览。 */
+private sealed interface PendingZhengfangReview {
+    val contentTerm: String
+    val reviewKind: ZhengfangReviewKind
+
+    data class Generic(val capture: ZhengfangMobilePageCapture.Ready) : PendingZhengfangReview {
+        override val contentTerm: String get() = capture.contentTerm
+        override val reviewKind: ZhengfangReviewKind get() = requireNotNull(capture.reviewKind)
+    }
+
+    data class School(val capture: SchoolScheduleCapture, override val contentTerm: String) : PendingZhengfangReview {
+        override val reviewKind: ZhengfangReviewKind get() = requireNotNull(capture.reviewKind)
+    }
+}
+
 /** 探针必须仍属于同一浏览器、导航和触发窗口。 */
 private data class WebImportHintRequest(
     val browser: WebView,
@@ -1031,6 +1048,8 @@ private fun WebViewStep(
     var pageEpoch by remember { mutableIntStateOf(0) }
     var showGenericFallback by remember { mutableStateOf(false) }
     class ExtractionRequest(val document: ImportBrowserDocument, val fromDiagnosticRetry: Boolean)
+    class ZhengfangReviewRequest(val document: ImportBrowserDocument, val review: PendingZhengfangReview)
+    var pendingZhengfangReview by remember { mutableStateOf<ZhengfangReviewRequest?>(null) }
     var requestedExtraction by remember { mutableStateOf<ExtractionRequest?>(null) }
     var pendingExtractionFocus by remember { mutableStateOf<ExtractionRequest?>(null) }
     var capturingSchool by remember { mutableStateOf(false) }
@@ -1167,6 +1186,7 @@ private fun WebViewStep(
         pageEpoch++
         requestedExtraction = null
         pendingExtractionFocus = null
+        pendingZhengfangReview = null
         diagnosticDocument = null
         smartPageCheck = null
         if (ownsBrowser()) viewModel.invalidateSmartTimetableConsent()
@@ -1360,7 +1380,7 @@ private fun WebViewStep(
     }
 
     fun requestExtraction(document: ImportBrowserDocument, fromDiagnosticRetry: Boolean = false) {
-        if (!canReadDocument(document) || requestedExtraction != null) return
+        if (!canReadDocument(document) || requestedExtraction != null || pendingZhengfangReview != null) return
         if (schoolAdapter != null && !SchoolCapturePolicy.canCapture(schoolAdapter, document.url)) {
             viewModel.updateResultText(context.getString(R.string.import_browser_extract_school_page_required))
             return
@@ -1376,12 +1396,38 @@ private fun WebViewStep(
         if (requestedExtraction !== request) return false
         requestedExtraction = null
         val document = request.document
-        if (!canReadDocument(document) ||
+        if (!canReadDocument(document) || pendingZhengfangReview != null ||
             (request.fromDiagnosticRetry && diagnosticDocument !== document) ||
             (schoolAdapter != null && !SchoolCapturePolicy.canCapture(schoolAdapter, document.url))
         ) return false
         if (request.fromDiagnosticRetry) diagnosticDocument = null
         return true
+    }
+
+    suspend fun readZhengfang(current: WebView, isCurrent: () -> Boolean) = captureGenericZhengfangPage(
+        current, importBrowserOriginModeKey(uiState.webUrl), genericProvider == TimetableHtmlProvider.ZHENGFANG || smart,
+        isCurrent,
+    )
+
+    suspend fun previewZhengfang(current: WebView, capture: ZhengfangMobilePageCapture.Ready, isCurrent: () -> Boolean) {
+        viewModel.parseZhengfangMobileTimetable(capture, isCurrent) {
+            isCurrent() && readZhengfang(current, isCurrent) == capture
+        }
+    }
+
+    suspend fun previewSchoolSchedule(
+        current: WebView,
+        capture: SchoolScheduleCapture,
+        confirmedTerm: String,
+        isCurrent: () -> Boolean,
+    ) {
+        viewModel.parseSelectedSchool(capture, confirmedTerm, isCurrent) {
+            if (!capture.requiresVisibleRecheck) isCurrent()
+            else captureSchoolSchedule(
+                current, capture.adapter, semesterConfirmed = true, confirmedTerm = confirmedTerm,
+                sameNavigation = isCurrent,
+            ).getOrNull()?.let(capture::matchesVisibleResult) == true
+        }
     }
 
     fun extractTimetable(document: ImportBrowserDocument) {
@@ -1392,6 +1438,21 @@ private fun WebViewStep(
         capturingSchool = true
         coroutineScope.launch {
             try {
+                val handledZhengfang = handleZhengfangWebExtract(
+                    read = { readZhengfang(current, sameNavigation) },
+                    isCurrent = sameNavigation,
+                    onBlocked = { blocked ->
+                        val message = if (blocked.code == "week_scope_unverified") {
+                            R.string.import_browser_zhengfang_week_view
+                        } else blocked.message
+                        viewModel.updateResultText(context.getString(message))
+                    },
+                    onReview = {
+                        pendingZhengfangReview = ZhengfangReviewRequest(document, PendingZhengfangReview.Generic(it))
+                    },
+                    onLocalPreview = { previewZhengfang(current, it, sameNavigation) },
+                )
+                if (handledZhengfang) return@launch
                 val script = withContext(Dispatchers.IO) {
                     context.assets.open("school-catalog/generic-capture.js").bufferedReader().use { it.readText() }
                 }
@@ -1432,6 +1493,46 @@ private fun WebViewStep(
                 capturingSchool = false
             }
         }
+    }
+
+    val reviewRequest = pendingZhengfangReview
+    if (active && reviewRequest != null && currentDocument(reviewRequest.document)) {
+        val review = reviewRequest.review
+        val mobile = review.reviewKind == ZhengfangReviewKind.MOBILE
+        DawnConfirmDialog(
+            onDismissRequest = { if (pendingZhengfangReview === reviewRequest) pendingZhengfangReview = null },
+            title = stringResource(
+                if (mobile) R.string.import_zhengfang_v9_mobile_review_title else R.string.import_zhengfang_v9_desktop_review_title,
+            ),
+            message = stringResource(
+                if (mobile) R.string.import_zhengfang_v9_mobile_review_body else R.string.import_zhengfang_v9_desktop_review_body,
+                review.contentTerm,
+            ),
+            confirmText = stringResource(
+                if (mobile) R.string.import_zhengfang_v9_mobile_review_action else R.string.import_zhengfang_v9_desktop_review_action,
+            ),
+            cancelText = stringResource(R.string.import_v2_cancel),
+            closeOnAction = false,
+            onConfirm = confirm@{
+                if (pendingZhengfangReview !== reviewRequest || !canReadDocument(reviewRequest.document)) return@confirm
+                val document = reviewRequest.document
+                pendingZhengfangReview = null
+                capturingSchool = true
+                coroutineScope.launch {
+                    try {
+                        if (!currentDocument(document)) return@launch
+                        val current = { currentDocument(document) }
+                        when (review) {
+                            is PendingZhengfangReview.Generic -> previewZhengfang(document.view, review.capture, current)
+                            is PendingZhengfangReview.School ->
+                                previewSchoolSchedule(document.view, review.capture, review.contentTerm, current)
+                        }
+                    } finally {
+                        capturingSchool = false
+                    }
+                }
+            },
+        )
     }
 
     val extraction = requestedExtraction
@@ -1537,7 +1638,15 @@ private fun WebViewStep(
                             }
                             if (!stillOnPage()) return@launch
                             result.fold(
-                                onSuccess = { capture -> if (capture != null) viewModel.parseSelectedSchool(capture, confirmed) },
+                                onSuccess = { capture ->
+                                    if (capture != null) {
+                                        if (capture.reviewKind != null) {
+                                            pendingZhengfangReview = ZhengfangReviewRequest(
+                                                document, PendingZhengfangReview.School(capture, confirmed),
+                                            )
+                                        } else previewSchoolSchedule(currentWebView, capture, confirmed, stillOnPage)
+                                    }
+                                },
                                 onFailure = { error ->
                                     val catalogError = error as? SchoolCatalogImportException
                                     viewModel.updateResultText(

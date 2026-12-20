@@ -646,6 +646,27 @@ class ImportViewModel @Inject constructor(
         }
     }
 
+    /** 手选正方和智能会话只将已核验投影交给随包正方解析器，直接进入本地预览。 */
+    internal suspend fun parseZhengfangMobileTimetable(
+        capture: ZhengfangMobilePageCapture.Ready,
+        isCurrent: () -> Boolean,
+        sameCapture: suspend () -> Boolean,
+    ) {
+        val state = _uiState.value
+        if (state.webSchoolAdapter != null || !state.smartWebImport && state.genericWebProvider != TimetableHtmlProvider.ZHENGFANG) return
+        parseVisibleWebTimetable(isCurrent, sameCapture, "正在本地解析正方课表") { stillCurrent ->
+            val courses = withContext(Dispatchers.IO) {
+                // 正方的静态输入入口原样传递已裁剪的 kbList JSON。
+                readGenericBuiltIn(capture.input, TimetableHtmlProvider.ZHENGFANG)
+            }
+            showCourseReview(
+                courses, "正方个人课表 · ${capture.contentTerm} · 请核对课程与学期",
+                suggestTimes = false, sourceAcademicTerm = capture.contentTerm, allowReplace = false,
+                isCurrent = stillCurrent,
+            )
+        }
+    }
+
     /** 导航代数和当前正文在发布预览前均须有效，包含读取本地设置的挂起窗口。 */
     private suspend fun parseVisibleWebTimetable(
         isCurrent: () -> Boolean,
@@ -729,26 +750,30 @@ class ImportViewModel @Inject constructor(
         }
     }
 
-    /** 目录会话只进入捕获来源绑定的解析，不转入通用脚本轮询。 */
-    fun parseSelectedSchool(capture: SchoolScheduleCapture, confirmedTerm: String) {
+    /** 目录会话固定当前采集授权、所选来源和解析正文。 */
+    suspend fun parseSelectedSchool(
+        capture: SchoolScheduleCapture,
+        confirmedTerm: String,
+        isCurrent: () -> Boolean = { true },
+        sameCapture: suspend () -> Boolean = { true },
+    ) {
         val state = _uiState.value
         val adapter = state.webSchoolAdapter ?: return
-        if (state.isLoading || state.step != ImportStep.WebView) return
+        if (state.isLoading || state.step != ImportStep.WebView || !isCurrent()) return
         val term = findTimetableTerms(confirmedTerm).singleOrNull() ?: return
-        _uiState.update {
-            it.copy(isLoading = true, resultText = "正在本地解析学校课表", parsePipelineStage = ParsePipelineStage.LOCAL_PARSING)
-        }
-        viewModelScope.launch {
-            val result = runSuspendCatching {
-                val preview = schoolCatalogParser.parse(adapter, capture).getOrThrow()
-                val schoolName = state.schoolCatalog?.schools?.firstOrNull { it.id == adapter.schoolId }?.name
-                val source = listOfNotNull(schoolName, adapter.campus, adapter.name).joinToString(" · ")
-                showCourseReview(
-                    preview.courses, "$source · $term · 请核对课程与学期",
-                    suggestTimes = false, sourceAcademicTerm = term, schoolPreview = preview,
-                )
-            }
-            result.exceptionOrNull()?.let(::showLocalFileFailure)
+        if (capture.academicTerm?.let { it != term } == true) return
+        parseVisibleWebTimetable(isCurrent, sameCapture, "正在本地解析学校课表") { stillCurrent ->
+            val preview = schoolCatalogParser.parse(adapter, capture).getOrThrow()
+            val schoolName = state.schoolCatalog?.schools?.firstOrNull { it.id == adapter.schoolId }?.name
+            val source = listOfNotNull(schoolName, adapter.campus, adapter.name).joinToString(" · ")
+            showCourseReview(
+                preview.courses, "$source · $term · 请核对课程与学期",
+                suggestTimes = false, sourceAcademicTerm = term, schoolPreview = preview,
+                allowReplace = capture.kind != SchoolScheduleCapture.Kind.ZHENGFANG_V9,
+                isCurrent = {
+                    stillCurrent() && runSuspendCatching { schoolCatalogParser.verifyCurrentAdapter(adapter) }.isSuccess
+                },
+            )
         }
     }
 

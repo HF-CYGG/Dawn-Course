@@ -39,6 +39,21 @@ class ImportDiagnosticPrivacyContractTest {
             .contains("readGenericBuiltIn(capture.localHtml, provider)"))
     }
 
+    @Test
+    fun zhengfangReviewRechecksCurrentCaptureAndNeverRequestsReplacement() {
+        val screen = sourceFile("ImportScreen.kt")
+        val viewModel = sourceFile("ImportViewModel.kt")
+        val review = screen.substringAfter("val reviewRequest = pendingZhengfangReview")
+            .substringBefore("val extraction = requestedExtraction")
+        val parser = viewModel.substringAfter("internal suspend fun parseZhengfangMobileTimetable(")
+            .substringBefore("private suspend fun parseVisibleWebTimetable(")
+        assertTrue(review.contains("pendingZhengfangReview !== reviewRequest || !canReadDocument(reviewRequest.document)"))
+        assertTrue(screen.contains("isCurrent() && readZhengfang(current, isCurrent) == capture"))
+        assertTrue(screen.contains("capture::matchesVisibleResult"))
+        assertTrue(parser.contains("allowReplace = false"))
+        assertTrue(parser.contains("isCurrent = stillCurrent"))
+    }
+
     /** 手动诊断导出必须先调用共享脱敏器，不能把 WebView 原文直接交给 SAF。 */
     @Test
     fun manualExport_usesSanitizedCopy() {
