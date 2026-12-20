@@ -199,6 +199,7 @@ fun TimetableTopBar(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .semantics {
                             testTagsAsResourceId = true
                             // 读屏可从周次标题打开窄屏今日列表。
