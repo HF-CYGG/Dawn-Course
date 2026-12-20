@@ -7,8 +7,10 @@ import com.dawncourse.core.data.local.dao.SemesterDao
 import com.dawncourse.core.data.local.dao.SyncSourceBindingDao
 import com.dawncourse.core.data.local.dao.TimetableProfileDao
 import com.dawncourse.core.data.local.entity.CourseEntity
+import com.dawncourse.core.data.local.entity.CourseCalendarEntity
 import com.dawncourse.core.data.local.entity.ImportBatchEntity
 import com.dawncourse.core.data.local.entity.SemesterEntity
+import com.dawncourse.core.data.local.entity.SharedImportReceiptEntity
 import com.dawncourse.core.data.local.entity.TimetableProfileEntity
 import com.dawncourse.core.data.local.entity.toDomain
 import com.dawncourse.core.data.local.entity.toEntity
@@ -24,10 +26,12 @@ import com.dawncourse.core.domain.model.ImportCommitResult
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.ImportUndoPreview
 import com.dawncourse.core.domain.model.NewSemesterSpec
+import com.dawncourse.core.domain.model.ScopeRevision
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.repository.ImportCommitRepository
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.util.runSuspendCatching
+import com.google.gson.JsonParseException
 import java.security.MessageDigest
 import java.util.UUID
 import javax.inject.Inject
@@ -104,6 +108,7 @@ class ImportCommitRepositoryImpl @Inject constructor(
 
     override suspend fun previewUndo(batchId: String): Result<ImportUndoPreview?> = runSuspendCatching {
         mutationGate.withProfileMutation {
+            val activeSelection = activeSelectionStore.rawActiveProfileId.first()
             database.withTransaction {
                 val entry = database.importBatchDao().get(batchId) ?: return@withTransaction null
                 val batch = entry.readStoredBatch()
@@ -113,7 +118,8 @@ class ImportCommitRepositoryImpl @Inject constructor(
                     batchId = entry.id,
                     profileName = profile.name,
                     semesterName = semester.name,
-                    canUndo = undoRejection(batch, profile, semester.id) == null,
+                    canUndo = !deletesActiveSharedTarget(batch, profile, semester.id, activeSelection) &&
+                        undoRejection(batch, profile, semester.id) == null,
                 )
             }
         }
@@ -127,10 +133,14 @@ class ImportCommitRepositoryImpl @Inject constructor(
                 val batch = entry.readStoredBatch()
                 val profile = requireProfile(batch.profileId)
                 val activeSelection = activeSelectionStore.rawActiveProfileId.first()
+                require(!deletesActiveSharedTarget(batch, profile, entry.semesterId, activeSelection)) {
+                    "请先切换到其他课表或学期，再撤销共享导入"
+                }
                 val priorSelection = batch.priorSelected?.takeIf { profileDao.getProfileById(it) != null }
                 val restoreSelection = activeSelection == profile.id &&
                     (batch.newProfile || (batch.changedSelection && priorSelection != activeSelection))
-                withImportScheduleMutation(batch.createdSemester || batch.previousSemester != null || restoreSelection) {
+                withImportScheduleMutation(batch.createdSemester || batch.previousSemester != null ||
+                    batch.calendarBackup != null || restoreSelection) {
                     withContext(NonCancellable) {
                         try {
                             database.withTransaction {
@@ -153,9 +163,13 @@ class ImportCommitRepositoryImpl @Inject constructor(
                                 } else {
                                     batch.insertedIds.forEach { courseDao.deleteCourseById(it) }
                                     if (batch.before.isNotEmpty()) courseDao.insertCourses(batch.before)
+                                    batch.calendarBackup?.let { backup ->
+                                        if (backup.entity == null) database.courseCalendarDao().delete(entry.semesterId)
+                                        else database.courseCalendarDao().save(backup.entity)
+                                    }
                                     if (previousSemester != null) {
                                         semesterDao.updateSemester(previousSemester)
-                                        if (profile.activeSemesterId == entry.semesterId) {
+                                        if (!batch.shared && profile.activeSemesterId == entry.semesterId) {
                                             val prior = batch.previousActiveSemesterId?.takeIf {
                                                 semesterDao.getSemesterById(it)?.profileId == profile.id
                                             }
@@ -186,6 +200,15 @@ class ImportCommitRepositoryImpl @Inject constructor(
 
     private fun ImportBatchEntity.readStoredBatch(): StoredBatch =
         requireNotNull(calendarGson.fromJson(payload, StoredBatch::class.java)) { "导入批次记录无效" }
+
+    /** 共享导入不负责切换活动目标，其新建课表或学期只能在退出该目标后撤销。 */
+    private fun deletesActiveSharedTarget(
+        batch: StoredBatch,
+        profile: TimetableProfileEntity,
+        semesterId: Long,
+        activeSelection: Long?,
+    ): Boolean = batch.shared && batch.createdSemester &&
+        (if (batch.newProfile) activeSelection == profile.id else profile.activeSemesterId == semesterId)
 
     /** 预览与提交共用修订核验，提交须在写入事务内重新读取目标状态。 */
     private suspend fun undoRejection(
@@ -289,6 +312,8 @@ class ImportCommitRepositoryImpl @Inject constructor(
         priorSelected: Long? = null,
         changedSelection: Boolean = false,
         previousActiveSemesterId: Long? = null,
+        calendarBackup: CalendarBackup? = null,
+        shared: Boolean = false,
     ): String {
         val semester = requireNotNull(semesterDao.getSemesterById(semesterId))
         val id = UUID.randomUUID().toString()
@@ -305,10 +330,46 @@ class ImportCommitRepositoryImpl @Inject constructor(
             changedSelection = changedSelection,
             previousActiveSemesterId = previousActiveSemesterId,
             changedCourseCount = before.size + insertedIds.size,
+            calendarBackup = calendarBackup,
+            shared = shared,
         )
         database.importBatchDao().insert(ImportBatchEntity(id, semesterId, calendarGson.toJson(batch)))
         return id
     }
+
+    /** 共享提交在已有 Room 事务内登记同一种撤销批次。 */
+    internal suspend fun recordSharedUndo(
+        semesterId: Long,
+        before: List<CourseEntity>,
+        insertedIds: List<Long>,
+        previousSemester: SemesterEntity?,
+        calendarBackup: CalendarBackup?,
+        createdSemester: Boolean,
+        newProfile: Boolean,
+    ): String = storeBatch(semesterId, before, insertedIds, previousSemester, createdSemester, newProfile,
+        calendarBackup = calendarBackup, shared = true)
+
+    /** 在调用方事务内核对归属和撤销批次指纹，返回实际内容所在的当前修订。 */
+    internal suspend fun currentSharedReceiptRevision(receipt: SharedImportReceiptEntity): ScopeRevision? {
+        val semester = semesterDao.getSemesterById(receipt.semesterId) ?: return null
+        if (profileDao.getProfileById(semester.profileId)?.uuid != receipt.profileUuid) return null
+        val stamp = database.scheduleChangeDao().read(receipt.profileUuid, receipt.semesterId) ?: return null
+        if (stamp.deleted) return null
+        val entry = database.importBatchDao().get(receipt.batchId) ?: return null
+        if (entry.semesterId != receipt.semesterId) return null
+        val batch = try {
+            calendarGson.fromJson(entry.payload, StoredBatch::class.java)
+        } catch (_: JsonParseException) {
+            return null
+        } ?: return null
+        if (!batch.shared || batch.profileId != semester.profileId || batch.afterRevision != targetRevision(receipt.semesterId)) {
+            return null
+        }
+        return ScopeRevision(stamp.generation, stamp.revision)
+    }
+
+    /** null 实体表示提交前没有日期规则行，撤销时恢复缺省继承。 */
+    internal data class CalendarBackup(val entity: CourseCalendarEntity?)
 
     private suspend fun storeLegacyBatch(
         mutation: DatabaseMutation,
@@ -361,6 +422,8 @@ class ImportCommitRepositoryImpl @Inject constructor(
         val changedSelection: Boolean,
         val previousActiveSemesterId: Long?,
         val changedCourseCount: Int,
+        val calendarBackup: CalendarBackup? = null,
+        val shared: Boolean = false,
     )
 
     override suspend fun preview(request: ImportCommitRequest): Result<ImportCommitImpact> = try {
@@ -600,7 +663,7 @@ class ImportCommitRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun insertProfile(name: String): TimetableProfileEntity {
+    internal suspend fun insertProfile(name: String): TimetableProfileEntity {
         val sortOrder = (profileDao.getAllProfilesOnce().maxOfOrNull { it.sortOrder } ?: -1) + 1
         val profile = TimetableProfileEntity(
             uuid = UUID.randomUUID().toString(),
@@ -610,7 +673,7 @@ class ImportCommitRepositoryImpl @Inject constructor(
         return profile.copy(id = profileDao.insert(profile))
     }
 
-    private suspend fun insertSemester(profileId: Long, spec: NewSemesterSpec): SemesterEntity {
+    internal suspend fun insertSemester(profileId: Long, spec: NewSemesterSpec): SemesterEntity {
         val semester = SemesterEntity(
             profileId = profileId,
             name = spec.name.trim(),
