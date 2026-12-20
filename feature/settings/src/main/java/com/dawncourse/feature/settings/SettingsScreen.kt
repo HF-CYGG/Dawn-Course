@@ -56,7 +56,10 @@ import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.SyncProviderType
+import com.dawncourse.core.ui.components.DawnInlineBanner
 import com.dawncourse.core.ui.components.dawnSettingsClickable
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalReducedMotion
@@ -76,8 +79,6 @@ private val settingsStackSaver = listSaver<List<SettingsPage>, String>(
     save = { pages -> pages.map { it.name } },
     restore = { names -> names.map { SettingsPage.valueOf(it) }.ifEmpty { listOf(SettingsPage.Home) } },
 )
-
-private enum class NotificationPermissionAction { ClassReminder, CourseStatus }
 
 /**
  * 设置主页面
@@ -152,6 +153,7 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     val resources = LocalResources.current
+    val feedback = LocalDawnFeedback.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var pageStack by rememberSaveable(stateSaver = settingsStackSaver) {
         mutableStateOf(listOf(SettingsPage.Home))
@@ -178,6 +180,10 @@ fun SettingsScreen(
     var calendarPickerVisit by rememberSaveable { mutableStateOf<Long?>(null) }
     var backupExportVisit by rememberSaveable { mutableStateOf<Long?>(null) }
     var backupImportVisit by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    fun showError(message: Int) {
+        feedback?.showToast(resources.getString(message), FeedbackKind.ERROR)
+    }
 
     DisposableEffect(Unit) {
         onDispose { screenPresent = false }
@@ -391,24 +397,38 @@ fun SettingsScreen(
     // 授权返回只处理发起请求的访问；同一访问可跨 Activity 重建恢复。
     var pendingNotificationAction by rememberSaveable { mutableStateOf<NotificationPermissionAction?>(null) }
     var pendingNotificationVisit by rememberSaveable { mutableStateOf<Long?>(null) }
-    val notificationPermissionDeniedMessage = stringResource(R.string.notification_permission_denied)
+    var blockedNotificationAction by rememberSaveable(pageVisit) { mutableStateOf<NotificationPermissionAction?>(null) }
+    var dismissedNotificationIssue by rememberSaveable(pageVisit) { mutableStateOf<CourseStatusNotificationAvailability?>(null) }
+    var notificationAvailability by remember(pageVisit) { mutableStateOf<CourseStatusNotificationAvailability?>(null) }
+    val notificationIssue = notificationAvailability?.settingsBlockingReason(
+        blockedNotificationAction, settings.enableClassReminder, settings.enablePersistentNotification,
+    )?.takeUnless { it == dismissedNotificationIssue }
+
+    fun updateNotificationAvailability(availability: CourseStatusNotificationAvailability) {
+        if (notificationAvailability != null && notificationAvailability != availability) dismissedNotificationIssue = null
+        notificationAvailability = availability
+        blockedNotificationAction = blockedNotificationAction?.takeIf { availability.blockingReasonFor(it) != null }
+    }
+
+    LaunchedEffect(currentPage, pageVisit, context) {
+        if (currentPage == SettingsPage.Notification) {
+            updateNotificationAvailability(CourseStatusNotificationAvailabilityHelper.resolve(context))
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (currentPage == SettingsPage.Notification) {
+            updateNotificationAvailability(CourseStatusNotificationAvailabilityHelper.resolve(context))
+        }
+    }
 
     fun applyNotificationPermission(action: NotificationPermissionAction) {
+        val availability = CourseStatusNotificationAvailabilityHelper.resolve(context)
+        val issue = availability.blockingReasonFor(action)
+        updateNotificationAvailability(availability)
+        blockedNotificationAction = action.takeIf { issue != null }
         when (action) {
-            NotificationPermissionAction.ClassReminder -> viewModel.setEnableClassReminder(true)
-            NotificationPermissionAction.CourseStatus -> {
-                val availability = CourseStatusNotificationAvailabilityHelper.resolve(context)
-                val message = when (availability) {
-                    CourseStatusNotificationAvailability.AVAILABLE -> null
-                    CourseStatusNotificationAvailability.APP_NOTIFICATIONS_DISABLED -> R.string.course_status_app_notifications_disabled
-                    CourseStatusNotificationAvailability.CHANNEL_DISABLED -> R.string.course_status_channel_disabled
-                }
-                viewModel.setEnablePersistentNotification(message == null)
-                if (message != null) {
-                    Toast.makeText(context, context.getString(message), Toast.LENGTH_LONG).show()
-                    CourseStatusNotificationAvailabilityHelper.openSettings(context, availability)
-                }
-            }
+            NotificationPermissionAction.ClassReminder -> if (issue == null) viewModel.setEnableClassReminder(true)
+            NotificationPermissionAction.CourseStatus -> viewModel.setEnablePersistentNotification(issue == null)
         }
     }
 
@@ -421,11 +441,15 @@ fun SettingsScreen(
         pendingNotificationVisit = null
         if (action != null && ownsVisit(SettingsPage.Notification, visit)) {
             if (isGranted) applyNotificationPermission(action)
-            else Toast.makeText(context, notificationPermissionDeniedMessage, Toast.LENGTH_SHORT).show()
+            else {
+                updateNotificationAvailability(CourseStatusNotificationAvailability.APP_NOTIFICATIONS_DISABLED)
+                blockedNotificationAction = action
+            }
         }
     }
 
     fun checkAndRequestNotificationPermission(action: NotificationPermissionAction) {
+        dismissedNotificationIssue = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             androidx.core.content.ContextCompat.checkSelfPermission(
                 context,
@@ -483,12 +507,18 @@ fun SettingsScreen(
 
     fun setClassReminder(enabled: Boolean) {
         if (enabled) checkAndRequestNotificationPermission(NotificationPermissionAction.ClassReminder)
-        else viewModel.setEnableClassReminder(false)
+        else {
+            if (blockedNotificationAction == NotificationPermissionAction.ClassReminder) blockedNotificationAction = null
+            viewModel.setEnableClassReminder(false)
+        }
     }
 
     fun setCourseStatusNotification(enabled: Boolean) {
         if (enabled) checkAndRequestNotificationPermission(NotificationPermissionAction.CourseStatus)
-        else viewModel.setEnablePersistentNotification(false)
+        else {
+            if (blockedNotificationAction == NotificationPermissionAction.CourseStatus) blockedNotificationAction = null
+            viewModel.setEnablePersistentNotification(false)
+        }
     }
 
     fun pickWallpaper() {
@@ -683,28 +713,44 @@ fun SettingsScreen(
                                             onOpenCardAppearance = guard { navigateToPage(SettingsPage.CardAppearance) },
                                         )
                                         SettingsPage.CardAppearance -> SettingsCardAppearancePage(settingsState, viewModel)
-                                        SettingsPage.Notification -> SettingsNotificationSection(
-                                            settings = settings,
-                                            viewModel = viewModel,
-                                            autoMuteDndCapability = autoMuteDndCapability,
-                                            scheduleReliabilityAvailability = scheduleReliabilityAvailability,
-                                            onSetClassReminder = { if (ownsPage()) setClassReminder(it) },
-                                            onSetCourseStatusNotification = { if (ownsPage()) setCourseStatusNotification(it) },
-                                            onRequestAutoMutePermission = guard { dialogState = SettingsDialogState.Permission },
-                                            onOpenReminderDiagnostics = onOpenReminderDiagnostics?.let { guard(it) },
-                                            onOpenExactAlarmSettings = guard {
-                                                openExternal(
-                                                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")),
-                                                    R.string.settings_exact_alarm_open_failed,
+                                        SettingsPage.Notification -> {
+                                            notificationIssue?.let { issue ->
+                                                DawnInlineBanner(
+                                                    kind = FeedbackKind.WARNING,
+                                                    title = stringResource(if (issue == CourseStatusNotificationAvailability.CHANNEL_DISABLED)
+                                                        R.string.course_status_channel_disabled else R.string.notification_permission_denied),
+                                                    actionLabel = stringResource(R.string.sheets_v2_permission_grant),
+                                                    onAction = guard {
+                                                        if (!CourseStatusNotificationAvailabilityHelper.openSettings(context, issue)) {
+                                                            showError(R.string.sheets_v2_open_settings_failed)
+                                                        }
+                                                    },
+                                                    onDismiss = guard { dismissedNotificationIssue = issue },
                                                 )
-                                            },
-                                            onOpenBatterySettings = guard {
-                                                openExternal(
-                                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                                                    R.string.settings_battery_open_failed,
-                                                )
-                                            },
-                                        )
+                                            }
+                                            SettingsNotificationSection(
+                                                settings = settings,
+                                                viewModel = viewModel,
+                                                autoMuteDndCapability = autoMuteDndCapability,
+                                                scheduleReliabilityAvailability = scheduleReliabilityAvailability,
+                                                onSetClassReminder = { if (ownsPage()) setClassReminder(it) },
+                                                onSetCourseStatusNotification = { if (ownsPage()) setCourseStatusNotification(it) },
+                                                onRequestAutoMutePermission = guard { dialogState = SettingsDialogState.Permission },
+                                                onOpenReminderDiagnostics = onOpenReminderDiagnostics?.let { guard(it) },
+                                                onOpenExactAlarmSettings = guard {
+                                                    openExternal(
+                                                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")),
+                                                        R.string.settings_exact_alarm_open_failed,
+                                                    )
+                                                },
+                                                onOpenBatterySettings = guard {
+                                                    openExternal(
+                                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                                                        R.string.settings_battery_open_failed,
+                                                    )
+                                                },
+                                            )
+                                        }
                                         SettingsPage.DataSync -> SettingsDataSyncSection(
                                             boundProvider = boundProvider,
                                             lastSyncDesc = lastSyncDesc,
