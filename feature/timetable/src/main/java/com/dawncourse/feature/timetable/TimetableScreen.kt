@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -126,10 +127,9 @@ fun TimetableRoute(
         },
         onSettingsClick = onSettingsClick,
         onCourseClick = onCourseClick,
-        onUndoReschedule = { viewModel.undoReschedule(it) },
+        onUndoReschedule = viewModel::undoReschedule,
         onConfirmDelete = { scope, courses -> viewModel.deleteCoursesWithUndo(courses, scope) },
         onQuickAdd = onQuickAdd,
-        onSaveShortName = viewModel::saveShortName,
         onFollowCourse = viewModel::followCourse,
         onApplyOccurrenceAdjustment = viewModel::applyCourseAdjustment,
         onUndoOccurrenceAdjustment = viewModel::undoCourseAdjustment,
@@ -227,10 +227,9 @@ internal fun TimetableScreen(
     onSyncClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onCourseClick: (Long) -> Unit,
-    onUndoReschedule: (Course) -> Unit,
+    onUndoReschedule: (CourseAdjustmentScope, Course, (String?) -> Unit) -> Unit,
     onConfirmDelete: (CourseAdjustmentScope, List<Course>) -> Unit,
     onQuickAdd: ((TimetableQuickAdd) -> Unit)? = null,
-    onSaveShortName: ((Course, String) -> Unit)? = null,
     onFollowCourse: ((CourseOccurrence) -> Unit)? = null,
     onApplyOccurrenceAdjustment: ((CourseAdjustmentScope, CourseAdjustmentRequest, (String?) -> Unit) -> Unit)? = null,
     onUndoOccurrenceAdjustment: ((CourseAdjustmentScope, CourseOccurrenceOverride, (String?) -> Unit) -> Unit)? = null,
@@ -243,13 +242,10 @@ internal fun TimetableScreen(
     // 选中的课程，用于显示详情弹窗
     var selectedCourse by remember(adjustmentScope) { mutableStateOf<Course?>(null) }
     var selectedOccurrence by remember(adjustmentScope) { mutableStateOf<CourseOccurrence?>(null) }
-    var adjustmentTarget by remember(adjustmentScope) { mutableStateOf<Pair<Course, CourseOccurrence?>?>(null) }
     var makeupSlot by remember(adjustmentScope) { mutableStateOf<TimetableQuickAdd?>(null) }
     var showAdjustmentRecords by remember(adjustmentScope) { mutableStateOf(false) }
     var showToday by rememberSaveable { mutableStateOf(false) }
     var requestedWeek by rememberSaveable { mutableStateOf<TimetableWeekRequest?>(null) }
-    // 调课入口持有用户实际选中的课程快照。
-    var rescheduleCourse by remember(adjustmentScope) { mutableStateOf<Course?>(null) }
     // 待删除的课程列表（用于显示确认弹窗）
     var coursesToDelete by remember(adjustmentScope) { mutableStateOf<List<Course>?>(null) }
     // 待删除的目标课程（用于区分“仅删除本时段”）
@@ -373,8 +369,7 @@ internal fun TimetableScreen(
         }
         // 局部弹窗打开时停用课表手势和打开今日列表的无障碍动作。
         val canSwipeBetweenViews = !wide && readyState != null && !noActiveSemester && selectedCourse == null &&
-            adjustmentTarget == null && makeupSlot == null && !showAdjustmentRecords &&
-            rescheduleCourse == null && coursesToDelete == null
+            makeupSlot == null && !showAdjustmentRecords && coursesToDelete == null
         val openToday: (() -> Unit)? = if (canSwipeBetweenViews && !todayListVisible) {
             { switchPage(true) }
         } else null
@@ -696,7 +691,7 @@ internal fun TimetableScreen(
         }
     }
 
-    // 课程详情弹窗
+    // 普通、今日与冲突课次共享同一个课程操作窗口。
     val currentSelectedCourse = selectedCourse
     val occurrence = selectedOccurrence
     val runningOccurrence by remember(now, occurrence) {
@@ -709,65 +704,67 @@ internal fun TimetableScreen(
     }
     if (currentSelectedCourse != null) {
         val followTarget = runningOccurrence
-        CourseDetailSheet(
-            course = currentSelectedCourse,
-            occurrence = selectedOccurrence,
-            zone = readyState?.zone ?: java.time.ZoneId.systemDefault(),
-            onSaveShortName = onSaveShortName?.let { save -> { name -> save(currentSelectedCourse, name) } },
-            onFollowCourse = if (followTarget != null && onFollowCourse != null) {
-                { onFollowCourse(followTarget); selectedCourse = null }
-            } else null,
-            onOpenOccurrenceAdjustments = if (adjustmentScope != null && onApplyOccurrenceAdjustment != null) {
-                {
-                    adjustmentTarget = currentSelectedCourse to selectedOccurrence
-                    selectedCourse = null
-                }
-            } else null,
-            onDismissRequest = { selectedCourse = null },
-            onEditClick = {
-                // 使用 currentSelectedCourse 作为稳定快照，避免回调触发时 state 已被清空导致空指针。
-                onCourseClick(currentSelectedCourse.id)
-                selectedCourse = null
-            },
-            onRescheduleClick = {
-                // 使用 currentSelectedCourse 作为稳定快照，避免回调触发时 state 已被清空导致空指针。
-                rescheduleCourse = currentSelectedCourse
-                selectedCourse = null
-            },
-            onUndoRescheduleClick = {
-                // 使用 currentSelectedCourse 作为稳定快照，避免回调触发时 state 已被清空导致空指针。
-                onUndoReschedule(currentSelectedCourse)
-                selectedCourse = null
-            },
-            onDeleteClick = {
-                // 使用 currentSelectedCourse 作为稳定快照，避免回调触发时 state 已被清空导致空指针。
-                val currentCourse = currentSelectedCourse
-                targetCourseForDelete = currentCourse
-                
-                // 查找同名且同地点的所有课程时段 (简单判断是否为同一门课)
-                val sameCourses = (uiState as? TimetableUiState.Success)?.courses?.filter {
-                    it.name == currentCourse.name && it.teacher == currentCourse.teacher
-                } ?: listOf(currentCourse)
-                
-                coursesToDelete = sameCourses
-                selectedCourse = null // 关闭详情弹窗
+        val adjustmentSemester = readyState?.semester
+        val access = if (
+            adjustmentScope != null && readyState != null && adjustmentSemester != null &&
+            onApplyOccurrenceAdjustment != null && onUndoOccurrenceAdjustment != null
+        ) {
+            val occurrences = remember(readyState.occurrences, currentSelectedCourse.id) {
+                readyState.occurrences.filter { it.id.courseId == currentSelectedCourse.id }
             }
-        )
+            val entryWeek = remember(currentSelectedCourse, occurrence?.id) {
+                occurrence?.teachingWeek?.takeIf { it > 0 } ?: displayedWeek
+            }
+            CourseAdjustmentAccess(
+                scope = adjustmentScope,
+                occurrences = occurrences,
+                policy = readyState.calendar,
+                today = todayDate,
+                entryWeek = entryWeek,
+                semester = adjustmentSemester,
+                submit = { request, onResult ->
+                    if (selectedCourse === currentSelectedCourse && adjustmentScope == currentAdjustmentScope) {
+                        onApplyOccurrenceAdjustment(adjustmentScope, request, onResult)
+                    }
+                },
+                undoOccurrence = { record, onResult ->
+                    if (selectedCourse === currentSelectedCourse && adjustmentScope == currentAdjustmentScope) {
+                        onUndoOccurrenceAdjustment(adjustmentScope, record, onResult)
+                    }
+                },
+                undoWeeks = { onResult ->
+                    if (selectedCourse === currentSelectedCourse && adjustmentScope == currentAdjustmentScope) {
+                        onUndoReschedule(adjustmentScope, currentSelectedCourse, onResult)
+                    }
+                },
+            )
+        } else null
+        key(currentSelectedCourse, occurrence?.id, access?.scope) {
+            CourseActionSnapSheet(
+                course = currentSelectedCourse,
+                occurrence = occurrence,
+                zone = readyState?.zone ?: java.time.ZoneId.systemDefault(),
+                adjustment = access,
+                onFollow = if (followTarget != null && onFollowCourse != null) {
+                    { onFollowCourse(followTarget); selectedCourse = null }
+                } else null,
+                onDismiss = { if (selectedCourse === currentSelectedCourse) selectedCourse = null },
+                onEdit = {
+                    onCourseClick(currentSelectedCourse.id)
+                    selectedCourse = null
+                },
+                onDelete = {
+                    targetCourseForDelete = currentSelectedCourse
+                    // 删除的单时段或同名同教师全时段范围仍由原有二次确认选择。
+                    coursesToDelete = readyState?.courses?.filter {
+                        it.name == currentSelectedCourse.name && it.teacher == currentSelectedCourse.teacher
+                    } ?: listOf(currentSelectedCourse)
+                    selectedCourse = null
+                },
+            )
+        }
     }
 
-    val target = adjustmentTarget
-    if (target != null && adjustmentScope != null && readyState != null && onApplyOccurrenceAdjustment != null) {
-        CourseAdjustmentDialog(
-            course = target.first,
-            initial = target.second,
-            occurrences = readyState.occurrences.filter { it.id.courseId == target.first.id },
-            policy = readyState.calendar,
-            today = todayDate,
-            zone = readyState.zone,
-            onDismiss = { adjustmentTarget = null },
-            onSubmit = { request, onResult -> onApplyOccurrenceAdjustment(adjustmentScope, request, onResult) },
-        )
-    }
     val slot = makeupSlot
     if (slot != null && adjustmentScope != null && readyState != null && onApplyOccurrenceAdjustment != null) {
         QuickMakeupDialog(
@@ -810,14 +807,4 @@ internal fun TimetableScreen(
         )
     }
     
-    // 调课弹窗
-    val currentRescheduleCourse = rescheduleCourse
-    if (currentRescheduleCourse != null && adjustmentScope != null) {
-        CourseRescheduleSheet(
-            course = currentRescheduleCourse,
-            scope = adjustmentScope,
-            initialWeek = displayedWeek,
-            onDismissRequest = { rescheduleCourse = null },
-        )
-    }
 }

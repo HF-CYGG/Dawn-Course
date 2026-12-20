@@ -92,6 +92,20 @@ class SingleOccurrenceAdjustmentsTest {
     }
 
     @Test
+    fun undoChoicesPrioritizeTheSelectedActualOccurrenceAndKeepStoppedClassesReachable() {
+        val nextMonday = monday.plusWeeks(1)
+        val selectedRule = CourseOccurrenceOverride("selected", course.id, monday, location = "新教室")
+        val stopped = CourseOccurrenceOverride("stopped", course.id, nextMonday, cancelled = true)
+        val otherCourse = stopped.copy(id = "other", courseId = course.id + 1)
+        val policy = CourseCalendarPolicy(occurrenceOverrides = listOf(otherCourse, stopped, selectedRule))
+        val actual = on(monday, policy).single()
+
+        assertTrue(on(nextMonday, policy).isEmpty())
+        assertEquals(listOf(selectedRule, stopped), occurrenceUndoRecords(policy, course.id, actual))
+        assertEquals(listOf(stopped), occurrenceUndoRecords(policy, course.id, null))
+    }
+
+    @Test
     fun missingTargetTimesRejectsBlankInputAndSupportsExplicitOvernightTimes() {
         val date = monday.plusDays(2)
         val policy = CourseCalendarPolicy(datedSectionTimes = listOf(DatedSectionTimes(date, date, emptyList())))

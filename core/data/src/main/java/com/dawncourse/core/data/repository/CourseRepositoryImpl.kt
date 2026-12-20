@@ -223,12 +223,23 @@ class CourseRepositoryImpl @Inject constructor(
         profileId: Long,
         semesterId: Long,
         originId: Long,
+        expectedProfileUuid: String?,
+        expectedCourse: Course?,
     ): CourseRepository.AtomicSaveResult = saveWithConstraintRejection {
         profileSelectionCoordinator.get().withActiveScopeTransaction(
             profileId = profileId,
             semesterId = semesterId,
             invalidateStartupSnapshot = true,
-        ) {
+        ) { profile ->
+            if ((expectedProfileUuid != null && profile.uuid != expectedProfileUuid) ||
+                (expectedCourse != null && (expectedCourse.semesterId != semesterId ||
+                    (expectedCourse.originId.takeIf { it > 0L } ?: expectedCourse.id) != originId ||
+                    !isCurrentCourse(expectedCourse)))
+            ) {
+                return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Rejected(
+                    "调课记录已变化，请刷新后重试",
+                )
+            }
             if (originId <= 0L) {
                 return@withActiveScopeTransaction CourseRepository.AtomicSaveResult.Rejected("课程族标识无效")
             }

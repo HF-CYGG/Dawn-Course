@@ -218,6 +218,10 @@ object DawnMotionTokens {
     /** 同步与备份的子页和抽屉过渡时长。 */
     const val DURATION_SYNC_DRAWER_MS = 320
 
+    /** 课表抽屉只在内页过渡时补间正文与动作栏的合计尺寸。 */
+    fun courseSheetSizeSpec(reduced: Boolean): FiniteAnimationSpec<IntSize> =
+        if (reduced) snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 560f)
+
     /** 课表抽屉未达关闭阈值时，从实际拖拽位置回到屏幕底边。 */
     internal fun courseSheetReboundSpec(): FiniteAnimationSpec<Float> =
         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f)

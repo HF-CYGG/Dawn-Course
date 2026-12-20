@@ -1,58 +1,59 @@
 package com.dawncourse.feature.timetable
 
-import com.dawncourse.core.ui.feedback.DawnConfirmDialog
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DateRange
-import androidx.compose.material.icons.rounded.EditCalendar
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.ShortText
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.ui.R as CoreUiR
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.rememberDawnTintPressIndication
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
+import com.dawncourse.core.ui.feedback.DawnCourseSheet
 import com.dawncourse.core.ui.theme.*
 import com.dawncourse.core.ui.util.CourseColorUtils
+import java.time.ZoneId
 
 /**
  * 课程详情底部弹窗
  *
  * 显示课程的详细信息，提供编辑和删除操作入口。
- * 使用 Material 3 ModalBottomSheet 实现。
+ * 由课表贴底窗口承载标题和可滚动正文。
  *
  * @param course 课程数据
  * @param onDismissRequest 关闭弹窗回调
  * @param onEditClick 编辑按钮点击回调
  * @param onRescheduleClick 调课按钮点击回调
- * @param onUndoRescheduleClick 撤销调课按钮点击回调
+ * @param onUndoRescheduleClick 保留只读调用方的既有签名
  * @param onDeleteClick 删除按钮点击回调
+ * @param onCloseIntentChanged 可选的关闭意图回调，接受时为 true，回弹或取消时为 false。
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
+@Suppress("UNUSED_PARAMETER")
 fun CourseDetailSheet(
     course: Course,
     onDismissRequest: () -> Unit,
@@ -66,256 +67,215 @@ fun CourseDetailSheet(
     onSaveShortName: ((String) -> Unit)? = null,
     onFollowCourse: (() -> Unit)? = null,
     onOpenOccurrenceAdjustments: (() -> Unit)? = null,
+    onCloseIntentChanged: ((Boolean) -> Unit)? = null,
 ) {
-    val settings = LocalAppSettings.current
-    val scheme = MaterialTheme.colorScheme
-    val surfaces = rememberDawnSurfacePalette()
-    // 实际课次可被改期、换教室或补课，其课程快照和发生信息优先于常规课表。
     val displayedCourse = occurrence?.course ?: course
-    val colorKey = CourseColorUtils.getCourseColor(displayedCourse)
-    val dark = scheme.background.luminance() < 0.5f
-    val palette = remember(colorKey, dark) {
-        CourseColorUtils.resolveCardPalette(CourseColorUtils.parseColor(colorKey), dark)
-    }
-    val savedShortName = settings.courseShortNames[course.id].orEmpty()
-    var editingShortName by remember(course.id, readOnly, onSaveShortName != null) {
-        mutableStateOf<String?>(null)
-    }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
+    val summary = courseDetailSummary(displayedCourse, occurrence, zone)
+    DawnCourseSheet(
         onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(
-            topStart = DawnDesignTokens.RadiusSheet, topEnd = DawnDesignTokens.RadiusSheet,
-        ),
-        sheetMaxWidth = 600.dp,
-        containerColor = surfaces.pageBackground,
+        title = displayedCourse.name,
+        onCloseIntentChanged = onCloseIntentChanged,
+        leading = { CourseDetailColorMark(displayedCourse) },
+        header = { Spacer(Modifier.height(8.dp)) },
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
-                .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CourseDetailContent(course, displayedCourse, occurrence, summary, onFollowCourse.takeUnless { readOnly })
+        }
+        if (!readOnly) {
+            Spacer(Modifier.height(16.dp))
+            CourseDetailActions(onEditClick, onRescheduleClick, onDeleteClick)
+        }
+    }
+}
+
+/** 详情页标题使用课程色，和周表及今日卡片保持识别一致。 */
+@Composable
+internal fun CourseDetailColorMark(course: Course) {
+    val colorKey = CourseColorUtils.getCourseColor(course)
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accent = remember(colorKey, dark) {
+        CourseColorUtils.resolveCardPalette(CourseColorUtils.parseColor(colorKey), dark).accent
+    }
+    Box(Modifier.padding(end = 8.dp).size(width = 3.dp, height = 18.dp).background(accent, CircleShape))
+}
+
+/** 详情属性行使用解析后的节次与周次。 */
+internal data class CourseDetailSummary(val time: String, val weeks: String)
+
+@Composable
+internal fun courseDetailSummary(
+    displayedCourse: Course,
+    occurrence: CourseOccurrence?,
+    zone: ZoneId,
+): CourseDetailSummary {
+    // 改期等实际课次不读取原课表的星期和节次，避免信息行与发生日期不一致。
+    if (occurrence != null) {
+        val time = stringResource(
+            R.string.course_v2_date_value,
+            occurrence.actualDate.toString(),
+            occurrenceTimeText(occurrence, zone) ?: stringResource(R.string.course_snap_time_pending),
+        )
+        val weeks = if (occurrence.teachingWeek > 0) {
+            stringResource(R.string.timetable_week_number, occurrence.teachingWeek)
+        } else {
+            stringResource(R.string.course_v2_before_teaching_weeks)
+        }
+        return CourseDetailSummary(time, weeks)
+    }
+
+    val settings = LocalAppSettings.current
+    val startIndex = displayedCourse.startSection - 1
+    val endIndex = startIndex + displayedCourse.duration - 1
+    val weekday = stringArrayResource(R.array.timetable_weekdays)
+        .getOrNull(displayedCourse.dayOfWeek - 1).orEmpty()
+    val periods = stringResource(
+        R.string.course_v2_day_periods, weekday, displayedCourse.startSection, endIndex + 1,
+    )
+    val time = if (startIndex in settings.sectionTimes.indices && endIndex in startIndex..settings.sectionTimes.lastIndex) {
+        stringResource(
+            R.string.course_v2_period_clock, periods,
+            settings.sectionTimes[startIndex].startTime, settings.sectionTimes[endIndex].endTime,
+        )
+    } else periods
+    val range = stringResource(
+        R.string.course_v2_week_range, displayedCourse.startWeek, displayedCourse.endWeek,
+    )
+    val pattern = when (displayedCourse.weekType) {
+        Course.WEEK_TYPE_ALL -> R.string.course_v2_all_weeks
+        Course.WEEK_TYPE_ODD -> R.string.course_v2_odd
+        Course.WEEK_TYPE_EVEN -> R.string.course_v2_even
+        else -> null
+    }
+    val weeks = if (pattern == null) range else stringResource(
+        R.string.course_v2_week_pattern, range, stringResource(pattern),
+    )
+    return CourseDetailSummary(time, weeks)
+}
+
+/** 普通课表和只读旁路共用详情正文，业务操作由各自宿主提供。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CourseDetailContent(
+    course: Course,
+    displayedCourse: Course,
+    occurrence: CourseOccurrence?,
+    summary: CourseDetailSummary,
+    onFollowCourse: (() -> Unit)?,
+    active: Boolean = true,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val savedShortName = LocalAppSettings.current.courseShortNames[course.id].orEmpty()
+    if (savedShortName.isNotBlank() || displayedCourse.isModified) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(Modifier.size(width = 6.dp, height = 32.dp).background(palette.accent, CircleShape))
-                    Text(
-                        displayedCourse.name,
-                        modifier = Modifier.weight(1f).semantics { heading() },
-                        style = MaterialTheme.typography.headlineSmall.tabularNumbers(),
-                    )
-                    IconButton(onClick = onDismissRequest) {
-                        Icon(Icons.Rounded.Close, stringResource(CoreUiR.string.dawn_close))
-                    }
-                }
-                if (savedShortName.isNotBlank() || displayedCourse.isModified) {
-                    FlowRow(
-                        modifier = Modifier.padding(start = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (savedShortName.isNotBlank()) {
-                            DawnStatusPill(
-                                stringResource(R.string.course_v2_short_badge, savedShortName),
-                                scheme.secondaryContainer, scheme.onSecondaryContainer,
-                            )
-                        }
-                        if (displayedCourse.isModified) {
-                            DawnStatusPill(
-                                stringResource(R.string.course_v2_rescheduled),
-                                scheme.errorContainer, scheme.onErrorContainer,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 常规详情仍显示节次和全程周次，实际课次只使用解析后的教学周与作息。
-            val startIndex = displayedCourse.startSection - 1
-            val endIndex = startIndex + displayedCourse.duration - 1
-            val time = if (occurrence != null) {
-                stringResource(
-                    R.string.course_v2_date_value, occurrence.actualDate.toString(),
-                    occurrenceTimeText(occurrence, zone)
-                        ?: stringResource(R.string.timetable_time_pending, displayedCourse.startSection),
-                )
-            } else {
-                val weekday = stringArrayResource(R.array.timetable_weekdays)
-                    .getOrNull(displayedCourse.dayOfWeek - 1).orEmpty()
-                val sections = stringResource(
-                    R.string.course_v2_day_periods, weekday, displayedCourse.startSection, endIndex + 1,
-                )
-                if (startIndex in settings.sectionTimes.indices && endIndex in startIndex..settings.sectionTimes.lastIndex) {
-                    stringResource(
-                        R.string.course_v2_period_clock, sections,
-                        settings.sectionTimes[startIndex].startTime, settings.sectionTimes[endIndex].endTime,
-                    )
-                } else sections
-            }
-            val weeks = if (occurrence != null) {
-                if (occurrence.teachingWeek > 0) {
-                    stringResource(R.string.timetable_week_number, occurrence.teachingWeek)
-                } else {
-                    stringResource(R.string.course_v2_before_teaching_weeks)
-                }
-            } else {
-                val range = stringResource(
-                    R.string.course_v2_week_range, displayedCourse.startWeek, displayedCourse.endWeek,
-                )
-                val pattern = when (displayedCourse.weekType) {
-                    Course.WEEK_TYPE_ALL -> R.string.course_v2_all_weeks
-                    Course.WEEK_TYPE_ODD -> R.string.course_v2_odd
-                    Course.WEEK_TYPE_EVEN -> R.string.course_v2_even
-                    else -> null
-                }
-                if (pattern == null) range else stringResource(
-                    R.string.course_v2_week_pattern, range, stringResource(pattern),
+            if (savedShortName.isNotBlank()) {
+                DawnStatusPill(
+                    stringResource(R.string.course_v2_short_badge, savedShortName),
+                    scheme.secondaryContainer, scheme.onSecondaryContainer,
                 )
             }
-            val location = occurrence?.location ?: displayedCourse.location
-            val teacher = remember(displayedCourse.teacher) { cleanTeacherText(displayedCourse.teacher) }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
-                color = surfaces.cardBackground,
-                border = dawnCardBorder(),
-            ) {
-                Column {
-                    CourseDetailItem(Icons.Rounded.Schedule, R.string.course_v2_time, time, palette.accent)
-                    if (location.isNotEmpty()) {
-                        DetailDivider()
-                        CourseDetailItem(Icons.Rounded.Place, R.string.course_v2_location, location, palette.accent)
-                    }
-                    if (teacher.isNotEmpty()) {
-                        DetailDivider()
-                        CourseDetailItem(Icons.Rounded.Person, R.string.course_v2_teacher, teacher, palette.accent)
-                    }
-                    DetailDivider()
-                    CourseDetailItem(Icons.Rounded.DateRange, R.string.course_v2_weeks, weeks, palette.accent)
-                    if (displayedCourse.note.isNotEmpty()) {
-                        DetailDivider()
-                        CourseDetailItem(Icons.Rounded.Info, R.string.course_v2_note, displayedCourse.note, scheme.tertiary)
-                    }
-                }
-            }
-
-            // 只读入口共同约束快捷操作、主操作及简称编辑弹窗。
-            if (!readOnly) {
-                if (onSaveShortName != null || onFollowCourse != null || onOpenOccurrenceAdjustments != null) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (onSaveShortName != null) {
-                            DetailActionChip(Icons.Rounded.ShortText, R.string.course_v2_set_short) {
-                                editingShortName = savedShortName
-                            }
-                        }
-                        if (onFollowCourse != null) {
-                            DetailActionChip(Icons.Rounded.NotificationsActive, R.string.course_v2_follow, onFollowCourse)
-                        }
-                        if (onOpenOccurrenceAdjustments != null) {
-                            DetailActionChip(Icons.Rounded.EditCalendar, R.string.timetable_adjust_occurrence, onOpenOccurrenceAdjustments)
-                        }
-                    }
-                }
-                DetailActions(course.isModified, onEditClick, onRescheduleClick, onUndoRescheduleClick, onDeleteClick)
+            if (displayedCourse.isModified) {
+                DawnStatusPill(
+                    stringResource(R.string.course_v2_rescheduled),
+                    scheme.errorContainer, scheme.onErrorContainer,
+                )
             }
         }
     }
-
-    val draftShortName = editingShortName
-    if (!readOnly && draftShortName != null && onSaveShortName != null) {
-        val close = { editingShortName = null }
-        DawnActionDialog(
-            title = stringResource(R.string.course_v2_short_title),
-            onDismissRequest = close,
-            onClose = close,
-            actions = { available ->
-                TextButton(onClick = close, enabled = available) { Text(stringResource(CoreUiR.string.dawn_cancel)) }
-                Button(
-                    enabled = available,
-                    onClick = {
-                        editingShortName?.let { onSaveShortName(it.trim()) }
-                        close()
-                    },
-                ) { Text(stringResource(R.string.course_v2_save)) }
-            },
-        ) {
-            OutlinedTextField(
-                value = draftShortName,
-                onValueChange = { editingShortName = it },
-                label = { Text(stringResource(R.string.course_v2_short_name)) },
-                supportingText = { Text(stringResource(R.string.course_v2_short_help)) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-                singleLine = true,
-            )
+    val location = occurrence?.location ?: displayedCourse.location
+    val teacher = remember(displayedCourse.teacher) { cleanTeacherText(displayedCourse.teacher) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
+        color = rememberDawnCourseSheetPalette().card,
+    ) {
+        Column {
+            CourseDetailItem(Icons.Rounded.Schedule, R.string.course_v2_time, summary.time)
+            if (location.isNotEmpty()) {
+                DetailDivider()
+                CourseDetailItem(Icons.Rounded.Place, R.string.course_v2_location, location)
+            }
+            if (teacher.isNotEmpty()) {
+                DetailDivider()
+                CourseDetailItem(Icons.Rounded.Person, R.string.course_v2_teacher, teacher)
+            }
+            DetailDivider()
+            CourseDetailItem(Icons.Rounded.DateRange, R.string.course_v2_weeks, summary.weeks)
+            if (displayedCourse.note.isNotEmpty()) {
+                DetailDivider()
+                CourseDetailItem(Icons.Rounded.Info, R.string.course_v2_note, displayedCourse.note)
+            }
         }
+    }
+    if (onFollowCourse != null) {
+        DetailActionChip(Icons.Rounded.NotificationsActive, R.string.course_v2_follow, active, onFollowCourse)
     }
 }
 
 /** 快捷操作的图标辅助识别，读屏直接朗读按钮文案。 */
 @Composable
-private fun DetailActionChip(icon: ImageVector, label: Int, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
+private fun DetailActionChip(icon: ImageVector, label: Int, enabled: Boolean, onClick: () -> Unit) {
     AssistChip(
-        onClick = onClick,
+        onClick = onClick, enabled = enabled,
         label = { Text(stringResource(label)) },
         leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.pressScale(interaction),
-        interactionSource = interaction,
     )
 }
 
-/** 调课与编辑同排，删除单列放置，长标签可自然增高。 */
+/** 按压反馈限制在底栏的视觉层，文字按钮仍能按内容增高。 */
 @Composable
-private fun DetailActions(
-    modified: Boolean,
+internal fun CourseDetailActions(
     onEdit: () -> Unit,
     onReschedule: () -> Unit,
-    onUndoReschedule: () -> Unit,
     onDelete: () -> Unit,
+    canReschedule: Boolean = true,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val editInteraction = remember { MutableInteractionSource() }
     val rescheduleInteraction = remember { MutableInteractionSource() }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            FilledTonalButton(
-                onClick = if (modified) onUndoReschedule else onReschedule,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).fillMaxHeight().pressScale(rescheduleInteraction),
-                interactionSource = rescheduleInteraction,
-                colors = if (modified) {
-                    ButtonDefaults.filledTonalButtonColors(
-                        containerColor = scheme.tertiaryContainer, contentColor = scheme.onTertiaryContainer,
-                    )
-                } else ButtonDefaults.filledTonalButtonColors(),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+    val deleteInteraction = remember { MutableInteractionSource() }
+    val palette = rememberDawnCourseSheetPalette()
+    val shape = RoundedCornerShape(DawnCourseSheetTokens.ActionRadius)
+    val tintIndication = rememberDawnTintPressIndication()
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(48.dp)
+                .clickable(interactionSource = deleteInteraction, indication = null, role = Role.Button, onClick = onDelete),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(44.dp).clip(shape).background(palette.danger.copy(alpha = 0.10f))
+                    .indication(deleteInteraction, tintIndication),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    stringResource(if (modified) R.string.timetable_undo_reschedule_course else R.string.timetable_reschedule_course),
-                    textAlign = TextAlign.Center,
+                Icon(
+                    Icons.Rounded.DeleteOutline, stringResource(R.string.course_v2_delete),
+                    modifier = Modifier.size(18.dp), tint = palette.danger,
                 )
             }
-            Button(
-                onClick = onEdit,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).fillMaxHeight().pressScale(editInteraction),
-                interactionSource = editInteraction,
-                elevation = null,
-            ) { Text(stringResource(R.string.timetable_edit)) }
         }
-        OutlinedButton(
-            onClick = onDelete,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.error),
-            border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.35f)),
-        ) { Text(stringResource(R.string.course_v2_delete)) }
+        Box(
+            Modifier.weight(1f).heightIn(min = 48.dp)
+                .clickable(interactionSource = rescheduleInteraction, indication = null, enabled = canReschedule, role = Role.Button, onClick = onReschedule)
+                .padding(vertical = 2.dp), contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(shape).background(palette.control)
+                    .indication(rescheduleInteraction, tintIndication)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(stringResource(R.string.course_v2_adjust_course), color = palette.primaryText.copy(alpha = if (canReschedule) 1f else 0.38f), textAlign = TextAlign.Center)
+            }
+        }
+        CourseSheetPrimaryButton(
+            text = stringResource(R.string.timetable_edit),
+            onClick = onEdit,
+            modifier = Modifier.weight(1f),
+            minVisualHeight = 44.dp,
+            horizontalPadding = 8.dp,
+        )
     }
 }
 
@@ -383,24 +343,22 @@ fun DeleteConfirmationDialog(
 
 /** 信息行图标与文本分别呈现，数值使用等宽字形。 */
 @Composable
-private fun CourseDetailItem(icon: ImageVector, label: Int, value: String, tint: Color) {
+private fun CourseDetailItem(icon: ImageVector, label: Int, value: String) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(36.dp).background(tint.copy(alpha = 0.12f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-        }
+        Icon(
+            icon, contentDescription = null, tint = rememberDawnCourseSheetPalette().secondaryText,
+            modifier = Modifier.size(16.dp),
+        )
         Column(Modifier.weight(1f)) {
             Text(
                 stringResource(label), style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = rememberDawnCourseSheetPalette().secondaryText,
             )
-            Text(value, style = MaterialTheme.typography.bodyLarge.tabularNumbers())
+            Text(value, style = MaterialTheme.typography.bodyLarge.tabularNumbers(), color = rememberDawnCourseSheetPalette().primaryText)
         }
     }
 }
@@ -408,7 +366,7 @@ private fun CourseDetailItem(icon: ImageVector, label: Int, value: String, tint:
 /** 分割线从图标列之后开始。 */
 @Composable
 private fun DetailDivider() {
-    HorizontalDivider(Modifier.padding(start = 64.dp, end = 16.dp), color = rememberDawnSurfacePalette().divider)
+    CourseActionHairline(Modifier.padding(start = 42.dp, end = 14.dp))
 }
 
 /** 清除教务系统附带的教师字段前缀及尾部元数据。 */

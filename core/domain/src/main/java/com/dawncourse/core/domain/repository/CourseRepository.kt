@@ -132,6 +132,8 @@ interface CourseRepository {
         profileId: Long,
         semesterId: Long,
         originId: Long,
+        expectedProfileUuid: String? = null,
+        expectedCourse: Course? = null,
     ): AtomicSaveResult
     
     /**

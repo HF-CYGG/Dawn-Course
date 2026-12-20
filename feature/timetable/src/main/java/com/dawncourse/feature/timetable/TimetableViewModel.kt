@@ -407,26 +407,29 @@ class TimetableViewModel @Inject constructor(
      *
      * @param course 触发撤销的课程对象
      */
-    fun undoReschedule(course: Course) {
+    internal fun undoReschedule(scope: CourseAdjustmentScope, course: Course, onResult: (String?) -> Unit) {
         // 如果是新创建且未分裂的课程，originId 可能为 0。
         // 分裂后的课程 originId 必定不为 0（指向原始 ID）。
         // v7 会把孤立旧课程归一化为 0；真实调课家族仍保留非零 token。
         val targetOriginId = if (course.originId == 0L) course.id else course.originId
         
         viewModelScope.launch {
-            val (profileId, semesterId) = captureActiveScope(listOf(course))?.scope
-                ?: return@launch showUserMessage("活动课表已变化，请刷新后重试")
             val result = runSuspendCatching { repository.undoRescheduleIfScopeActive(
-                profileId = profileId,
-                semesterId = semesterId,
+                profileId = scope.profileId,
+                semesterId = scope.semesterId,
                 originId = targetOriginId,
+                expectedProfileUuid = scope.profileUuid,
+                expectedCourse = course,
             ) }.getOrElse {
-                reportOperationFailure()
+                onResult("未能撤销调课，请刷新课表后再试")
                 return@launch
             }
             when (result) {
-                CourseRepository.AtomicSaveResult.Success -> Unit
-                is CourseRepository.AtomicSaveResult.Rejected -> _userMessage.value = result.message
+                CourseRepository.AtomicSaveResult.Success -> {
+                    runSuspendCatching { widgetUpdateRepository.triggerUpdate() }
+                    onResult(null)
+                }
+                is CourseRepository.AtomicSaveResult.Rejected -> onResult(result.message)
             }
         }
     }

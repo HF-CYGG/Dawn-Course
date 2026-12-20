@@ -1,15 +1,12 @@
 package com.dawncourse.feature.timetable
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.keyframes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DateRange
@@ -32,21 +30,29 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrence
@@ -54,8 +60,15 @@ import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.ui.R as CoreUiR
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.DawnDatePickerContent
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
+import com.dawncourse.core.ui.components.DawnDialogAction
+import com.dawncourse.core.ui.components.DawnDialogActionKind
+import com.dawncourse.core.ui.components.DawnDialogActions
+import com.dawncourse.core.ui.components.DawnInlineTimePicker
+import com.dawncourse.core.ui.components.DawnUnfold
 import com.dawncourse.core.ui.components.OptimizedTimePickerDialog
+import com.dawncourse.core.ui.components.rememberDawnPressIndication
 import com.dawncourse.core.ui.theme.*
 import com.dawncourse.core.ui.util.CourseColorUtils
 import java.time.Instant
@@ -65,111 +78,252 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-/** 详情可直接采用当前课次，常规课程入口可选择一个实际发生日。 */
+/** 选中课次保留在窗口会话内，切换调课范围后可继续查看原目标。 */
+@Stable
+internal class OccurrenceAdjustmentSession(initial: CourseOccurrence?) {
+    var selected by mutableStateOf(initial)
+    var selecting by mutableStateOf(initial == null)
+}
+
+/** 快速补课入口自己的选择页和草稿状态。 */
+@Stable
+private class AdjustmentFlowState {
+    var current by mutableStateOf<AdjustmentDraft?>(null)
+}
+
+/** 单课次列表留在共享抽屉中，选中课次与四项操作共用哑光分组。 */
 @Composable
-internal fun CourseAdjustmentDialog(
+internal fun CourseOccurrenceActions(
     course: Course,
-    initial: CourseOccurrence?,
+    session: OccurrenceAdjustmentSession,
     occurrences: List<CourseOccurrence>,
     policy: CourseCalendarPolicy,
     today: LocalDate,
     zone: ZoneId,
-    onDismiss: () -> Unit,
-    onSubmit: (CourseAdjustmentRequest, (String?) -> Unit) -> Unit,
+    active: Boolean,
+    onOpen: (AdjustmentDraft) -> Unit,
+    onUndo: (CourseOccurrenceOverride) -> Unit,
 ) {
-    var selected by remember { mutableStateOf(initial) }
-    var selecting by remember { mutableStateOf(initial == null) }
-    val reducedMotion = LocalReducedMotion.current
-    // 箭头和列表同帧响应，减弱动效时直接切换方向。
+    val selecting = session.selecting
+    val occurrence = session.selected
+    val reduced = LocalReducedMotion.current
     val arrowRotation by animateFloatAsState(
         if (selecting) 180f else 0f,
-        animationSpec = if (reducedMotion) snap() else tween(200, easing = DawnMotionTokens.EaseOutStrong),
+        animationSpec = DawnMotionTokens.quickFloatTween(reduced),
         label = "occurrenceArrow",
     )
-    AdjustmentFlowDialog(
-        title = stringResource(R.string.timetable_adjust_occurrence),
-        subtitle = course.name,
-        onDismiss = onDismiss,
-        onSubmit = onSubmit,
-    ) { active, open ->
-        val occurrence = selected
-        val toggleLabel = stringResource(
-            if (selecting) R.string.course_v2_collapse_occurrences else R.string.course_v2_choose_occurrence,
-        )
-        AdjustmentChoice(
-            title = stringResource(R.string.course_v2_target_occurrence),
-            subtitle = occurrence?.let { occurrenceLabel(it, zone) }
-                ?: stringResource(R.string.course_v2_no_occurrence),
-            enabled = active,
-            trailingIcon = Icons.Rounded.ExpandMore,
-            trailingRotation = arrowRotation,
+    val toggleLabel = stringResource(
+        if (selecting) R.string.course_v2_collapse_occurrences else R.string.course_v2_choose_occurrence,
+    )
+    CourseActionGroup(radius = DawnDesignTokens.RadiusMedium) {
+        CourseActionRow(
+            title = occurrence?.let { occurrenceLabel(it, zone) } ?: stringResource(R.string.course_v2_no_occurrence),
+            active = active,
             clickLabel = toggleLabel,
-            onClick = { if (active) selecting = !selecting },
+            trailing = Icons.Rounded.ExpandMore,
+            trailingRotation = arrowRotation,
+            courseSheetStyle = true,
+            verticalPadding = 12.dp,
+            onClick = { session.selecting = !session.selecting },
         )
-        // 退出展开态后只保留动画画面，旧候选项立即停止接收操作。
-        AnimatedVisibility(
-            visible = selecting,
-            enter = if (reducedMotion) fadeIn(tween(150)) else
-                expandVertically(DawnMotionTokens.smoothSpring()) + fadeIn(tween(200, delayMillis = 40)),
-            exit = if (reducedMotion) fadeOut(tween(150)) else
-                shrinkVertically(DawnMotionTokens.snappySpring()) + fadeOut(tween(120)),
-        ) {
-            Column(
-                Modifier.then(if (active && selecting) Modifier else Modifier.semantics { hideFromAccessibility() }),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (occurrences.isEmpty()) Text(stringResource(R.string.course_v2_no_occurrences))
-                occurrences.forEach { choice ->
-                    key(choice.id) {
-                        val isSelected = occurrence?.id == choice.id
-                        AdjustmentChoice(
-                            title = occurrenceLabel(choice, zone),
-                            enabled = active && selecting,
-                            isSelected = isSelected,
-                            trailingIcon = if (isSelected) Icons.Rounded.Check else null,
-                            onClick = {
-                                if (selecting && active) {
-                                    selected = choice
-                                    selecting = false
-                                }
-                            },
+        // 使用无 SizeTransform 的原位过渡，唯一尺寸补间仍由外层 CourseActionSnapSheet 负责。
+        AnimatedContent(
+            targetState = selecting,
+            transitionSpec = { DawnMotionTokens.cardTabTransform(reduced) },
+            label = "occurrenceCandidateList",
+        ) { isSelecting ->
+            if (isSelecting) {
+                val listActive = active && selecting
+                Column(
+                    Modifier.then(if (listActive) Modifier else Modifier.semantics { hideFromAccessibility() }),
+                ) {
+                    if (occurrences.isEmpty()) {
+                        Text(
+                            stringResource(R.string.course_v2_no_occurrences),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
+                    }
+                    occurrences.forEach { choice ->
+                        key(choice.id) {
+                            val isSelected = occurrence?.id == choice.id
+                            CourseActionHairline(Modifier.padding(horizontal = 12.dp))
+                            CourseActionRow(
+                                title = occurrenceLabel(choice, zone),
+                                active = listActive,
+                                checked = isSelected,
+                                courseSheetStyle = true,
+                                trailing = Icons.Rounded.Check.takeIf { isSelected },
+                                onClick = {
+                                    if (session.selecting) {
+                                        session.selected = choice
+                                        session.selecting = false
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
-
-        // 未选择课次仍可安排独立补课，其他操作只适用于明确的实际课次。
-        val operations = if (!selecting && occurrence != null) CourseAdjustmentKind.entries
-            else listOf(CourseAdjustmentKind.ADD)
-        val scheme = MaterialTheme.colorScheme
-        operations.forEach { operation ->
-            key(operation) {
+    }
+    AnimatedContent(
+        targetState = selecting,
+        transitionSpec = { DawnMotionTokens.cardTabTransform(reduced) },
+        label = "occurrenceOperations",
+    ) { isSelecting ->
+        val opsActive = active && (isSelecting == selecting)
+        val operations = if (!isSelecting && occurrence != null) {
+            listOf(CourseAdjustmentKind.ROOM, CourseAdjustmentKind.MOVE, CourseAdjustmentKind.ADD, CourseAdjustmentKind.STOP)
+        } else listOf(CourseAdjustmentKind.ADD)
+        CourseActionGroup {
+            operations.forEachIndexed { index, operation ->
+                if (index > 0) CourseActionHairline(Modifier.padding(start = 40.dp, end = 12.dp))
                 val icon = when (operation) {
                     CourseAdjustmentKind.STOP -> Icons.Rounded.EventBusy
                     CourseAdjustmentKind.ROOM -> Icons.Rounded.MeetingRoom
                     CourseAdjustmentKind.MOVE -> Icons.Rounded.EventRepeat
                     CourseAdjustmentKind.ADD -> Icons.Rounded.AddCircleOutline
                 }
-                val tint = when (operation) {
-                    CourseAdjustmentKind.STOP -> scheme.error
-                    CourseAdjustmentKind.ROOM -> scheme.tertiary
-                    CourseAdjustmentKind.MOVE, CourseAdjustmentKind.ADD -> scheme.primary
-                }
-                AdjustmentChoice(
+                CourseActionRow(
                     title = stringResource(operation.titleResource()),
-                    enabled = active,
+                    active = opsActive,
                     icon = icon,
-                    tint = tint,
+                    destructive = operation == CourseAdjustmentKind.STOP,
+                    courseSheetStyle = true,
+                    trailing = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     onClick = {
-                        if (active && (!selecting || operation == CourseAdjustmentKind.ADD)) {
-                            open(AdjustmentDraft(course, occurrence, occurrence?.let(policy::adjustmentFor), operation, today))
+                        if (session.selecting == isSelecting && (!session.selecting || operation == CourseAdjustmentKind.ADD)) {
+                            onOpen(AdjustmentDraft(course, occurrence, occurrence?.let(policy::adjustmentFor), operation, today))
                         }
                     },
                 )
             }
         }
     }
+    val records = occurrenceUndoRecords(policy, course.id, occurrence.takeUnless { selecting })
+    var lastRecords by remember { mutableStateOf(records) }
+    if (records.isNotEmpty()) SideEffect { lastRecords = records }
+    val shownRecords = if (records.isNotEmpty()) records else lastRecords
+    // 撤销记录分组保留上次快照完成折叠，避免选课切换时整组 0ms 消失。
+    DawnUnfold(expanded = records.isNotEmpty()) {
+        if (shownRecords.isNotEmpty()) {
+            val recordsActive = active && records.isNotEmpty()
+            CourseActionGroup {
+                shownRecords.forEachIndexed { index, record ->
+                    if (index > 0) CourseActionHairline(Modifier.padding(horizontal = 12.dp))
+                    CourseActionRow(
+                        title = stringResource(
+                            if (record.isStoppedMakeup()) R.string.course_v2_restore else R.string.course_v2_undo,
+                        ),
+                        subtitle = stringResource(R.string.course_v2_adjust_record_date, record.actualDate.toString()),
+                        active = recordsActive,
+                        courseSheetStyle = true,
+                        trailing = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        onClick = { if (records.isNotEmpty()) onUndo(record) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 调课列表行使用轻量状态层，有选中态时提供单选语义。 */
+@Composable
+private fun CourseActionRow(
+    title: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    subtitle: String? = null,
+    clickLabel: String? = null,
+    icon: ImageVector? = null,
+    destructive: Boolean = false,
+    checked: Boolean? = null,
+    trailing: ImageVector? = null,
+    trailingRotation: Float = 0f,
+    courseSheetStyle: Boolean = false,
+    verticalPadding: androidx.compose.ui.unit.Dp = 8.dp,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val palette = if (courseSheetStyle) rememberDawnCourseSheetPalette() else null
+    val tint = if (destructive) palette?.danger ?: scheme.error else palette?.secondaryText ?: scheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clickable(
+                interactionSource = null, indication = rememberDawnPressIndication(),
+                enabled = active, onClickLabel = clickLabel,
+                role = if (checked == null) Role.Button else Role.RadioButton, onClick = onClick,
+            )
+            .semantics { if (checked != null) selected = checked }
+            .padding(horizontal = 12.dp, vertical = verticalPadding),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, null, tint = tint, modifier = Modifier.size(if (courseSheetStyle) 17.dp else 16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium.tabularNumbers().let { if (courseSheetStyle) it.copy(fontSize = 15.sp) else it },
+                color = if (destructive) tint else palette?.primaryText ?: scheme.onSurface)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall.tabularNumbers(), color = palette?.secondaryText ?: scheme.onSurfaceVariant)
+            }
+        }
+        if (trailing != null) {
+            Icon(trailing, null, tint = palette?.secondaryText ?: scheme.onSurfaceVariant, modifier = Modifier.size(if (courseSheetStyle) 17.dp else 16.dp)
+                .graphicsLayer { rotationZ = trailingRotation })
+        }
+    }
+}
+
+/** 保留完整记录快照用于单课次撤销与恢复，失败时可在同一页重试。 */
+@Stable
+internal class OccurrenceUndoDraft(val record: CourseOccurrenceOverride) {
+    var saving by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    fun submit(onUndo: (CourseOccurrenceOverride, (String?) -> Unit) -> Unit, onSuccess: () -> Unit) {
+        if (saving) return
+        saving = true
+        error = null
+        onUndo(record) { failure ->
+            if (failure == null) onSuccess()
+            error = failure
+            saving = false
+        }
+    }
+
+    val title: Int
+        get() = if (record.isStoppedMakeup()) R.string.course_v2_restore_title else R.string.course_v2_undo_title
+
+    val confirmLabel: Int
+        get() = if (record.isStoppedMakeup()) R.string.course_v2_confirm_restore else R.string.course_v2_confirm_undo
+}
+
+/** 详情内撤销与记录入口展示同一种调整摘要。 */
+@Composable
+internal fun CourseOccurrenceUndoContent(draft: OccurrenceUndoDraft, course: Course) {
+    AdjustmentRecordCard(draft.record, listOf(course), highlighted = true)
+    Text(
+        stringResource(when {
+            draft.record.isStoppedMakeup() -> R.string.course_v2_restore_description
+            draft.record.additional -> R.string.course_v2_remove_makeup_description
+            else -> R.string.course_v2_undo_description
+        }),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    draft.error?.let { AdjustmentError(it, useCoursePalette = true) }
+}
+
+/** 已停课次不会出现在选择列表，仍通过同一课程下的记录提供撤销。 */
+internal fun occurrenceUndoRecords(
+    policy: CourseCalendarPolicy,
+    courseId: Long,
+    selected: CourseOccurrence?,
+): List<CourseOccurrenceOverride> {
+    val current = selected?.takeIf { it.id.courseId == courseId }?.let(policy::adjustmentFor)
+    val stopped = policy.occurrenceOverrides.filter { it.courseId == courseId && it.cancelled && it != current }
+        .sortedBy { it.actualDate }
+    return listOfNotNull(current) + stopped
 }
 
 /** 从指定日期和节次安排单次补课。 */
@@ -213,7 +367,7 @@ internal fun QuickMakeupDialog(
 }
 
 /** 一次表单操作冻结来源规则，各字段允许继续编辑或从选择器回填。 */
-private class AdjustmentDraft(
+internal class AdjustmentDraft(
     val course: Course,
     val source: CourseOccurrence?,
     val expected: CourseOccurrenceOverride?,
@@ -238,7 +392,14 @@ private class AdjustmentDraft(
     )
     var saving by mutableStateOf(false)
     var validationError by mutableStateOf<Int?>(null)
+    // 递增序号确保连续提交非法输入时能重新触发震动与抖动反馈。
+    var validationAttempt by mutableIntStateOf(0)
     var submitError by mutableStateOf<String?>(null)
+
+    /** 任一字段发生变化后立即清除旧校验提示。 */
+    fun clearValidationError() {
+        validationError = null
+    }
 
     /** 表单、跨夜提示和提交共用同一时钟格式与校验。 */
     fun parsedTimes(): Pair<LocalTime?, LocalTime?>? =
@@ -252,12 +413,14 @@ private class AdjustmentDraft(
         val target = fixedDate ?: if (useDate) parseAdjustmentDate(date) else source?.actualDate
         if (target == null) {
             validationError = R.string.course_v2_invalid_date
+            validationAttempt++
             return
         }
         val times = if (useDate) parsedTimes() else null to null
         if (times == null || (fixedDate != null && times.first == null)) {
             validationError = if (fixedDate == null) R.string.course_v2_invalid_time
                 else R.string.course_v2_invalid_makeup_time
+            validationAttempt++
             return
         }
         saving = true
@@ -287,13 +450,14 @@ private fun AdjustmentFlowDialog(
     onSubmit: (CourseAdjustmentRequest, (String?) -> Unit) -> Unit,
     choices: @Composable ColumnScope.(active: Boolean, open: (AdjustmentDraft) -> Unit) -> Unit,
 ) {
-    var current by remember { mutableStateOf<AdjustmentDraft?>(null) }
-    val draft = current
+    val state = remember { AdjustmentFlowState() }
+    val draft = state.current
     val saving = draft?.saving == true
     val reducedMotion = LocalReducedMotion.current
+    val leftToRight = LocalLayoutDirection.current == LayoutDirection.Ltr
     val goBack: () -> Unit = {
-        if (current?.saving != true) {
-            if (current == null) onDismiss() else current = null
+        if (state.current?.saving != true) {
+            if (state.current == null) onDismiss() else state.current = null
         }
     }
     DawnActionDialog(
@@ -314,7 +478,12 @@ private fun AdjustmentFlowDialog(
                     enabled = available,
                     saving = saving,
                     destructive = stop,
-                    onClick = { if (current === draft) draft.submit(onSubmit, onDismiss) },
+                    useCoursePalette = false,
+                    onClick = {
+                        if (state.current === draft) {
+                            draft.submit(onSubmit, onDismiss)
+                        }
+                    },
                 )
             }
         },
@@ -322,19 +491,19 @@ private fun AdjustmentFlowDialog(
         AnimatedContent(
             targetState = draft,
             transitionSpec = {
-                DawnMotionTokens.horizontalStepTransform(targetState != null, reducedMotion).using(null)
+                DawnMotionTokens.cardStepTransform((targetState != null) == leftToRight, reducedMotion)
             },
             label = "adjustmentForm",
         ) { shown ->
-            val active = shown === current && !saving
+            val active = shown === state.current && !saving
             Column(
-                modifier = adjustmentBodyModifier(visible = shown === current, scrollEnabled = active),
+                modifier = adjustmentBodyModifier(visible = shown === state.current, scrollEnabled = active),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (shown == null) {
-                    choices(active) { next -> if (current == null) current = next }
+                    choices(active) { next -> if (state.current == null) state.current = next }
                 } else {
-                    CourseAdjustmentForm(shown, active)
+                    QuickMakeupAdjustmentForm(shown, active)
                 }
             }
         }
@@ -348,98 +517,250 @@ private fun adjustmentBodyModifier(visible: Boolean, scrollEnabled: Boolean): Mo
         .then(if (visible) Modifier else Modifier.semantics { hideFromAccessibility() })
         .verticalScroll(rememberScrollState(), enabled = scrollEnabled)
 
-/** 日期与时钟既可键入、粘贴，也可经共享选择器回填。 */
+/** 快速补课保留原窗口内的选择器触发与独立弹窗契约。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CourseAdjustmentForm(draft: AdjustmentDraft, active: Boolean) {
+private fun QuickMakeupAdjustmentForm(draft: AdjustmentDraft, active: Boolean) {
     var picker by remember { mutableStateOf<AdjustmentPicker?>(null) }
     val showingPicker = picker
-    if (active && showingPicker == AdjustmentPicker.DATE) {
-        val selected = parseAdjustmentDate(draft.date) ?: draft.today
-        // Material3 日历的毫秒表示选中日期的 UTC 零点。
-        val pickerState = rememberDatePickerState(
-            initialSelectedDateMillis = selected.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-            yearRange = minOf(1900, selected.year)..maxOf(2100, selected.year),
-        )
-        DawnDatePickerDialog(
-            state = pickerState,
-            onDismissRequest = { picker = null },
-            onConfirm = {
-                pickerState.selectedDateMillis?.let { millis ->
-                    draft.date = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
-                }
-                picker = null
-            },
-        )
-    }
-    if (active && (showingPicker == AdjustmentPicker.START || showingPicker == AdjustmentPicker.END)) {
-        val text = if (showingPicker == AdjustmentPicker.START) draft.start else draft.end
-        val initial = runCatching {
-            LocalTime.parse(normalizeAdjustmentClock(text), DateTimeFormatter.ISO_LOCAL_TIME)
-        }.getOrNull()
-        OptimizedTimePickerDialog(
-            initialTime = initial ?: LocalTime.of(8, 0),
+    if (active) when (showingPicker) {
+        AdjustmentPicker.DATE -> {
+            val state = rememberAdjustmentDatePickerState(draft)
+            DawnDatePickerDialog(
+                state = state,
+                onDismissRequest = { picker = null },
+                onConfirm = {
+                    state.selectedDateMillis?.let { showingPicker.applyTo(draft, adjustmentDateText(it)) }
+                    picker = null
+                },
+            )
+        }
+        AdjustmentPicker.START, AdjustmentPicker.END -> OptimizedTimePickerDialog(
+            initialTime = adjustmentPickerInitialTime(draft, showingPicker),
             is24Hour = true,
             onDismiss = { picker = null },
             onConfirm = { time ->
-                if (showingPicker == AdjustmentPicker.START) draft.start = time.format(draft.clock)
-                else draft.end = time.format(draft.clock)
+                showingPicker.applyTo(draft, time.format(draft.clock))
                 picker = null
             },
         )
+        null -> Unit
     }
+    CourseAdjustmentForm(draft, active, useCoursePalette = false) { picker = it }
+}
 
+/** 普通调课选择器只在当前抽屉渲染，确认将转换后的值交回宿主。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CourseOccurrencePickerContent(
+    draft: AdjustmentDraft,
+    picker: AdjustmentPicker,
+    onCancel: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    when (picker) {
+        AdjustmentPicker.DATE -> {
+            val state = rememberAdjustmentDatePickerState(draft)
+            // 抵消抽屉外层部分水平内边距，避免窄屏 7 列日期被双重留白挤压。
+            val bleedPx = with(LocalDensity.current) { 12.dp.roundToPx() }
+            Layout(content = { DawnDatePickerContent(state) }) { measurables, constraints ->
+                val expandedMax = if (constraints.hasBoundedWidth) {
+                    constraints.maxWidth + bleedPx * 2
+                } else {
+                    constraints.maxWidth
+                }
+                val placeable = measurables.single().measure(
+                    constraints.copy(minWidth = 0, maxWidth = expandedMax),
+                )
+                val width = if (constraints.hasBoundedWidth) constraints.maxWidth else placeable.width
+                layout(width, placeable.height) {
+                    placeable.placeRelative((width - placeable.width) / 2, 0)
+                }
+            }
+            DawnDialogActions(
+                actions = listOf(
+                    DawnDialogAction(stringResource(CoreUiR.string.dawn_cancel), onCancel, DawnDialogActionKind.Cancel),
+                    DawnDialogAction(stringResource(CoreUiR.string.dawn_confirm), {
+                        state.selectedDateMillis?.let { onConfirm(adjustmentDateText(it)) }
+                    }, enabled = state.selectedDateMillis != null),
+                ),
+            )
+        }
+        AdjustmentPicker.START, AdjustmentPicker.END -> {
+            val initial = remember(draft, picker) { adjustmentPickerInitialTime(draft, picker) }
+            DawnInlineTimePicker(initialTime = initial, onDismiss = onCancel, animateHeight = false) { time ->
+                onConfirm(time.format(draft.clock))
+            }
+        }
+    }
+}
+
+/** Material3 日期选择器使用 UTC 零点，保留草稿年份超出默认区间时的边界。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun rememberAdjustmentDatePickerState(draft: AdjustmentDraft): DatePickerState {
+    val selected = remember(draft) { parseAdjustmentDate(draft.date) ?: draft.today }
+    return rememberDatePickerState(
+        initialSelectedDateMillis = selected.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        yearRange = minOf(1900, selected.year)..maxOf(2100, selected.year),
+    )
+}
+
+private fun adjustmentDateText(millis: Long): String =
+    Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
+
+/** 选择器初值继续接受单数字小时，空值或无效文本回退到 08:00。 */
+private fun adjustmentPickerInitialTime(draft: AdjustmentDraft, picker: AdjustmentPicker): LocalTime {
+    val text = if (picker == AdjustmentPicker.START) draft.start else draft.end
+    return runCatching {
+        LocalTime.parse(normalizeAdjustmentClock(text), DateTimeFormatter.ISO_LOCAL_TIME)
+    }.getOrNull() ?: LocalTime.of(8, 0)
+}
+
+/** 日期与时钟既可直接编辑，也可由所属入口打开选择器。 */
+@Composable
+internal fun CourseAdjustmentForm(
+    draft: AdjustmentDraft,
+    active: Boolean,
+    useCoursePalette: Boolean = true,
+    onOpenPicker: (AdjustmentPicker) -> Unit,
+) {
+    val palette = if (useCoursePalette) rememberDawnCourseSheetPalette() else null
+    val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
+    val shakeOffset = remember { Animatable(0f) }
+    val shakeAmplitudePx = with(LocalDensity.current) { 6.dp.toPx() }
+    val hasValidationError = draft.validationError != null
+    LaunchedEffect(draft.validationAttempt, hasValidationError) {
+        if (draft.validationAttempt > 0 && hasValidationError) {
+            haptic.performHapticFeedback(HapticFeedbackType.Reject)
+            if (!reducedMotion) {
+                shakeOffset.snapTo(0f)
+                shakeOffset.animateTo(
+                    targetValue = 0f,
+                    animationSpec = keyframes {
+                        durationMillis = 240
+                        0f at 0
+                        -shakeAmplitudePx at 40
+                        shakeAmplitudePx at 85
+                        -shakeAmplitudePx * 0.6f at 135
+                        shakeAmplitudePx * 0.4f at 185
+                        0f at 240
+                    },
+                )
+            }
+        } else {
+            shakeOffset.snapTo(0f)
+        }
+    }
     if (draft.operation == CourseAdjustmentKind.STOP && draft.source != null) {
         Text(
             stringResource(R.string.course_v2_stop_description, draft.source.actualDate.toString(), draft.course.name),
             style = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+            color = palette?.primaryText ?: Color.Unspecified,
         )
     }
-    if (draft.useDate) {
-        val fixedDate = draft.fixedDate
-        if (fixedDate != null) {
-            val scheme = MaterialTheme.colorScheme
-            DawnStatusPill(fixedDate.toString(), scheme.primaryContainer, scheme.onPrimaryContainer)
-        } else {
-            AdjustmentField(
-                draft.date, { draft.date = it }, R.string.course_v2_date_input, active,
-                picker = AdjustmentPicker.DATE, openPicker = { picker = it },
-            )
+    if (draft.fixedDate != null) {
+        Text(
+            draft.fixedDate.toString(),
+            style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+            color = palette?.primaryText ?: Color.Unspecified,
+        )
+    }
+    if (draft.useDate || draft.useLocation) {
+        Box(Modifier.graphicsLayer { translationX = shakeOffset.value }) {
+            CourseActionGroup(useCoursePalette = useCoursePalette) {
+                if (draft.useDate) {
+                    if (draft.fixedDate == null) {
+                        AdjustmentField(
+                            value = draft.date,
+                            change = {
+                                draft.date = it
+                                draft.clearValidationError()
+                            },
+                            label = R.string.course_v2_date_input,
+                            enabled = active,
+                            placeholder = R.string.course_v2_date_placeholder,
+                            useCoursePalette = useCoursePalette,
+                            picker = AdjustmentPicker.DATE,
+                            openPicker = onOpenPicker,
+                        )
+                        CourseActionHairline(Modifier.padding(horizontal = 12.dp), useCoursePalette = useCoursePalette)
+                    }
+                    AdjustmentField(
+                        value = draft.start,
+                        change = {
+                            draft.start = it
+                            draft.clearValidationError()
+                        },
+                        label = R.string.course_v2_start_input,
+                        enabled = active,
+                        placeholder = R.string.course_v2_start_placeholder,
+                        useCoursePalette = useCoursePalette,
+                        picker = AdjustmentPicker.START,
+                        openPicker = onOpenPicker,
+                    )
+                    CourseActionHairline(Modifier.padding(horizontal = 12.dp), useCoursePalette = useCoursePalette)
+                    AdjustmentField(
+                        value = draft.end,
+                        change = {
+                            draft.end = it
+                            draft.clearValidationError()
+                        },
+                        label = R.string.course_v2_end_input,
+                        enabled = active,
+                        placeholder = R.string.course_v2_end_placeholder,
+                        useCoursePalette = useCoursePalette,
+                        picker = AdjustmentPicker.END,
+                        openPicker = onOpenPicker,
+                    )
+                }
+                if (draft.useLocation) {
+                    if (draft.useDate) CourseActionHairline(Modifier.padding(horizontal = 12.dp), useCoursePalette = useCoursePalette)
+                    AdjustmentField(
+                        value = draft.location,
+                        change = {
+                            draft.location = it
+                            draft.clearValidationError()
+                        },
+                        label = if (draft.operation == CourseAdjustmentKind.ADD) R.string.course_v2_room_inherit else R.string.course_v2_room_clear,
+                        enabled = active,
+                        placeholder = if (draft.operation == CourseAdjustmentKind.ADD) {
+                            R.string.course_v2_room_inherit_placeholder
+                        } else {
+                            R.string.course_v2_room_clear_placeholder
+                        },
+                        useCoursePalette = useCoursePalette,
+                    )
+                }
+            }
         }
-        AdjustmentField(
-            draft.start, { draft.start = it }, R.string.course_v2_start_input, active,
-            picker = AdjustmentPicker.START, openPicker = { picker = it },
-        )
-        AdjustmentField(
-            draft.end, { draft.end = it }, R.string.course_v2_end_input, active,
-            picker = AdjustmentPicker.END, openPicker = { picker = it },
-        )
+    }
+    if (draft.useDate) {
         val times = draft.parsedTimes()
         val start = times?.first
         val end = times?.second
         if (start != null && end != null && end < start) {
-            val scheme = MaterialTheme.colorScheme
-            DawnStatusPill(
+            Text(
                 stringResource(R.string.course_v2_ends_next_day),
-                scheme.secondaryContainer, scheme.onSecondaryContainer,
+                color = palette?.accent ?: MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelMedium,
             )
         }
         Text(
-            stringResource(if (fixedDate == null) R.string.course_v2_optional_clock_help else R.string.course_v2_clock_help),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            stringResource(if (draft.fixedDate == null) R.string.course_v2_optional_clock_help else R.string.course_v2_clock_help),
+            color = palette?.secondaryText ?: MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
         )
     }
-    if (draft.useLocation) {
-        AdjustmentField(
-            draft.location,
-            { draft.location = it },
-            if (draft.operation == CourseAdjustmentKind.ADD) R.string.course_v2_room_inherit else R.string.course_v2_room_clear,
-            active,
+    draft.validationError?.let {
+        AdjustmentError(
+            stringResource(it),
+            useCoursePalette = useCoursePalette,
+            modifier = Modifier.graphicsLayer { translationX = shakeOffset.value },
         )
     }
-    draft.validationError?.let { AdjustmentError(stringResource(it)) }
-    draft.submitError?.let { AdjustmentError(it) }
+    draft.submitError?.let { AdjustmentError(it, useCoursePalette = useCoursePalette) }
 }
 
 /** 单数字小时补齐后交给既有解析器，分钟、相等时段和空值规则由原解析器处理。 */
@@ -448,11 +769,20 @@ private fun normalizeAdjustmentClock(text: String): String {
     return if (clock.length == 4 && clock[1] == ':' && clock[0] in '0'..'9') "0$clock" else clock
 }
 
-/** 选择器标识也决定输入行尾部按钮的读屏文案。 */
-private enum class AdjustmentPicker(val label: Int, val icon: ImageVector) {
-    DATE(R.string.course_v2_pick_date, Icons.Rounded.DateRange),
-    START(R.string.course_v2_pick_start, Icons.Rounded.Schedule),
-    END(R.string.course_v2_pick_end, Icons.Rounded.Schedule),
+/** 选择器字段决定标题、读屏文案和确认后唯一允许更新的草稿字段。 */
+internal enum class AdjustmentPicker(val title: Int, val label: Int, val icon: ImageVector) {
+    DATE(R.string.course_v2_date_input, R.string.course_v2_pick_date, Icons.Rounded.DateRange),
+    START(R.string.course_v2_start_input, R.string.course_v2_pick_start, Icons.Rounded.Schedule),
+    END(R.string.course_v2_end_input, R.string.course_v2_pick_end, Icons.Rounded.Schedule);
+
+    fun applyTo(draft: AdjustmentDraft, value: String) {
+        when (this) {
+            DATE -> draft.date = value
+            START -> draft.start = value
+            END -> draft.end = value
+        }
+        draft.clearValidationError()
+    }
 }
 
 /** 图标按钮打开选择器，主输入区仍使用系统编辑及剪贴板行为。 */
@@ -462,23 +792,88 @@ private fun AdjustmentField(
     change: (String) -> Unit,
     label: Int,
     enabled: Boolean,
+    placeholder: Int? = null,
+    useCoursePalette: Boolean = true,
     picker: AdjustmentPicker? = null,
     openPicker: ((AdjustmentPicker) -> Unit)? = null,
 ) {
-    OutlinedTextField(
-        value = value, onValueChange = { if (enabled) change(it) },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(stringResource(label)) }, enabled = enabled, singleLine = true,
-        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-        textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers(),
-        trailingIcon = if (picker != null && openPicker != null) {
+    val palette = if (useCoursePalette) rememberDawnCourseSheetPalette() else null
+    CourseActionField(
+        value = value,
+        change = change,
+        label = label,
+        enabled = enabled,
+        placeholder = placeholder,
+        useCoursePalette = useCoursePalette,
+        trailing = if (picker != null && openPicker != null) {
             {
-                IconButton(onClick = { openPicker(picker) }, enabled = enabled) {
-                    Icon(picker.icon, contentDescription = stringResource(picker.label))
+                IconButton(onClick = { openPicker(picker) }, enabled = enabled, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        picker.icon,
+                        contentDescription = stringResource(picker.label),
+                        tint = palette?.secondaryText ?: LocalContentColor.current,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         } else null,
     )
+}
+
+/** 无框输入保留可见字段名、占位提示、编辑语义与独立选择器热区，避免内外双重 48dp 叠加。 */
+@Composable
+internal fun CourseActionField(
+    value: String,
+    change: (String) -> Unit,
+    label: Int,
+    enabled: Boolean,
+    maxLines: Int = 1,
+    placeholder: Int? = null,
+    useCoursePalette: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val palette = if (useCoursePalette) rememberDawnCourseSheetPalette() else null
+    val text = stringResource(label)
+    val labelColor = palette?.secondaryText ?: scheme.onSurfaceVariant
+    val valueColor = when {
+        palette != null -> if (enabled) palette.primaryText else palette.mutedText
+        else -> if (enabled) scheme.onSurface else scheme.onSurfaceVariant
+    }
+    val placeholderColor = (palette?.secondaryText ?: scheme.onSurfaceVariant).copy(alpha = 0.72f)
+    val cursorColor = palette?.accent ?: scheme.primary
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text, color = labelColor, style = MaterialTheme.typography.labelMedium)
+            BasicTextField(
+                value = value,
+                onValueChange = { if (enabled) change(it) },
+                enabled = enabled,
+                singleLine = maxLines == 1,
+                maxLines = maxLines,
+                textStyle = MaterialTheme.typography.bodyLarge.tabularNumbers().copy(color = valueColor),
+                cursorBrush = SolidColor(cursorColor),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = text },
+                decorationBox = { field ->
+                    Box(Modifier.fillMaxWidth().heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty() && placeholder != null) {
+                            Text(
+                                text = stringResource(placeholder),
+                                color = placeholderColor,
+                                style = MaterialTheme.typography.bodyLarge.tabularNumbers(),
+                                maxLines = maxLines,
+                            )
+                        }
+                        field()
+                    }
+                },
+            )
+        }
+        trailing?.invoke()
+    }
 }
 
 /** 从整份学期日历中展示独立规则，停课后依然可以找到并撤销。 */
@@ -488,16 +883,19 @@ internal fun CourseAdjustmentRecordsDialog(
     courses: List<Course>,
     onDismiss: () -> Unit,
     onUndo: (CourseOccurrenceOverride, (String?) -> Unit) -> Unit,
+    initialConfirmation: CourseOccurrenceOverride? = null,
+    onUndoComplete: (() -> Unit)? = null,
 ) {
-    var confirmation by remember { mutableStateOf<CourseOccurrenceOverride?>(null) }
+    var confirmation by remember(initialConfirmation) { mutableStateOf(initialConfirmation) }
     var message by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val record = confirmation
     val restore = record?.isStoppedMakeup() == true
     val reducedMotion = LocalReducedMotion.current
+    val leftToRight = LocalLayoutDirection.current == LayoutDirection.Ltr
     val goBack: () -> Unit = {
         if (!saving) {
-            if (confirmation == null) onDismiss()
+            if (confirmation == null || initialConfirmation != null) onDismiss()
             else {
                 confirmation = null
                 message = null
@@ -524,7 +922,10 @@ internal fun CourseAdjustmentRecordsDialog(
                 TextButton(onClick = goBack, enabled = available) { Text(stringResource(R.string.timetable_back)) }
                 AdjustmentSubmitButton(
                     label = if (restore) R.string.course_v2_confirm_restore else R.string.course_v2_confirm_undo,
-                    enabled = available, saving = saving, destructive = !restore,
+                    enabled = available,
+                    saving = saving,
+                    destructive = !restore,
+                    useCoursePalette = false,
                     onClick = {
                         // 沿用完整记录快照比较，撤销仍需单独确认并且只能提交一次。
                         if (confirmation == record && !saving) {
@@ -532,7 +933,9 @@ internal fun CourseAdjustmentRecordsDialog(
                             message = null
                             onUndo(record) { failure ->
                                 message = failure
-                                if (failure == null) confirmation = null
+                                if (failure == null) {
+                                    if (onUndoComplete == null) confirmation = null else onUndoComplete()
+                                }
                                 saving = false
                             }
                         }
@@ -544,7 +947,7 @@ internal fun CourseAdjustmentRecordsDialog(
         AnimatedContent(
             targetState = record,
             transitionSpec = {
-                DawnMotionTokens.horizontalStepTransform(targetState != null, reducedMotion).using(null)
+                DawnMotionTokens.cardStepTransform((targetState != null) == leftToRight, reducedMotion)
             },
             label = "adjustmentHistory",
         ) { shown ->
@@ -620,20 +1023,21 @@ private fun AdjustmentChoice(
 ) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(DawnDesignTokens.RadiusCard)
     Surface(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interaction,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).pressScale(interaction, enabled, 0.98f)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clip(shape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = rememberDawnPressIndication(inScrollableContainer = true),
+                role = if (isSelected != null) Role.RadioButton else Role.Button,
+                onClick = onClick,
+            )
             .semantics {
-                if (isSelected != null) {
-                    role = Role.RadioButton
-                    selected = isSelected
-                } else {
-                    role = Role.Button
-                }
+                if (isSelected != null) selected = isSelected
             },
-        shape = RoundedCornerShape(DawnDesignTokens.RadiusCard),
+        shape = shape,
         color = if (isSelected == true) scheme.primaryContainer else rememberDawnSurfacePalette().cardBackground,
         border = dawnCardBorder(),
     ) {
@@ -717,14 +1121,51 @@ private fun AdjustmentRecordCard(
     }
 }
 
-/** 保存或撤销中，用进度状态替代按钮文案并播报当前操作。 */
+/** 保存或撤销中，用进度状态替代按钮文案并播报当前操作；三态抽屉内复用冷色主按钮。 */
 @Composable
-private fun AdjustmentSubmitButton(label: Int, enabled: Boolean, saving: Boolean, destructive: Boolean, onClick: () -> Unit) {
+internal fun AdjustmentSubmitButton(
+    label: Int,
+    enabled: Boolean,
+    saving: Boolean,
+    destructive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    useCoursePalette: Boolean = true,
+) {
+    if (useCoursePalette) {
+        val status = stringResource(R.string.course_v2_working)
+        CourseSheetPrimaryButton(
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled && !saving,
+            destructive = destructive,
+        ) { contentColor ->
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    stringResource(label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = contentColor,
+                    modifier = if (saving) Modifier.alpha(0f).semantics { hideFromAccessibility() } else Modifier,
+                )
+                if (saving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp).semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            contentDescription = status
+                        },
+                        color = contentColor,
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+        }
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Button(
         onClick = onClick,
         enabled = enabled && !saving,
-        modifier = Modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
         else ButtonDefaults.buttonColors(),
     ) {
@@ -750,12 +1191,17 @@ private fun AdjustmentSubmitButton(label: Int, enabled: Boolean, saving: Boolean
 
 /** 错误消息使用礼貌播报，保留原有业务错误内容。 */
 @Composable
-private fun AdjustmentError(message: String) {
+private fun AdjustmentError(
+    message: String,
+    useCoursePalette: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val errorColor = if (useCoursePalette) rememberDawnCourseSheetPalette().danger else MaterialTheme.colorScheme.error
     Text(
         text = message,
-        color = MaterialTheme.colorScheme.error,
+        color = errorColor,
         style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
@@ -775,7 +1221,7 @@ private fun CourseOccurrenceOverride.kindResource(): Int = when {
 }
 
 /** 操作入口和表单标题使用相同的本地化文案。 */
-private fun CourseAdjustmentKind.titleResource(): Int = when (this) {
+internal fun CourseAdjustmentKind.titleResource(): Int = when (this) {
     CourseAdjustmentKind.STOP -> R.string.course_v2_stop_action
     CourseAdjustmentKind.ROOM -> R.string.course_v2_room_action
     CourseAdjustmentKind.MOVE -> R.string.course_v2_move_action

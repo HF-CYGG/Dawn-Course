@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="course_snap_step_weeks">选择周次</string>
+    <plurals name="course_snap_selected_weeks">
+        <item quantity="other">已选 %1$d 周</item>
+    </plurals>
+    <string name="course_snap_entry_week">第 %1$d 周，入口周</string>
+    <string name="course_snap_time_pending">待配置时间</string>
+</resources>
