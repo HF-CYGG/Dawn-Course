@@ -1,5 +1,6 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.domain.edusync.EduSyncReviewExpiredException
 import com.dawncourse.core.domain.edusync.EduSyncRun
 import org.junit.Assert.assertNull
 import androidx.security.crypto.EncryptedFile
@@ -402,6 +403,99 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun eduSyncRejectsStaleLocalRevisionAndOnlyMarksSuccessAfterCommittedEffects() = runBlocking {
+        val profileId = insertProfile("教务测试课表", 0)
+        val semesterId = insertSemester(profileId)
+        activateTestSemester(profileId, semesterId)
+        val profileUuid = requireNotNull(database.timetableProfileDao().getProfileById(profileId)).uuid
+        val scope = ScheduleScope(profileUuid, semesterId)
+        val vault = CredentialsRepositoryImpl(ApplicationProvider.getApplicationContext(), database.timetableProfileDao(),
+            database.semesterDao(), SemesterSelectionStore(failingDataStore))
+        val sync = EduSyncRepositoryImpl(database, mutationGate, vault, startupSnapshotRuntime, activeStore)
+        assertEquals(null, sync.observeActiveTarget(scope, SyncProviderType.ZF).first())
+        assertEquals(0, database.syncSourceBindingDao().countByProfile(profileId))
+        val bindingId = UUID.randomUUID().toString()
+        database.syncSourceBindingDao().insert(SyncSourceBindingEntity(bindingId, profileId, semesterId,
+            SyncProviderType.ZF.name, 1, 1))
+        val target = EduSyncTarget(scope, bindingId)
+        assertEquals(target, sync.observeActiveTarget(scope, SyncProviderType.ZF).first())
+        assertEquals(null, sync.observeActiveTarget(scope, SyncProviderType.QIDI).first())
+        val otherSemester = insertSemester(profileId)
+        database.timetableProfileDao().updateActiveSemesterId(profileId, otherSemester)
+        assertEquals(null, sync.observeActiveTarget(scope, SyncProviderType.ZF).first())
+        database.timetableProfileDao().updateActiveSemesterId(profileId, semesterId)
+        sync.pinRemoteTerm(target, "synthetic-term").getOrThrow()
+        val rows = listOf(EduSyncRemoteCourse(EduSyncRemoteKey("course-id", "schedule-id"),
+            course(0, 0, false).copy(name = "合成教务课").toDomain()))
+        val snapshot = verifiedEduSnapshot(target, rows)
+
+        val stale = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+        sync.reportStage(stale.id, EduSyncState.FETCHING).getOrThrow()
+        database.courseDao().insertCourse(course(semesterId, 0, false).copy(name = "独立课程", locallyEdited = true))
+        assertTrue(sync.acceptSnapshot(stale.id, snapshot).isFailure)
+        assertEquals(EduSyncState.VALIDATION_FAILED, sync.readRun(stale.id)?.state)
+        assertEquals(listOf("独立课程"), database.courseDao().getCoursesBySemesterOnce(semesterId).map { it.name })
+
+        val current = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+        assertTrue(sync.acknowledgeEffects(current.id).isFailure)
+        sync.reportStage(current.id, EduSyncState.FETCHING).getOrThrow()
+        val result = sync.acceptSnapshot(current.id, snapshot).getOrThrow()
+        assertEquals(EduSyncState.NOTIFYING, result.state)
+        assertEquals(1, result.appliedCount)
+        assertEquals(setOf("独立课程", "合成教务课"), database.courseDao().getCoursesBySemesterOnce(semesterId).map { it.name }.toSet())
+        val dao = database.eduSyncDao()
+        val committed = requireNotNull(dao.run(current.id))
+        // 两条旧记录排序在真实任务之前。批量上限为一时仍要返回后面的有效任务。
+        val invalidProofId = "00000000-0000-0000-0000-000000000001"
+        val oldCredentialId = "00000000-0000-0000-0000-000000000002"
+        dao.insertRun(committed.copy(id = invalidProofId, committedRevision = null))
+        dao.insertRun(committed.copy(id = oldCredentialId, credentialGeneration = "synthetic-old-generation"))
+        val restarted = EduSyncRepositoryImpl(database, mutationGate, vault, startupSnapshotRuntime, activeStore)
+        assertEquals(listOf(current.id), restarted.pendingNotificationRunIds(1).getOrThrow())
+        assertEquals(EduSyncState.CANCELED, restarted.readRun(invalidProofId)?.state)
+        assertEquals(EduSyncInvalidation.TARGET_CHANGED, restarted.readRun(invalidProofId)?.invalidation)
+        assertEquals(EduSyncState.CANCELED, restarted.readRun(oldCredentialId)?.state)
+        assertEquals(EduSyncInvalidation.AUTHORIZATION_CHANGED, restarted.readRun(oldCredentialId)?.invalidation)
+        assertEquals(null, dao.run(oldCredentialId)?.remoteTermKey)
+        assertTrue(restarted.acknowledgeEffects(invalidProofId).isFailure)
+        assertEquals(EduSyncState.NOTIFYING, restarted.verifyEffectLease(current.id).getOrThrow().state)
+        assertEquals(EduSyncState.SUCCESS, restarted.acknowledgeEffects(current.id).getOrThrow().state)
+        assertEquals(EduSyncState.SUCCESS, restarted.acknowledgeEffects(current.id).getOrThrow().state)
+        assertTrue(restarted.pendingNotificationRunIds(1).getOrThrow().isEmpty())
+
+        val weak = EduSyncRemoteCourse(null, course(0, 0, false).copy(name = "合成弱标识课程").toDomain())
+        val weakSnapshot = verifiedEduSnapshot(target, rows + weak)
+        val weakRun = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+        sync.reportStage(weakRun.id, EduSyncState.FETCHING).getOrThrow()
+        assertEquals(EduSyncState.CONFLICT_PENDING, sync.acceptSnapshot(weakRun.id, weakSnapshot).getOrThrow().state)
+        val change = sync.readReview(weakRun.id).getOrThrow().changes.single()
+        assertEquals(1, sync.applyReview(weakRun.id, mapOf(change.id to EduSyncReviewDecision.ADOPT_REMOTE)).getOrThrow().appliedCount)
+        val toEdit = database.courseDao().getCoursesBySemesterOnce(semesterId).single { it.name == weak.course.name }
+        database.courseDao().updateCourse(toEdit.copy(location = "已手改", locallyEdited = true))
+        val repeated = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+        sync.reportStage(repeated.id, EduSyncState.FETCHING).getOrThrow()
+        assertEquals(EduSyncState.NO_CHANGES, sync.acceptSnapshot(repeated.id, weakSnapshot).getOrThrow().state)
+        assertEquals(1, database.courseDao().getCoursesBySemesterOnce(semesterId).count { it.name == weak.course.name })
+
+        val nextWeak = weak.copy(course = weak.course.copy(name = "需要重新审阅"))
+        val staleReview = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+        sync.reportStage(staleReview.id, EduSyncState.FETCHING).getOrThrow()
+        assertEquals(EduSyncState.CONFLICT_PENDING, sync.acceptSnapshot(staleReview.id,
+            verifiedEduSnapshot(target, rows + weak + nextWeak)).getOrThrow().state)
+        assertEquals(null, sync.observeHistory(target).first().single { it.id == staleReview.id }.invalidation)
+        val pending = sync.readReview(staleReview.id).getOrThrow().changes.single()
+        database.courseDao().updateCourse(toEdit.copy(location = "审阅后又编辑", locallyEdited = true))
+        assertEquals(EduSyncInvalidation.REVIEW_EXPIRED,
+            sync.observeHistory(target).first().single { it.id == staleReview.id }.invalidation)
+        assertEquals(null, sync.readRun(staleReview.id)?.invalidation)
+        val rejected = sync.applyReview(staleReview.id, mapOf(pending.id to EduSyncReviewDecision.ADOPT_REMOTE)).exceptionOrNull()
+        assertTrue(rejected is EduSyncReviewExpiredException)
+        assertEquals(EduSyncInvalidation.REVIEW_EXPIRED, sync.readRun(staleReview.id)?.invalidation)
+        assertEquals(null, database.eduSyncDao().run(staleReview.id)?.reviewJson)
+        assertTrue(sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow().id != staleReview.id)
+    }
+
+    @Test
     fun profileCredentialRotationRevokesOtherSemestersBeforeTheyCanEnqueueAndClearPurgesTheirDrafts() = runBlocking {
         val profile = insertProfile("多学期教务", 0)
         val profileUuid = requireNotNull(database.timetableProfileDao().getProfileById(profile)).uuid
@@ -465,6 +559,29 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             assertEquals(null, database.eduSyncDao().run(beforeRebind.id)?.reviewJson)
             assertEquals(EduSyncState.SUCCESS, sync.readRun(initial.id)?.state)
             assertTrue(sync.acceptSnapshot(pending.id, verifiedEduSnapshot(target, listOf(strong, weak))).isFailure)
+
+            sync.pinRemoteTerm(target, "synthetic-term").getOrThrow()
+            val current = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+            assertTrue(current.lease.credentialGeneration != initial.lease.credentialGeneration)
+            sync.reportStage(current.id, EduSyncState.FETCHING).getOrThrow()
+            sync.acceptSnapshot(current.id, verifiedEduSnapshot(target, listOf(strong, weak))).getOrThrow()
+            // 模拟备份替换的原事务，即使绑定 UUID 被原样插回，旧审阅也必须失效。
+            database.withTransaction {
+                database.syncSourceBindingDao().deleteBySemester(targetSemester)
+                database.syncSourceBindingDao().insert(binding)
+            }
+            assertEquals(null, database.eduSyncDao().source(binding.sourceBindingId))
+            assertEquals(null, database.eduSyncDao().run(current.id)?.reviewJson)
+            assertTrue(sync.enqueue(target, EduSyncMode.FOREGROUND).isFailure)
+
+            sync.pinRemoteTerm(target, "synthetic-term").getOrThrow()
+            val beforeClear = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+            sync.reportStage(beforeClear.id, EduSyncState.FETCHING).getOrThrow()
+            sync.acceptSnapshot(beforeClear.id, verifiedEduSnapshot(target, listOf(strong, weak))).getOrThrow()
+            // Settings 全量清除先直调凭据仓库，再清全量学期。
+            OperationalCredentialsRepository(vault, database, mutationGate).clearCredentials(profile)
+            assertEquals(null, database.eduSyncDao().source(binding.sourceBindingId))
+            assertEquals(null, database.eduSyncDao().run(beforeClear.id)?.reviewJson)
             assertTrue(localCoordinator.saveCredentialsAndRebindIfActive(profile, credential) is CredentialBindingMutationResult.Success)
             val currentUnbind = requireNotNull(localCoordinator.readCredentialUnbindRevision(profile, SyncProviderType.ZF))
             assertTrue(localCoordinator.clearCredentialsAndUnbindIfActive(profile, SyncProviderType.QIDI, currentUnbind)
@@ -479,6 +596,9 @@ class ProfileSelectionCoordinatorInstrumentedTest {
                 is CredentialBindingMutationResult.Success)
             assertEquals(null, vault.getCredentials(profile))
             assertEquals(0, database.syncSourceBindingDao().countByProfile(profile))
+            localCoordinator.deleteAllSemesters()
+            assertEquals(null, database.eduSyncDao().run(beforeClear.id))
+            assertEquals(null, database.eduSyncDao().run(initial.id))
         } finally {
             vault.clearCredentials(profile)
         }
