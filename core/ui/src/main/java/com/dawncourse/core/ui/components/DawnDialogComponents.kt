@@ -467,7 +467,11 @@ fun DawnEasedBottomBar(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val background = rememberDawnSurfacePalette().pageBackground
+    val background = if (LocalDawnToolsAppearance.current) {
+        rememberDawnSettingsSurfacePalette().page
+    } else {
+        rememberDawnSurfacePalette().pageBackground
+    }
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.fillMaxWidth().height(24.dp).background(
