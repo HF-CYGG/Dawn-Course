@@ -838,10 +838,22 @@ internal fun GenericTimetableDialog(
         ) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { DirectorySheetHandle() }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.review_v2_choose_system), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Clear, stringResource(R.string.directory_close)) }
+                Text(
+                    stringResource(R.string.review_v2_choose_system),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.onSurface,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Clear, stringResource(R.string.directory_close), tint = palette.onSurface)
+                }
             }
-            Surface(onClick = onSmart, shape = RoundedCornerShape(DawnDesignTokens.RadiusLarge), color = palette.inset) {
+            Surface(
+                onClick = onSmart,
+                shape = RoundedCornerShape(DawnDesignTokens.RadiusLarge),
+                color = palette.inset,
+                contentColor = palette.onSurface,
+            ) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Rounded.TipsAndUpdates, null, Modifier.size(36.dp), tint = scheme.primary)
                     Column(Modifier.weight(1f)) {
@@ -850,7 +862,11 @@ internal fun GenericTimetableDialog(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(stringResource(R.string.directory_smart), style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
+                            Text(
+                                stringResource(R.string.directory_smart),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.onSurface,
+                            )
                             ImportRecommendation()
                         }
                         Text(stringResource(R.string.directory_smart_hint), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
@@ -864,19 +880,24 @@ internal fun GenericTimetableDialog(
                         TimetableHtmlProvider.QIANGZHI -> R.string.directory_qiangzhi
                         TimetableHtmlProvider.KINGOSOFT -> R.string.directory_kingosoft
                     }
-                    DirectoryProviderRow(stringResource(title), stringResource(R.string.directory_provider_hint)) { onChoose(provider) }
+                    DirectoryProviderRow(
+                        stringResource(title), stringResource(R.string.directory_provider_hint), palette.onSurface,
+                    ) { onChoose(provider) }
                     ImportGroupDivider(start = 14.dp)
                 }
-                DirectoryProviderRow(stringResource(R.string.directory_shuwei), stringResource(R.string.directory_shuwei_hint), onSmart)
+                DirectoryProviderRow(
+                    stringResource(R.string.directory_shuwei), stringResource(R.string.directory_shuwei_hint),
+                    palette.onSurface, onSmart,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun DirectoryProviderRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun DirectoryProviderRow(title: String, subtitle: String, contentColor: Color, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = contentColor)
         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
