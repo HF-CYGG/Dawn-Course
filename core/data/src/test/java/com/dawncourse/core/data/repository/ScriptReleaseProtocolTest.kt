@@ -28,6 +28,22 @@ class ScriptReleaseProtocolTest {
     val temporaryFolder = TemporaryFolder()
 
     @Test
+    fun `校级云修复只接受签名声明的同校同系统轨道`() {
+        val manifest = checkNotNull(verifyCompact(document("manifest"), ScriptSignedDocument.MANIFEST))
+        val bundle = checkNotNull(verifyCompact(document("bundle"), ScriptSignedDocument.BUNDLE))
+        val repair = descriptor(manifest.getAsJsonArray("scripts")[0].asJsonObject)
+        val school = repair.scopeId
+        val system = repair.schoolSystemType
+        assertTrue(isSchoolRepairDescriptor(repair, school, system))
+        assertFalse(isSchoolRepairDescriptor(repair, "other-school", system))
+        assertFalse(isSchoolRepairDescriptor(repair, school, "QIDI"))
+        assertFalse(isSchoolRepairDescriptor(repair.copy(schoolIds = listOf(school, "other-school")), school, system))
+        assertFalse(isSchoolRepairDescriptor(repair.copy(scriptKey = "different"), school, system))
+        assertTrue(matchesSchoolParserTrack(bundle, repair.scriptKey, system))
+        assertFalse(matchesSchoolParserTrack(bundle, repair.scriptKey, "QIDI"))
+    }
+
+    @Test
     fun `Node 紧凑 manifest 和 bundle 使用同一信任公钥验签且成功绑定 pin 发布轨道`() {
         val manifest = checkNotNull(verifyCompact(document("manifest"), ScriptSignedDocument.MANIFEST))
         val bundle = checkNotNull(verifyCompact(document("bundle"), ScriptSignedDocument.BUNDLE))

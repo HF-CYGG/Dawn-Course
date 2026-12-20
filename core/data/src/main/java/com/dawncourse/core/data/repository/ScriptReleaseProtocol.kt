@@ -107,7 +107,26 @@ internal fun matchesSystemParserTrack(payload: JsonObject, expectedKey: String):
         payload.string("scriptKey") == expectedKey && expectedKey == "parser/parsers/$name/system/$system"
 }
 
-/** 验证发布包及其依赖声明。现行依赖字段未证明作用域，共用工具只执行 APK 副本。 */
+/** 校级 registry 在脚本键之外按教务类型隔离发布轨道。 */
+internal fun matchesSchoolParserTrack(payload: JsonObject, expectedKey: String, system: String): Boolean {
+    val name = payload.string("name") ?: return false
+    val school = payload.string("scopeId") ?: return false
+    return safeScriptSegment(name) && school.isNotBlank() && system != "UNKNOWN" &&
+        payload.string("targetType") == "parser" && payload.string("category") == "parsers" &&
+        payload.string("scopeKind") == "school" && payload.string("schoolSystemType") == system &&
+        payload.string("scriptKey") == expectedKey && expectedKey == "parser/parsers/$name/school/$school"
+}
+
+/** 校级修复的 manifest 必须明确绑定已授权目录的学校和教务类型。 */
+internal fun isSchoolRepairDescriptor(descriptor: RemoteScriptDescriptor, school: String, system: String): Boolean =
+    school.isNotBlank() && system != "UNKNOWN" && descriptor.targetType == "parser" &&
+        descriptor.category == "parsers" && descriptor.scopeKind == "school" &&
+        descriptor.scopeId == school && descriptor.schoolSystemType == system &&
+        descriptor.schoolIds.all { it == school } && descriptor.schoolSystemTypes.all { it == system } &&
+        descriptor.scriptKey == "parser/parsers/${descriptor.name}/school/$school" &&
+        descriptor.dependencies.all { it.category == "parsers" && it.name == COMMON_PARSER_UTILS_NAME }
+
+/** 验证发布包及其依赖声明，旧无作用域包沿用随包工具。 */
 internal fun verifyScopedParserBundle(
     raw: String,
     rsa: ScriptRsaSignature,
