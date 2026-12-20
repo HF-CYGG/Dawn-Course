@@ -70,6 +70,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -254,9 +255,8 @@ class ImportViewModel @Inject constructor(
     private val getEduFingerprintCatalog: GetEduFingerprintCatalogUseCase,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ImportUiState(
-        lastBatchId = lastImportBatch(application),
-    ).withReviewSourceDate())
+    private val batchAccess = importBatchAccess(application)
+    private val _uiState = MutableStateFlow(ImportUiState().withReviewSourceDate())
     val uiState = _uiState.asStateFlow()
 
     /** 起迪同步持有独立本地解析任务，页面离开时只撤销同一令牌的消费权。 */
@@ -305,6 +305,11 @@ class ImportViewModel @Inject constructor(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             runSuspendCatching { diagnosticSampleRepository.cleanupExpired() }
+        }
+        viewModelScope.launch {
+            batchAccess.latestBatchId.collect { batchId ->
+                _uiState.update { it.copy(lastBatchId = batchId) }
+            }
         }
         viewModelScope.launch {
             val lastImportUrl = runSuspendCatching {
@@ -1125,10 +1130,10 @@ class ImportViewModel @Inject constructor(
         }
         _uiState.update { it.copy(isLoading = true, pendingChanges = null) }
         viewModelScope.launch {
-            val result = runSuspendCatching { importCommitRepository.commitChanges(preview, selectedIds) }
+            val result = runSuspendCatching { batchAccess.commitChanges(importCommitRepository, preview, selectedIds) }
                 .getOrElse { ImportChangeResult.Rejected("导入失败，请重试") }
             when (result) {
-                is ImportChangeResult.Committed -> finishImport(result.batchId, "已应用 ${result.changedCourseCount} 项变更")
+                is ImportChangeResult.Committed -> finishImport("已应用 ${result.changedCourseCount} 项变更")
                 ImportChangeResult.NoChanges -> _uiState.update { it.copy(isLoading = false, resultText = "未应用任何变更") }
                 is ImportChangeResult.Rejected -> _uiState.update {
                     it.copy(isLoading = false, resultText = "导入失败，请重新检查目标并预览差异")
@@ -1144,18 +1149,16 @@ class ImportViewModel @Inject constructor(
         if (state.isLoading) return
         _uiState.update { it.copy(isLoading = true) }
         viewModelScope.launch {
-            when (runSuspendCatching { importCommitRepository.undo(batch) }
+            when (runSuspendCatching { batchAccess.undoLatest(importCommitRepository, batch) }
                 .getOrElse { ImportChangeResult.Rejected("撤销失败") }) {
                 is ImportChangeResult.Committed -> {
-                    clearLastImportBatch(application, batch)
                     _uiState.update { it.copy(
-                        isLoading = false, lastBatchId = null, commitFinished = false, resultText = "已撤销上次导入",
+                        isLoading = false, commitFinished = false, resultText = "已撤销上次导入",
                     ) }
                     broadcastImportChange(application)
                 }
                 ImportChangeResult.NoChanges -> {
-                    clearLastImportBatch(application, batch)
-                    _uiState.update { it.copy(isLoading = false, lastBatchId = null, resultText = "此导入批次已不可用") }
+                    _uiState.update { it.copy(isLoading = false, resultText = "此导入批次已不可用") }
                 }
                 is ImportChangeResult.Rejected -> _uiState.update {
                     it.copy(isLoading = false, resultText = "无法撤销上次导入，课表可能已有后续修改")
@@ -1310,13 +1313,13 @@ class ImportViewModel @Inject constructor(
     private fun commitNewDestination(request: ImportCommitRequest) {
         _uiState.update { it.copy(isLoading = true) }
         viewModelScope.launch {
-            val result = runSuspendCatching { importCommitRepository.commit(request) }
+            val result = runSuspendCatching { batchAccess.commit(importCommitRepository, request) }
                 .getOrElse { ImportCommitResult.Rejected(importOperationFailureText()) }
             when (result) {
                 is ImportCommitResult.Success -> {
                     val pendingTimes = if (request.initialSectionTimes.isNullOrEmpty()) "，学期作息待配置" else ""
                     val message = "已导入 ${result.committedCourseCount} 条课程$pendingTimes"
-                    finishImport(result.batchId, message)
+                    finishImport(message)
                 }
                 is ImportCommitResult.Rejected -> _uiState.update {
                     it.copy(isLoading = false, resultText = "导入失败，请检查目标与课程后重试")
@@ -1328,12 +1331,11 @@ class ImportViewModel @Inject constructor(
         }
     }
 
-    private fun finishImport(batchId: String?, message: String) {
-        if (batchId != null) saveLastImportBatch(application, batchId)
+    private fun finishImport(message: String) {
         _uiState.update {
             it.copy(
                 isLoading = false, pendingChanges = null, resultText = message,
-                lastBatchId = batchId, commitFinished = true,
+                commitFinished = true,
             )
         }
         broadcastImportChange(application)

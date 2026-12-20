@@ -120,6 +120,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.ImportApplyMode
 import com.dawncourse.core.domain.model.ImportChangePreview
@@ -372,6 +373,7 @@ fun QidiAutoSyncScreen(
     var syncNotice by remember { mutableStateOf<QidiSyncNotice?>(null) }
     var showImportSupport by remember { mutableStateOf(false) }
     var undoFeedbackRes by remember { mutableStateOf<Int?>(null) }
+    val latestBatchId by viewModel.latestSyncBatchId.collectAsStateWithLifecycle()
     val autoUpdateSupported = provider == SyncProviderType.ZF
     var pageStatePollingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var selectableOptionsFetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -1330,16 +1332,23 @@ fun QidiAutoSyncScreen(
             )
         }
         appliedSync?.let { result ->
+            val canUndo = latestBatchId == result.batchId
             DawnActionDialog(
                 onDismissRequest = { if (!loading) onFinish() },
                 title = stringResource(R.string.qidi_progress_sync_complete),
                 isSaving = loading,
                 actions = { enabled ->
-                    TextButton(enabled = enabled, onClick = {
+                    TextButton(enabled = enabled && canUndo, onClick = {
+                        if (loading || appliedSync?.batchId != result.batchId ||
+                            viewModel.latestSyncBatchId.value != result.batchId ||
+                            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        ) return@TextButton
+                        loading = true
                         scope.launch {
                             val action = runQidiUiAction(setBusy = { loading = it }) {
                                 viewModel.undoSyncChanges(result.batchId)
                             }.getOrNull()
+                            if (appliedSync?.batchId != result.batchId) return@launch
                             when (action) {
                                 is ImportChangeResult.Committed -> {
                                     appliedSync = null
@@ -1354,7 +1363,7 @@ fun QidiAutoSyncScreen(
                     Button(onClick = onFinish, enabled = enabled) { Text(stringResource(R.string.qidi_done)) }
                 },
             ) {
-                val feedback = undoFeedbackRes
+                val feedback = undoFeedbackRes ?: R.string.qidi_undo_unavailable.takeUnless { canUndo || loading }
                 val message = if (feedback != null) stringResource(feedback)
                 else stringResource(R.string.qidi_changes_applied, result.changedCourseCount)
                 Text(
@@ -2799,6 +2808,9 @@ class QidiSyncViewModel @Inject constructor(
     private val semesterRepository: SemesterRepository,
     private val syncSourceBindingRepository: com.dawncourse.core.domain.repository.SyncSourceBindingRepository,
 ) : androidx.lifecycle.ViewModel() {
+    private val batchAccess = importBatchAccess(application)
+    internal val latestSyncBatchId = batchAccess.latestBatchId
+
     /** 首次使用时捕获固定写入目标，切换课表后不改写新 Profile。 */
     private var capturedTarget: QidiSyncTarget? = null
 
@@ -2893,16 +2905,12 @@ class QidiSyncViewModel @Inject constructor(
         selected: Set<Int>,
         owner: QidiExtractionOwner,
     ): ImportChangeResult =
-        importCommitRepository.commitChanges(preview, selected, isCurrent = { owner.isActive }).also { result ->
-            if (result is ImportChangeResult.Committed) {
-                saveLastImportBatch(application, result.batchId)
-                broadcastImportChange(application)
-            }
+        batchAccess.commitChanges(importCommitRepository, preview, selected) { owner.isActive }.also { result ->
+            if (result is ImportChangeResult.Committed) broadcastImportChange(application)
         }
 
     suspend fun undoSyncChanges(batchId: String): ImportChangeResult =
-        importCommitRepository.undo(batchId).also { result ->
-            if (result !is ImportChangeResult.Rejected) clearLastImportBatch(application, batchId)
+        batchAccess.undoLatest(importCommitRepository, batchId).also { result ->
             if (result is ImportChangeResult.Committed) broadcastImportChange(application)
         }
 
