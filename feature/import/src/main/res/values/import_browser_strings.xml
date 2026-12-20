@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="import_browser_exit">退出网页</string>
+    <string name="import_browser_back_at_root">已到网页起始页。如需离开，请点左上角的“退出网页”。</string>
     <string name="import_browser_mode">浏览模式</string>
     <string name="import_browser_mode_auto">自动</string>
     <string name="import_browser_mode_desktop">电脑版</string>

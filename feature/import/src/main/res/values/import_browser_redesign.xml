@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_browser_menu">浏览器选项</string>
+    <string name="import_browser_stop">停止加载</string>
+    <string name="import_browser_stopped">已停止加载，可刷新当前页面。</string>
+    <string name="import_browser_invalid_url">请输入有效的教务网址。</string>
+    <string name="import_browser_school_https">学校入口仅支持 HTTPS 页面。</string>
+    <string name="import_browser_expand_dock">展开提取栏</string>
+    <string name="import_browser_collapse_dock">收起提取栏</string>
+    <string name="import_browser_hide_dock">隐藏提取栏</string>
+    <string name="import_browser_show_dock">显示提取栏</string>
+    <string name="import_browser_mode_reset">恢复自动模式</string>
+    <string name="import_browser_waiting">请打开个人课表</string>
+    <string name="import_browser_detected">已识别课表</string>
+    <string name="import_browser_extract">提取课表</string>
+    <string name="import_browser_extracting">正在解析…</string>
+    <string name="import_browser_extracted">已提取 ✓</string>
+    <string name="import_browser_help_title">课表提取排查</string>
+    <string name="import_browser_help_steps">1. 登录学校教务系统。\n2. 打开个人课表，优先选择学期课表。\n3. 等页面加载完成后提取。</string>
+    <string name="import_browser_help_open">排查已展开</string>
+    <string name="import_browser_help_closed">打开排查</string>
+    <string name="import_browser_force_extract">仍尝试提取</string>
+</resources>

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="import_browser_exit">Exit webpage</string>
+    <string name="import_browser_back_at_root">This is the first page. Tap Exit webpage at the top left to leave.</string>
     <string name="import_browser_mode">Browsing mode</string>
     <string name="import_browser_mode_auto">Automatic</string>
     <string name="import_browser_mode_desktop">Desktop</string>
