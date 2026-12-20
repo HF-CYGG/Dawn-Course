@@ -1043,8 +1043,6 @@ private fun WebViewStep(
     var committedAddress by remember { mutableStateOf<WebAddressObservation?>(null) }
     var finishedSecureAddress by remember { mutableStateOf<WebAddressObservation?>(null) }
     var pageLoadFailed by remember { mutableStateOf(false) }
-    var showNoDataDialog by remember { mutableStateOf(false) }
-    var pendingHtmlForExport by remember { mutableStateOf("") }
     var pageEpoch by remember { mutableIntStateOf(0) }
     var showGenericFallback by remember { mutableStateOf(false) }
     class ExtractionRequest(val document: ImportBrowserDocument, val fromDiagnosticRetry: Boolean)
@@ -1199,35 +1197,6 @@ private fun WebViewStep(
         }
     }
     val noDataMessage = "未识别到课程数据。请确认：\n1. 已登录教务系统\n2. 位于个人课表页面\n3. 页面已完全加载"
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri: Uri? ->
-        if (uri == null || !ownsBrowser()) {
-            pendingHtmlForExport = ""
-            return@rememberLauncherForActivityResult
-        }
-        // ActivityResult 回调返回后先冻结本次内容，避免异步 IO 读到已清空的 Compose state。
-        val contentToExport = pendingHtmlForExport
-        pendingHtmlForExport = ""
-        coroutineScope.launch {
-            if (!ownsBrowser()) return@launch
-            val exported = runSuspendCatching {
-                withContext(Dispatchers.IO) {
-                    val stream = context.contentResolver.openOutputStream(uri) ?: return@withContext false
-                    stream.use { output -> output.write(contentToExport.toByteArray()) }
-                    true
-                }
-            }.getOrDefault(false)
-            if (ownsBrowser()) {
-                Toast.makeText(
-                    context,
-                    context.getString(if (exported) R.string.import_v2_export_success else R.string.import_v2_export_write_error),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
-
     fun normalizeUrl(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return null
@@ -1244,12 +1213,6 @@ private fun WebViewStep(
             if (normalized != browserAddress && (displayed == null || displayed.url != browser?.url)) {
                 browserAddress = normalized
             }
-        }
-    }
-
-    LaunchedEffect(uiState.resultText) {
-        if (ownsBrowser() && uiState.resultText == noDataMessage) {
-            showNoDataDialog = true
         }
     }
 
@@ -1306,61 +1269,6 @@ private fun WebViewStep(
         }
     }
 
-    if (active && showNoDataDialog) {
-        DawnActionDialog(
-            onDismissRequest = { showNoDataDialog = false },
-            title = stringResource(R.string.import_v2_diagnostic_title),
-            actions = { available ->
-                TextButton(onClick = { showNoDataDialog = false }, enabled = available) {
-                    Text(stringResource(R.string.import_v2_close))
-                }
-                Button(
-                    enabled = available,
-                    onClick = export@{
-                        if (!ownsBrowser() || !showNoDataDialog) return@export
-                        val current = webView ?: return@export
-                        val url = current.url ?: return@export
-                        val document = ImportBrowserDocument(current, pageEpoch, url)
-                        showNoDataDialog = false
-                        coroutineScope.launch {
-                            val html = runSuspendCatching {
-                                parseJavascriptResult(evaluateWebViewScript(current, cloudVisibleTimetableScript, isCurrent = {
-                                    currentDocument(document)
-                                }))
-                            }.getOrElse {
-                                if (ownsBrowser()) Toast.makeText(context, context.getString(R.string.import_v2_page_read_error), Toast.LENGTH_SHORT).show()
-                                return@launch
-                            }
-                            if (!currentDocument(document)) return@launch
-                            if (html.isBlank()) {
-                                Toast.makeText(context, context.getString(R.string.import_v2_no_visible_schedule), Toast.LENGTH_SHORT).show()
-                                return@launch
-                            }
-                            val sanitized = try {
-                                buildSanitizedDiagnosticExport(html)
-                            } catch (_: Exception) {
-                                Toast.makeText(context, context.getString(R.string.import_v2_export_limit), Toast.LENGTH_SHORT).show()
-                                return@launch
-                            }
-                            if (sanitized.isBlank()) {
-                                Toast.makeText(context, context.getString(R.string.import_v2_no_exportable_schedule), Toast.LENGTH_SHORT).show()
-                                return@launch
-                            }
-                            pendingHtmlForExport = sanitized
-                            try {
-                                exportLauncher.launch("dawn_diagnostic_sanitized.txt")
-                            } catch (_: Exception) {
-                                pendingHtmlForExport = ""
-                                Toast.makeText(context, context.getString(R.string.import_v2_export_picker_error), Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                ) { Text(stringResource(R.string.import_v2_export_sanitized)) }
-            },
-        ) {
-            Text(stringResource(R.string.import_v2_diagnostic_body))
-        }
-    }
     fun reloadDocument() {
         if (!ownsBrowser()) return
         awaitHintNavigation(webView?.url)

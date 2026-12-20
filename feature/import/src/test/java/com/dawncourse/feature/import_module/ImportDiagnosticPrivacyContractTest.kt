@@ -54,14 +54,17 @@ class ImportDiagnosticPrivacyContractTest {
         assertTrue(parser.contains("isCurrent = stillCurrent"))
     }
 
-    /** 手动诊断导出必须先调用共享脱敏器，不能把 WebView 原文直接交给 SAF。 */
     @Test
-    fun manualExport_usesSanitizedCopy() {
+    fun browserDiagnosticSheetKeepsHelpAndCurrentDocumentRetryWithoutExport() {
         val source = sourceFile("ImportScreen.kt")
-
-        assertTrue(source.contains("buildSanitizedDiagnosticExport(html)"))
-        assertTrue(source.contains("pendingHtmlForExport = sanitized"))
-        assertFalse(source.contains("pendingHtmlForExport = html"))
+        val browser = source.substringAfter("private fun WebViewStep(")
+            .substringBefore("private fun ImportAddressField(")
+        val diagnostic = browser.substringAfter("diagnosticDocument?.takeIf").substringBefore("val qiangZhiBaseUrl")
+        assertTrue(diagnostic.contains("R.string.import_browser_help_steps"))
+        assertTrue(diagnostic.contains("if (requestedExtraction == null && retryAction() == retry)"))
+        assertTrue(diagnostic.contains("requestExtraction(document, fromDiagnosticRetry = true)"))
+        assertFalse(browser.contains("pendingHtmlForExport"))
+        assertFalse(browser.contains("cloudVisibleTimetableScript"))
     }
 
     /** 默认诊断落盘与 LLM 上传只接受 typed 脱敏样本。 */
