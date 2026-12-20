@@ -1,23 +1,34 @@
 package com.dawncourse.feature.timetable
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.dawncourse.core.ui.components.dawnModalDismissGesture
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.horizontalScroll
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,8 +66,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,7 +74,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -90,7 +98,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -234,6 +241,9 @@ fun CourseEditorScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val hasNonEmptyWeeks = timeSlots.isNotEmpty() && timeSlots.all { it.selectedWeeks.isNotEmpty() }
 
+    val windowInfo = LocalWindowInfo.current
+    val hostView = LocalView.current
+    val keyboard = LocalSoftwareKeyboardController.current
     if (conflictPrompt != null) {
         DawnActionDialog(
             onDismissRequest = onConflictDismissed,
@@ -251,7 +261,27 @@ fun CourseEditorScreen(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
-                title = { Text(if (course == null) stringResource(R.string.timetable_add_course) else stringResource(R.string.course_editor_edit_title)) },
+                title = {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .dawnModalDismissGesture(enabled = !saving && conflictPrompt == null) {
+                                if (!windowInfo.isWindowFocused || saving || conflictPrompt != null) {
+                                    return@dawnModalDismissGesture
+                                }
+                                // 与系统返回一致，键盘可见时本次松手只收键盘并保留草稿。
+                                val imeVisible = ViewCompat.getRootWindowInsets(hostView)
+                                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                                if (imeVisible) keyboard?.hide() else onBackClick()
+                            },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            stringResource(if (course == null) R.string.timetable_add_course else R.string.course_editor_edit_title),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBackClick, enabled = !saving) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.timetable_back))
@@ -554,97 +584,92 @@ private fun TimeSlotSection(
     }
 }
 
-/** 基本信息区。宽度不足时将地点和教师输入分行。 */
+/** 基本信息按整行展示，保留编辑入口已有的简称写入范围。 */
 @Composable
 private fun BasicInfoSection(
     name: String,
     onNameChange: (String) -> Unit,
-    shortName: String?,
-    onShortNameChange: (String) -> Unit,
-    shortNameEnabled: Boolean,
     location: String,
     onLocationChange: (String) -> Unit,
     teacher: String,
     onTeacherChange: (String) -> Unit,
+    shortName: String?,
+    onShortNameChange: (String) -> Unit,
+    shortNameEnabled: Boolean,
     onDone: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium)
-    val reducedMotion = LocalReducedMotion.current
-    val locationField: @Composable (Modifier) -> Unit = { modifier ->
-        OutlinedTextField(
-            value = location,
-            onValueChange = onLocationChange,
-            label = { Text(stringResource(R.string.course_editor_location)) },
-            placeholder = { Text(stringResource(R.string.course_editor_location_example)) },
-            modifier = modifier,
-            singleLine = true,
-            shape = shape,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(20.dp)) },
-        )
-    }
-    val teacherField: @Composable (Modifier) -> Unit = { modifier ->
-        OutlinedTextField(
-            value = teacher,
-            onValueChange = onTeacherChange,
-            label = { Text(stringResource(R.string.course_editor_teacher)) },
-            placeholder = { Text(stringResource(R.string.course_editor_optional)) },
-            modifier = modifier,
-            singleLine = true,
-            shape = shape,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onDone() }),
-            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(20.dp)) },
-        )
-    }
+    val shortNameFocus = remember { FocusRequester() }
+    val locationFocus = remember { FocusRequester() }
+    val teacherFocus = remember { FocusRequester() }
     DawnSectionCard(title = stringResource(R.string.course_editor_basic_info), icon = Icons.Default.Edit) {
-        OutlinedTextField(
-            value = name,
-            onValueChange = onNameChange,
-            label = { Text(stringResource(R.string.course_editor_name)) },
-            placeholder = { Text(stringResource(R.string.course_editor_name_example)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            shape = shape,
-            textStyle = MaterialTheme.typography.bodyLarge,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-            trailingIcon = {
-                AnimatedVisibility(
-                    visible = name.isNotEmpty(),
-                    enter = editorControlEnter(reducedMotion),
-                    exit = editorControlExit(reducedMotion),
-                ) {
-                    IconButton(onClick = { onNameChange("") }, enabled = name.isNotEmpty()) {
-                        Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.timetable_clear))
+        Column {
+            EditorTextRow(name, onNameChange, stringResource(R.string.course_editor_name),
+                stringResource(R.string.course_editor_name_example), clearable = true,
+                capitalization = KeyboardCapitalization.Sentences,
+                nextFocus = if (shortName != null && shortNameEnabled) shortNameFocus else locationFocus)
+            HorizontalDivider(thickness = DawnDesignTokens.ListHairline, color = rememberDawnSettingsSurfacePalette().divider)
+            if (shortName != null) {
+                EditorTextRow(shortName, onShortNameChange, stringResource(R.string.course_v2_short_name_optional),
+                    stringResource(R.string.course_v2_short_help), enabled = shortNameEnabled,
+                    focusRequester = shortNameFocus, nextFocus = locationFocus)
+                HorizontalDivider(thickness = DawnDesignTokens.ListHairline, color = rememberDawnSettingsSurfacePalette().divider)
+            }
+            EditorTextRow(location, onLocationChange, stringResource(R.string.course_editor_location),
+                stringResource(R.string.course_editor_location_example), singleLine = false,
+                focusRequester = locationFocus, nextFocus = teacherFocus)
+            HorizontalDivider(thickness = DawnDesignTokens.ListHairline, color = rememberDawnSettingsSurfacePalette().divider)
+            EditorTextRow(teacher, onTeacherChange, stringResource(R.string.course_editor_teacher),
+                stringResource(R.string.course_editor_optional), focusRequester = teacherFocus,
+                imeAction = ImeAction.Done, onDone = onDone)
+        }
+    }
+}
+
+@Composable
+private fun EditorTextRow(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    enabled: Boolean = true,
+    clearable: Boolean = false,
+    singleLine: Boolean = true,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
+    focusRequester: FocusRequester? = null,
+    nextFocus: FocusRequester? = null,
+    imeAction: ImeAction = ImeAction.Next,
+    onDone: () -> Unit = {},
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                    .semantics { contentDescription = label },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                singleLine = singleLine,
+                maxLines = if (singleLine) 1 else 3,
+                keyboardOptions = KeyboardOptions(imeAction = imeAction, capitalization = capitalization),
+                keyboardActions = KeyboardActions(
+                    onNext = { nextFocus?.requestFocus() },
+                    onDone = { onDone() },
+                ),
+                decorationBox = { inner ->
+                    Box {
+                        if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        inner()
                     }
-                }
-            },
-        )
-        if (shortName != null) {
-            OutlinedTextField(
-                value = shortName,
-                onValueChange = onShortNameChange,
-                label = { Text(stringResource(R.string.course_v2_short_name_optional)) },
-                supportingText = { Text(stringResource(R.string.course_v2_short_help)) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = shortNameEnabled,
-                singleLine = true,
-                shape = shape,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                },
             )
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // 页面和卡片各有 16dp 内距，336dp 内容宽度对应 400dp 页面。
-            if (maxWidth < 336.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    locationField(Modifier.fillMaxWidth())
-                    teacherField(Modifier.fillMaxWidth())
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    locationField(Modifier.weight(1f))
-                    teacherField(Modifier.weight(1f))
-                }
+        if (clearable && value.isNotEmpty()) {
+            IconButton(onClick = { onValueChange("") }) {
+                Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.timetable_clear))
             }
         }
     }
@@ -719,6 +744,7 @@ private fun WeekSection(selectedWeeks: Set<Int>, totalWeeks: Int, onWeeksChange:
             style = MaterialTheme.typography.labelLarge.tabularNumbers(),
             color = if (needsWeeks) scheme.onErrorContainer else scheme.onPrimaryContainer,
             modifier = Modifier
+                .semantics { if (needsWeeks) liveRegion = LiveRegionMode.Polite }
                 .background(
                     if (needsWeeks) scheme.errorContainer else scheme.primaryContainer,
                     RoundedCornerShape(DawnDesignTokens.RadiusSmall),
@@ -730,6 +756,7 @@ private fun WeekSection(selectedWeeks: Set<Int>, totalWeeks: Int, onWeeksChange:
 }
 
 /** 预设色按当前主题派生预览，保存继续使用原颜色值。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColorSection(selectedColor: String, isColorLocked: Boolean, onColorSelected: (String) -> Unit, onAutoColor: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -830,21 +857,6 @@ private fun CourseColorSelectionMark(selected: Boolean, color: Color) {
     }
 }
 
-/** 高频控件短促显隐。减弱动态效果时只做透明度过渡。 */
-private fun editorControlEnter(reducedMotion: Boolean): EnterTransition {
-    val duration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_PRESS_MS
-    val fade = fadeIn(tween(duration))
-    return if (reducedMotion) fade else fade + scaleIn(
-        initialScale = 0.85f,
-        animationSpec = tween(duration, easing = DawnMotionTokens.EaseOutStrong),
-    )
-}
-
-/** 退场略快，减弱动态效果时统一使用短淡出。 */
-private fun editorControlExit(reducedMotion: Boolean) =
-    fadeOut(tween(if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else 100))
-
-/** 保持调课入口的参数和原时间、冲突标记契约。 */
 @Composable
 fun TimeGridSelector(
     selectedDay: Int,
@@ -902,8 +914,9 @@ private fun CourseTimeGrid(
 ) {
     val scheme = MaterialTheme.colorScheme
     val surfaces = rememberDawnSurfacePalette()
-    val feedback = LocalHapticFeedback.current
-    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val feedback = LocalDawnFeedback.current
+    val blockedMessage = stringResource(R.string.course_editor_original_time_blocked)
     val safeMaxSections = maxDailySections.coerceAtLeast(1)
     val rowHeight = 36.dp
     val rowHeightPx = with(LocalDensity.current) { rowHeight.toPx() }
@@ -958,7 +971,7 @@ private fun CourseTimeGrid(
         if (latestReadSlot == null) {
             draft.submitted = resolveGridSelection(next.day, next.start, duration, safeMaxSections)
         }
-        feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         latestCallback(next.day, next.start, next.duration)
     }
 
@@ -1009,8 +1022,8 @@ private fun CourseTimeGrid(
                         divider = surfaces.divider,
                         onTap = {
                             if (isOriginalSlot) {
-                                feedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                Toast.makeText(context, R.string.course_editor_original_time_blocked, Toast.LENGTH_SHORT).show()
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                feedback?.showToast(blockedMessage, FeedbackKind.WARNING)
                             } else {
                                 currentSelection()?.let { current ->
                                     // 当前在原时段时，点击合法格直接重选，避免从原起点扩选。
