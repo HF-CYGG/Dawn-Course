@@ -249,26 +249,6 @@ fun ImportScreen(
         }
     }
 
-    if (!uiState.smartWebImport) {
-        val consentState = uiState
-        val ownsConsent = {
-            val live = viewModel.uiState.value
-            live.showLlmConsentDialog && !live.smartWebImport && live.step == consentState.step &&
-                live.llmConsentSourceUrl == consentState.llmConsentSourceUrl &&
-                live.llmConsentPreview == consentState.llmConsentPreview &&
-                live.llmConsentLength == consentState.llmConsentLength
-        }
-        LlmConsentDialog(
-            uiState = consentState,
-            onDismiss = { if (ownsConsent()) viewModel.cancelLlmConsent() },
-            onConfirm = {
-                if (viewModel.uiState.value === consentState && ownsConsent()) viewModel.confirmLlmConsent()
-            },
-            onCheckedChange = { if (ownsConsent()) viewModel.updateLlmConsentChecked(it) },
-            onSchoolNameChange = { if (ownsConsent()) viewModel.updateLlmConsentSchoolName(it) },
-        )
-    }
-
     uiState.pendingChanges?.takeIf { uiState.step == ImportStep.Review }?.let { preview ->
         val destination = preview.request.destination as? ImportDestination.OverwriteSemester
         val profile = uiState.profileTargets.firstOrNull { it.profileId == destination?.profileId }
@@ -1071,7 +1051,6 @@ private fun WebViewStep(
     var requestedExtraction by remember { mutableStateOf<ExtractionRequest?>(null) }
     var pendingExtractionFocus by remember { mutableStateOf<ExtractionRequest?>(null) }
     var capturingSchool by remember { mutableStateOf(false) }
-    var smartPageCheck by remember { mutableStateOf<(suspend () -> Boolean)?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val hintSession = remember { WebImportHintSession() }
     var pageHint by remember { mutableStateOf<WebImportPageHint?>(null) }
@@ -1207,14 +1186,11 @@ private fun WebViewStep(
         pendingZhengfangReview = null
         diagnosticDocument = null
         showImportSupport = false
-        smartPageCheck = null
-        if (ownsBrowser()) viewModel.invalidateSmartTimetableConsent()
     }
-    // 退出动画不延长捕获或上传同意的有效期。
+    // 退出动画不延长页面捕获的有效期。
     LaunchedEffect(active) {
         if (!active) {
             coroutineScope.coroutineContext.cancelChildren()
-            smartPageCheck = null
         }
     }
     val noDataMessage = "未识别到课程数据。请确认：\n1. 已登录教务系统\n2. 位于个人课表页面\n3. 页面已完全加载"
@@ -1683,27 +1659,6 @@ private fun WebViewStep(
             onDismiss = { showGenericFallback = false },
             onChoose = { if (ownsBrowser()) viewModel.openGenericTimetable(it) },
             onSmart = guardedSmartAction(ownsBrowser = ::ownsBrowser, onSmart = viewModel::openSmartTimetable),
-        )
-    }
-    if (active && uiState.smartWebImport) {
-        LlmConsentDialog(
-            uiState = uiState,
-            onDismiss = {
-                if (ownsBrowser()) {
-                    smartPageCheck = null
-                    viewModel.cancelLlmConsent()
-                }
-            },
-            onConfirm = {
-                if (ownsBrowser()) {
-                    smartPageCheck?.let { check ->
-                        smartPageCheck = null
-                        viewModel.confirmLlmConsent(check)
-                    }
-                }
-            },
-            onCheckedChange = { if (ownsBrowser()) viewModel.updateLlmConsentChecked(it) },
-            onSchoolNameChange = { if (ownsBrowser()) viewModel.updateLlmConsentSchoolName(it) },
         )
     }
     Column(modifier = Modifier.fillMaxSize().imePadding()) {

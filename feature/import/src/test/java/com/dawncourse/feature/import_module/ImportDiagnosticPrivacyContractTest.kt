@@ -15,7 +15,7 @@ class ImportDiagnosticPrivacyContractTest {
         val capture = screen.substringAfter("fun extractTimetable(document: ImportBrowserDocument, queryModern: Boolean)")
             .substringBefore("val extraction = requestedExtraction")
         val smart = viewModel.substringAfter("internal suspend fun parseSmartTimetable(")
-            .substringBefore("internal fun invalidateSmartTimetableConsent")
+            .substringBefore("private fun showLocalFileFailure(")
         assertTrue(dialog.contains("R.string.directory_smart"))
         assertTrue(screen.contains("document.view === webView && document.epoch == pageEpoch"))
         assertTrue(capture.contains("WebViewEduFingerprintProbe.withTimetableCapture(script)"))
@@ -35,7 +35,7 @@ class ImportDiagnosticPrivacyContractTest {
         assertTrue(viewModel.contains("readGenericQiangZhiWebTimetable(html, qiangZhiApiEngine)"))
         assertTrue(viewModel.substringAfter("fun parseGenericTimetable(").substringBefore("private suspend fun parseVisibleWebTimetable(")
             .contains("readGenericBuiltIn(html, provider)"))
-        assertTrue(viewModel.substringAfter("internal suspend fun parseSmartTimetable(").substringBefore("internal fun invalidateSmartTimetableConsent")
+        assertTrue(viewModel.substringAfter("internal suspend fun parseSmartTimetable(").substringBefore("private fun showLocalFileFailure(")
             .contains("readGenericBuiltIn(capture.localHtml, provider)"))
     }
 
@@ -70,32 +70,29 @@ class ImportDiagnosticPrivacyContractTest {
         assertFalse(browser.contains("cloudVisibleTimetableScript"))
     }
 
-    /** 默认诊断落盘与 LLM 上传只接受 typed 脱敏样本。 */
     @Test
-    fun viewModel_usesTypedSanitizedSampleAndHasNoRawSaveCaller() {
-        val source = sourceFile("ImportViewModel.kt")
+    fun importSurfacesDoNotOpenOrSubmitCloudConsent() {
+        val screen = sourceFile("ImportScreen.kt")
+        val model = sourceFile("ImportViewModel.kt")
 
-        assertTrue(source.contains("DiagnosticHtmlSanitizer.sanitizeTimetable(visibleHtml)"))
-        assertTrue(source.contains("diagnosticSampleRepository.saveSanitized(localDiagnosticSample)"))
-        assertTrue(source.contains("sample = SanitizedDiagnosticSample("))
-        assertFalse(source.contains("diagnosticSampleRepository.saveRaw("))
-        val automatic = source.substringAfter("private fun reportParseSessionFeedback(")
-            .substringBefore("private suspend fun reportSanitizedParseSample(")
-        assertTrue(automatic.contains("sanitizedSample = null"))
-        val confirmation = source.substringAfter("fun confirmLlmConsent()")
-        val consentCheck = confirmation.indexOf("if (!_uiState.value.llmConsentChecked)")
-        assertTrue(consentCheck >= 0 && confirmation.indexOf("reportSanitizedParseSample(") > consentCheck)
+        assertFalse(screen.contains("LlmConsentDialog("))
+        assertFalse(model.contains("submitLlmParseTaskUseCase"))
+        assertFalse(model.contains("reportParseResultUseCase"))
+        assertFalse(model.contains("diagnosticSampleRepository.saveRaw("))
+        assertFalse(model.contains("diagnosticSampleRepository.saveSanitized("))
+        assertTrue(model.contains("diagnosticSampleRepository.cleanupExpired()"))
     }
 
-    /** 多解析器尝试必须累计隔离运行时返回的固定诊断短码，不能依赖共享可变状态。 */
+    /** 多解析器尝试各自累计隔离执行结果的固定诊断数。 */
     @Test
-    fun viewModel_accumulatesDiagnosticsFromEveryIsolatedExecution() {
-        val source = sourceFile("ImportViewModel.kt")
+    fun qidiAccumulatesDiagnosticsFromEveryIsolatedExecution() {
+        val model = sourceFile("ImportViewModel.kt")
+        val extraction = model.substringAfter("internal fun parseResultFromWebView(")
+            .substringBefore("private fun readExportedCourses(")
 
-        assertTrue(source.contains("val allDiagnostics = mutableListOf<String>()"))
-        assertTrue(source.contains("allDiagnostics.addAll(execution.diagnostics)"))
-        assertTrue(source.contains("val droppedCount = allDiagnostics.size"))
-        assertFalse(source.contains("lastRunDiagnostics"))
+        assertTrue(extraction.contains("var droppedCount = 0"))
+        assertTrue(extraction.contains("droppedCount += execution.diagnostics.size"))
+        assertFalse(extraction.contains("lastRunDiagnostics"))
     }
 
     /** 读取当前模块源码；兼容从仓库根或模块目录启动测试。 */
