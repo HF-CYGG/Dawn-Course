@@ -35,8 +35,6 @@ import com.dawncourse.core.domain.repository.DiagnosticSampleRepository
 import com.dawncourse.core.domain.repository.ImportCommitRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.repository.SettingsRepository
-import com.dawncourse.core.domain.repository.ScriptSyncRepository
-import com.dawncourse.core.domain.repository.ScriptFetchResult
 import com.dawncourse.core.domain.repository.SchoolCatalogRepository
 import com.dawncourse.core.domain.usecase.FetchLlmParseStatusUseCase
 import com.dawncourse.core.domain.usecase.GetEduFingerprintCatalogUseCase
@@ -49,7 +47,6 @@ import com.dawncourse.feature.import_module.engine.SmartTimetableCapture
 import com.dawncourse.feature.import_module.engine.matchEduFingerprint
 import com.dawncourse.feature.import_module.engine.readGenericQiangZhiWebTimetable
 import com.dawncourse.feature.import_module.engine.smartFallbackProviders
-import com.dawncourse.feature.import_module.engine.ParserPlanEntry
 import com.dawncourse.feature.import_module.engine.ParserSelectionPolicy
 import com.dawncourse.feature.import_module.engine.ScriptEngine
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
@@ -97,7 +94,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.util.UUID
 import javax.inject.Inject
 
 enum class ImportStep {
@@ -326,7 +322,6 @@ class ImportViewModel @Inject constructor(
     private val calendarRepository: CourseCalendarRepository,
     private val timetableProfileRepository: TimetableProfileRepository,
     private val settingsRepository: SettingsRepository,
-    private val scriptSyncRepository: ScriptSyncRepository,
     private val schoolCatalogRepository: SchoolCatalogRepository,
     private val schoolCatalogParser: SchoolCatalogParser,
     private val submitLlmParseTaskUseCase: SubmitLlmParseTaskUseCase,
@@ -384,12 +379,8 @@ class ImportViewModel @Inject constructor(
     private var visibleWebParseOwner: Any? = null
     private var targetReadJob: Job? = null
     private var catalogReadJob: Job? = null
-    // 本地脚本降级提示节流时间，避免一次提取触发多次相同提示
-    private var lastLocalScriptHintAt: Long = 0L
-    // 当前脚本拉取任务 ID（用于“按任务去重统计”）
-    private var currentScriptPullTaskId: String = ""
     private var currentParseSessionId: String = ""
-    private var currentParseStartedAt: Long = 0L
+    private val currentParseStartedAt: Long = 0L
     private val clientVersion by lazy { buildClientVersion() }
     
     init {
@@ -947,116 +938,6 @@ class ImportViewModel @Inject constructor(
         }
     }
     
-    /**
-     * 开始一次脚本拉取任务
-     *
-     * 每次用户点击“一键提取”都会生成新的任务 ID，
-     * 该 ID 会随脚本拉取上报到服务端，用于按任务去重统计。
-     */
-    fun beginScriptPullTask() {
-        currentScriptPullTaskId = "pull_${System.currentTimeMillis()}_${(0..9999).random()}"
-    }
-
-    /**
-     * 解析当前设备应使用的解析器执行计划
-     *
-     * 优先使用云端 manifest 下发的候选（含学校专属脚本），失败时回落到内置列表，
-     * 以守住「核心功能离线可用」这一项目底线。
-     */
-    private suspend fun resolveParserPlan(sourceUrl: String): List<ParserPlanEntry> {
-        return try {
-            val context = directorySchoolFor(sourceUrl)
-            val schoolId = context?.let { (school, system) ->
-                ScriptSchoolContext.buildSchoolId(school, system, sourceUrl)
-            }.orEmpty()
-            ParserSelectionPolicy.buildPlan(
-                candidates = scriptSyncRepository.listParserCandidates(schoolSystemType = context?.second.orEmpty(), schoolId = schoolId),
-                supportedParserApiVersion = ScriptEngine.SUPPORTED_PARSER_API_VERSION,
-                supportedContractVersion = ScriptEngine.SUPPORTED_CONTRACT_VERSION
-            )
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Exception) {
-            ParserSelectionPolicy.fallbackPlan()
-        }
-    }
-
-    /**
-     * 按 manifest 声明的依赖顺序拉取依赖脚本内容
-     *
-     * 单个依赖拉取失败不阻断解析：解析器可能本就不依赖它，或已内联所需函数。
-     */
-    private suspend fun loadDependencyScripts(
-        dependencies: List<com.dawncourse.core.domain.model.ScriptDependency>
-    ): List<String> {
-        return dependencies.mapNotNull { dependency ->
-            try {
-                scriptSyncRepository.getScript(
-                    scriptName = dependency.name,
-                    category = dependency.category,
-                    pullTaskId = currentScriptPullTaskId
-                ).takeIf { it.isNotBlank() }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
-
-    /** 隔离失败 staging；若失败的是 active V2 release，则回滚 previous stable。 */
-    private suspend fun handlePreparedScriptFailure(
-        result: com.dawncourse.core.domain.repository.ScriptFetchResult,
-        reason: String
-    ) {
-        if (!scriptSyncRepository.quarantinePreparedScript(result, reason)) {
-            scriptSyncRepository.rollbackActiveScript(result, reason)
-        }
-    }
-
-    /**
-     * 获取共享执行契约（script_host.js）源码
-     *
-     * 与解析器脚本走同一条「云端 → 本地缓存 → assets 兜底」链路，
-     * 因此可以独立热更，且在断网时仍有内置副本可用。
-     */
-    private suspend fun getScriptHostSource(): String {
-        return try {
-            scriptSyncRepository.getScript(
-                scriptName = ScriptEngine.SCRIPT_HOST_NAME,
-                category = ScriptEngine.SCRIPT_HOST_CATEGORY,
-                pullTaskId = currentScriptPullTaskId
-            )
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Exception) {
-            ""
-        }
-    }
-
-    suspend fun getScriptContent(scriptName: String, category: String = "js"): String {
-        val fetchResult = scriptSyncRepository.getScriptWithInfo(
-            scriptName = scriptName,
-            category = category,
-            pullTaskId = currentScriptPullTaskId
-        )
-        if (!fetchResult.fromCloud && fetchResult.content.isNotBlank()) {
-            val now = System.currentTimeMillis()
-            if (now - lastLocalScriptHintAt > 5000) {
-                lastLocalScriptHintAt = now
-                _uiState.update {
-                    it.copy(
-                        resultText = "云端脚本拉取失败，正在使用本地脚本（可能不是最新版本）"
-                    )
-                }
-            }
-        }
-        return fetchResult.content
-    }
-
-    /**
-     * 更新作息时间节点设置 (上下午、晚上开始时间)
-     */
     fun updateTimeNodeSettings(
         amStart: LocalTime,
         pmStart: LocalTime,
@@ -1199,319 +1080,6 @@ class ImportViewModel @Inject constructor(
             convertXiaoaiCoursesToParsedCourses(parseXiaoaiProviderResult(raw).courses)
         }
 
-    /**
-     * 解析 WebView 返回的 JSON/HTML 结果
-     *
-     * 智能识别策略：
-     * 1. 优先尝试作为 JSON 直接解析 (适配小爱课程表/内部格式)
-     * 2. 如果失败，尝试作为 HTML 使用内置脚本逐个解析 (适配正方、青果等教务)
-     */
-    fun parseResultFromWebView(
-        raw: String,
-        allowDiagnosticsUpload: Boolean = true,
-        failureTypeHint: String? = null,
-        forceCloudRepair: Boolean = false,
-        visibleTimetableHtml: String = "",
-        isWebVpn: Boolean? = null,
-    ) {
-        val state = _uiState.value
-        if (state.webSchoolAdapter != null) return
-        val sourceUrl = state.webUrl
-        viewModelScope.launch {
-            currentParseSessionId = UUID.randomUUID().toString()
-            currentParseStartedAt = System.currentTimeMillis()
-            _uiState.update {
-                it.copy(
-                    isLoading = true,
-                    resultText = "正在解析...",
-                    parsedCourses = emptyList(),
-                    parsePipelineStage = ParsePipelineStage.LOCAL_PARSING,
-                    parseFailureType = "",
-                    latestLlmTaskId = ""
-                )
-            }
-            // 每个 parser 都在隔离运行时中执行；诊断随执行结果返回并在本次导入内累积，
-            // 避免后续 parser 覆盖前一个 parser 的丢弃记录。
-            val allDiagnostics = mutableListOf<String>()
-            try {
-                var repairContext: LlmRepairContext? = null
-                val parsed = withContext(Dispatchers.IO) {
-                    var hasParserCrash = false
-                    var hasAnyParserAttempt = false
-                    val attemptedParsers = mutableListOf<String>()
-                    var lastScriptName = ""
-                    var lastScriptVersion = 0
-                    var lastScriptSource = ""
-                    var successfulScriptName = ""
-                    val currentUrl = sourceUrl
-                    if (qiangZhiApiEngine.isQiangZhiHost(currentUrl)) {
-                        val qiangZhiCourses = qiangZhiApiEngine.parseHtmlWithJsoup(raw)
-                        if (qiangZhiCourses.isNotEmpty()) {
-                            return@withContext qiangZhiCourses
-                        }
-                    }
-                    if (raw.contains("qiangzhi_direct")) {
-                        return@withContext qiangZhiApiEngine.parseJson(raw)
-                    }
-                    var courses = parseParsedCoursesFromRaw(raw)
-                    if (courses.isEmpty()) {
-                        val xiaoai = parseXiaoaiProviderResult(raw)
-                        courses = convertXiaoaiCoursesToParsedCourses(xiaoai.courses)
-                    }
-                    if (courses.isEmpty()) {
-                        // 解析器候选由云端 manifest 驱动，使服务端按 schoolId 发布的
-                        // 学校专属脚本能够被真正执行；manifest 不可用时回落到内置列表
-                        val parserPlan = resolveParserPlan(currentUrl)
-                        val runParserRound: suspend (Boolean) -> List<ParsedCourse> = runParserRound@{ _ ->
-                            val scriptHostSource = getScriptHostSource()
-                            for (planEntry in parserPlan) {
-                                val parserName = planEntry.scriptName
-                                var preparedResult: com.dawncourse.core.domain.repository.ScriptFetchResult? = null
-                                hasAnyParserAttempt = true
-                                if (!attemptedParsers.contains(parserName)) {
-                                    attemptedParsers.add(parserName)
-                                }
-                                try {
-                                    val fetchResult = planEntry.descriptor?.let { descriptor ->
-                                        scriptSyncRepository.prepareScriptCandidate(
-                                            descriptor = descriptor,
-                                            pullTaskId = currentScriptPullTaskId
-                                        )
-                                    } ?: scriptSyncRepository.getScriptWithInfo(
-                                            scriptName = parserName,
-                                            category = "parsers",
-                                            pullTaskId = currentScriptPullTaskId
-                                        )
-                                    preparedResult = fetchResult
-                                    val script = fetchResult.content
-                                    lastScriptName = parserName
-                                    lastScriptSource = fetchResult.source
-                                    lastScriptVersion = fetchResult.version.takeIf { it > 0 }
-                                        ?: scriptSyncRepository.getScriptVersion(parserName, "parsers")
-                                        ?: 0
-                                    val dependencyScripts = fetchResult.dependencyContents.ifEmpty {
-                                        loadDependencyScripts(planEntry.dependencies)
-                                    }
-                                    val execution = scriptEngine.parseHtml(
-                                        script = script,
-                                        html = raw,
-                                        harnessSource = scriptHostSource,
-                                        dependencies = dependencyScripts
-                                    )
-                                    allDiagnostics.addAll(execution.diagnostics)
-                                    val jsonResult = execution.raw
-                                    // 契约判出「重复率过高」时不静默采纳：先在客户端按业务键二次去重补救本次导入，
-                                    // 同时仍以 success = false + duplicate_ratio_high 上报——这条反馈是服务端
-                                    // 自愈流水线的输入，此前因为提前 return 成功而被吞掉。
-                                    val duplicateRatioHigh =
-                                        execution.errorCode == ScriptEngine.ERROR_DUPLICATE_RATIO_HIGH
-                                    fun acceptParsed(list: List<ParsedCourse>): List<ParsedCourse> =
-                                        if (duplicateRatioHigh) dedupeParsedCourses(list) else list
-                                    val parsedDirect = acceptParsed(parseParsedCoursesFromRaw(jsonResult))
-                                    if (parsedDirect.isNotEmpty()) {
-                                        scriptSyncRepository.activatePreparedScript(fetchResult)
-                                        successfulScriptName = parserName
-                                        reportParserParseFeedback(
-                                            parserName,
-                                            !duplicateRatioHigh,
-                                            if (duplicateRatioHigh) ScriptEngine.ERROR_DUPLICATE_RATIO_HIGH else null,
-                                            currentUrl,
-                                            isWebVpn,
-                                        )
-                                        return@runParserRound parsedDirect
-                                    }
-                                    val xiaoai = parseXiaoaiProviderResult(jsonResult)
-                                    val parsedFromXiaoai =
-                                        acceptParsed(convertXiaoaiCoursesToParsedCourses(xiaoai.courses))
-                                    if (parsedFromXiaoai.isNotEmpty()) {
-                                        scriptSyncRepository.activatePreparedScript(fetchResult)
-                                        successfulScriptName = parserName
-                                        reportParserParseFeedback(
-                                            parserName,
-                                            !duplicateRatioHigh,
-                                            if (duplicateRatioHigh) ScriptEngine.ERROR_DUPLICATE_RATIO_HIGH else null,
-                                            currentUrl,
-                                            isWebVpn,
-                                        )
-                                        return@runParserRound parsedFromXiaoai
-                                    }
-                                    // 使用契约给出的结构化错误码上报，便于服务端按 empty_result /
-                                    // schema_invalid / duplicate_ratio_high 分别归类失败原因
-                                    reportParserParseFeedback(
-                                        parserName,
-                                        false,
-                                        execution.errorCode.ifBlank { ScriptEngine.ERROR_EMPTY_RESULT },
-                                        currentUrl,
-                                        isWebVpn,
-                                    )
-                                    handlePreparedScriptFailure(
-                                        fetchResult,
-                                        execution.errorCode.ifBlank { ScriptEngine.ERROR_EMPTY_RESULT }
-                                    )
-                                } catch (e: ScriptEngine.ScriptExecutionException) {
-                                    preparedResult?.let { result ->
-                                        handlePreparedScriptFailure(result, e.errorCode)
-                                    }
-                                    reportParserParseFeedback(
-                                        parserName,
-                                        false,
-                                        e.errorCode,
-                                        currentUrl,
-                                        isWebVpn,
-                                    )
-                                    hasParserCrash = true
-                                } catch (cancellation: CancellationException) {
-                                    throw cancellation
-                                } catch (_: Exception) {
-                                    val errorCode = ScriptEngine.ERROR_SCRIPT_EXCEPTION
-                                    preparedResult?.let { result -> handlePreparedScriptFailure(result, errorCode) }
-                                    reportParserParseFeedback(parserName, false, errorCode, currentUrl, isWebVpn)
-                                    hasParserCrash = true
-                                }
-                            }
-                            emptyList()
-                        }
-                        courses = runParserRound(false)
-                        if (courses.isEmpty() && hasAnyParserAttempt) {
-                            courses = runParserRound(true)
-                        }
-                    }
-                    if (courses.isNotEmpty() && successfulScriptName.isNotBlank()) {
-                        reportParseSessionFeedback(
-                            scriptName = successfulScriptName,
-                            success = true,
-                            failureType = null,
-                            schoolSystemType = detectSchoolSystemTypeForLlm(raw, currentUrl),
-                            attemptedParsers = attemptedParsers.toList(),
-                            sourceUrl = currentUrl,
-                            allowDiagnosticsUpload = allowDiagnosticsUpload,
-                            raw = raw,
-                            isWebVpn = isWebVpn,
-                        )
-                    }
-                    if (courses.isEmpty()) {
-                        val hintedFailureType = normalizeRepairFailureHint(failureTypeHint)
-                        val failureType = when {
-                            hintedFailureType.isNotBlank() -> hintedFailureType
-                            hasParserCrash -> "parser_crash"
-                            hasAnyParserAttempt && isRepairableTimetableContent(raw, currentUrl) -> "parser_empty"
-                            raw.isBlank() -> "extractor_empty"
-                            else -> "unsupported_format"
-                        }
-                        val selectedScript = selectParserForRepair(
-                            currentUrl = currentUrl,
-                            content = raw,
-                            attemptedParsers = attemptedParsers,
-                            fallback = lastScriptName
-                        )
-                        repairContext = LlmRepairContext(
-                            scriptName = selectedScript,
-                            scriptVersion = if (selectedScript == lastScriptName) lastScriptVersion else 0,
-                            scriptSource = lastScriptSource,
-                            failureType = failureType,
-                            attemptedParsers = attemptedParsers.toList(),
-                            forceCloudRepair = forceCloudRepair,
-                            isWebVpn = isWebVpn,
-                        )
-                        if (selectedScript.isNotBlank()) {
-                            reportParseSessionFeedback(
-                                scriptName = selectedScript,
-                                success = false,
-                                failureType = failureType,
-                                schoolSystemType = detectSchoolSystemTypeForLlm(raw, currentUrl),
-                                attemptedParsers = attemptedParsers.toList(),
-                                sourceUrl = currentUrl,
-                                allowDiagnosticsUpload = allowDiagnosticsUpload,
-                                raw = raw,
-                                isWebVpn = isWebVpn,
-                            )
-                        }
-                    }
-                    courses
-                }
-
-                val droppedCount = allDiagnostics.size
-                val droppedNote = if (droppedCount > 0) {
-                    "\n（另有 $droppedCount 条记录因周次/节次识别失败被跳过；如有课程缺失，请在 issue 中附上脱敏后的页面结构）"
-                } else {
-                    ""
-                }
-
-                if (parsed.isEmpty()) {
-                    val context = repairContext
-                    if (context != null && shouldOfferCloudRepair(
-                            failureType = context.failureType,
-                            raw = raw,
-                            sourceUrl = sourceUrl,
-                            forceOffer = context.forceCloudRepair
-                        )
-                    ) {
-                        requestLlmConsent(visibleTimetableHtml, context, sourceUrl)
-                        return@launch
-                    }
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            parsePipelineStage = ParsePipelineStage.IDLE,
-                            parseFailureType = context?.failureType ?: "",
-                            resultText = "未识别到课程数据。请确认：\n1. 已登录教务系统\n2. 位于个人课表页面\n3. 页面已完全加载$droppedNote"
-                        )
-                    }
-                } else {
-                    val lastUrl = _uiState.value.webUrl
-                    if (lastUrl.isNotBlank()) {
-                        settingsRepository.setLastImportUrl(lastUrl)
-                    }
-                    showCourseReview(parsed, "成功解析 ${parsed.size} 个课程段$droppedNote")
-                }
-            } catch (_: ScriptEngine.ScriptExecutionException) {
-                val selectedScript = selectParserForRepair(sourceUrl, raw, emptyList(), "")
-                if (selectedScript.isNotBlank()) {
-                    reportParseSessionFeedback(
-                        scriptName = selectedScript,
-                        success = false,
-                        failureType = "parser_crash",
-                        schoolSystemType = detectSchoolSystemTypeForLlm(raw, sourceUrl),
-                        attemptedParsers = emptyList(),
-                        sourceUrl = sourceUrl,
-                        allowDiagnosticsUpload = allowDiagnosticsUpload,
-                        raw = raw,
-                        isWebVpn = isWebVpn,
-                    )
-                }
-                requestLlmConsent(
-                    visibleTimetableHtml,
-                    LlmRepairContext(
-                        scriptName = selectedScript,
-                        failureType = "parser_crash",
-                        isWebVpn = isWebVpn,
-                    ),
-                    sourceUrl,
-                )
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                // 兜底：避免把异常细节直接展示给用户
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        parsePipelineStage = ParsePipelineStage.IDLE,
-                        parseFailureType = "unsupported_format",
-                        resultText = "解析失败：数据格式不支持或解析过程发生异常。\n请重试；若仍失败，请确认已登录且位于课表页面。"
-                    )
-                }
-            } finally {
-                // 结束本次拉取任务，避免后续无关操作串到同一任务统计中
-                currentScriptPullTaskId = ""
-            }
-        }
-    }
-
-    /**
-     * LLM 异步兜底解析入口
-     *
-     * 仅在解析器运行失败时触发，避免影响主链路。
-     */
     private suspend fun tryLlmFallback(
         projection: SanitizedHtmlResult,
         schoolId: String,
@@ -1606,80 +1174,6 @@ class ImportViewModel @Inject constructor(
         return emptyList()
     }
 
-    private fun reportParserParseFeedback(
-        parserName: String,
-        success: Boolean,
-        errorMessage: String?,
-        sourceUrl: String,
-        isWebVpn: Boolean?,
-    ) {
-        val parseSessionId = currentParseSessionId.takeIf { it.isNotBlank() }
-        viewModelScope.launch(Dispatchers.IO) {
-            runSuspendCatching {
-                scriptSyncRepository.reportScriptParseFeedback(
-                    scriptName = parserName,
-                    category = "parsers",
-                    success = success,
-                    errorMessage = errorMessage?.take(500),
-                    sourceUrl = sourceUrl,
-                    parseSessionId = parseSessionId,
-                    isWebVpn = isWebVpn,
-                )
-            }
-        }
-    }
-
-    private fun reportParseSessionFeedback(
-        scriptName: String,
-        success: Boolean,
-        failureType: String?,
-        schoolSystemType: String,
-        attemptedParsers: List<String>,
-        sourceUrl: String,
-        allowDiagnosticsUpload: Boolean,
-        raw: String = "",
-        eduFingerprint: EduFingerprintMatch? = null,
-        isWebVpn: Boolean? = null,
-    ) {
-        val parseSessionId = currentParseSessionId.takeIf { it.isNotBlank() } ?: return
-        if (scriptName.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            runSuspendCatching {
-                scriptSyncRepository.reportScriptParseFeedback(
-                    scriptName = scriptName,
-                    category = "parsers",
-                    success = success,
-                    errorMessage = failureType?.take(120),
-                    sourceUrl = sourceUrl,
-                    parseSessionId = parseSessionId,
-                    isSessionFinal = true,
-                    finalResult = if (success) "success" else "failed",
-                    failureType = failureType,
-                    schoolSystemType = schoolSystemType,
-                    attemptedParsers = attemptedParsers,
-                    isWebVpn = isWebVpn,
-                )
-                if (allowDiagnosticsUpload) {
-                    reportParseResultUseCase(
-                        buildParseReportPayload(
-                            importSessionId = parseSessionId,
-                            scriptName = scriptName,
-                            success = success,
-                            failureType = failureType,
-                            schoolSystemType = schoolSystemType,
-                            attemptedParsers = attemptedParsers,
-                            sourceUrl = sourceUrl,
-                            raw = raw,
-                            eduFingerprint = eduFingerprint,
-                            isWebVpn = isWebVpn,
-                            sanitizedSample = null
-                        )
-                    )
-                }
-            }
-        }
-    }
-
     private suspend fun reportSanitizedParseSample(
         projection: SanitizedHtmlResult,
         schoolId: String,
@@ -1751,13 +1245,10 @@ class ImportViewModel @Inject constructor(
         val targetType = failureStage?.let(::targetTypeForStage)
         val parserNames = (if (attemptedParsers.isNotEmpty()) attemptedParsers else listOf(scriptName)).distinct()
         val attempts = parserNames.map { parserName ->
-            val parserVersion = runSuspendCatching {
-                scriptSyncRepository.getScriptVersion(parserName, "parsers")
-            }.getOrNull() ?: 0
             ParserAttemptReport(
                 parserName = parserName,
                 category = "parsers",
-                parserVersion = parserVersion,
+                parserVersion = 0,
                 releaseId = null,
                 scriptSource = if (parserName == scriptName) "client_selected" else "client_attempted",
                 scriptSha256 = null,
@@ -1798,116 +1289,6 @@ class ImportViewModel @Inject constructor(
             consentAt = sanitizedSample?.takeIf { it.hasUserConsent }?.let { System.currentTimeMillis() },
             sanitizedSample = sanitizedSample
         )
-    }
-
-    private fun detectSchoolSystemTypeForLlm(content: String, sourceUrl: String): String {
-        val text = "${sourceUrl}\n$content".lowercase()
-        return when {
-            text.contains("jwglxt") || text.contains("zhengfang") || text.contains("正方") -> "zhengfang"
-            text.contains("qiangzhi") || text.contains("强智") -> "qiangzhi"
-            text.contains("kingosoft") || text.contains("青果") -> "kingosoft"
-            text.contains("chaoxing") || text.contains("学习通") || text.contains("超星") -> "chaoxing"
-            else -> ""
-        }
-    }
-
-    private fun selectParserForRepair(
-        currentUrl: String,
-        content: String,
-        attemptedParsers: List<String>,
-        fallback: String
-    ): String {
-        val systemType = detectSchoolSystemTypeForLlm(content, currentUrl)
-        val mapped = when (systemType) {
-            "zhengfang" -> "zhengfang.js"
-            "qiangzhi" -> "qiangzhi.js"
-            "kingosoft" -> "kingosoft.js"
-            else -> ""
-        }
-        return when {
-            mapped.isNotBlank() && (attemptedParsers.isEmpty() || attemptedParsers.contains(mapped)) -> mapped
-            fallback.isNotBlank() -> fallback
-            attemptedParsers.isNotEmpty() -> attemptedParsers.first()
-            else -> ""
-        }
-    }
-
-    private fun normalizeRepairFailureHint(value: String?): String {
-        return when (value?.trim()?.lowercase()) {
-            "parser_crash" -> "parser_crash"
-            "parser_empty" -> "parser_empty"
-            "extractor_empty" -> "extractor_empty"
-            "unsupported_format" -> "unsupported_format"
-            else -> ""
-        }
-    }
-
-    private fun shouldOfferCloudRepair(
-        failureType: String,
-        raw: String,
-        sourceUrl: String,
-        forceOffer: Boolean = false
-    ): Boolean {
-        if (raw.isBlank()) return false
-        if (forceOffer) return true
-        if (failureType == "parser_crash" || failureType == "parser_empty") return true
-        return failureType == "extractor_empty" && isRepairableTimetableContent(raw, sourceUrl)
-    }
-
-    private fun isRepairableTimetableContent(raw: String, sourceUrl: String): Boolean {
-        val text = "$sourceUrl\n$raw".lowercase()
-        val looksLikeTimetable = listOf(
-            "课表", "课程表", "上课", "节次", "星期", "周次", "教师", "教室",
-            "timetable", "schedule", "kbcx", "xskbcx", "kbtable", "kbgrid", "pkSchedule"
-        ).any { text.contains(it.lowercase()) }
-        val looksLikeLoginOnly = listOf(
-            "验证码", "密码", "登录", "login", "captcha", "password"
-        ).any { text.contains(it.lowercase()) } && !looksLikeTimetable
-        return looksLikeTimetable && !looksLikeLoginOnly
-    }
-
-    /**
-     * 请求用户确认云端解析上传
-     *
-     * 缺少可上传的可见课表时，统一结束加载并允许用户返回重试。
-     */
-    private fun requestLlmConsent(
-        visibleHtml: String,
-        repairContext: LlmRepairContext,
-        sourceUrl: String,
-        smartImport: Boolean = false,
-    ) {
-        val projection = runCatching { DiagnosticHtmlSanitizer.sanitizeTimetable(visibleHtml) }
-        val sample = projection.getOrNull()
-        if (sample == null || sample.content.isBlank()) {
-            pendingLlmSample = null
-            pendingLlmRepairContext = LlmRepairContext()
-            _uiState.update { it.finishWithoutCloudProjection(repairContext.failureType, projection.isFailure) }
-            return
-        }
-        pendingLlmSample = sample
-        val sanitized = sample.content
-        val school = directorySchoolFor(sourceUrl)
-        pendingLlmRepairContext = repairContext.copy(
-            sourcePathPattern = diagnosticPathPattern(sourceUrl),
-            schoolSystemType = repairContext.schoolSystemType.takeIf { smartImport }
-                ?: school?.second?.lowercase()
-                ?: detectSchoolSystemTypeForLlm(sanitized, sourceUrl),
-        )
-        val guessedSchoolName = (repairContext.eduSchool?.name ?: school?.first).orEmpty()
-        _uiState.update {
-            it.copy(
-                isLoading = false,
-                parsePipelineStage = ParsePipelineStage.WAITING_USER_CONSENT,
-                parseFailureType = repairContext.failureType,
-                showLlmConsentDialog = true,
-                llmConsentPreview = sanitized,
-                llmConsentLength = sanitized.length,
-                llmConsentChecked = false,
-                llmConsentSourceUrl = extractSourceOrigin(sourceUrl).orEmpty(),
-                llmConsentSchoolName = if (smartImport) guessedSchoolName else it.llmConsentSchoolName.ifBlank { guessedSchoolName }
-            )
-        }
     }
 
     /**
@@ -2095,19 +1476,6 @@ class ImportViewModel @Inject constructor(
     }
 
     /** 学校范围跟随实际网页主机，改输其他教务地址时回到现有选择策略。 */
-    private fun directorySchoolFor(url: String): Pair<String, String>? {
-        val origin = SchoolCatalogUrls.httpsOrigin(url) ?: return null
-        val snapshot = _uiState.value.schoolCatalog ?: return null
-        val adapters = snapshot.adapters.filter { origin in it.captureOrigins }
-        val schoolId = adapters.map { it.schoolId }.distinct().singleOrNull() ?: return null
-        val system = adapters.map { ScriptSchoolContext.normalizeSystemType(it.provider) }.distinct().singleOrNull()
-            ?: return null
-        return snapshot.schools.firstOrNull { it.id == schoolId }?.let { it.name to system }
-    }
-
-    /**
-     * 捕获本次导入默认落点。该函数由页面首次进入调用，之后 Profile 切换不会重定向已开始的导入。
-     */
     fun beginImport(targetProfileId: Long? = null) {
         if (_uiState.value.destination != null) return
         viewModelScope.launch {
@@ -2370,8 +1738,8 @@ class ImportViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, resultText = "") }
             try {
-                val scriptHostSource = getScriptHostSource()
                 val parsed = withContext(Dispatchers.IO) {
+                    val scriptHostSource = bundledImportScript("runtime/${ScriptEngine.SCRIPT_HOST_NAME}")
                     // 1. 运行 JS 脚本提取数据
                     val execution = scriptEngine.parseHtml(
                         script = script,
