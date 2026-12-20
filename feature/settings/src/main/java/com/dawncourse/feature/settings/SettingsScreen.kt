@@ -210,9 +210,9 @@ fun SettingsScreen(
         mutableStateOf(listOf(SettingsPage.Home))
     }
     val currentPage by remember { derivedStateOf { pageStack.last() } }
-    val inWebDavFlow = currentPage == SettingsPage.DataSync || currentPage == SettingsPage.WebDavSync
-    LaunchedEffect(inWebDavFlow, webDavCredentials) {
-        if (inWebDavFlow && webDavCredentials != null) viewModel.refreshWebDavConnection()
+    val inSyncFlow = currentPage.isSyncPage && isNavigationTop()
+    LaunchedEffect(inSyncFlow, webDavCredentials) {
+        if (inSyncFlow && webDavCredentials != null) viewModel.refreshWebDavConnection()
     }
     var pageVisit by rememberSaveable { mutableLongStateOf(0L) }
     val pageStates = rememberSaveableStateHolder()
