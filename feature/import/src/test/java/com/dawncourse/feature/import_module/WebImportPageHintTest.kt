@@ -174,7 +174,8 @@ class WebImportPageHintTest {
         val extract = screen.substringAfter("fun extractTimetable(document: ImportBrowserDocument)")
             .substringBefore("val extractionDocument =")
         assertTrue(screen.contains("enabled = extractionEnabled"))
-        assertTrue(extract.contains("SchoolCapturePolicy.canCapture(schoolAdapter"))
+        val eligibility = screen.substringAfter("fun requestExtraction(").substringBefore("fun acceptExtraction(")
+        assertTrue(eligibility.contains("SchoolCapturePolicy.canCapture(schoolAdapter, document.url)"))
         assertTrue(extract.contains("viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)"))
         assertTrue(extract.contains("viewModel.parseGenericTimetable(html, genericProvider)"))
         assertFalse(extract.contains("pageHint"))
@@ -193,6 +194,31 @@ class WebImportPageHintTest {
         assertTrue(soft.contains("withTimeoutOrNull"))
         assertFalse(soft.contains("terminate"))
         assertFalse(soft.contains("resetWebViewAfterRendererLoss"))
+    }
+
+    @Test
+    fun extractConfirmationConsumesOnlyTheCurrentDocumentAndCancelReturnsToItsTrigger() {
+        val path = "src/main/java/com/dawncourse/feature/import_module"
+        val root = listOf(File(path), File("feature/import/$path")).first(File::isDirectory)
+        val screen = root.resolve("ImportScreen.kt").readText()
+        val chrome = root.resolve("ImportBrowserChrome.kt").readText()
+        val request = screen.substringAfter("fun requestExtraction(").substringBefore("fun acceptExtraction(")
+        val accept = screen.substringAfter("fun acceptExtraction(").substringBefore("fun extractTimetable(")
+        val cancel = screen.substringAfter("fun dismissExtraction(").substringBefore("fun requestExtraction(")
+        val focus = screen.substringAfter("val focusReturn = pendingExtractionFocus").substringBefore("diagnosticDocument?.takeIf")
+        val invalidate = screen.substringAfter("fun invalidatePage()").substringBefore("LaunchedEffect(active)")
+        assertFalse(request.contains("extractTimetable("))
+        assertTrue(accept.indexOf("requestedExtraction = null") in 0 until accept.indexOf("!canReadDocument(document)"))
+        assertTrue(cancel.contains("if (requestedExtraction !== request) return"))
+        assertTrue(cancel.contains("!request.fromDiagnosticRetry && currentDocument(request.document)"))
+        assertTrue(invalidate.contains("requestedExtraction = null"))
+        assertTrue(invalidate.contains("pendingExtractionFocus = null"))
+        assertTrue(screen.contains("onConfirm = { if (acceptExtraction(extraction)) extractTimetable(extraction.document) }"))
+        assertTrue(screen.contains("if (!acceptExtraction(extraction)) return@read"))
+        assertTrue(screen.contains("requestExtraction(document, fromDiagnosticRetry = true)"))
+        assertTrue(focus.indexOf("withFrameNanos") in 0 until focus.indexOf("extractFocusRequester.requestFocus("))
+        assertTrue(focus.contains("!canReadDocument(focusReturn.document)"))
+        assertTrue(chrome.contains("Modifier.focusRequester(extractFocusRequester)"))
     }
 
     private companion object {

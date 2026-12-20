@@ -132,6 +132,10 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Language
 import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.feedback.DawnErrorDetailSheet
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalWindowInfo
 import com.dawncourse.core.ui.components.DawnEasedBottomBar
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.theme.DawnDesignTokens
@@ -1026,7 +1030,9 @@ private fun WebViewStep(
     var pendingHtmlForExport by remember { mutableStateOf("") }
     var pageEpoch by remember { mutableIntStateOf(0) }
     var showGenericFallback by remember { mutableStateOf(false) }
-    var showSchoolTermDialog by remember { mutableStateOf(false) }
+    class ExtractionRequest(val document: ImportBrowserDocument, val fromDiagnosticRetry: Boolean)
+    var requestedExtraction by remember { mutableStateOf<ExtractionRequest?>(null) }
+    var pendingExtractionFocus by remember { mutableStateOf<ExtractionRequest?>(null) }
     var capturingSchool by remember { mutableStateOf(false) }
     var smartPageCheck by remember { mutableStateOf<(suspend () -> Boolean)?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1047,9 +1053,13 @@ private fun WebViewStep(
             (document.view.url ?: browserAddress) == document.url
 
     fun openDiagnostic() {
+        if (requestedExtraction != null) return
         val current = webView ?: return
         val document = ImportBrowserDocument(current, pageEpoch, current.url ?: browserAddress)
-        if (currentDiagnostic(document)) diagnosticDocument = document
+        if (currentDiagnostic(document)) {
+            pendingExtractionFocus = null
+            diagnosticDocument = document
+        }
     }
 
     fun clearPageHint() {
@@ -1155,6 +1165,8 @@ private fun WebViewStep(
 
     fun invalidatePage() {
         pageEpoch++
+        requestedExtraction = null
+        pendingExtractionFocus = null
         diagnosticDocument = null
         smartPageCheck = null
         if (ownsBrowser()) viewModel.invalidateSmartTimetableConsent()
@@ -1337,16 +1349,43 @@ private fun WebViewStep(
         webView?.reload()
     }
 
-    fun extractTimetable(document: ImportBrowserDocument) {
-        if (!currentDocument(document) || capturingSchool || isLoading || viewModel.uiState.value.isLoading) return
-        if (schoolAdapter != null) {
-            if (SchoolCapturePolicy.canCapture(schoolAdapter, document.url)) {
-                showSchoolTermDialog = true
-            } else {
-                viewModel.updateResultText("请在所选学校完成登录并打开个人课表，认证页面无法读取课程")
-            }
+    fun canReadDocument(document: ImportBrowserDocument): Boolean =
+        currentDocument(document) && !capturingSchool && !isLoading && !viewModel.uiState.value.isLoading
+
+    fun dismissExtraction(request: ExtractionRequest) {
+        if (requestedExtraction !== request) return
+        requestedExtraction = null
+        // 诊断重试沿用底层窗口，由系统恢复诊断按钮焦点。
+        if (!request.fromDiagnosticRetry && currentDocument(request.document)) pendingExtractionFocus = request
+    }
+
+    fun requestExtraction(document: ImportBrowserDocument, fromDiagnosticRetry: Boolean = false) {
+        if (!canReadDocument(document) || requestedExtraction != null) return
+        if (schoolAdapter != null && !SchoolCapturePolicy.canCapture(schoolAdapter, document.url)) {
+            viewModel.updateResultText(context.getString(R.string.import_browser_extract_school_page_required))
             return
         }
+        if (!isSafeHttpUrl(document.url) || !isAllowedNavigation(document.url) ||
+            (schoolAdapter == null && genericProvider == null && !smart)
+        ) return
+        pendingExtractionFocus = null
+        requestedExtraction = ExtractionRequest(document, fromDiagnosticRetry)
+    }
+
+    fun acceptExtraction(request: ExtractionRequest): Boolean {
+        if (requestedExtraction !== request) return false
+        requestedExtraction = null
+        val document = request.document
+        if (!canReadDocument(document) ||
+            (request.fromDiagnosticRetry && diagnosticDocument !== document) ||
+            (schoolAdapter != null && !SchoolCapturePolicy.canCapture(schoolAdapter, document.url))
+        ) return false
+        if (request.fromDiagnosticRetry) diagnosticDocument = null
+        return true
+    }
+
+    fun extractTimetable(document: ImportBrowserDocument) {
+        if (!currentDocument(document) || capturingSchool || isLoading || viewModel.uiState.value.isLoading) return
         if (genericProvider == null && !uiState.smartWebImport) return
         val current = document.view
         val startUrl = document.url
@@ -1395,6 +1434,21 @@ private fun WebViewStep(
         }
     }
 
+    val extraction = requestedExtraction
+    if (active && extraction != null && currentDocument(extraction.document) && schoolAdapter == null) {
+        key(extraction) {
+            DawnConfirmDialog(
+                onDismissRequest = { dismissExtraction(extraction) },
+                title = stringResource(R.string.import_browser_extract),
+                message = stringResource(R.string.import_browser_extract_current_page),
+                confirmText = stringResource(R.string.import_v2_read_schedule),
+                cancelText = stringResource(R.string.import_v2_cancel),
+                closeOnAction = false,
+                onConfirm = { if (acceptExtraction(extraction)) extractTimetable(extraction.document) },
+            )
+        }
+    }
+
     val extractionDocument = webView?.let { view -> view.url?.let { ImportBrowserDocument(view, pageEpoch, it) } }
     val extractionEnabled = active && extractionDocument?.let(::currentDocument) == true &&
         !capturingSchool && !isLoading && !uiState.isLoading
@@ -1403,50 +1457,72 @@ private fun WebViewStep(
         timetableDetected -> ImportBrowserDockStatus.Detected
         else -> ImportBrowserDockStatus.Waiting
     }
+    val extractFocusRequester = remember { FocusRequester() }
+    val focusReturn = pendingExtractionFocus
+    if (focusReturn != null) {
+        val hostWindow = LocalWindowInfo.current
+        val windowFocused = hostWindow.isWindowFocused
+        LaunchedEffect(focusReturn, extractionEnabled, windowFocused) {
+            if (!extractionEnabled || !windowFocused) return@LaunchedEffect
+            // 等宿主窗口退场交接后恢复键盘焦点。读屏焦点由系统处理。
+            withFrameNanos { }
+            if (pendingExtractionFocus !== focusReturn || !hostWindow.isWindowFocused) return@LaunchedEffect
+            pendingExtractionFocus = null
+            if (!canReadDocument(focusReturn.document) || requestedExtraction != null ||
+                diagnosticDocument != null ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) return@LaunchedEffect
+            runCatching { extractFocusRequester.requestFocus(FocusDirection.Enter) }
+        }
+    }
     diagnosticDocument?.takeIf { active && currentDiagnostic(it) }?.let { document ->
-        val canAct = diagnosticDocument === document && !capturingSchool && !isLoading && !uiState.isLoading
-        val retry = importDiagnosticRetry(
-            actionAllowed = canAct,
+        fun retryAction() = importDiagnosticRetry(
+            actionAllowed = diagnosticDocument === document && currentDiagnostic(document) &&
+                !capturingSchool && !isLoading && !viewModel.uiState.value.isLoading,
             pageLoadFailed = pageLoadFailed,
             canReload = isSafeHttpUrl(document.url) && isAllowedNavigation(document.url),
             canExtract = currentDocument(document) && extractionEnabled,
         )
+        val retry = retryAction()
         val dismiss = { if (diagnosticDocument === document) diagnosticDocument = null }
         DawnErrorDetailSheet(
             onDismissRequest = dismiss,
             title = stringResource(R.string.import_browser_help_title),
             summary = stringResource(R.string.import_browser_help_steps),
-            onRetry = when (retry) {
-                ImportDiagnosticRetry.Reload -> ({ if (currentDiagnostic(document)) reloadDocument() })
-                ImportDiagnosticRetry.Extract -> ({
-                    dismiss()
-                    extractTimetable(document)
-                })
-                null -> null
-            },
+            onRetry = if (retry != null) {
+                {
+                    if (requestedExtraction == null && retryAction() == retry) {
+                        when (retry) {
+                            ImportDiagnosticRetry.Reload -> {
+                                dismiss()
+                                reloadDocument()
+                            }
+                            ImportDiagnosticRetry.Extract -> requestExtraction(document, fromDiagnosticRetry = true)
+                        }
+                    }
+                }
+            } else null,
         )
     }
 
     val qiangZhiBaseUrl = deriveQiangZhiBaseUrl(uiState.webUrl)
     val showQiangZhiHint = schoolAdapter == null && isQiangZhiHost(uiState.webUrl)
-    if (active && showSchoolTermDialog && schoolAdapter != null) {
+    if (active && extraction != null && currentDocument(extraction.document) && schoolAdapter != null) key(extraction) {
         var termInput by remember { mutableStateOf("") }
         val term = findTimetableTerms(termInput).singleOrNull()
         DawnActionDialog(
-            onDismissRequest = { showSchoolTermDialog = false },
+            onDismissRequest = { dismissExtraction(extraction) },
             title = stringResource(R.string.import_v2_term_title),
             actions = { available ->
-                TextButton(onClick = { showSchoolTermDialog = false }, enabled = available) {
+                TextButton(onClick = { dismissExtraction(extraction) }, enabled = available) {
                     Text(stringResource(R.string.import_v2_cancel))
                 }
                 Button(enabled = available && term != null, onClick = read@{
-                    if (!ownsBrowser() || capturingSchool || viewModel.uiState.value.isLoading) return@read
                     val confirmed = term ?: return@read
-                    val currentWebView = webView ?: return@read
-                    val url = currentWebView.url ?: return@read
-                    val document = ImportBrowserDocument(currentWebView, pageEpoch, url)
+                    if (!acceptExtraction(extraction)) return@read
+                    val document = extraction.document
+                    val currentWebView = document.view
                     val stillOnPage = { currentDocument(document) }
-                    showSchoolTermDialog = false
                     capturingSchool = true
                     coroutineScope.launch {
                         try {
@@ -1947,7 +2023,8 @@ private fun WebViewStep(
                     enabled = extractionEnabled,
                     notice = null,
                     onDiagnostic = ::openDiagnostic,
-                    onExtract = { if (extractionEnabled) extractionDocument?.let(::extractTimetable) },
+                    onExtract = { if (extractionEnabled) extractionDocument?.let { requestExtraction(it) } },
+                    extractFocusRequester = extractFocusRequester,
                     modifier = Modifier.weight(1f),
                 )
                 }

@@ -267,6 +267,7 @@ internal fun ImportBrowserDock(
     onDiagnostic: () -> Unit,
     onExtract: () -> Unit,
     modifier: Modifier = Modifier,
+    extractFocusRequester: FocusRequester? = null,
 ) {
     val palette = rememberDawnSettingsSurfacePalette()
     val scheme = MaterialTheme.colorScheme
@@ -353,9 +354,13 @@ internal fun ImportBrowserDock(
                 },
                 label = "importBrowserDockAction",
             ) { action ->
+                val isExtractAction = action == R.string.import_browser_extract
                 ImportPillButton(
                     stringResource(action), onExtract,
-                    enabled = enabled && action == R.string.import_browser_extract,
+                    modifier = if (isExtractAction && extractFocusRequester != null) {
+                        Modifier.focusRequester(extractFocusRequester)
+                    } else Modifier,
+                    enabled = enabled && isExtractAction,
                 )
             }
         }
