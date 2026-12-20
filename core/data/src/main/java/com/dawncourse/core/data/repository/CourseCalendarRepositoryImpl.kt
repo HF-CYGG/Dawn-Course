@@ -200,6 +200,8 @@ internal fun CourseCalendarPolicy.encodePolicy(semesterId: Long): CourseCalendar
 
 /** 禁止具有歧义的日期覆盖、非法移动和跨学期课次，空作息由解析器显示待配置。 */
 internal fun validateCalendarPolicy(policy: CourseCalendarPolicy, acceptsCourseId: (Long) -> Boolean) {
+    // 同时覆盖数据库保存和备份输入，旧文档缺省值仍继承设备。
+    policy.resolveZone(java.time.ZoneOffset.UTC)
     validateCalendarRanges(policy.datedSectionTimes.map { it.firstDate to it.lastDate })
     validateCalendarRanges(policy.teachingDayOverrides.map { it.firstDate to it.lastDate })
     policy.teachingDayOverrides.forEach { rule ->
