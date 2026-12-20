@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
@@ -154,6 +155,10 @@ object DawnMotionTokens {
     /** 当容器没有其他高度动画时，使用此规格跟随内容尺寸。 */
     fun cardSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
         if (reducedMotion) snap() else unfoldSpring()
+
+    /** 颜色从当前状态收敛到新目标，减少动效时立即更新。 */
+    fun quickColorTween(reducedMotion: Boolean): FiniteAnimationSpec<Color> =
+        if (reducedMotion) snap() else pageTween(DURATION_QUICK_MS)
 
     private fun <T> pageTween(duration: Int): FiniteAnimationSpec<T> = tween(duration, easing = EaseOutStrong)
     private fun reducedEnter(): EnterTransition = fadeIn(tween(DURATION_REDUCED_MS))

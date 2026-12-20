@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -32,6 +31,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.layout.ContentScale
@@ -174,7 +174,7 @@ internal fun SettingsAppearanceSection(
                                 action = {
                                     Icon(Icons.Default.ExpandMore, contentDescription = stringResource(
                                         if (wallpaperExpanded) R.string.settings_action_collapse else R.string.settings_action_expand,
-                                    ), modifier = Modifier.rotate(wallpaperRotation))
+                                    ), modifier = Modifier.graphicsLayer { rotationZ = wallpaperRotation })
                                 },
                             )
                             SettingsExpandable(visible = wallpaperExpanded) {
@@ -434,7 +434,11 @@ private fun <T> AppearanceSegments(
 private fun AppearancePreview(settings: AppSettings, previewHeight: Dp) {
     val scheme = MaterialTheme.colorScheme
     val radius = RoundedCornerShape(DawnDesignTokens.RadiusListGroup)
-    val previewBackground by animateColorAsState(scheme.background, animationSpec = if (LocalReducedMotion.current) snap() else DawnMotionTokens.snappySpring(), label = "appearancePreviewBackground")
+    val previewBackground by animateColorAsState(
+        scheme.background,
+        animationSpec = DawnMotionTokens.quickColorTween(LocalReducedMotion.current),
+        label = "appearancePreviewBackground",
+    )
     val wallpaper = settings.wallpaperUri
     var wallpaperColor by remember(wallpaper) { mutableStateOf<Color?>(null) }
     val lineColor = remember(settings.dividerColor, settings.dividerAlpha) {
