@@ -95,4 +95,5 @@
     <string name="profile_v2_rules_range_short">区间</string>
     <string name="profile_v2_rules_apply_short">套用</string>
     <string name="profile_v2_rules_source_label">套用课表</string>
+    <string name="profile_v2_rules_add_short">添加</string>
 </resources>

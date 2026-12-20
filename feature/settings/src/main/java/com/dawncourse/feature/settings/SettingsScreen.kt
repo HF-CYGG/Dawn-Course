@@ -1,5 +1,9 @@
 package com.dawncourse.feature.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import com.dawncourse.core.ui.theme.DawnMotionTokens
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.dawncourse.core.domain.edusync.EduSyncRun
@@ -771,6 +775,33 @@ fun SettingsScreen(
                 navigationEnabled = !backBlockedForDisplay && canLeavePage() &&
                     (layers == null || pageMotion.canPop(currentPage)),
                 onBack = ::goBack,
+                actions = {
+                    val target = activeTeachingTarget
+                    val visit = pageVisit
+                    val showAdd = currentPage == SettingsPage.TeachingDayRules && layers == null &&
+                        target != null && target.policy.teachingDayOverrides.isNotEmpty()
+                    // 仅做透明度淡入淡出，避免末帧按钮突然出现并挤压标题宽度。
+                    AnimatedVisibility(
+                        visible = showAdd,
+                        enter = fadeIn(DawnMotionTokens.quickFloatTween(reducedMotion)),
+                        exit = fadeOut(DawnMotionTokens.quickFloatTween(reducedMotion)),
+                    ) {
+                        if (target != null) {
+                            FilledTonalButton(
+                                onClick = {
+                                    if (ownsVisit(SettingsPage.TeachingDayRules, visit)) viewModel.editTeachingDay(visit, target)
+                                },
+                                enabled = !teachingDaySaving,
+                                modifier = Modifier.padding(end = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                            ) {
+                                Icon(Icons.Default.Add, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.profile_v2_rules_add_short))
+                            }
+                        }
+                    }
+                },
             )
         },
     ) { insets ->
@@ -1157,6 +1188,7 @@ private fun SettingsTransitionTopAppBar(
     layoutDirection: androidx.compose.ui.unit.LayoutDirection,
     navigationEnabled: Boolean,
     onBack: () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
 ) {
     fun pageColor(page: SettingsPage): Color = when {
         page.isSyncPage -> syncPage
@@ -1201,6 +1233,7 @@ private fun SettingsTransitionTopAppBar(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.settings_back))
             }
         },
+        actions = actions,
         expandedHeight = expandedHeight,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,

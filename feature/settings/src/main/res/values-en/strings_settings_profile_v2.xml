@@ -95,4 +95,5 @@
     <string name="profile_v2_rules_outside_teaching_weeks">Weekday shortcuts apply within the term. Choose a specific source date in Advanced options.</string>
     <string name="profile_v2_rules_removed">Teaching day rule removed</string>
     <string name="profile_v2_rules_restored">Teaching day rule restored</string>
+    <string name="profile_v2_rules_add_short">Add</string>
 </resources>
