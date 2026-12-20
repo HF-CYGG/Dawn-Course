@@ -161,7 +161,7 @@ private fun ImportWeekTable(
                 }
             }.groupBy({ it.first }, { it.second })
     }
-    val outline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+    val outline = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     Column(if (active) Modifier else Modifier.semantics { hideFromAccessibility() }) {
         ImportGridRow(stringResource(R.string.review_v2_period), horizontalScroll, active) {
             dates.forEach { date ->
@@ -192,7 +192,8 @@ private fun ImportWeekTable(
                                 active = active && editable,
                                 timeFormat = timeFormat,
                                 onEdit = onEdit,
-                                modifier = Modifier.weight(1f),
+                                // 多门冲突课时按各自最小热区自然撑开行高，避免平分 48dp 导致可点高度不足。
+                                modifier = if (lessons.size == 1) Modifier.weight(1f) else Modifier,
                             )
                         }
                     }
@@ -220,7 +221,7 @@ private fun ImportGridCell(label: String, width: Int) {
     Box(
         Modifier.width(width.dp).heightIn(min = 30.dp).fillMaxHeight()
             .background(rememberDawnSurfacePalette().cardMutedBackground)
-            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+            .border(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
             .padding(6.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -268,7 +269,7 @@ private fun ImportLessonBlock(
         .filter(String::isNotBlank).joinToString(" · ")
     val edit = stringResource(R.string.review_v2_edit)
     Column(
-        modifier.fillMaxWidth().heightIn(min = 12.dp).clip(shape).background(container)
+        modifier.fillMaxWidth().heightIn(min = if (index != null) 48.dp else 12.dp).clip(shape).background(container)
             .border(0.75.dp, if (conflict) scheme.error else if (index != null) palette.border else scheme.outlineVariant, shape)
             .then(if (index != null) Modifier.clickable(enabled = active, role = Role.Button, onClickLabel = edit) { onEdit(index) } else Modifier)
             .then(if (first) Modifier else Modifier.semantics { contentDescription = description })
