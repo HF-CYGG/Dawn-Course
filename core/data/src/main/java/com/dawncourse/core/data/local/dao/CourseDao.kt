@@ -51,6 +51,9 @@ interface CourseDao {
     @Query("SELECT * FROM courses WHERE semesterId = :semesterId ORDER BY id")
     suspend fun getCoursesBySemesterOnce(semesterId: Long): List<CourseEntity>
 
+    @Query("SELECT COUNT(*) FROM courses WHERE semesterId = :semesterId")
+    suspend fun countBySemester(semesterId: Long): Int
+
     /**
      * 获取指定学期中所有课程的最大周次
      *
