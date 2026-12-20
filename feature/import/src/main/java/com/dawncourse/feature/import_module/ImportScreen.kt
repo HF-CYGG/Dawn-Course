@@ -266,6 +266,13 @@ fun ImportScreen(
         val destination = preview.request.destination as? ImportDestination.OverwriteSemester
         val profile = uiState.profileTargets.firstOrNull { it.profileId == destination?.profileId }
         val semester = profile?.semesters?.firstOrNull { it.semesterId == destination?.semesterId }
+        var replacementIds by remember(preview) { mutableStateOf<Set<Int>?>(null) }
+        val applyChanges: (Set<Int>) -> Unit = { ids ->
+            val current = viewModel.uiState.value
+            if (current.step == ImportStep.Review && current.pendingChanges === preview) {
+                viewModel.confirmImportChanges(ids)
+            }
+        }
         ImportChangesDialog(
             preview = preview,
             target = listOfNotNull(profile?.profileName, semester?.semesterName).joinToString(" · "),
@@ -273,12 +280,21 @@ fun ImportScreen(
                 if (viewModel.uiState.value.pendingChanges === preview) viewModel.dismissImportChanges()
             },
             onConfirm = { ids ->
-                val current = viewModel.uiState.value
-                if (current.step == ImportStep.Review && current.pendingChanges === preview) {
-                    viewModel.confirmImportChanges(ids)
-                }
+                if (preview.mode == ImportApplyMode.REPLACE) replacementIds = ids.toSet()
+                else applyChanges(ids)
             },
         )
+        replacementIds?.let { ids ->
+            DawnConfirmDialog(
+                onDismissRequest = { replacementIds = null },
+                title = stringResource(R.string.review_v2_replace_title),
+                message = stringResource(R.string.import_feedback_replace_consequence, ids.size),
+                onConfirm = { applyChanges(ids) },
+                confirmText = stringResource(R.string.review_v2_replace),
+                cancelText = stringResource(R.string.review_v2_return),
+                destructive = true,
+            )
+        }
     }
 
     // 提交和撤销期间留在检查页，直到事务返回结果。

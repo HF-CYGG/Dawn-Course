@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="import_feedback_replace_consequence">将对目标学期应用刚刚确认的 %1$d 项变更，其中的移除项将从该学期课表删除。</string>
     <string name="import_feedback_copied">已复制诊断摘要</string>
     <string name="import_feedback_copy_failed">复制诊断摘要失败</string>
 </resources>
