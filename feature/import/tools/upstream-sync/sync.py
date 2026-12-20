@@ -53,6 +53,7 @@ def args():
     compare = parser.add_mutually_exclusive_group()
     compare.add_argument("--previous", type=Path, help="上一候选的 inventory.json")
     compare.add_argument("--compare-pinned", action="store_true", help="用两仓基线提交重放作为报告的比较点")
+    parser.add_argument("--pinned-output", type=Path, help="额外输出两仓锁定基线候选，供真实资产离线回放")
     parser.add_argument("--export-preview", action="store_true", help="锁定双源基线回放后导出随包学校增量预览")
     return parser.parse_args()
 
@@ -401,8 +402,8 @@ def preview_bytes(draft, baseline):
     return payload
 
 
-def publish(options, warehouses, inventory, draft, changes, preview):
-    output = options.output.absolute()
+def publish(output, warehouses, inventory, draft, changes, preview=None):
+    output = output.absolute()
     require(not os.path.lexists(output), "候选目录已存在，请使用新目录以保留上一候选")
     parent = directory_path(output.parent)
     with tempfile.TemporaryDirectory(prefix=".school-upstream-", dir=parent) as scratch:
@@ -454,13 +455,19 @@ def main(options):
     if options.previous:
         previous = local_json(options.previous, INVENTORY_LIMIT)
         require(previous["version"] == 1, "上一次候选清单版本无效")
-    if options.compare_pinned:
+    if options.compare_pinned or options.pinned_output:
+        # 比较和回放共享同一次双源归档读取，不重复请求锁定提交。
         old = load_warehouses(pinned, {}, cache)
-        _, old_rows, old_conflicts = project_catalog(old, baseline, overrides)
-        previous = make_inventory(old, old_rows, old_conflicts)
+        old_draft, old_rows, old_conflicts = project_catalog(old, baseline, overrides)
+        old_inventory = make_inventory(old, old_rows, old_conflicts)
+        if options.compare_pinned:
+            previous = old_inventory
+        if options.pinned_output:
+            old_changes = report(None, old_inventory, baseline, old_draft)
+            publish(options.pinned_output, old, old_inventory, old_draft, old_changes)
     preview = preview_bytes(draft, baseline) if options.export_preview else None
     changes = report(previous, inventory, baseline, draft, compare_pinned=options.compare_pinned)
-    publish(options, warehouses, inventory, draft, changes, preview)
+    publish(options.output, warehouses, inventory, draft, changes, preview)
     print(f"双源草稿完成：{len(draft['schools'])} 所学校、{len(draft['adapters'])} 条入口，"
           f"{len(inventory['assets'])} 份资产，{len(conflicts)} 条身份冲突")
 
