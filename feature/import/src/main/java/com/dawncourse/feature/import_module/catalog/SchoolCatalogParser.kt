@@ -52,11 +52,9 @@ class SchoolCatalogParser @Inject constructor(
             if (capture.kind == SchoolScheduleCapture.Kind.ZHENGFANG_V9 && !adapter.allowsTaishanZhengfangCapture()) {
                 throw schoolCaptureError("entry_mismatch")
             }
-            if (PilotCapturePolicy.requiresRecipe(adapter)) {
-                if (capture.kind != SchoolScheduleCapture.Kind.PILOT_JSON) throw schoolCaptureError("entry_mismatch")
-                val preview = parsePilot(adapter, capture)
-                verifyCurrentAdapter(adapter, capture)
-                return@withContext Result.success(preview)
+            // 试点发布脚本及其依赖未随 APK 交付，禁止进入采集或执行。
+            if (PilotCapturePolicy.requiresRecipe(adapter) || capture.kind == SchoolScheduleCapture.Kind.PILOT_JSON) {
+                throw schoolCaptureError("script_untrusted")
             }
             val pin = adapter.scriptPin
             val courses = if (pin == null && capture.kind == SchoolScheduleCapture.Kind.QIANGZHI_GRID_JSON) {
@@ -91,9 +89,9 @@ class SchoolCatalogParser @Inject constructor(
     internal suspend fun verifyCurrentAdapter(adapter: SchoolCatalogAdapter) {
         val snapshot = catalogRepository.getCatalog().getOrNull() ?: throw schoolCaptureError("entry_mismatch")
         if (snapshot.adapters.firstOrNull { it.id == adapter.id } != adapter) throw schoolCaptureError("entry_mismatch")
-        if (adapter.scriptPin != null && snapshot.isStale || PilotCapturePolicy.requiresRecipe(adapter) &&
-            (!PilotCapturePolicy.isSupported(adapter) || !PilotCapturePolicy.isTrusted(snapshot))
-        ) throw schoolCaptureError("script_untrusted")
+        if (adapter.scriptPin != null && snapshot.isStale || PilotCapturePolicy.requiresRecipe(adapter)) {
+            throw schoolCaptureError("script_untrusted")
+        }
     }
 
     private suspend fun verifyCurrentAdapter(adapter: SchoolCatalogAdapter, capture: SchoolScheduleCapture) {
@@ -101,22 +99,6 @@ class SchoolCatalogParser @Inject constructor(
             throw schoolCaptureError("entry_mismatch")
         }
         verifyCurrentAdapter(adapter)
-    }
-
-    private suspend fun parsePilot(adapter: SchoolCatalogAdapter, capture: SchoolScheduleCapture): SchoolCatalogPreview {
-        val pinned = scriptRepository.prepareCatalogScriptCandidate(
-            adapter, ScriptEngine.SUPPORTED_PARSER_API_VERSION, ScriptEngine.SUPPORTED_CONTRACT_VERSION,
-        ) ?: throw schoolCaptureError("script_untrusted")
-        // 试点代码自包含，pin 覆盖所有下载的可执行内容。
-        if (pinned.dependencyContents.isNotEmpty()) throw schoolCaptureError("script_untrusted")
-        verifyCurrentAdapter(adapter, capture)
-        val result = scriptEngine.parseHtml(
-            script = pinned.content, html = capture.input,
-            harnessSource = readAsset("runtime/${ScriptEngine.SCRIPT_HOST_NAME}"),
-        )
-        val courses = readCatalogScriptCourses(result)
-        validatedPreview(courses)
-        return pilotPreview(courses, JSONObject(capture.input), JSONObject(result.raw))
     }
 
     private suspend fun parseBuiltIn(adapter: SchoolCatalogAdapter, capture: SchoolScheduleCapture): List<ParsedCourse> {

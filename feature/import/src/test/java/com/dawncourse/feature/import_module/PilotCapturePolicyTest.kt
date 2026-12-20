@@ -24,9 +24,9 @@ import org.junit.Test
 
 class PilotCapturePolicyTest {
     @Test
-    fun `签名目录只能启用已知精确能力`() {
+    fun `静态候选目录保留试点信息并禁用专用解析入口`() {
         val snapshot = SchoolCatalogSnapshot(3, 30, emptyList(), listOf(mku), SchoolCatalogSource.SIGNED_CACHE)
-        assertTrue(canOpenSchoolAdapter(mku, snapshot))
+        assertFalse(canOpenSchoolAdapter(mku, snapshot))
         assertFalse(canOpenSchoolAdapter(mku, snapshot.copy(version = 2)))
         assertFalse(canOpenSchoolAdapter(mku, snapshot.copy(isStale = true)))
         assertFalse(canOpenSchoolAdapter(mku, snapshot.copy(source = SchoolCatalogSource.BUNDLED)))

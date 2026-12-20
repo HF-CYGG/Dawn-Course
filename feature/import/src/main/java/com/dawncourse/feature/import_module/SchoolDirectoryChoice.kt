@@ -15,11 +15,9 @@ internal fun canOpenSchoolAdapter(adapter: SchoolCatalogAdapter, version: Int): 
         (version == 1 || adapter.status in setOf(SchoolCatalogStatus.TRIAL, SchoolCatalogStatus.VERIFIED)) &&
         adapter.captureOrigins.isNotEmpty()
 
-/** 试点仅接受有效 V3 签名目录和 APK 支持的 recipe，其他已存在的入口沿用原规则。 */
+/** 需要专用发布脚本的旧试点在内置解析器可用前仅展示目录信息。 */
 internal fun canOpenSchoolAdapter(adapter: SchoolCatalogAdapter, snapshot: SchoolCatalogSnapshot): Boolean =
-    canOpenSchoolAdapter(adapter, snapshot.version) &&
-        (!PilotCapturePolicy.requiresRecipe(adapter) ||
-            PilotCapturePolicy.isTrusted(snapshot) && PilotCapturePolicy.isSupported(adapter))
+    canOpenSchoolAdapter(adapter, snapshot.version) && !PilotCapturePolicy.requiresRecipe(adapter)
 
 /** 目录文件选项固定到当前应用已有的离线提供方。 */
 internal fun canImportSchoolFile(adapter: SchoolCatalogAdapter): Boolean =
