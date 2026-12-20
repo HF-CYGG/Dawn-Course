@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import com.dawncourse.core.ui.components.DawnUnfold
 import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import java.util.Locale
 import androidx.compose.ui.text.style.TextOverflow
@@ -2753,7 +2754,6 @@ private fun CourseSection(
     var page by remember { mutableIntStateOf(0) }
     val lastPage = ((courses.size - 1) / pageSize).coerceAtLeast(0)
     val visiblePage = page.coerceIn(0, lastPage)
-    val start = if (isExpanded) visiblePage * pageSize else 0
     val controls: (@Composable () -> Unit)? = if (courses.size > 3) {
         {
             TextButton(onClick = onToggle) {
@@ -2762,18 +2762,61 @@ private fun CourseSection(
         }
     } else null
 
+    val reducedMotion = LocalReducedMotion.current
+    val shownPage = if (isExpanded) visiblePage else 0
+    val shownStart = shownPage * pageSize
+    val pagedList = courses.drop(shownStart).take(pageSize)
+    val baseList = pagedList.take(3)
+    val extraList = pagedList.drop(3).mapIndexed { offset, course -> (shownStart + 3 + offset) to course }
+    var lastExtraList by remember(courses) { mutableStateOf(emptyList<Pair<Int, ParsedCourse>>()) }
+    if (isExpanded) SideEffect { lastExtraList = extraList }
+    val animatingExtraList = if (isExpanded) extraList else lastExtraList
+    val dividerColor = rememberDawnSurfacePalette().divider
+
     DawnSectionCard(title = stringResource(R.string.import_v2_course_list), trailing = controls) {
-        val displayList = courses.drop(start).take(if (isExpanded) pageSize else 3)
-        displayList.forEachIndexed { index, course ->
-            val draftIndex = start + index
-            ReviewCourseItem(
-                course = course,
-                status = statuses.getOrNull(draftIndex),
-                editable = editable,
-                onEdit = { onEdit(draftIndex) },
-                onDelete = { onDelete(draftIndex) },
-            )
-            if (index < displayList.lastIndex) HorizontalDivider(color = rememberDawnSurfacePalette().divider)
+        // 切换页码时原位过渡；第 1 页展开/收起时固定前 3 项，其余项通过 DawnUnfold 平滑伸缩。
+        AnimatedContent(
+            targetState = shownPage,
+            transitionSpec = { DawnMotionTokens.cardTabTransform(reducedMotion) },
+            label = "importCourseBasePage",
+        ) { targetPage ->
+            val targetStart = targetPage * pageSize
+            val pageBase = if (targetPage == shownPage) baseList else courses.drop(targetStart).take(3)
+            val isCurrentPage = targetPage == shownPage
+            Column(
+                modifier = if (isCurrentPage) Modifier else Modifier.semantics { hideFromAccessibility() },
+            ) {
+                pageBase.forEachIndexed { index, course ->
+                    val draftIndex = targetStart + index
+                    ReviewCourseItem(
+                        course = course,
+                        status = statuses.getOrNull(draftIndex),
+                        editable = editable && isCurrentPage,
+                        onEdit = { if (isCurrentPage) onEdit(draftIndex) },
+                        onDelete = { if (isCurrentPage) onDelete(draftIndex) },
+                    )
+                    if (index < pageBase.lastIndex) HorizontalDivider(color = dividerColor)
+                }
+            }
+        }
+        if (courses.size > 3) {
+            DawnUnfold(expanded = isExpanded && extraList.isNotEmpty()) {
+                val extraEditable = editable && isExpanded
+                Column(
+                    modifier = if (isExpanded) Modifier else Modifier.semantics { hideFromAccessibility() },
+                ) {
+                    animatingExtraList.forEach { (draftIndex, course) ->
+                        HorizontalDivider(color = dividerColor)
+                        ReviewCourseItem(
+                            course = course,
+                            status = statuses.getOrNull(draftIndex),
+                            editable = extraEditable,
+                            onEdit = { if (extraEditable) onEdit(draftIndex) },
+                            onDelete = { if (extraEditable) onDelete(draftIndex) },
+                        )
+                    }
+                }
+            }
         }
         ImportVisibility(visible = isExpanded && lastPage > 0) {
             val scheme = MaterialTheme.colorScheme
