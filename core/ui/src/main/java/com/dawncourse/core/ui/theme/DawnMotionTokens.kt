@@ -183,6 +183,16 @@ object DawnMotionTokens {
     fun quickFloatTween(reducedMotion: Boolean): FiniteAnimationSpec<Float> =
         if (reducedMotion) snap() else pageTween(DURATION_QUICK_MS)
 
+    /** 同步与备份层级推进和贴底抽屉共用的末端缓动。 */
+    val EaseSyncDrawer = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+    /** 同步与备份的子页和抽屉过渡时长。 */
+    const val DURATION_SYNC_DRAWER_MS = 320
+
+    /** 课表抽屉未达关闭阈值时，从实际拖拽位置回到屏幕底边。 */
+    internal fun courseSheetReboundSpec(): FiniteAnimationSpec<Float> =
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f)
+
     private fun <T> pageTween(duration: Int): FiniteAnimationSpec<T> = tween(duration, easing = EaseOutStrong)
     private fun reducedEnter(): EnterTransition = fadeIn(tween(DURATION_REDUCED_MS))
     private fun reducedExit(): ExitTransition = fadeOut(tween(DURATION_REDUCED_MS))
