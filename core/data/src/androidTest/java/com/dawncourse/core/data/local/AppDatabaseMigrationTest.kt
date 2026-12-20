@@ -39,6 +39,42 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun migrate8To9_preservesPolicyAndTracksChangesAndProfileDeletion() {
+        helper.createDatabase(TEST_DATABASE, 8).use { legacy ->
+            legacy.execSQL("INSERT INTO timetable_profiles VALUES (7, 'legacy-profile', '旧课表', 42, 0, 0, 0)")
+            legacy.execSQL("INSERT INTO semesters VALUES (42, 7, '旧学期', 1788739200000, 20)")
+            legacy.execSQL("INSERT INTO course_calendar_policies VALUES (42, '{}')")
+        }
+        helper.runMigrationsAndValidate(TEST_DATABASE, 9, true, AppDatabaseMigrations.MIGRATION_8_9).use { db ->
+            db.query("SELECT payload FROM course_calendar_policies WHERE semesterId = 42").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("{}", cursor.getString(0))
+            }
+            val generation = db.query("SELECT generation, revision, deleted, pending FROM schedule_changes").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0L, cursor.getLong(1))
+                assertEquals(0, cursor.getInt(2))
+                assertEquals(0, cursor.getInt(3))
+                cursor.getString(0)
+            }
+            db.execSQL("UPDATE course_calendar_policies SET payload = '{\"timeZoneId\":\"Asia/Shanghai\"}' WHERE semesterId = 42")
+            db.query("SELECT generation, revision, pending FROM schedule_changes").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(generation, cursor.getString(0))
+                assertEquals(1L, cursor.getLong(1))
+                assertEquals(1, cursor.getInt(2))
+            }
+            db.execSQL("DELETE FROM timetable_profiles WHERE id = 7")
+            db.query("SELECT generation, deleted, pending FROM schedule_changes WHERE semesterId = 42").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(generation != cursor.getString(0))
+                assertEquals(1, cursor.getInt(1))
+                assertEquals(1, cursor.getInt(2))
+            }
+        }
+    }
+
+    @Test
     fun migrate3To5_preservesCourseDataAndSequenceHighWater() {
         createLegacyHelper(
             databaseName = TEST_DATABASE,
@@ -114,7 +150,7 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun migrate4To8_compatibilityFixturePreservesDistinctCoursesAndSequence() {
+    fun migrate4ToCurrent_compatibilityFixturePreservesDistinctCoursesAndSequence() {
         val fixtureHelper = FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(
                 InstrumentationRegistry.getInstrumentation().targetContext,
@@ -217,7 +253,7 @@ class AppDatabaseMigrationTest {
             }
             query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(8, cursor.getInt(0))
+                assertEquals(9, cursor.getInt(0))
             }
             query("SELECT id, teacher, location, color, locallyEdited, originId FROM courses WHERE name = '离散数学' ORDER BY id").use { cursor ->
                 assertEquals(2, cursor.count)
@@ -322,7 +358,7 @@ class AppDatabaseMigrationTest {
         database.openHelper.writableDatabase.apply {
             query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(8, cursor.getInt(0))
+                assertEquals(9, cursor.getInt(0))
             }
             query("SELECT id, activeSemesterId FROM timetable_profiles").use { cursor ->
                 assertEquals(1, cursor.count)

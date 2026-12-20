@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.dawncourse.core.data.local.AppDatabase
 import com.dawncourse.core.data.local.AppDatabaseMigrations
+import com.dawncourse.core.data.local.ScheduleChangeTracking
 import com.dawncourse.core.data.local.entity.TimetableProfileEntity
 import com.dawncourse.core.data.repository.OperationalDataMutationGate
 import com.dawncourse.core.domain.repository.OperationalDataGate
@@ -740,6 +741,7 @@ internal class SqlCipherRoomDatabaseFactory(
                 Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
                     .openHelperFactory(openHelperFactory)
                     .addMigrations(*AppDatabaseMigrations.ALL)
+                    .addCallback(ScheduleChangeTracking.onCreate)
                     .build()
             }
         }

@@ -169,8 +169,44 @@ object AppDatabaseMigrations {
         }
     }
 
+    /** 保留业务表结构，仅加入作用域修订和可继续处理的变更。 */
+    val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            ScheduleChangeTracking.migrateFromV8(db)
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS shared_import_receipts (
+                    packageId TEXT NOT NULL, targetKey TEXT NOT NULL, payloadSha256 TEXT NOT NULL,
+                    batchId TEXT NOT NULL, profileUuid TEXT NOT NULL, semesterId INTEGER NOT NULL,
+                    addedCourseCount INTEGER NOT NULL, removedCourseCount INTEGER NOT NULL,
+                    generation TEXT NOT NULL, revision INTEGER NOT NULL, requestDigest TEXT NOT NULL, commitToken TEXT NOT NULL,
+                    PRIMARY KEY(packageId, targetKey),
+                    FOREIGN KEY(batchId) REFERENCES import_batches(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+            """.trimIndent())
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_shared_import_receipts_batchId ON shared_import_receipts(batchId)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS edu_sync_sources (
+                    sourceBindingId TEXT NOT NULL PRIMARY KEY, profileUuid TEXT NOT NULL, semesterId INTEGER NOT NULL,
+                    restoreEpoch TEXT NOT NULL, credentialGeneration TEXT, remoteTermKey TEXT NOT NULL, baseline TEXT NOT NULL,
+                    FOREIGN KEY(sourceBindingId) REFERENCES sync_source_bindings(sourceBindingId) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+            """.trimIndent())
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS edu_sync_runs (
+                    id TEXT NOT NULL PRIMARY KEY, sourceBindingId TEXT NOT NULL, profileUuid TEXT NOT NULL,
+                    semesterId INTEGER NOT NULL, state TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                    mode TEXT NOT NULL, provider TEXT NOT NULL, credentialGeneration TEXT, restoreEpoch TEXT NOT NULL,
+                    revision INTEGER NOT NULL, remoteTermKey TEXT, appliedCount INTEGER NOT NULL, reviewCount INTEGER NOT NULL,
+                    committedRevision INTEGER, invalidation TEXT, reviewJson TEXT
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_edu_sync_runs_sourceBindingId_createdAt ON edu_sync_runs(sourceBindingId, createdAt)")
+            installEduSyncBindingCleanup(db)
+        }
+    }
+
     val ALL: Array<Migration> =
-        arrayOf(MIGRATION_3_5, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_8, MIGRATION_7_8)
+        arrayOf(MIGRATION_3_5, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_8, MIGRATION_7_8, MIGRATION_8_9)
 
     private fun ordinaryUnreferenced(alias: String): String =
         """
