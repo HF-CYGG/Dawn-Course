@@ -40,6 +40,13 @@ class SystemScheduleReceiver : BroadcastReceiver() {
                         supervisorScope {
                             launch {
                                 restoreSafely {
+                                    val clockAdjusted = intent.action == Intent.ACTION_TIME_CHANGED ||
+                                        intent.action == Intent.ACTION_TIMEZONE_CHANGED
+                                    ScheduleEffectsWork.signal(appContext, all = clockAdjusted)
+                                }
+                            }
+                            launch {
+                                restoreSafely {
                                     check(ReminderScheduler.triggerImmediateWorkAndAwait(
                                         appContext,
                                         forceReplay = true,

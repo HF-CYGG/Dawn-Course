@@ -72,6 +72,7 @@ import com.dawncourse.feature.timetable.ScopedCourseDetailLoader
 import com.dawncourse.feature.timetable.TimetableQuickAdd
 import com.dawncourse.feature.timetable.notification.ReminderDiagnosticsRoute
 import com.dawncourse.feature.timetable.notification.ReminderScheduler
+import com.dawncourse.app.schedule.ScheduleEffectsWork
 import com.dawncourse.app.sync.WebDavAutoSyncScheduler
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -561,6 +562,20 @@ class MainActivity : ComponentActivity() {
                 // - 三者都关闭时，仍先执行一次即时对账以清理旧 Alarm/通知，再取消周期保底任务
                 // - 编辑、导入和还原后的课程变化也会触发即时对账
                 if (!isBenchmarkMode && liveRootDrawn) {
+                    LaunchedEffect(startupSnapshotRuntime) {
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            runSuspendCatching { runStartupBackgroundWork { ScheduleEffectsWork.installRecovery(applicationContext) } }
+                            startupSnapshotRuntime.scheduleMutationRevision.collect {
+                                runSuspendCatching { runStartupBackgroundWork { ScheduleEffectsWork.signal(applicationContext) } }
+                            }
+                        }
+                    }
+                    val latestFallbackTimes by rememberUpdatedState(settings.sectionTimes)
+                    LaunchedEffect(viewModel, liveRootDrawn) {
+                        snapshotFlow { latestFallbackTimes }.drop(1).collect {
+                            runSuspendCatching { runStartupBackgroundWork { ScheduleEffectsWork.signal(applicationContext, all = true) } }
+                        }
+                    }
                     val calendarSemesterId = scheduleRevision.semester?.id
                     val latestCalendarPolicy = rememberUpdatedState(successState.calendarPolicy)
                     LaunchedEffect(calendarSemesterId) {
