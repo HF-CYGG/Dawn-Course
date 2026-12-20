@@ -456,6 +456,7 @@ internal fun WebDavSyncSettingsPage(
     busy: Boolean,
     isBusy: () -> Boolean,
     context: Context,
+    connectionState: SettingsWebDavConnectionState,
     catalog: WebDavBackupCatalog?,
     onSave: (serverUrl: String, username: String, password: String, onSaved: () -> Unit) -> Unit,
     onClear: () -> Unit,
@@ -465,6 +466,7 @@ internal fun WebDavSyncSettingsPage(
     onSetAutoSyncIntervalValue: (Int) -> Unit,
     onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
     onSetAutoSyncWifiOnly: (Boolean) -> Unit,
+    onRefreshConnection: () -> Unit,
     onLoadCatalog: () -> Unit,
     onPreviewBackup: (WebDavBackupSource) -> Unit,
     onUpload: (WebDavUploadRequest) -> Unit,
@@ -521,11 +523,8 @@ internal fun WebDavSyncSettingsPage(
                 title = credentials?.username ?: stringResource(R.string.sync_sheet_unconfigured),
                 subtitle = stringResource(R.string.sync_sheet_connectivity),
                 icon = Icons.Outlined.PersonOutline,
-                state = when {
-                    credentials == null -> DawnSyncConnectionState.Unconfigured
-                    remotePreview.result?.success == true -> DawnSyncConnectionState.Connected
-                    else -> DawnSyncConnectionState.Disconnected
-                },
+                state = connectionState.toSyncIndicator(),
+                onClick = credentials?.let { { if (canSubmit()) onRefreshConnection() } },
                 trailing = {
                     if (credentials == null) {
                         DawnSyncTonalButton(
@@ -539,7 +538,7 @@ internal fun WebDavSyncSettingsPage(
                         )
                     }
                 },
-                enabled = usable,
+                enabled = usable && connectionState != SettingsWebDavConnectionState.Checking,
             )
             DawnSyncListItem(
                 title = stringResource(R.string.sync_sheet_backup_file),
@@ -718,6 +717,13 @@ internal fun WebDavSyncSettingsPage(
             }
         }
     }
+}
+
+private fun SettingsWebDavConnectionState.toSyncIndicator(): DawnSyncConnectionState = when (this) {
+    SettingsWebDavConnectionState.Unconfigured -> DawnSyncConnectionState.Unconfigured
+    SettingsWebDavConnectionState.Checking -> DawnSyncConnectionState.Checking
+    SettingsWebDavConnectionState.Connected -> DawnSyncConnectionState.Connected
+    SettingsWebDavConnectionState.Disconnected -> DawnSyncConnectionState.Disconnected
 }
 
 @Composable

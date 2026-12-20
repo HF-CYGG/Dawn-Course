@@ -1,0 +1,9 @@
+<resources>
+    <string name="sync_home_webdav_unconfigured">未配置</string>
+    <string name="sync_home_webdav_checking">正在检测连通性</string>
+    <string name="sync_home_webdav_connected">已连接</string>
+    <string name="sync_home_webdav_disconnected">未连接</string>
+    <string name="sync_home_webdav_success">%1$s · %2$s</string>
+    <string name="sync_home_webdav_today">今天 %1$s</string>
+    <string name="sync_home_cloud">云端</string>
+</resources>

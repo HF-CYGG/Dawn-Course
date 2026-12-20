@@ -362,6 +362,8 @@ class SettingsViewModel @Inject constructor(
     val webDavBusy: StateFlow<Boolean> = _webDavBusy.asStateFlow()
     private val _webDavBackupCatalog = MutableStateFlow<WebDavBackupCatalog?>(null)
     val webDavBackupCatalog: StateFlow<WebDavBackupCatalog?> = _webDavBackupCatalog.asStateFlow()
+    private val _webDavConnectionState = MutableStateFlow(SettingsWebDavConnectionState.Unconfigured)
+    internal val webDavConnectionState: StateFlow<SettingsWebDavConnectionState> = _webDavConnectionState.asStateFlow()
     private var webDavAccount: WebDavCredentials? = null
     private var webDavAccountRevision = 0L
 
@@ -371,12 +373,12 @@ class SettingsViewModel @Inject constructor(
     private val _webDavActionResult = MutableStateFlow<WebDavSyncResult?>(null)
     val webDavActionResult: StateFlow<WebDavSyncResult?> = _webDavActionResult.asStateFlow()
     /** 用户操作提示逐次发出，与保留远端确认令牌的状态流独立。 */
-    private val webDavMessageChannel = Channel<String>(Channel.BUFFERED)
+    private val webDavMessageChannel = Channel<SettingsWebDavMessage>(Channel.BUFFERED)
     internal val webDavMessages = webDavMessageChannel.receiveAsFlow()
 
-    private fun publishWebDavActionResult(result: WebDavSyncResult) {
+    private fun publishWebDavActionResult(result: WebDavSyncResult, uploadCompleted: Boolean = false) {
         _webDavActionResult.value = result
-        if (result.message.isNotBlank()) webDavMessageChannel.trySend(result.message)
+        if (result.message.isNotBlank()) webDavMessageChannel.trySend(SettingsWebDavMessage(result, uploadCompleted))
     }
 
     /**
@@ -970,6 +972,7 @@ class SettingsViewModel @Inject constructor(
                 onSaved()
                 _webDavLastArchivedId.value = null
                 loadWebDavPreview(WebDavBackupSource.Latest)
+                checkWebDavConnection(report = false)
             }
         }
     }
@@ -996,6 +999,27 @@ class SettingsViewModel @Inject constructor(
         runWebDavOperation { loadWebDavPreview(_webDavPreview.value.source) }
     }
 
+    /** 连通性与备份可用性分别检查，探测结果只归属本次账号配置。 */
+    fun refreshWebDavConnection() = checkWebDavConnection(report = true)
+
+    private fun checkWebDavConnection(report: Boolean) {
+        viewModelScope.launch {
+            if (currentWebDavAccount() == null) return@launch
+            if (_webDavConnectionState.value == SettingsWebDavConnectionState.Checking) return@launch
+            val revision = webDavAccountRevision
+            _webDavConnectionState.value = SettingsWebDavConnectionState.Checking
+            val connected = runSuspendCatching { webDavSyncRepository.checkConnection() }.getOrDefault(false)
+            if (isCurrentWebDavAccount(revision)) {
+                _webDavConnectionState.value = if (connected) SettingsWebDavConnectionState.Connected
+                else SettingsWebDavConnectionState.Disconnected
+                if (report) webDavMessageChannel.trySend(
+                    SettingsWebDavMessage(WebDavSyncResult(connected, if (connected) "WebDAV 连接正常" else "WebDAV 连接失败")),
+                )
+            }
+        }
+    }
+
+    /** 目录负责列出候选，另由 Latest 预览按仓库的读取顺序验证可用的快照。 */
     fun loadWebDavBackupCatalog() = runWebDavOperation {
         currentWebDavAccount()
         val revision = webDavAccountRevision
@@ -1056,7 +1080,7 @@ class SettingsViewModel @Inject constructor(
             if (isCurrentWebDavAccount(revision)) {
                 if (result.success || result.historyId != null) _webDavBackupCatalog.value = null
                 result.historyId?.let { _webDavLastArchivedId.value = it }
-                publishWebDavActionResult(result)
+                publishWebDavActionResult(result, uploadCompleted = result.success && request != WebDavUploadRequest.Automatic)
             }
         }
     }
@@ -1102,6 +1126,8 @@ class SettingsViewModel @Inject constructor(
         _webDavBackupCatalog.value = null
         _webDavLastArchivedId.value = null
         _webDavActionResult.value = null
+        _webDavConnectionState.value = if (account == null) SettingsWebDavConnectionState.Unconfigured
+        else SettingsWebDavConnectionState.Disconnected
     }
 
     /** 串行化预览和写入，避免同页操作替换用户正在确认的目标。 */
@@ -1282,4 +1308,24 @@ private fun LocalBackupPreviewResult.toUiState(pendingUri: String): LocalBackupP
 internal data class SettingsWebDavPreview(
     val source: WebDavBackupSource,
     val result: WebDavSyncResult? = null,
+)
+
+/** 独立于上传和恢复的当前账号连通状态。 */
+internal enum class SettingsWebDavConnectionState {
+    /** 尚未保存账号配置。 */
+    Unconfigured,
+    /** 正在探测已配置的 WebDAV 地址。 */
+    Checking,
+    /** 当前配置已通过只读访问检查。 */
+    Connected,
+    /** 当前配置尚未确认可访问。 */
+    Disconnected,
+}
+
+/** 单消费者的 WebDAV 操作反馈，手动备份完成可使用底部提示。 */
+internal data class SettingsWebDavMessage(
+    /** 用户操作或连接探测的结果。 */
+    val result: WebDavSyncResult,
+    /** 仅手动上传真正成功时为 true。 */
+    val uploadCompleted: Boolean = false,
 )

@@ -1,6 +1,11 @@
 package com.dawncourse.feature.settings
 
 import android.Manifest
+import android.text.format.DateUtils
+import androidx.compose.ui.platform.LocalConfiguration
+import com.dawncourse.core.ui.components.DawnSyncConnectionState
+import com.dawncourse.core.ui.feedback.DawnToastPlacement
+import java.text.DateFormat
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -139,6 +144,13 @@ fun SettingsScreen(
     // WebDAV 同步状态
     val webDavCredentials by viewModel.webDavCredentials.collectAsStateWithLifecycle()
     val webDavPreview by viewModel.webDavPreview.collectAsStateWithLifecycle()
+    val webDavConnectionState by viewModel.webDavConnectionState.collectAsStateWithLifecycle()
+    val webDavConnection = when (webDavConnectionState) {
+        SettingsWebDavConnectionState.Unconfigured -> DawnSyncConnectionState.Unconfigured
+        SettingsWebDavConnectionState.Checking -> DawnSyncConnectionState.Checking
+        SettingsWebDavConnectionState.Connected -> DawnSyncConnectionState.Connected
+        SettingsWebDavConnectionState.Disconnected -> DawnSyncConnectionState.Disconnected
+    }
     val webDavCatalog by viewModel.webDavBackupCatalog.collectAsStateWithLifecycle()
     val webDavActionResult by viewModel.webDavActionResult.collectAsStateWithLifecycle()
     val webDavArchiveId by viewModel.webDavLastArchivedId.collectAsStateWithLifecycle()
@@ -159,6 +171,10 @@ fun SettingsScreen(
         mutableStateOf(listOf(SettingsPage.Home))
     }
     val currentPage by remember { derivedStateOf { pageStack.last() } }
+    val inWebDavFlow = currentPage == SettingsPage.DataSync || currentPage == SettingsPage.WebDavSync
+    LaunchedEffect(inWebDavFlow, webDavCredentials) {
+        if (inWebDavFlow && webDavCredentials != null) viewModel.refreshWebDavConnection()
+    }
     var pageVisit by rememberSaveable { mutableLongStateOf(0L) }
     val pageStates = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
@@ -318,9 +334,18 @@ fun SettingsScreen(
     }
 
     // 每次 WebDAV 操作都可以提示，相同结果仍保留独立的交付。
-    LaunchedEffect(viewModel, context) {
-        viewModel.webDavMessages.collect { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    var verifiedWebDavUploadTime by remember(webDavCredentials) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(viewModel, feedback, webDavCredentials) {
+        viewModel.webDavMessages.collect { event ->
+            val result = event.result
+            if (event.uploadCompleted && result.success && result === viewModel.webDavActionResult.value) {
+                verifiedWebDavUploadTime = result.remoteLastModified
+            }
+            feedback?.showToast(
+                result.message,
+                if (result.success) FeedbackKind.SUCCESS else FeedbackKind.ERROR,
+                placement = if (event.uploadCompleted && result.success) DawnToastPlacement.Bottom else DawnToastPlacement.Top,
+            )
         }
     }
 
@@ -586,6 +611,22 @@ fun SettingsScreen(
     }
 
     // 顶栏固定使用页面色，只有渐变覆盖滚动内容，跨页不继承旧滚动偏移。
+    val locale = LocalConfiguration.current.locales[0]
+    // 文案引用验证过的当前备份时间，历史恢复及其他来源的同步时间不参与。
+    val currentRemoteBackupTime = webDavPreview.verifiedLatestEntry()?.lastModifiedMillis
+    val lastSuccess = (currentRemoteBackupTime ?: verifiedWebDavUploadTime)
+        ?.takeIf { webDavCredentials != null && it > 0 }
+    val successToday = lastSuccess != null && DateUtils.isToday(lastSuccess)
+    val formattedSuccess = remember(lastSuccess, successToday, locale) {
+        lastSuccess?.let {
+            val formatter = if (successToday) DateFormat.getTimeInstance(DateFormat.SHORT, locale)
+            else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale)
+            formatter.format(Date(it))
+        }
+    }
+    val webDavLastSuccess = if (successToday && formattedSuccess != null) {
+        stringResource(R.string.sync_home_webdav_today, formattedSuccess)
+    } else formattedSuccess
     Scaffold(
         containerColor = surfaces.page,
         topBar = {
@@ -752,6 +793,8 @@ fun SettingsScreen(
                                             )
                                         }
                                         SettingsPage.DataSync -> SettingsDataSyncSection(
+                                            webDavConnection = webDavConnection,
+                                            webDavLastSuccess = webDavLastSuccess,
                                             boundProvider = boundProvider,
                                             lastSyncDesc = lastSyncDesc,
                                             onShowDialog = { if (ownsPage() && canOperateLocalBackup()) dialogState = it },
@@ -792,6 +835,7 @@ fun SettingsScreen(
                                             busy = webDavBusy,
                                             isBusy = { viewModel.webDavBusy.value },
                                             context = context,
+                                            connectionState = webDavConnectionState,
                                             catalog = webDavCatalog,
                                             onSave = { server, username, password, onSaved ->
                                                 if (ownsPage()) viewModel.saveWebDavCredentials(server, username, password, guard(onSaved))
@@ -803,6 +847,7 @@ fun SettingsScreen(
                                             onSetAutoSyncIntervalValue = { if (ownsPage()) viewModel.setWebDavAutoSyncIntervalValue(it) },
                                             onSetAutoSyncIntervalUnit = { if (ownsPage()) viewModel.setWebDavAutoSyncIntervalUnit(it) },
                                             onSetAutoSyncWifiOnly = { if (ownsPage()) viewModel.setWebDavAutoSyncWifiOnly(it) },
+                                            onRefreshConnection = guard { viewModel.refreshWebDavConnection() },
                                             onLoadCatalog = guard { viewModel.loadWebDavBackupCatalog() },
                                             onPreviewBackup = { if (ownsPage()) viewModel.previewWebDavBackup(it) },
                                             onUpload = { if (ownsPage()) viewModel.uploadWebDavBackup(it) },

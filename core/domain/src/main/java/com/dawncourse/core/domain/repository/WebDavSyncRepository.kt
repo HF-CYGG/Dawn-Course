@@ -13,6 +13,9 @@ import com.dawncourse.core.domain.model.WebDavUploadRequest
  * 负责云端备份的查询、上传与下载恢复。
  */
 interface WebDavSyncRepository {
+    /** 以只读请求验证当前配置可访问 WebDAV。 */
+    suspend fun checkConnection(): Boolean
+
     /** 列出当前 WebDAV 配置下可供选择的快照。 */
     suspend fun loadBackupCatalog(): WebDavBackupCatalog
 

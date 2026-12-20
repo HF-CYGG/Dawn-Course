@@ -1,6 +1,11 @@
 package com.dawncourse.feature.settings
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudQueue
+import com.dawncourse.core.ui.components.DawnSyncConnectionIndicator
+import com.dawncourse.core.ui.components.DawnSyncConnectionState
+import com.dawncourse.core.ui.components.DawnSyncListItem
+import com.dawncourse.core.ui.components.DawnSyncSection
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +17,8 @@ import com.dawncourse.core.domain.model.SyncProviderType
 /** 数据设置的四组入口，共用设置壳滚动和返回。 */
 @Composable
 internal fun SettingsDataSyncSection(
+    webDavConnection: DawnSyncConnectionState,
+    webDavLastSuccess: String?,
     boundProvider: SyncProviderType?,
     lastSyncDesc: String,
     onShowDialog: (SettingsDialogState) -> Unit,
@@ -19,13 +26,23 @@ internal fun SettingsDataSyncSection(
     localBackupContent: @Composable () -> Unit,
     onExportCalendar: () -> Unit
 ) {
-    PreferenceCategory(title = stringResource(R.string.storage_cloud_group)) {
-        SettingRow(
+    val connectionDescription = stringResource(
+        when (webDavConnection) {
+            DawnSyncConnectionState.Unconfigured -> R.string.sync_home_webdav_unconfigured
+            DawnSyncConnectionState.Checking -> R.string.sync_home_webdav_checking
+            DawnSyncConnectionState.Connected -> R.string.sync_home_webdav_connected
+            DawnSyncConnectionState.Disconnected -> R.string.sync_home_webdav_disconnected
+        },
+    )
+    DawnSyncSection(title = stringResource(R.string.sync_home_cloud)) {
+        DawnSyncListItem(
             title = stringResource(R.string.settings_webdav_sync),
-            description = lastSyncDesc,
-            icon = { Icon(Icons.Default.Cloud, null) },
+            subtitle = if (webDavLastSuccess == null) connectionDescription else
+                stringResource(R.string.sync_home_webdav_success, connectionDescription, webDavLastSuccess),
+            icon = Icons.Outlined.CloudQueue,
             onClick = onOpenWebDav,
-            showArrow = true,
+            trailing = { DawnSyncConnectionIndicator(webDavConnection) },
+            showChevron = true,
         )
     }
     PreferenceCategory(title = stringResource(R.string.storage_local_group)) {

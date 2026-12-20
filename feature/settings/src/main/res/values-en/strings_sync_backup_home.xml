@@ -1,0 +1,9 @@
+<resources>
+    <string name="sync_home_webdav_unconfigured">Not configured</string>
+    <string name="sync_home_webdav_checking">Checking connection</string>
+    <string name="sync_home_webdav_connected">Connected</string>
+    <string name="sync_home_webdav_disconnected">Disconnected</string>
+    <string name="sync_home_webdav_success">%1$s · %2$s</string>
+    <string name="sync_home_webdav_today">Today %1$s</string>
+    <string name="sync_home_cloud">Cloud</string>
+</resources>

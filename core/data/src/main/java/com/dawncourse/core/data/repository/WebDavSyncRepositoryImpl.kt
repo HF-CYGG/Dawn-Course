@@ -82,6 +82,25 @@ class WebDavSyncRepositoryImpl internal constructor(
     private val operations = Mutex()
     private var pendingUpload: UploadConfirmation? = null
 
+    override suspend fun checkConnection(): Boolean = configuredOperation(false, false) { credentials, base, directory ->
+        for (target in listOf(directory, base)) {
+            val listing = propfind(credentials, target, depth = 0)
+            if (listing.code == 401 || listing.code == -1) return@configuredOperation false
+            val accessible = listing.body?.let { xml ->
+                runCatching { WebDavDirectoryListing.hasCollection(xml, target) }.getOrDefault(false)
+            } == true
+            if (accessible) return@configuredOperation true
+        }
+        for (version in DatabaseRecoveryWebDavPathPolicy.VERSIONS) {
+            // 受限 DAV 服务可能允许读取已知文件，却关闭目录查询。
+            when (client.send(credentials, backupUrl(directory, WebDavBackupSource.Version(version)), "HEAD").code) {
+                200 -> return@configuredOperation true
+                401, -1 -> return@configuredOperation false
+            }
+        }
+        false
+    }
+
     override suspend fun loadBackupCatalog(): WebDavBackupCatalog = configuredOperation(
         WebDavBackupCatalog(false, emptyList(), "未配置 WebDAV 账号"),
         WebDavBackupCatalog(false, emptyList(), "无法读取云端备份列表"),
