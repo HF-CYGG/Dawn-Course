@@ -32,6 +32,9 @@ import androidx.room.withTransaction
 import com.dawncourse.core.domain.model.ScheduleScope
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import java.time.Duration
+import com.dawncourse.core.domain.model.SharedOccurrenceRule
+import com.dawncourse.core.domain.model.SharedSemesterStrategy
+import com.dawncourse.core.domain.model.DatedSectionTimes
 import android.content.Context
 import com.dawncourse.core.data.local.entity.SyncSourceBindingEntity
 import com.dawncourse.core.data.local.entity.EduSyncRunEntity
@@ -161,6 +164,241 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             startupSnapshotRuntime = startupSnapshotRuntime,
             repairTransactionRunner = repairTransactionRunner,
         )
+    }
+
+    @Test
+    fun sharedOverwriteRequiresFreshConfirmedPreviewAndRestoresCoursesAndPolicy() = runBlocking {
+        val profile = insertProfile("活动课表", 0)
+        val semester = insertSemester(profile)
+        val profileUuid = requireNotNull(database.timetableProfileDao().getProfileById(profile)).uuid
+        activeStore.selectProfile(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        val oldId = database.courseDao().insertCourse(course(semester, 0, false).copy(locallyEdited = true))
+        val oldPolicy = com.dawncourse.core.domain.model.CourseCalendarPolicy(defaultSectionTimes = emptyList())
+        database.courseCalendarDao().save(oldPolicy.encodePolicy(semester))
+        val importer = SharedScheduleImportRepositoryImpl(database, mutationGate, startupSnapshotRuntime, importCommitRepository())
+        val exported = course(0, 0, false).copy(name = "共享课程", id = 99).toDomain()
+        val date = java.time.LocalDate.parse("2026-09-07")
+        val rule = com.dawncourse.core.domain.model.CourseOccurrenceOverride("o1", 99, date, cancelled = true)
+        val request = SharedScheduleImportRequest(UUID.randomUUID(), "a".repeat(64),
+            SharedImportDestination.ExistingSemester(ScheduleScope(profileUuid, semester), SharedSemesterStrategy.OVERWRITE_SEMESTER),
+            SharedImportPayload.Timetable(SharedScheduleContents(NewSemesterSpec("共享学期", 1L, 20),
+                oldPolicy.copy(timeZoneId = "Asia/Shanghai"), listOf(SharedCourseEntry("c1", exported)),
+                listOf(SharedOccurrenceRule("c1", rule)))))
+        val stale = importer.preview(request).getOrThrow()
+        assertTrue(importer.commit(stale).isFailure)
+        val edited = requireNotNull(database.courseDao().getCourseById(oldId)).copy(note = "仍需保留")
+        database.courseDao().updateCourse(edited)
+        assertTrue(importer.commit(stale, confirmOverwrite = true).isFailure)
+        assertEquals(edited, database.courseDao().getCourseById(oldId))
+
+        val reviewed = importer.preview(request).getOrThrow()
+        assertEquals(1, reviewed.coursesToRemove)
+        val writable = database.openHelper.writableDatabase
+        writable.execSQL("""CREATE TRIGGER fail_test_receipt BEFORE INSERT ON shared_import_receipts
+            BEGIN SELECT RAISE(ABORT, 'synthetic receipt write failure'); END""")
+        try {
+            assertTrue(importer.commit(reviewed, confirmOverwrite = true).isFailure)
+            assertEquals(edited, database.courseDao().getCoursesBySemesterOnce(semester).single())
+            assertEquals(oldPolicy, database.courseCalendarDao().get(semester)?.decodePolicy())
+            assertTrue(database.importBatchDao().getAll().isEmpty())
+        } finally {
+            writable.execSQL("DROP TRIGGER fail_test_receipt")
+        }
+        val applied = importer.commit(reviewed, confirmOverwrite = true).getOrThrow() as SharedScheduleImportResult.Applied
+        val current = database.courseDao().getCoursesBySemesterOnce(semester).single()
+        val policy = requireNotNull(database.courseCalendarDao().get(semester)).decodePolicy()
+        assertEquals(current.id, policy.occurrenceOverrides.single().courseId)
+        assertEquals("共享课程", current.name)
+        val replay = importer.commit(reviewed, confirmOverwrite = true).getOrThrow() as SharedScheduleImportResult.Applied
+        assertEquals(applied.copy(reusedReceipt = true), replay)
+        val receiptPreview = importer.preview(request).getOrThrow()
+        assertEquals(replay, importer.commit(receiptPreview, confirmOverwrite = false).getOrThrow())
+        val outbox = ScheduleSnapshotRepositoryImpl(database, mutationGate, ResolveCourseOccurrencesUseCase(), persistedSettings)
+        outbox.requestReconciliation(applied.scope).getOrThrow()
+        assertEquals(replay, importer.commit(receiptPreview).getOrThrow())
+        val editedAfterImport = current.copy(note = "导入后的手改")
+        database.courseDao().updateCourse(editedAfterImport)
+        val expired = importer.commit(receiptPreview).exceptionOrNull() as SharedImportTargetException
+        assertEquals(SharedImportTargetIssue.RECEIPT_EXPIRED, expired.issue)
+        assertEquals(editedAfterImport, database.courseDao().getCoursesBySemesterOnce(semester).single())
+        assertEquals(1, database.sharedImportReceiptDao().all().size)
+        database.courseDao().updateCourse(current)
+        assertEquals(profile, activeStore.rawActiveProfileId.first())
+        assertEquals(semester, database.timetableProfileDao().getProfileById(profile)?.activeSemesterId)
+
+        assertTrue(importer.undo(applied.batchId) is com.dawncourse.core.domain.model.ImportChangeResult.Committed)
+        assertEquals(edited, database.courseDao().getCoursesBySemesterOnce(semester).single())
+        assertEquals(oldPolicy, database.courseCalendarDao().get(semester)?.decodePolicy())
+        assertTrue(database.sharedImportReceiptDao().all().isEmpty())
+    }
+
+    @Test
+    fun sharedConfigurationNewSemesterAndOfflineComparisonDoNotReplaceActiveSelection() = runBlocking {
+        val profile = insertProfile("活动课表", 0)
+        val semester = insertSemester(profile)
+        val profileUuid = requireNotNull(database.timetableProfileDao().getProfileById(profile)).uuid
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        activeStore.selectProfile(profile)
+        val courseId = database.courseDao().insertCourse(course(semester, 0, false))
+        val importer = SharedScheduleImportRepositoryImpl(database, mutationGate, startupSnapshotRuntime, importCommitRepository())
+        val config = SharedImportPayload.SchoolConfig(NewSemesterSpec("共享学期", 1L, 20),
+            com.dawncourse.core.domain.model.CourseCalendarPolicy(defaultSectionTimes = listOf(SectionTime("09:00", "10:00"))))
+        val id = UUID.randomUUID()
+        val applyTimes = SharedScheduleImportRequest(id, "b".repeat(64),
+            SharedImportDestination.ExistingSemester(ScheduleScope(profileUuid, semester), SharedSemesterStrategy.APPLY_SCHOOL_SCHEDULE), config)
+        importer.commit(importer.preview(applyTimes).getOrThrow()).getOrThrow()
+        val newSemester = applyTimes.copy(destination = SharedImportDestination.NewSemester(profile, profileUuid))
+        importer.commit(importer.preview(newSemester).getOrThrow()).getOrThrow()
+        val newProfile = applyTimes.copy(destination = SharedImportDestination.NewProfile("独立课表"))
+        importer.commit(importer.preview(newProfile).getOrThrow()).getOrThrow()
+
+        assertEquals(semester, database.timetableProfileDao().getProfileById(profile)?.activeSemesterId)
+        assertEquals(profile, activeStore.rawActiveProfileId.first())
+        assertEquals(courseId, database.courseDao().getCoursesBySemesterOnce(semester).single().id)
+        assertEquals(3, database.sharedImportReceiptDao().all().size)
+        val overwriteEmpty = applyTimes.copy(destination = SharedImportDestination.ExistingSemester(
+            ScheduleScope(profileUuid, semester), SharedSemesterStrategy.OVERWRITE_SEMESTER))
+        assertTrue(importer.preview(overwriteEmpty).isFailure)
+        val existing = requireNotNull(database.courseDao().getCourseById(courseId)).toDomain()
+        val selected = SharedScheduleImportRequest(UUID.randomUUID(), "d".repeat(64),
+            SharedImportDestination.ExistingSemester(ScheduleScope(profileUuid, semester), SharedSemesterStrategy.MERGE_SELECTED_COURSES),
+            SharedImportPayload.SelectedCourses(SharedScheduleContents(config.semester, config.policy, listOf(
+                SharedCourseEntry("c1", existing), SharedCourseEntry("c2", existing.copy(name = "新共享课程")),
+            ))))
+        val merged = importer.commit(importer.preview(selected).getOrThrow()).getOrThrow() as SharedScheduleImportResult.Applied
+        assertEquals(1, merged.addedCourseCount)
+        assertEquals(0, merged.removedCourseCount)
+        assertEquals(setOf(existing.name, "新共享课程"), database.courseDao().getCoursesBySemesterOnce(semester).map { it.name }.toSet())
+        val start = java.time.Instant.parse("2026-12-17T00:00:00Z")
+        val coverage = com.dawncourse.core.domain.availability.AvailabilityInterval(start, start.plusSeconds(3600))
+        val offline = SharedScheduleImportRequest(UUID.randomUUID(), "c".repeat(64), SharedImportDestination.OfflineComparison,
+            SharedImportPayload.Availability(com.dawncourse.core.domain.availability.AvailabilityProfile(
+                coverage, listOf(coverage), emptyList(), coverage.end)))
+        assertTrue(importer.commit(importer.preview(offline).getOrThrow()).getOrThrow() is SharedScheduleImportResult.OpenAvailability)
+        assertEquals(4, database.sharedImportReceiptDao().all().size)
+    }
+
+    @Test
+    fun coursesOnlyCannotApplyRulesOrOverwriteAndMergesOnlyInOwnedScope() = runBlocking {
+        val current = insertProfile("当前课表", 0)
+        val target = insertProfile("共享目标", 1)
+        val semester = insertSemester(target)
+        val uuid = requireNotNull(database.timetableProfileDao().getProfileById(target)).uuid
+        val otherUuid = requireNotNull(database.timetableProfileDao().getProfileById(current)).uuid
+        activeStore.selectProfile(current)
+        val local = course(semester, 0, false)
+        val localId = database.courseDao().insertCourse(local)
+        val rules = CourseCalendarPolicy(defaultSectionTimes = listOf(SectionTime("08:00", "09:00")))
+        database.courseCalendarDao().save(rules.encodePolicy(semester))
+
+        val importer = SharedScheduleImportRepositoryImpl(database, mutationGate, startupSnapshotRuntime, importCommitRepository())
+        val scheduleScope = ScheduleScope(uuid, semester)
+        val destination = SharedImportDestination.ExistingSemester(scheduleScope, SharedSemesterStrategy.MERGE_SELECTED_COURSES)
+        val start = LocalDate.parse("2026-09-07")
+        val payload = SharedImportPayload.CoursesOnly("课程学期", start, 20,
+            listOf(SharedCourseEntry("c1", local.toDomain().copy(name = "仅课程"))))
+        val merge = SharedScheduleImportRequest(UUID.randomUUID(), "a".repeat(64), destination, payload)
+        val preview = importer.preview(merge).getOrThrow()
+        val denied = listOf(
+            destination.copy(strategy = SharedSemesterStrategy.OVERWRITE_SEMESTER),
+            destination.copy(strategy = SharedSemesterStrategy.APPLY_SCHOOL_SCHEDULE),
+            destination.copy(scope = ScheduleScope(otherUuid, semester)),
+        )
+        denied.forEach { invalidDestination ->
+            val request = merge.copy(destination = invalidDestination)
+            assertTrue(importer.preview(request).isFailure)
+            assertTrue(importer.commit(preview.copy(request = request), confirmOverwrite = true).isFailure)
+        }
+        assertEquals(listOf(localId), database.courseDao().getCoursesBySemesterOnce(semester).map { it.id })
+        assertTrue(database.sharedImportReceiptDao().all().isEmpty())
+
+        val applied = importer.commit(preview).getOrThrow() as SharedScheduleImportResult.Applied
+        assertEquals(scheduleScope, applied.scope)
+        assertEquals(1, applied.addedCourseCount)
+        assertEquals(0, applied.removedCourseCount)
+        assertEquals(rules, database.courseCalendarDao().get(semester)?.decodePolicy())
+        assertEquals(current, activeStore.rawActiveProfileId.first())
+
+        val create = merge.copy(destination = SharedImportDestination.NewSemester(target, uuid))
+        val created = importer.commit(importer.preview(create).getOrThrow()).getOrThrow() as SharedScheduleImportResult.Applied
+        assertEquals(listOf("仅课程"), database.courseDao().getCoursesBySemesterOnce(created.scope.semesterId).map { it.name })
+        assertEquals(null, database.courseCalendarDao().get(created.scope.semesterId))
+        assertEquals(start.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+            database.semesterDao().getSemesterById(created.scope.semesterId)?.startDate)
+    }
+
+    @Test
+    fun schoolCalendarKeepsIndependentRulesAndNewTimetablesKeepTheirEffectiveWeeks() = runBlocking {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val start = LocalDate.parse("2026-09-07")
+        val startMillis = start.atStartOfDay(zone).toInstant().toEpochMilli()
+        val profile = insertProfile("活动课表", 0)
+        val profileUuid = requireNotNull(database.timetableProfileDao().getProfileById(profile)).uuid
+        val semester = database.semesterDao().insertSemester(SemesterEntity(profileId = profile, name = "学期",
+            startDate = startMillis, weekCount = 4))
+        activeStore.selectProfile(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, semester)
+        val localId = database.courseDao().insertCourse(course(semester, 0, false).copy(endWeek = 6))
+        val localRest = TeachingDayOverride(start.plusDays(2))
+        val localDateTimes = DatedSectionTimes(start.plusDays(3), start.plusDays(3), listOf(SectionTime("06:00", "07:00")))
+        val individual = CourseOccurrenceOverride("本地补课", localId, start, additional = true)
+        val localPolicy = CourseCalendarPolicy(timeZoneId = zone.id, datedSectionTimes = listOf(localDateTimes),
+            teachingDayOverrides = listOf(localRest), occurrenceOverrides = listOf(individual))
+        database.courseCalendarDao().save(localPolicy.encodePolicy(semester))
+        val incomingRest = TeachingDayOverride(start.plusWeeks(5))
+        val incomingCopy = TeachingDayOverride(start.plusDays(6), teachingDate = start)
+        val incomingMove = TeachingDayOverride(start.plusDays(12), teachingDate = start.plusDays(7), moveOriginal = true)
+        val rules = listOf(localRest, incomingCopy, incomingMove, incomingRest)
+        val spec = NewSemesterSpec("共享学期", startMillis, 4)
+        val importer = SharedScheduleImportRepositoryImpl(database, mutationGate, startupSnapshotRuntime, importCommitRepository())
+        val request = SharedScheduleImportRequest(UUID.randomUUID(), "4".repeat(64),
+            SharedImportDestination.ExistingSemester(ScheduleScope(profileUuid, semester), SharedSemesterStrategy.APPLY_SCHOOL_SCHEDULE),
+            SharedImportPayload.SchoolConfig(spec, CourseCalendarPolicy(defaultSectionTimes = listOf(SectionTime("09:00", "10:00")),
+                teachingDayOverrides = rules, timeZoneId = "America/New_York")))
+        val preview = importer.preview(request).getOrThrow()
+        assertEquals(rules, preview.schoolTeachingDayOverrides)
+        assertEquals(localPolicy, database.courseCalendarDao().get(semester)?.decodePolicy())
+        importer.commit(preview).getOrThrow()
+        val committed = requireNotNull(database.courseCalendarDao().get(semester)).decodePolicy()
+        assertEquals(rules, committed.teachingDayOverrides)
+        assertEquals(listOf(localDateTimes), committed.datedSectionTimes)
+        assertEquals(zone.id, committed.timeZoneId)
+        assertEquals(listOf(individual), committed.occurrenceOverrides)
+        assertEquals(4, database.semesterDao().getSemesterById(semester)?.weekCount)
+
+        val valid = (request.payload as SharedImportPayload.SchoolConfig).policy
+        listOf(
+            TeachingDayOverride(incomingRest.firstDate, teachingDate = start) to SharedImportTargetIssue.CALENDAR_CONFLICT,
+            TeachingDayOverride(start.plusWeeks(6)) to SharedImportTargetIssue.CALENDAR_OUTSIDE_TERM,
+        ).forEach { (other, expected) ->
+            val incompatible = request.copy(packageId = UUID.randomUUID(), payload = SharedImportPayload.SchoolConfig(spec,
+                valid.copy(teachingDayOverrides = listOf(other))))
+            val failure = importer.preview(incompatible).exceptionOrNull() as SharedImportTargetException
+            assertEquals(expected, failure.issue)
+            assertEquals(committed, database.courseCalendarDao().get(semester)?.decodePolicy())
+        }
+
+        val emptyPayload = SharedImportPayload.Timetable(SharedScheduleContents(spec, valid, emptyList()))
+        val empty = request.copy(packageId = UUID.randomUUID(), payload = emptyPayload)
+        val newSemester = empty.copy(destination = SharedImportDestination.NewSemester(profile, profileUuid))
+        val importedSemester = importer.commit(importer.preview(newSemester).getOrThrow()).getOrThrow() as SharedScheduleImportResult.Applied
+        assertTrue(database.courseDao().getCoursesBySemesterOnce(importedSemester.scope.semesterId).isEmpty())
+        assertEquals(rules, database.courseCalendarDao().get(importedSemester.scope.semesterId)?.decodePolicy()?.teachingDayOverrides)
+        val emptyNew = empty.copy(destination = SharedImportDestination.NewProfile("独立空课表"))
+        assertTrue(importer.commit(importer.preview(emptyNew).getOrThrow()).isSuccess)
+        assertTrue(importer.preview(empty.copy(destination = SharedImportDestination.ExistingSemester(ScheduleScope(profileUuid, semester),
+            SharedSemesterStrategy.OVERWRITE_SEMESTER))).isFailure)
+        assertTrue(importer.preview(newSemester.copy(payload = SharedImportPayload.SelectedCourses(emptyPayload.schedule))).isFailure)
+
+        val legacy = course(semester, 0, false).copy(endWeek = 6).toDomain()
+        val extended = request.copy(packageId = UUID.randomUUID(), destination = SharedImportDestination.NewProfile("旧课表跨度"),
+            payload = SharedImportPayload.Timetable(SharedScheduleContents(spec, valid, listOf(SharedCourseEntry("c1", legacy)))))
+        val restoredSpan = importer.commit(importer.preview(extended).getOrThrow()).getOrThrow() as SharedScheduleImportResult.Applied
+        assertEquals(6, database.semesterDao().getSemesterById(restoredSpan.scope.semesterId)?.weekCount)
+        assertEquals(6, database.courseDao().getCoursesBySemesterOnce(restoredSpan.scope.semesterId).single().endWeek)
+        assertEquals(profile, activeStore.rawActiveProfileId.first())
+        assertEquals(semester, database.timetableProfileDao().getProfileById(profile)?.activeSemesterId)
     }
 
     @Test
