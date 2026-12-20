@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateFloatAsState
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
 import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.feedback.DawnToastHandle
 import kotlinx.coroutines.flow.flowOf
@@ -64,7 +65,6 @@ import com.dawncourse.feature.settings.SettingsScreen
 import com.dawncourse.feature.settings.ProfileManagementScreen
 import com.dawncourse.feature.import_module.QidiAutoSyncScreen
 import com.dawncourse.feature.timetable.TimetableRoute
-import android.widget.Toast
 import com.dawncourse.feature.update.UpdateDialog
 import com.dawncourse.feature.update.UpdateErrorDialog
 import com.dawncourse.feature.update.UpdateInfo
@@ -105,8 +105,6 @@ import com.dawncourse.app.schedule.ScheduleEffectsWork
 import com.dawncourse.app.sync.WebDavAutoSyncScheduler
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 
 import com.dawncourse.feature.widget.worker.WidgetSyncManager
@@ -150,17 +148,14 @@ import androidx.compose.ui.platform.LocalView
 import android.os.Trace
 import java.util.concurrent.atomic.AtomicBoolean
 import com.dawncourse.core.domain.util.runSuspendCatching
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.LifecycleEventObserver
-import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.feedback.DawnFeedbackController
 import com.dawncourse.core.ui.feedback.DawnFeedbackHost
 import com.dawncourse.core.ui.components.DawnSectionCard
-import com.dawncourse.core.ui.theme.DawnDesignTokens
 
 /**
  * 应用程序主 Activity
@@ -598,11 +593,10 @@ class MainActivity : ComponentActivity() {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     viewModel.eventFlow.collect { event ->
                         when (event) {
-                            MainUiEvent.MuteRecoveryOperationFailed -> Toast.makeText(
-                                this@MainActivity,
-                                R.string.mute_recovery_operation_failed,
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            MainUiEvent.MuteRecoveryOperationFailed -> feedback.showToast(
+                                getString(R.string.mute_recovery_operation_failed),
+                                FeedbackKind.ERROR,
+                            )
                         }
                     }
                 }
@@ -913,7 +907,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }.getOrNull()
                             if (widgetCourse == null) {
-                                Toast.makeText(this@MainActivity, R.string.widget_course_unavailable, Toast.LENGTH_LONG).show()
+                                feedback.showToast(getString(R.string.widget_course_unavailable), FeedbackKind.WARNING)
                             }
                             pendingWidgetCourse = null
                         }
@@ -1074,7 +1068,7 @@ class MainActivity : ComponentActivity() {
                                         val result = WidgetLauncher.requestPin(this@MainActivity)
                                         showWidgetManualAddHint = result == WidgetLauncher.PinRequestResult.UNSUPPORTED
                                         if (result == WidgetLauncher.PinRequestResult.FAILED) {
-                                            Toast.makeText(this@MainActivity, R.string.widget_pin_failed, Toast.LENGTH_LONG).show()
+                                            feedback.showToast(getString(R.string.widget_pin_failed), FeedbackKind.ERROR)
                                         }
                                     },
                                     onRefreshWidget = {
@@ -1200,7 +1194,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 LaunchedEffect(editorOperationError) {
                                     editorOperationError?.let {
-                                        Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show()
+                                        feedback.showToast(it, FeedbackKind.ERROR)
                                         courseEditorViewModel.onOperationErrorShown()
                                     }
                                 }
@@ -1377,56 +1371,33 @@ class MainActivity : ComponentActivity() {
                                 lifecycle.addObserver(observer)
                                 onDispose { lifecycle.removeObserver(observer) }
                             }
-                            val scheme = MaterialTheme.colorScheme
-                            DawnActionDialog(
+                            DawnConfirmDialog(
                                 onDismissRequest = {},
+                                onCancel = { viewModel.releaseMuteRecovery(recovery.key) },
                                 dismissOnBackPress = false,
                                 dismissOnClickOutside = false,
+                                closeOnAction = false,
                                 title = stringResource(R.string.mute_recovery_dialog_title),
-                                icon = Icons.Rounded.Warning,
-                                iconTint = scheme.error,
-                                actions = { enabled ->
-                                    OutlinedButton(
-                                        enabled = enabled,
-                                        onClick = { viewModel.releaseMuteRecovery(recovery.key) },
-                                    ) {
-                                        Text(stringResource(R.string.mute_recovery_release))
-                                    }
-                                    Button(
-                                        enabled = enabled,
-                                        onClick = {
-                                            val hasAccess = canRestoreRinger()
-                                            hasMuteAccess = hasAccess
-                                            if (hasAccess) {
-                                                viewModel.retryMuteRecovery(recovery.key)
-                                            } else {
-                                                try {
-                                                    startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                                                } catch (_: Exception) {
-                                                    // 系统设置页不可用时保留当前恢复面板，供用户稍后重试。
-                                                }
-                                            }
-                                        },
-                                    ) {
-                                        Text(stringResource(
-                                            if (hasMuteAccess) R.string.mute_recovery_retry
-                                            else R.string.mute_recovery_open_permission
-                                        ))
+                                message = stringResource(R.string.mute_recovery_dialog_content),
+                                cancelText = stringResource(R.string.mute_recovery_release),
+                                confirmText = stringResource(
+                                    if (hasMuteAccess) R.string.mute_recovery_retry
+                                    else R.string.mute_recovery_open_permission,
+                                ),
+                                onConfirm = {
+                                    val hasAccess = canRestoreRinger()
+                                    hasMuteAccess = hasAccess
+                                    if (hasAccess) {
+                                        viewModel.retryMuteRecovery(recovery.key)
+                                    } else {
+                                        try {
+                                            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                                        } catch (_: Exception) {
+                                            // 系统设置页不可用时保留当前恢复面板，供用户稍后重试。
+                                        }
                                     }
                                 },
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-                                    color = scheme.errorContainer,
-                                    contentColor = scheme.onErrorContainer,
-                                ) {
-                                    Text(
-                                        stringResource(R.string.mute_recovery_dialog_content),
-                                        modifier = Modifier.padding(12.dp),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                }
-                            }
+                            )
                         }
 
                         // 上次启动崩溃报告弹窗
