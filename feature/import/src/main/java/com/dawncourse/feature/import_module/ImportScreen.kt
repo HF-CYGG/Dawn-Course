@@ -100,6 +100,7 @@ import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
 import com.dawncourse.core.ui.components.BatchGenerateTimeDialog
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.withContext
@@ -110,6 +111,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.Instant
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -887,6 +889,31 @@ private fun ImportOptionCard(
             }
         }
     }
+}
+
+/** 延迟显示加载态并保证最短驻留时长，避免快速计算或请求造成闪烁。 */
+@Composable
+private fun rememberDebouncedLoading(
+    loading: Boolean,
+    delayMillis: Long = 150L,
+    minDisplayMillis: Long = 400L,
+): Boolean {
+    var visible by remember { mutableStateOf(false) }
+    var shownAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(loading) {
+        if (loading) {
+            if (!visible) {
+                delay(delayMillis)
+                shownAt = android.os.SystemClock.elapsedRealtime()
+                visible = true
+            }
+        } else if (visible) {
+            val remaining = minDisplayMillis - (android.os.SystemClock.elapsedRealtime() - shownAt)
+            if (remaining > 0L) delay(remaining)
+            visible = false
+        }
+    }
+    return visible
 }
 
 /** 设置减弱动效时，条件信息只作短淡入淡出。 */
@@ -2061,6 +2088,13 @@ internal data class ImportReviewSnapshot(val input: ImportReviewProjectionInput,
         projection.takeIf { input == currentInput }
 }
 
+/** 显式建模审核投影展示态，避免退场动画期间因外部布尔翻转导致文案瞬断。 */
+private sealed interface ImportReviewProjectionDisplay {
+    data object Idle : ImportReviewProjectionDisplay
+    data object Calculating : ImportReviewProjectionDisplay
+    data class Ready(val snapshot: ImportReviewSnapshot) : ImportReviewProjectionDisplay
+}
+
 /** 编辑弹窗绑定打开时的列表和落点，列表被替换后旧索引失效。 */
 private data class ImportDraftEdit(val courses: List<ParsedCourse>, val destination: ImportDestination?, val index: Int)
 
@@ -2086,6 +2120,12 @@ private fun RefinedReviewScreen(
     var isConfigExpanded by remember { mutableStateOf(false) }
     var draftEdit by remember { mutableStateOf<ImportDraftEdit?>(null) }
     val editable = active && !uiState.isLoading && !uiState.commitFinished
+    val draftConfig = uiState.takeUnless { it.destination is ImportDestination.OverwriteSemester }
+    var lastDraftConfig by remember { mutableStateOf(draftConfig) }
+    if (draftConfig != null) SideEffect { lastDraftConfig = draftConfig }
+    val showDateNotice = draftConfig != null && uiState.sourceAcademicTerm != null &&
+        !uiState.sourceStartDateConfirmed && !uiState.commitFinished
+    val reducedMotion = LocalReducedMotion.current
     val weeks = uiState.reviewWeekCount()
     val sections = uiState.reviewSectionCount()
     val zone = ZoneId.systemDefault()
@@ -2112,6 +2152,14 @@ private fun RefinedReviewScreen(
     val currentProjection = snapshot?.currentFor(input)
     // 重算时沿用同一落点的旧课次，节次与周数也从这份投影的输入读取。
     val displayedSnapshot = snapshot?.takeIf { it.input.destination == uiState.destination }
+    val calculatingProjection = displayedSnapshot == null && uiState.targetReady
+    val showCalculatingProjection = rememberDebouncedLoading(calculatingProjection)
+    // 显示“计算中”后至少保持 400ms 再切到结果；显式建模状态，确保退场动画期内文案不会提前瞬失。
+    val projectionDisplayState: ImportReviewProjectionDisplay = when {
+        showCalculatingProjection && uiState.targetReady -> ImportReviewProjectionDisplay.Calculating
+        displayedSnapshot != null -> ImportReviewProjectionDisplay.Ready(displayedSnapshot)
+        else -> ImportReviewProjectionDisplay.Idle
+    }
     val storedEdit = draftEdit
     val currentEdit = storedEdit?.takeIf { it.courses === uiState.parsedCourses && it.destination == uiState.destination }
     fun openEditor(index: Int) {
@@ -2144,42 +2192,75 @@ private fun RefinedReviewScreen(
             ImportResultVisibility(uiState.resultText) { message ->
                 Text(message, style = MaterialTheme.typography.bodyMedium)
             }
-            if (uiState.sourceAcademicTerm != null && uiState.destination !is ImportDestination.OverwriteSemester &&
-                !uiState.sourceStartDateConfirmed && editable) {
-                ImportStartDateNotice(onOpenDatePicker)
-            }
             if (uiState.commitFinished) {
                 if (uiState.lastBatchId != null) OutlinedButton(onClick = onUndo, enabled = active && !uiState.isLoading) {
                     Text(stringResource(R.string.import_v2_undo_current))
                 }
             } else {
-                if (displayedSnapshot != null) {
-                    val displayedStatuses = displayedSnapshot.projection.statuses
-                    val duplicate = displayedStatuses.count { it.duplicate }
-                    val conflict = displayedStatuses.count { it.conflict }
-                    val incomplete = displayedStatuses.count { it.missing.isNotEmpty() }
-                    val added = displayedStatuses.size - displayedStatuses.count {
-                        it.duplicate || it.conflict || it.missing.isNotEmpty()
+                ImportVisibility(visible = showDateNotice) {
+                    ImportStartDateNotice(enabled = showDateNotice && editable, onOpenDatePicker = onOpenDatePicker)
+                }
+                AnimatedContent(
+                    targetState = projectionDisplayState,
+                    // 同一落点的重算更新卡内数据，保持预览的周选项和横向滚动位置。
+                    contentKey = { shown ->
+                        when (shown) {
+                            is ImportReviewProjectionDisplay.Ready -> shown.snapshot.input.destination
+                            ImportReviewProjectionDisplay.Calculating -> "calculating"
+                            ImportReviewProjectionDisplay.Idle -> "idle"
+                        }
+                    },
+                    transitionSpec = {
+                        DawnMotionTokens.cardTabTransform(reducedMotion).using(
+                            if (reducedMotion) null else SizeTransform { _, _ -> DawnMotionTokens.cardSizeSpec(false) },
+                        )
+                    },
+                    label = "importReviewProjection",
+                ) { shown ->
+                    val current = shown == projectionDisplayState && active
+                    when (shown) {
+                        is ImportReviewProjectionDisplay.Ready -> {
+                            val readySnapshot = shown.snapshot
+                            val displayedStatuses = readySnapshot.projection.statuses
+                            val duplicate = displayedStatuses.count { it.duplicate }
+                            val conflict = displayedStatuses.count { it.conflict }
+                            val incomplete = displayedStatuses.count { it.missing.isNotEmpty() }
+                            val added = displayedStatuses.size - displayedStatuses.count {
+                                it.duplicate || it.conflict || it.missing.isNotEmpty()
+                            }
+                            Column(
+                                modifier = Modifier.semantics { if (!current) hideFromAccessibility() },
+                                verticalArrangement = Arrangement.spacedBy(20.dp),
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    ImportCountPill(R.string.import_v2_added, added, ImportPillTone.Positive)
+                                    ImportCountPill(R.string.import_v2_duplicate, duplicate, ImportPillTone.Neutral)
+                                    ImportCountPill(R.string.import_v2_conflict, conflict, if (conflict > 0) ImportPillTone.Error else ImportPillTone.Neutral)
+                                    ImportCountPill(R.string.import_v2_incomplete, incomplete, if (incomplete > 0) ImportPillTone.Warning else ImportPillTone.Neutral)
+                                }
+                                val canEditGrid = current && editable && currentProjection != null
+                                ImportWeekGrid(
+                                    projection = readySnapshot.projection,
+                                    weeks = readySnapshot.input.calendar.semester.weekCount.coerceIn(1, MAX_WEEKS),
+                                    sectionCount = readySnapshot.input.sections,
+                                    zoneId = readySnapshot.input.calendar.zoneId,
+                                    active = current,
+                                    editable = canEditGrid,
+                                    onEdit = { if (canEditGrid) openEditor(it) },
+                                )
+                            }
+                        }
+                        ImportReviewProjectionDisplay.Calculating -> {
+                            Text(
+                                stringResource(R.string.import_v2_calculating),
+                                modifier = Modifier.semantics { if (!current) hideFromAccessibility() },
+                            )
+                        }
+                        ImportReviewProjectionDisplay.Idle -> Unit
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ImportCountPill(R.string.import_v2_added, added, ImportPillTone.Positive)
-                        ImportCountPill(R.string.import_v2_duplicate, duplicate, ImportPillTone.Neutral)
-                        ImportCountPill(R.string.import_v2_conflict, conflict, if (conflict > 0) ImportPillTone.Error else ImportPillTone.Neutral)
-                        ImportCountPill(R.string.import_v2_incomplete, incomplete, if (incomplete > 0) ImportPillTone.Warning else ImportPillTone.Neutral)
-                    }
-                    ImportWeekGrid(
-                        projection = displayedSnapshot.projection,
-                        weeks = displayedSnapshot.input.calendar.semester.weekCount.coerceIn(1, MAX_WEEKS),
-                        sectionCount = displayedSnapshot.input.sections,
-                        zoneId = displayedSnapshot.input.calendar.zoneId,
-                        editable = editable && currentProjection != null,
-                        onEdit = { if (currentProjection != null) openEditor(it) },
-                    )
-                } else if (uiState.targetReady) {
-                    Text(stringResource(R.string.import_v2_calculating))
                 }
                 CourseSection(
                     courses = uiState.parsedCourses,
@@ -2190,14 +2271,21 @@ private fun RefinedReviewScreen(
                     onEdit = ::openEditor,
                     onDelete = { if (editable) onDeleteCourse(it) },
                 )
-                if (uiState.destination !is ImportDestination.OverwriteSemester) ConfigSection(
-                    uiState = uiState,
-                    isExpanded = isConfigExpanded,
-                    onToggle = { isConfigExpanded = !isConfigExpanded },
-                    onOpenDatePicker = { if (editable) onOpenDatePicker() },
-                    onOpenTimeSettings = { if (editable) onOpenTimeSettings() },
-                    onUpdateSemester = { start, count -> if (editable) onUpdateSemester(start, count) },
-                )
+                ImportVisibility(visible = draftConfig != null) {
+                    // 退场时保留新建草稿的显示值，既有学期的数据只进入当前预览。
+                    (draftConfig ?: lastDraftConfig)?.let { config ->
+                        ConfigSection(
+                            uiState = config,
+                            isExpanded = isConfigExpanded,
+                            visible = draftConfig != null,
+                            editable = draftConfig != null && editable,
+                            onToggle = { isConfigExpanded = !isConfigExpanded },
+                            onOpenDatePicker = onOpenDatePicker,
+                            onOpenTimeSettings = onOpenTimeSettings,
+                            onUpdateSemester = onUpdateSemester,
+                        )
+                    }
+                }
                 ImportDestinationSection(
                     uiState = uiState,
                     editable = editable,
@@ -2273,13 +2361,13 @@ private fun ImportCountPill(label: Int, count: Int, tone: ImportPillTone) {
 }
 
 @Composable
-private fun ImportStartDateNotice(onOpenDatePicker: () -> Unit) {
+private fun ImportStartDateNotice(enabled: Boolean, onOpenDatePicker: () -> Unit) {
     val (container, foreground) = importWarningColors()
     Surface(
         color = container,
         contentColor = foreground,
         shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { if (!enabled) hideFromAccessibility() },
     ) {
         Row(
             modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -2292,7 +2380,11 @@ private fun ImportStartDateNotice(onOpenDatePicker: () -> Unit) {
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            TextButton(onClick = onOpenDatePicker, colors = ButtonDefaults.textButtonColors(contentColor = foreground)) {
+            TextButton(
+                onClick = onOpenDatePicker,
+                enabled = enabled,
+                colors = ButtonDefaults.textButtonColors(contentColor = foreground),
+            ) {
                 Text(stringResource(R.string.import_v2_choose_date))
             }
         }
@@ -2387,14 +2479,15 @@ private fun ImportDestinationSection(
             onClick = onSelectNewProfile,
         )
         ImportVisibility(visible = selected is ImportDestination.NewProfile) {
+            val isNameCurrent = selected is ImportDestination.NewProfile
             OutlinedTextField(
                 value = uiState.newProfileName,
                 onValueChange = onNewProfileNameChange,
                 label = { Text(stringResource(R.string.import_destination_new_profile_name)) },
-                enabled = editable && selected is ImportDestination.NewProfile,
+                enabled = editable && isNameCurrent,
                 singleLine = true,
                 shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { if (!isNameCurrent) hideFromAccessibility() },
             )
         }
     }
@@ -2618,6 +2711,8 @@ fun InfoPill(text: String) {
 fun ConfigSection(
     uiState: ImportUiState,
     isExpanded: Boolean,
+    visible: Boolean,
+    editable: Boolean,
     onToggle: () -> Unit,
     onOpenDatePicker: () -> Unit,
     onOpenTimeSettings: () -> Unit,
@@ -2637,10 +2732,11 @@ fun ConfigSection(
     val count = if (uiState.sectionTimes.isNotEmpty()) uiState.sectionTimes.size else uiState.detectedMaxSection
     val expandedLabel = stringResource(R.string.import_v2_expanded)
     val collapsedLabel = stringResource(R.string.import_v2_collapsed)
-    DawnSectionCard {
+    val canEditDetails = editable && isExpanded
+    DawnSectionCard(modifier = Modifier.semantics { if (!visible) hideFromAccessibility() }) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .clickable(onClick = onToggle)
+                .clickable(enabled = editable, onClick = onToggle)
                 .semantics {
                     stateDescription = if (isExpanded) expandedLabel else collapsedLabel
                 },
@@ -2684,7 +2780,11 @@ fun ConfigSection(
         ImportVisibility(visible = isExpanded) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HorizontalDivider(color = surfaces.divider)
-                OutlinedButton(onClick = onOpenDatePicker, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = onOpenDatePicker,
+                    enabled = canEditDetails,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Icon(Icons.Default.DateRange, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.import_v2_edit_date))
@@ -2693,7 +2793,7 @@ fun ConfigSection(
                     Text(stringResource(R.string.import_v2_week_count), modifier = Modifier.weight(1f))
                     FilledIconButton(
                         onClick = { onUpdateSemester(uiState.semesterStartDate, uiState.weekCount - 1) },
-                        enabled = uiState.weekCount > 1,
+                        enabled = canEditDetails && uiState.weekCount > 1,
                     ) { Icon(Icons.Default.Remove, stringResource(R.string.import_v2_less_weeks)) }
                     Text(
                         stringResource(R.string.import_v2_week_number, uiState.weekCount),
@@ -2703,12 +2803,13 @@ fun ConfigSection(
                     )
                     FilledIconButton(
                         onClick = { onUpdateSemester(uiState.semesterStartDate, uiState.weekCount + 1) },
-                        enabled = uiState.weekCount < MAX_WEEKS,
+                        enabled = canEditDetails && uiState.weekCount < MAX_WEEKS,
                     ) { Icon(Icons.Default.Add, stringResource(R.string.import_v2_more_weeks)) }
                 }
                 HorizontalDivider(color = surfaces.divider)
                 Column(
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenTimeSettings).padding(8.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(enabled = canEditDetails, onClick = onOpenTimeSettings).padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

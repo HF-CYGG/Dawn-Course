@@ -58,6 +58,7 @@ internal fun ImportWeekGrid(
     weeks: Int,
     sectionCount: Int,
     zoneId: ZoneId,
+    active: Boolean,
     editable: Boolean,
     onEdit: (Int) -> Unit,
 ) {
@@ -93,7 +94,7 @@ internal fun ImportWeekGrid(
         ) {
             IconButton(
                 onClick = { moveWeek(-1) },
-                enabled = weekIndex > 0,
+                enabled = active && weekIndex > 0,
             ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.review_v2_previous_week))
             }
@@ -110,7 +111,7 @@ internal fun ImportWeekGrid(
             }
             IconButton(
                 onClick = { moveWeek(1) },
-                enabled = weekIndex in 0 until weekStarts.lastIndex,
+                enabled = active && weekIndex in 0 until weekStarts.lastIndex,
             ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(R.string.review_v2_next_week))
             }
@@ -127,7 +128,7 @@ internal fun ImportWeekGrid(
             ) { shown ->
                 ImportWeekTable(
                     projection, shown, sectionCount, timeFormat, horizontalScroll,
-                    active = shown == currentWeek,
+                    active = active && shown == currentWeek,
                     editable = editable,
                     onEdit = { if (editable && shown == currentWeek) onEdit(it) },
                 )
