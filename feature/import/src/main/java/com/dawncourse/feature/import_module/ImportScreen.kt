@@ -939,6 +939,8 @@ private data class WebAddressObservation(
     val url: String,
 )
 
+private data class ImportBrowserDocument(val view: WebView, val epoch: Int, val url: String)
+
 /** 探针必须仍属于同一浏览器、导航和触发窗口。 */
 private data class WebImportHintRequest(
     val browser: WebView,
@@ -1017,6 +1019,10 @@ private fun WebViewStep(
     var pageHint by remember { mutableStateOf<WebImportPageHint?>(null) }
     var hintRequest by remember { mutableStateOf<WebImportHintRequest?>(null) }
     var hintScript by remember { mutableStateOf<String?>(null) }
+
+    fun currentDocument(document: ImportBrowserDocument): Boolean =
+        ownsBrowser() && document.view === webView && document.epoch == pageEpoch &&
+            document.view.url == document.url && !pageLoadFailed
 
     fun clearPageHint() {
         hintSession.cancel()
@@ -1248,19 +1254,19 @@ private fun WebViewStep(
                     onClick = export@{
                         if (!ownsBrowser() || !showNoDataDialog) return@export
                         val current = webView ?: return@export
-                        val epoch = pageEpoch
-                        val url = current.url
+                        val url = current.url ?: return@export
+                        val document = ImportBrowserDocument(current, pageEpoch, url)
                         showNoDataDialog = false
                         coroutineScope.launch {
                             val html = runSuspendCatching {
                                 parseJavascriptResult(evaluateWebViewScript(current, cloudVisibleTimetableScript, isCurrent = {
-                                    ownsBrowser() && webView === current && pageEpoch == epoch && current.url == url
+                                    currentDocument(document)
                                 }))
                             }.getOrElse {
                                 if (ownsBrowser()) Toast.makeText(context, context.getString(R.string.import_v2_page_read_error), Toast.LENGTH_SHORT).show()
                                 return@launch
                             }
-                            if (!ownsBrowser() || webView !== current || pageEpoch != epoch || current.url != url) return@launch
+                            if (!currentDocument(document)) return@launch
                             if (html.isBlank()) {
                                 Toast.makeText(context, context.getString(R.string.import_v2_no_visible_schedule), Toast.LENGTH_SHORT).show()
                                 return@launch
@@ -1306,9 +1312,9 @@ private fun WebViewStep(
                     if (!ownsBrowser() || capturingSchool || viewModel.uiState.value.isLoading) return@read
                     val confirmed = term ?: return@read
                     val currentWebView = webView ?: return@read
-                    val epoch = pageEpoch
-                    val url = currentWebView.url
-                    val stillOnPage = { ownsBrowser() && webView === currentWebView && pageEpoch == epoch && currentWebView.url == url }
+                    val url = currentWebView.url ?: return@read
+                    val document = ImportBrowserDocument(currentWebView, pageEpoch, url)
+                    val stillOnPage = { currentDocument(document) }
                     showSchoolTermDialog = false
                     capturingSchool = true
                     coroutineScope.launch {
@@ -1825,9 +1831,9 @@ private fun WebViewStep(
                         }
                         if (genericProvider == null && !uiState.smartWebImport) return@extract
                         val current = webView ?: return@extract
-                        val epoch = pageEpoch
                         val startUrl = current.url ?: return@extract
-                        val sameNavigation = { ownsBrowser() && webView === current && pageEpoch == epoch && current.url == startUrl }
+                        val document = ImportBrowserDocument(current, pageEpoch, startUrl)
+                        val sameNavigation = { currentDocument(document) }
                         capturingSchool = true
                         coroutineScope.launch {
                             try {
