@@ -119,10 +119,10 @@ fun TimetableRoute(
             when (boundProvider) {
                 SyncProviderType.QIDI -> onNavigateToQidiSync()
                 SyncProviderType.ZF -> onNavigateToZfSync()
-                SyncProviderType.WAKEUP -> viewModel.showUserMessage("WakeUp 口令自动更新已下线，请绑定正方教务账号")
+                SyncProviderType.WAKEUP -> viewModel.showNotice(TimetableNotice.SYNC_WAKEUP_UNAVAILABLE)
                 // WebDAV 仅在设置页配置与操作
-                SyncProviderType.WEBDAV -> viewModel.showUserMessage("WebDAV 同步请在设置页进行")
-                null -> viewModel.showUserMessage("未绑定自动更新账号，请在设置→数据与同步绑定正方教务")
+                SyncProviderType.WEBDAV -> viewModel.showNotice(TimetableNotice.SYNC_WEBDAV_SETTINGS)
+                null -> viewModel.showNotice(TimetableNotice.SYNC_ACCOUNT_MISSING)
             }
         },
         onSettingsClick = onSettingsClick,
@@ -155,9 +155,12 @@ private fun TimetableFeedbackEffect(viewModel: TimetableViewModel) {
                     when (event) {
                         is TimetableFeedbackEvent.Notice -> {
                             val kind = when (event.notice) {
-                                TimetableNotice.FOLLOWED, TimetableNotice.UNDO_COMPLETED -> FeedbackKind.SUCCESS
-                                TimetableNotice.OPERATION_FAILED, TimetableNotice.UNDO_REJECTED, TimetableNotice.FOLLOW_FAILED -> FeedbackKind.ERROR
-                                TimetableNotice.SCOPE_CHANGED, TimetableNotice.DELETE_TARGET_CHANGED -> FeedbackKind.WARNING
+                                TimetableNotice.FOLLOWED, TimetableNotice.SYNC_COMPLETED, TimetableNotice.UNDO_COMPLETED -> FeedbackKind.SUCCESS
+                                TimetableNotice.OPERATION_FAILED, TimetableNotice.SYNC_FAILED,
+                                TimetableNotice.UNDO_REJECTED, TimetableNotice.FOLLOW_FAILED -> FeedbackKind.ERROR
+                                TimetableNotice.SCOPE_CHANGED, TimetableNotice.DELETE_TARGET_CHANGED,
+                                TimetableNotice.SYNC_WAKEUP_UNAVAILABLE, TimetableNotice.SYNC_ACCOUNT_MISSING -> FeedbackKind.WARNING
+                                TimetableNotice.SYNC_WEBDAV_SETTINGS -> FeedbackKind.INFO
                             }
                             feedback.showToast(resources.getString(event.notice.messageRes), kind)
                         }

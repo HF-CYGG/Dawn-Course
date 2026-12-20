@@ -103,6 +103,11 @@ internal enum class TimetableNotice(val messageRes: Int) {
     UNDO_COMPLETED(R.string.timetable_feedback_undo_completed),
     FOLLOWED(R.string.timetable_feedback_followed),
     FOLLOW_FAILED(R.string.timetable_feedback_follow_failed),
+    SYNC_COMPLETED(R.string.timetable_feedback_sync_completed),
+    SYNC_FAILED(R.string.timetable_feedback_sync_failed),
+    SYNC_WAKEUP_UNAVAILABLE(R.string.timetable_feedback_sync_wakeup_unavailable),
+    SYNC_WEBDAV_SETTINGS(R.string.timetable_feedback_sync_webdav_settings),
+    SYNC_ACCOUNT_MISSING(R.string.timetable_feedback_sync_account_missing),
 }
 
 /**
@@ -379,10 +384,10 @@ class TimetableViewModel @Inject constructor(
             }
             when (result) {
                 is TimetableSyncResult.Success -> {
-                    _userMessage.value = "课表更新完成"
+                    showNotice(TimetableNotice.SYNC_COMPLETED)
                 }
                 is TimetableSyncResult.Failure -> {
-                    _userMessage.value = "更新失败，请稍后重试"
+                    showNotice(TimetableNotice.SYNC_FAILED)
                 }
             }
         }
