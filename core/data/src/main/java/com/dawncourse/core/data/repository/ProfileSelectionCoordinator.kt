@@ -530,6 +530,7 @@ class ProfileSelectionCoordinator @Inject constructor(
             bindingDao.deleteAll()
             courseDao.deleteAllCourses()
             semesterDao.deleteAllSemesters()
+            database.eduSyncDao().deleteAllHistory()
         }
     }
 
