@@ -1,5 +1,7 @@
 package com.dawncourse.feature.timetable
 
+import com.dawncourse.core.ui.components.DawnListRow
+import com.dawncourse.core.ui.feedback.DawnSnapSheet
 import android.os.Trace
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,8 +43,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.rounded.BeachAccess
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -986,24 +986,22 @@ internal fun TimetableGrid(
         }
     }
     if (overlapping.isNotEmpty()) {
-        AlertDialog(
+        DawnSnapSheet(
             onDismissRequest = { overlapping = emptyList() },
-            title = { Text("此时段课程") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    overlapping.forEach { item ->
-                        TextButton(onClick = {
-                            overlapping = emptyList()
-                            openCourse(item)
-                        }) {
-                            val name = settings.courseShortNames[item.course.id]?.takeIf(String::isNotBlank) ?: item.course.name
-                            Text(listOf(name, item.course.location).filter(String::isNotBlank).joinToString(" · "))
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { overlapping = emptyList() }) { Text("关闭") } },
-        )
+            title = stringResource(R.string.timetable_feedback_overlapping_courses),
+        ) {
+            overlapping.forEach { item ->
+                val name = settings.courseShortNames[item.course.id]?.takeIf(String::isNotBlank) ?: item.course.name
+                DawnListRow(
+                    title = name,
+                    subtitle = item.course.location.takeIf(String::isNotBlank),
+                    onClick = {
+                        overlapping = emptyList()
+                        openCourse(item)
+                    },
+                )
+            }
+        }
     }
 }
 

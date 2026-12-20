@@ -4,6 +4,7 @@
     <string name="timetable_feedback_delete_target_changed">The courses selected for deletion changed. Refresh and try again.</string>
     <string name="timetable_feedback_undo_rejected">Could not undo this deletion. Refresh the timetable to see the current courses.</string>
     <string name="timetable_feedback_undo_completed">Deletion undone</string>
+    <string name="timetable_feedback_overlapping_courses">Courses in this time slot</string>
     <plurals name="timetable_feedback_deleted">
         <item quantity="one">Deleted %1$d course time slot</item>
         <item quantity="other">Deleted %1$d course time slots</item>
