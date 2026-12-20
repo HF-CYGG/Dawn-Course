@@ -53,6 +53,11 @@ google-services.json
 
 # Trae/AI related
 .trae/
+!/.trae/
+/.trae/*
+!/.trae/rules/
+/.trae/rules/*
+!/.trae/rules/03-ui-compose.md
 .codex_tmp/
 .kotlin/
 logs/
@@ -66,6 +71,9 @@ java_pid*.hprof
 /e.g/
 /scripts/git-smart-proxy.ps1
 /docs/
+!/docs/
+/docs/*
+!/docs/DESIGN_RULES.md
 /docs/releases/
 /ios-app
 /classCrawl-main
