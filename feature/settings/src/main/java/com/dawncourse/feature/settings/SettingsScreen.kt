@@ -76,6 +76,7 @@ import com.dawncourse.core.ui.components.DawnInlineBanner
 import com.dawncourse.core.ui.components.dawnSettingsClickable
 import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.feedback.LocalDawnFeedback
+import com.dawncourse.core.ui.feedback.rememberDawnFeedbackFocusReturn
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalReducedMotion
@@ -180,6 +181,7 @@ fun SettingsScreen(
     val webDavArchiveId by viewModel.webDavLastArchivedId.collectAsStateWithLifecycle()
     val webDavBusy by viewModel.webDavBusy.collectAsStateWithLifecycle()
     // 本地备份弹窗状态
+    val clearDataState by viewModel.clearDataState.collectAsStateWithLifecycle()
     val localBackupState by viewModel.localBackupState.collectAsStateWithLifecycle()
     val localBackupPreviewState by viewModel.localBackupPreviewState.collectAsStateWithLifecycle()
     // 日历导出状态
@@ -212,6 +214,10 @@ fun SettingsScreen(
         mutableStateOf<SettingsSemesterEditor?>(null)
     }
     var dialogState by remember { mutableStateOf<SettingsDialogState>(SettingsDialogState.None) }
+    val clearDataFocus = remember { FocusRequester() }
+    val clearDataDialogVisible = dialogState == SettingsDialogState.ClearAllData ||
+        clearDataState != SettingsClearDataState.Idle
+    val returnClearDataFocus = if (clearDataDialogVisible) rememberDawnFeedbackFocusReturn(clearDataFocus) else null
     var calendarTarget by remember { mutableStateOf<SettingsCalendarTarget?>(null) }
     var calendarKey by rememberSaveable { mutableStateOf<String?>(null) }
     var calendarVisit by rememberSaveable { mutableLongStateOf(0L) }
@@ -248,9 +254,11 @@ fun SettingsScreen(
     fun localBackupBusy(): Boolean =
         viewModel.localBackupState.value.isProcessing || viewModel.localBackupPreviewState.value.isLoading
 
-    fun canOperateLocalBackup(): Boolean = !localBackupBusy() && !viewModel.localBackupState.value.recoveryRequired
+    fun canOperateLocalBackup(): Boolean = !localBackupBusy() && !viewModel.localBackupState.value.recoveryRequired &&
+        viewModel.clearDataState.value == SettingsClearDataState.Idle
 
     fun canLeavePage(): Boolean = screenPresent && dialogState == SettingsDialogState.None && semesterEditor == null &&
+        viewModel.clearDataState.value != SettingsClearDataState.Clearing &&
         when (currentPage) {
             SettingsPage.SemesterCalendar -> !calendarSaving
             SettingsPage.TeachingDayRules -> !viewModel.teachingDaySaving.value
@@ -371,6 +379,22 @@ fun SettingsScreen(
             }
         }
     }
+    LaunchedEffect(clearDataState, feedback) {
+        when (clearDataState) {
+            SettingsClearDataState.Succeeded, SettingsClearDataState.Failed -> {
+                val success = clearDataState == SettingsClearDataState.Succeeded
+                if (currentPage == SettingsPage.DataSync && isNavigationTop()) returnClearDataFocus?.invoke()
+                if (dialogState == SettingsDialogState.ClearAllData) dialogState = SettingsDialogState.None
+                feedback?.showToast(
+                    resources.getString(if (success) R.string.sheets_v2_cleared else R.string.sheets_v2_clear_failed),
+                    if (success) FeedbackKind.SUCCESS else FeedbackKind.ERROR,
+                )
+                viewModel.consumeClearDataResult(clearDataState)
+            }
+            else -> Unit
+        }
+    }
+
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshAutoMuteDndAvailability()
         viewModel.refreshScheduleReliabilityAvailability()
@@ -668,7 +692,8 @@ fun SettingsScreen(
     val handlesBack = isNavigationTop() && pageStack.size > 1
     val predictiveBack = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     val backBlockedForDisplay = when (currentPage) {
-        SettingsPage.DataSync -> localBackupState.isProcessing || localBackupPreviewState.isLoading
+        SettingsPage.DataSync -> localBackupState.isProcessing || localBackupPreviewState.isLoading ||
+            clearDataState == SettingsClearDataState.Clearing
         SettingsPage.TeachingDayRules -> teachingDaySaving
         SettingsPage.WebDavSync -> webDavBusy
         else -> false
@@ -906,6 +931,7 @@ fun SettingsScreen(
                                             boundProvider = boundProvider,
                                             legacyUnbindTarget = eduUnbindTarget?.takeIf(viewModel::canUnbindEduCredentials),
                                             lastSyncDesc = lastSyncDesc,
+                                            clearDataFocus = clearDataFocus,
                                             onShowDialog = { if (ownsPage() && canOperateLocalBackup()) dialogState = it },
                                             onOpenWebDav = guard {
                                                 if (canOperateLocalBackup()) {
@@ -997,6 +1023,8 @@ fun SettingsScreen(
         settings = settings,
         viewModel = viewModel,
         context = context,
+        clearDataBusy = clearDataState == SettingsClearDataState.Clearing,
+        clearDataFocus = clearDataFocus,
         onDismiss = { dialogState = SettingsDialogState.None },
     )
 

@@ -95,4 +95,6 @@
     <string name="sheets_v2_repository">源码仓库</string>
     <string name="sheets_v2_license">GPL-3.0</string>
     <string name="sheets_v2_delete_hold">长按删除</string>
+    <string name="sheets_v2_clear_failed">清空未完成，部分数据可能已清除。</string>
+    <string name="sheets_v2_clear_hold">长按清空</string>
 </resources>

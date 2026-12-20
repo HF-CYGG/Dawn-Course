@@ -25,6 +25,7 @@ import com.dawncourse.core.ui.components.DawnSyncListItem
 import com.dawncourse.core.ui.components.DawnSyncNeutralButton
 import com.dawncourse.core.ui.components.DawnSyncSection
 import com.dawncourse.core.ui.components.DawnSyncSheet
+import com.dawncourse.core.ui.feedback.DawnSyncHoldConfirmSheet
 import com.dawncourse.core.ui.components.DawnSyncTonalButton
 import com.dawncourse.core.ui.feedback.rememberDawnFeedbackFocusReturn
 import com.dawncourse.core.ui.theme.rememberDawnSyncBackupPalette
@@ -122,6 +123,8 @@ internal fun SettingsDialogManager(
     settings: AppSettings,
     viewModel: SettingsViewModel,
     context: Context,
+    clearDataBusy: Boolean,
+    clearDataFocus: FocusRequester,
     onDismiss: () -> Unit,
 ) {
     when (dialogState) {
@@ -168,17 +171,15 @@ internal fun SettingsDialogManager(
                 },
             )
         }
-        SettingsDialogState.ClearAllData -> SettingsConfirmation(
-            title = stringResource(R.string.sheets_v2_clear_title),
-            message = stringResource(R.string.sheets_v2_clear_warning),
-            confirmLabel = R.string.sheets_v2_clear,
-            destructive = true,
-            onDismiss = onDismiss,
-            onConfirm = {
-                viewModel.clearAllData()
-                onDismiss()
-                Toast.makeText(context, R.string.sheets_v2_cleared, Toast.LENGTH_SHORT).show()
-            },
+        SettingsDialogState.ClearAllData -> DawnSyncHoldConfirmSheet(
+            title = stringResource(R.string.sync_sheet_clear_title),
+            message = stringResource(R.string.sync_sheet_clear_local_warning),
+            holdLabel = stringResource(R.string.sheets_v2_clear_hold),
+            targetKey = SettingsDialogState.ClearAllData,
+            isBusy = clearDataBusy,
+            onDismissRequest = onDismiss,
+            onConfirm = viewModel::clearAllData,
+            returnFocusRequester = clearDataFocus,
         )
         SettingsDialogState.Permission -> SettingsConfirmation(
             title = stringResource(R.string.sheets_v2_permission_title),

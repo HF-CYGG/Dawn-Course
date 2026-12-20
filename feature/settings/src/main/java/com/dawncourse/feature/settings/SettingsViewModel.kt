@@ -1323,16 +1323,28 @@ class SettingsViewModel @Inject constructor(
      * 3. 清除所有绑定凭据
      * 4. 恢复所有设置到默认值
      */
-    fun clearAllData() {
-        launchSettingsOperation {
-            // 全应用重置必须逐个删除 Profile 作用域凭据，禁止遗留其他课表账号。
-            timetableProfileRepository.observeProfiles().first().forEach { profile ->
-                credentialsRepository.clearCredentials(profile.id)
+    internal fun clearAllData() {
+        if (_clearDataState.value != SettingsClearDataState.Idle) return
+        _clearDataState.value = SettingsClearDataState.Clearing
+        viewModelScope.launch {
+            val result = runSuspendCatching {
+                // 全应用重置必须逐个删除 Profile 作用域凭据，禁止遗留其他课表账号。
+                timetableProfileRepository.observeProfiles().first().forEach { profile ->
+                    credentialsRepository.clearCredentials(profile.id)
+                }
+                courseRepository.deleteAllCourses()
+                semesterRepository.deleteAllSemesters()
+                settingsRepository.clearAllSettings()
             }
-            courseRepository.deleteAllCourses()
-            semesterRepository.deleteAllSemesters()
-            settingsRepository.clearAllSettings()
+            _clearDataState.value = if (result.isSuccess) SettingsClearDataState.Succeeded else SettingsClearDataState.Failed
         }
+    }
+
+    private val _clearDataState = MutableStateFlow(SettingsClearDataState.Idle)
+    internal val clearDataState = _clearDataState.asStateFlow()
+
+    internal fun consumeClearDataResult(result: SettingsClearDataState) {
+        _clearDataState.compareAndSet(result, SettingsClearDataState.Idle)
     }
 
     /** 获取操作时刻的活动 Profile，避免把凭据写入旧的选择。 */
@@ -1365,6 +1377,17 @@ internal data class EduUnbindTarget(
     fun matches(active: ActiveTimetableContext?, bound: SyncProviderType?): Boolean =
         active != null && active.profile.id == profileId && active.profile.uuid == profileUuid &&
             bound == provider && revision.profileUuid == profileUuid
+}
+
+internal enum class SettingsClearDataState {
+    /** 等待用户确认或下一次操作。 */
+    Idle,
+    /** 正在执行原有清空步骤。 */
+    Clearing,
+    /** 所有步骤已返回成功。 */
+    Succeeded,
+    /** 至少一个步骤失败，界面显示失败回执。 */
+    Failed,
 }
 
 /** 设置页凭据操作的语义结果；不携带硬编码用户文案。 */

@@ -24,4 +24,6 @@
     <string name="sync_sheet_preview_latest">Preview the latest server backup</string>
     <string name="sync_sheet_preview_unavailable">Unable to preview this snapshot. Check the connection or select another snapshot.</string>
     <string name="sync_sheet_history">Previous snapshot</string>
+    <string name="sync_sheet_clear_title">Clear all data</string>
+    <string name="sync_sheet_clear_local_warning">Permanently remove all local terms, courses, rescheduled lessons and academic account links, and reset app settings. This cannot be undone. Cloud WebDAV backups are unaffected.</string>
 </resources>

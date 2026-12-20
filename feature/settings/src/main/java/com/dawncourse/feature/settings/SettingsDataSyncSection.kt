@@ -10,7 +10,11 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import com.dawncourse.core.domain.model.SyncProviderType
 
@@ -22,6 +26,7 @@ internal fun SettingsDataSyncSection(
     boundProvider: SyncProviderType?,
     legacyUnbindTarget: EduUnbindTarget?,
     lastSyncDesc: String,
+    clearDataFocus: FocusRequester,
     onShowDialog: (SettingsDialogState) -> Unit,
     onOpenWebDav: () -> Unit,
     localBackupContent: @Composable () -> Unit,
@@ -86,11 +91,13 @@ internal fun SettingsDataSyncSection(
         )
     }
     PreferenceCategory(title = stringResource(R.string.settings_danger_zone)) {
-        SettingsDangerRow(
-            title = stringResource(R.string.settings_clear_all),
-            icon = { Icon(Icons.Default.DeleteForever, null) },
-            onClick = { onShowDialog(SettingsDialogState.ClearAllData) }
-        )
+        Box(Modifier.focusRequester(clearDataFocus)) {
+            SettingsDangerRow(
+                title = stringResource(R.string.settings_clear_all),
+                icon = { Icon(Icons.Default.DeleteForever, null) },
+                onClick = { onShowDialog(SettingsDialogState.ClearAllData) },
+            )
+        }
     }
 }
 
