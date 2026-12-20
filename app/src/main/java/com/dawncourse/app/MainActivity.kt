@@ -161,6 +161,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var scopedCourseDetails: Lazy<ScopedCourseDetailLoader>
     private var pendingWidgetCourse by mutableStateOf<WidgetCourseLink.Request?>(null)
+    private val officialQqGroup: String?
+        get() = getString(R.string.official_qq_group).trim().takeIf { it.matches(Regex("[1-9][0-9]{4,14}")) }
+
     private val sharedTimetableRequests by lazy { ViewModelProvider(this)[SharedTimetableRequests::class.java] }
     private var timetableActions: TimetableViewModel? = null
 
@@ -1176,6 +1179,11 @@ class MainActivity : ComponentActivity() {
                                         onDismiss = { updateViewModel.dismissDialog(state) },
                                         fallbackDownloadPageUrl = state.fallbackDownloadPageUrl,
                                         onRetry = if (state.retry != null) ({ retryError() }) else null,
+                                        qqGroup = officialQqGroup,
+                                        onClosingChanged = { updateSheetClosing = it },
+                                        returnFocusRequester = updatePillFocusRequester.takeIf {
+                                            updateFocusEntry == UpdateFocusEntry.LivePill && state.failedUpdate?.isForce != true
+                                        },
                                         diagnosticLog = state.diagnosticLog,
                                         isDownloadError = state.failedUpdate != null,
                                         onCloseAction = { action ->

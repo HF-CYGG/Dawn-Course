@@ -17,9 +17,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -535,38 +532,5 @@ private fun UpdateReleaseCtaLabel(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-/** 小窗口和较大的系统字号下纵向排列，按钮保持足够触达面积。 */
-@Composable
-internal fun UpdateActionPair(
-    secondary: (@Composable (Modifier) -> Unit)?,
-    primary: @Composable (Modifier) -> Unit,
-) {
-    val minimumHeight = Modifier.heightIn(min = 48.dp)
-    if (secondary == null) {
-        primary(minimumHeight.fillMaxWidth())
-    } else {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val fontScale = LocalDensity.current.fontScale
-            val buttonGap = 8.dp
-            // 360dp 窗口扣除弹窗和正文边距后只剩 288dp，两个按钮需要为间距另留空间。
-            val horizontalWidth = 280.dp * fontScale.coerceAtLeast(1f) + buttonGap
-            if (maxWidth <= horizontalWidth || fontScale >= 1.4f) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    secondary(minimumHeight.fillMaxWidth())
-                    primary(minimumHeight.fillMaxWidth())
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(buttonGap),
-                ) {
-                    secondary(minimumHeight.weight(1f).fillMaxHeight())
-                    primary(minimumHeight.weight(1f).fillMaxHeight())
-                }
-            }
-        }
     }
 }

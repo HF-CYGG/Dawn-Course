@@ -42,6 +42,10 @@ data class DawnUpdatePalette(
     val warn: Color,
     /** 警示色衬底。 */
     val warnSoft: Color,
+    /** 异常色。 */
+    val danger: Color,
+    /** 异常色衬底。 */
+    val dangerSoft: Color,
     /** 模态窗口遮罩。 */
     val scrim: Color,
     /** 后台下载胶囊半透明表面。 */
@@ -77,6 +81,8 @@ private val DarkDawnUpdatePalette = DawnUpdatePalette(
     okSoft = Color(0xFF5BD197).copy(alpha = 0.13f),
     warn = Color(0xFFF0B45B),
     warnSoft = Color(0xFFF0B45B).copy(alpha = 0.13f),
+    danger = Color(0xFFE87078),
+    dangerSoft = Color(0xFFE87078).copy(alpha = 0.13f),
     scrim = Color(0xFF04060A).copy(alpha = 0.66f),
     livePillBg = Color(0xFF181C24).copy(alpha = 0.92f),
 )
@@ -98,6 +104,8 @@ private val LightDawnUpdatePalette = DawnUpdatePalette(
     okSoft = Color(0xFF17945B).copy(alpha = 0.11f),
     warn = Color(0xFFC87F14),
     warnSoft = Color(0xFFC87F14).copy(alpha = 0.11f),
+    danger = Color(0xFFD64550),
+    dangerSoft = Color(0xFFD64550).copy(alpha = 0.10f),
     scrim = Color(0xFF0F121A).copy(alpha = 0.42f),
     livePillBg = Color(0xFFFFFFFF).copy(alpha = 0.94f),
 )

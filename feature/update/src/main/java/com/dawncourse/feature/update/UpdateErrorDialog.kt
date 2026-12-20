@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
-import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -16,9 +15,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,16 +27,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -57,20 +52,26 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.components.DawnUnfold
 import com.dawncourse.core.ui.components.rememberDawnTintPressIndication
+import com.dawncourse.core.ui.feedback.DawnUpdateSheet
 import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnUpdatePalette
+import com.dawncourse.core.ui.theme.DawnUpdateTokens
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.rememberDawnUpdatePalette
 import kotlinx.coroutines.launch
 
-/** 显示可滚动的更新诊断详情，并保留显式发起的安全下载入口。 */
+/**
+ * 展示更新错误与可用恢复操作。
+ * [message] 由调用方提供安全摘要，[diagnosticLog] 仅接受已脱敏日志，可显示并复制至系统剪贴板。
+ * [onCloseAction] 应捕获当次错误，仅在消费了错误并将离开窗口时返回 true。
+ */
 @Composable
 fun UpdateErrorDialog(
     message: String,
@@ -79,110 +80,124 @@ fun UpdateErrorDialog(
     onRetry: (() -> Unit)? = null,
     diagnosticLog: String? = null,
     isDownloadError: Boolean = false,
+    onClosingChanged: ((Boolean) -> Unit)? = null,
     onCloseAction: ((UpdateSheetCloseAction) -> Boolean)? = null,
+    returnFocusRequester: FocusRequester? = null,
+    qqGroup: String? = null,
 ) {
+    val palette = rememberDawnUpdatePalette()
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val feedback = LocalDawnFeedback.current
-    val palette = rememberDawnUpdatePalette()
     val scope = rememberCoroutineScope()
     val safeDownloadUrl = fallbackDownloadPageUrl?.trim()?.takeIf(::isValidUpdateDownloadUrl)
-    val scheme = MaterialTheme.colorScheme
-    val title = stringResource(R.string.update_error_title)
     val log = diagnosticLog?.takeIf(String::isNotBlank)
+    val title = stringResource(if (isDownloadError) R.string.update_sheet_download_error else R.string.update_sheet_check_error)
+    val summary = message.ifBlank {
+        stringResource(if (safeDownloadUrl == null) R.string.update_error_help else R.string.update_error_help_with_download)
+    }
     val copiedMessage = stringResource(R.string.update_error_copied)
     val copyError = stringResource(R.string.update_sheet_copy_failed)
+    val browserError = stringResource(R.string.update_error_browser_unavailable)
     val retryLabel = stringResource(if (isDownloadError) R.string.update_sheet_retry_download else R.string.update_sheet_retry_check)
+    val later = stringResource(R.string.update_sheet_try_later)
     val closeDismiss = updateSheetCloseCallback(UpdateSheetCloseAction.Dismiss, onCloseAction, onDismiss)
     val closeRetry = onRetry?.let { updateSheetCloseCallback(UpdateSheetCloseAction.Retry, onCloseAction, it) }
-
-    DawnActionDialog(
-        onDismissRequest = { closeDismiss() },
-        header = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(Icons.Rounded.Error, null, tint = scheme.error)
+    DawnUpdateSheet(
+        title = title,
+        ambient = palette.dangerSoft,
+        canDismiss = true,
+        onDismiss = closeDismiss,
+        onClosingChanged = onClosingChanged,
+        returnFocusRequester = returnFocusRequester,
+        body = { enabled, _, close, titleFocus ->
+            Column {
+                UpdateSheetTop(palette, enabled, { close(closeDismiss) }) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            Modifier.size(52.dp).background(palette.dangerSoft, RoundedCornerShape(DawnUpdateTokens.ReleaseLogo)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Outlined.WarningAmber, null, Modifier.size(24.dp), tint = palette.danger)
+                        }
+                        Text(
+                            title,
+                            Modifier.padding(top = 14.dp).then(titleFocus).semantics { heading() },
+                            color = palette.textPrimary,
+                            fontSize = 20.sp,
+                            lineHeight = 24.sp,
+                            letterSpacing = (-0.6).sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            summary,
+                            Modifier.padding(top = 6.dp),
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
                 Text(
-                    text = title,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall,
+                    if (qqGroup == null) stringResource(R.string.update_qq_unconfigured)
+                    else stringResource(R.string.update_qq_group, qqGroup),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center,
                 )
-                IconButton(onClick = { closeDismiss() }) {
-                    Icon(Icons.Rounded.Close, stringResource(R.string.update_error_close))
-                }
-            }
-        },
-        footer = { enabled ->
-            val retryAction: @Composable (Modifier) -> Unit = { modifier ->
-                Button(onClick = { closeRetry?.invoke() }, modifier = modifier, enabled = enabled) {
-                    Text(retryLabel)
-                }
-            }
-            if (closeRetry != null && safeDownloadUrl == null) {
-                UpdateActionPair(secondary = null, primary = retryAction)
-            } else if (safeDownloadUrl != null) {
-                UpdateActionPair(secondary = null) { modifier ->
-                    Button(
-                        enabled = enabled,
-                        modifier = modifier,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeDownloadUrl)))
-                            }.onFailure {
-                                Toast.makeText(context, R.string.update_error_browser_unavailable, Toast.LENGTH_SHORT).show()
+                if (log != null) {
+                    UpdateSheetDivider(palette)
+                    UpdateDiagnosticDetails(log, palette, enabled) {
+                        val clip = ClipData.newPlainText(title, log)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            // 系统剪贴板保留复制反馈并抑制诊断正文预览。
+                            clip.description.extras = PersistableBundle().apply {
+                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
                             }
-                        },
-                    ) {
-                        Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(18.dp))
-                        Text(stringResource(R.string.update_sheet_browser_download), modifier = Modifier.padding(start = 4.dp))
-                    }
-                }
-            }
-            if (safeDownloadUrl != null && closeRetry != null) {
-                TextButton(onClick = { closeRetry() }, enabled = enabled) { Text(retryLabel) }
-            }
-            if (closeRetry != null) {
-                TextButton(onClick = { closeDismiss() }, enabled = enabled) {
-                    Text(stringResource(R.string.update_sheet_try_later))
-                }
-            }
-        },
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = stringResource(
-                    if (safeDownloadUrl != null) R.string.update_error_help_with_download else R.string.update_error_help,
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(text = message, style = MaterialTheme.typography.bodySmall, color = scheme.onSurface)
-            if (log != null) {
-                UpdateDiagnosticDetails(log, palette, enabled = true) {
-                    val clip = ClipData.newPlainText(title, log)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        // 系统剪贴板保留复制反馈并抑制诊断正文预览。
-                        clip.description.extras = PersistableBundle().apply {
-                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
                         }
-                    }
-                    scope.launch {
-                        try {
-                            clipboard.setClipEntry(ClipEntry(clip))
-                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                                feedback?.showToast(copiedMessage, FeedbackKind.SUCCESS)
+                        scope.launch {
+                            try {
+                                clipboard.setClipEntry(ClipEntry(clip))
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                    feedback?.showToast(copiedMessage, FeedbackKind.SUCCESS)
+                                }
+                            } catch (_: SecurityException) {
+                                feedback?.showToast(copyError, FeedbackKind.ERROR)
                             }
-                        } catch (_: SecurityException) {
-                            feedback?.showToast(copyError, FeedbackKind.ERROR)
                         }
                     }
                 }
             }
-        }
-    }
+        },
+        footer = { enabled, close ->
+            val primaryLabel = when {
+                safeDownloadUrl != null -> stringResource(R.string.update_sheet_browser_download)
+                closeRetry != null -> retryLabel
+                else -> stringResource(R.string.update_error_close)
+            }
+            Spacer(Modifier.height(20.dp))
+            UpdateErrorPrimary(primaryLabel, palette, enabled) {
+                if (safeDownloadUrl != null) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeDownloadUrl)))
+                    }.onFailure {
+                        feedback?.showToast(browserError, FeedbackKind.ERROR)
+                    }
+                } else {
+                    close(closeRetry ?: closeDismiss)
+                }
+            }
+            if (safeDownloadUrl != null || closeRetry != null) {
+                UpdateSheetLinks(
+                    palette, enabled,
+                    if (safeDownloadUrl != null && closeRetry != null) UpdateTextAction(retryLabel) { close(closeRetry) } else null,
+                    UpdateTextAction(later) { close(closeDismiss) },
+                )
+            }
+        },
+    )
 }
 
 /** 展开区允许长日志独立滚动，复制内容使用同一份已脱敏文本。 */
@@ -240,5 +255,24 @@ private fun UpdateDiagnosticDetails(log: String, palette: DawnUpdatePalette, ena
                 Text(stringResource(R.string.update_sheet_copy_log), color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
             }
         }
+    }
+}
+
+@Composable
+private fun UpdateErrorPrimary(label: String, palette: DawnUpdatePalette, enabled: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(DawnUpdateTokens.PrimaryCta)
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(palette.accent)
+            .clickable(
+                enabled = enabled,
+                interactionSource = null,
+                indication = rememberDawnTintPressIndication(inScrollableContainer = false),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = palette.accentOn, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }

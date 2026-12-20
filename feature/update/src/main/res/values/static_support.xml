@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_qq_unconfigured">QQ 求助 · 官方群未配置</string>
+    <string name="update_qq_group">QQ 求助 · 搜索官方群 %1$s</string>
+</resources>

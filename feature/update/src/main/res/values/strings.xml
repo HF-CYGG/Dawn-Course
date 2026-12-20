@@ -24,7 +24,7 @@
     <string name="update_unknown_date">未知</string>
     <string name="update_released_on">发布日期 %1$s</string>
     <string name="update_package_size_mb">安装包 %1$.1f MB</string>
-    <string name="update_error_title">检查更新失败</string>
+    <string name="update_error_title">更新失败</string>
     <string name="update_error_help">可复制错误信息并发送给开发者。</string>
     <string name="update_error_help_with_download">可复制错误信息，或在浏览器中继续下载。</string>
     <string name="update_error_close">关闭</string>
@@ -63,4 +63,6 @@
     <string name="update_sheet_diag_collapsed">已收起</string>
     <string name="update_sheet_copy_log">复制完整日志</string>
     <string name="update_sheet_copy_failed">无法复制诊断日志</string>
+    <string name="update_sheet_check_error">暂时无法连接更新源</string>
+    <string name="update_sheet_download_error">暂时无法下载安装包</string>
 </resources>
