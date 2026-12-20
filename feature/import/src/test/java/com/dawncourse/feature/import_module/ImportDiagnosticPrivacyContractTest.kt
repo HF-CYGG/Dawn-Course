@@ -12,7 +12,7 @@ class ImportDiagnosticPrivacyContractTest {
         val screen = sourceFile("ImportScreen.kt")
         val dialog = sourceFile("SchoolDirectoryDialog.kt")
         val viewModel = sourceFile("ImportViewModel.kt")
-        val capture = screen.substringAfter("fun extractTimetable(document: ImportBrowserDocument)")
+        val capture = screen.substringAfter("fun extractTimetable(document: ImportBrowserDocument, queryModern: Boolean)")
             .substringBefore("val extraction = requestedExtraction")
         val smart = viewModel.substringAfter("internal suspend fun parseSmartTimetable(")
             .substringBefore("internal fun invalidateSmartTimetableConsent")
@@ -50,6 +50,9 @@ class ImportDiagnosticPrivacyContractTest {
         assertTrue(review.contains("pendingZhengfangReview !== reviewRequest || !canReadDocument(reviewRequest.document)"))
         assertTrue(screen.contains("isCurrent() && readZhengfang(current, isCurrent) == capture"))
         assertTrue(screen.contains("capture::matchesVisibleResult"))
+        assertTrue(screen.contains("request.queryModern != canQueryModernOn(document.url)"))
+        assertTrue(screen.contains("matchesZhengfangModernSnapshot(current, capture.contentTerm, capture.revision, isCurrent)"))
+        assertTrue(screen.contains("matchesZhengfangModernSnapshot(current, confirmedTerm, revision, isCurrent)"))
         assertTrue(parser.contains("allowReplace = false"))
         assertTrue(parser.contains("isCurrent = stillCurrent"))
     }
