@@ -456,8 +456,11 @@ internal fun CurrentTimeAxisMarker(
     modifier: Modifier = Modifier,
 ) {
     val marker = timeMarker.value ?: return
+    val hasWallpaper = !LocalAppSettings.current.wallpaperUri.isNullOrBlank()
     val primary = MaterialTheme.colorScheme.primary
-    val surface = MaterialTheme.colorScheme.surface
+    // 有壁纸时改用半透明压暗胶囊与亮色字，避免不透明硬色块遮挡背景且保证可读性。
+    val pillBackground = if (hasWallpaper) Color.Black.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surface
+    val pillTextColor = if (hasWallpaper) Color.White else primary
     val description = stringResource(R.string.timetable_current_time, marker.label)
     Layout(
         modifier = modifier.drawBehind {
@@ -473,10 +476,10 @@ internal fun CurrentTimeAxisMarker(
                 text = marker.label,
                 modifier = Modifier
                     .clearAndSetSemantics { contentDescription = description }
-                    .background(surface)
-                    .padding(horizontal = 1.dp),
+                    .background(pillBackground, if (hasWallpaper) RoundedCornerShape(4.dp) else RoundedCornerShape(0.dp))
+                    .padding(horizontal = if (hasWallpaper) 1.5.dp else 1.dp, vertical = if (hasWallpaper) 0.5.dp else 0.dp),
                 style = TextStyle(
-                    color = primary,
+                    color = pillTextColor,
                     fontSize = with(LocalDensity.current) { 8.dp.toSp() },
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
