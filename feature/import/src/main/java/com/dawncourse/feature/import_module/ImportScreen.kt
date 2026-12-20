@@ -1,77 +1,68 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+﻿@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package com.dawncourse.feature.import_module
 
-import com.dawncourse.core.ui.feedback.FeedbackKind
-import com.dawncourse.core.ui.components.DawnInlineBanner
-import androidx.compose.ui.graphics.graphicsLayer
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.content.Intent
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewOutlineProvider
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebChromeClient
+import android.webkit.WebBackForwardList
+import android.webkit.WebHistoryItem
 import android.webkit.WebSettings
 import android.webkit.URLUtil
 import android.webkit.WebResourceError
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebResourceRequest
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalConfiguration
-import com.dawncourse.core.ui.components.DawnUnfold
-import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import java.util.Locale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -82,6 +73,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.ImportUndoPreview
 import com.dawncourse.core.domain.model.ImportApplyMode
@@ -91,12 +84,17 @@ import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.util.runSuspendCatching
 import androidx.compose.runtime.*
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
@@ -112,14 +110,14 @@ import com.dawncourse.feature.import_module.catalog.ZhengfangReviewKind
 import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
 import com.dawncourse.core.ui.components.BatchGenerateTimeDialog
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -130,13 +128,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
@@ -146,25 +140,26 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Language
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.DawnInlineBanner
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
 import com.dawncourse.core.ui.feedback.DawnErrorDetailSheet
 import com.dawncourse.core.ui.feedback.DawnFeedbackAction
-import com.dawncourse.core.ui.feedback.DawnConfirmDialog
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.FocusRequester
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import com.dawncourse.core.ui.components.DawnEasedBottomBar
 import com.dawncourse.core.ui.components.DawnSectionCard
+import com.dawncourse.core.ui.components.DawnUnfold
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
-import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.LocalAppSettings
+import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
+import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import com.dawncourse.core.ui.theme.tabularNumbers
 
 /**
@@ -198,6 +193,7 @@ fun ImportScreen(
     var filePickerPending by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val resources by rememberUpdatedState(LocalResources.current)
+    val feedback = LocalDawnFeedback.current
     val latestBatchId by viewModel.latestBatchId.collectAsStateWithLifecycle()
     val undoPreview by viewModel.undoPreview.collectAsStateWithLifecycle()
     var undoTarget by remember { mutableStateOf<ImportUndoTarget?>(null) }
@@ -252,6 +248,7 @@ fun ImportScreen(
             )
         }
     }
+    var browserActions by remember { mutableStateOf<ImportBrowserActions?>(null) }
     val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val selected = schoolFileId
         schoolFileId = null
@@ -275,10 +272,12 @@ fun ImportScreen(
         }
     }
 
-    fun openQiangZhiDialog(step: ImportStep, defaultUrl: String, origin: ImportBrowserReadOrigin? = null) {
+    fun openQiangZhiDialog(step: ImportStep, defaultUrl: String) {
         val current = viewModel.uiState.value
-        if (current.step != step || current.isLoading || (step == ImportStep.WebView && origin?.isCurrent() != true)) return
-        qiangZhiDialogOrigin = origin
+        if (current.step != step || current.isLoading) return
+        qiangZhiDialogOrigin = if (step == ImportStep.WebView) {
+            browserActions?.captureReadOrigin?.invoke() ?: return
+        } else null
         if (defaultUrl.isNotBlank()) qiangZhiBaseUrl = defaultUrl
         qiangZhiDialogStep = step
     }
@@ -360,6 +359,14 @@ fun ImportScreen(
 
     // 提交和撤销等待同一笔事务返回，避免从仍在写入的导入流程退出。
     BackHandler(enabled = (uiState.step == ImportStep.Review && uiState.isLoading) || undoPending) {}
+    // 网页根页也消费返回。即使转场中 WebView 尚未创建，返回也留在导入流程。
+    BackHandler(enabled = uiState.step == ImportStep.WebView) {
+        if (viewModel.uiState.value.step == ImportStep.WebView) {
+            val actions = browserActions
+            if (actions != null) actions.back()
+            else feedback?.showToast(resources.getString(R.string.import_browser_back_at_root))
+        }
+    }
 
     val apiDialogStep = qiangZhiDialogStep
     val apiDialogOrigin = qiangZhiDialogOrigin
@@ -373,20 +380,18 @@ fun ImportScreen(
             onBaseUrlChange = { qiangZhiBaseUrl = it },
             onStudentIdChange = { qiangZhiStudentId = it },
             onPasswordChange = { qiangZhiPassword = it },
-            onDismiss = {
-                qiangZhiDialogStep = null
-                qiangZhiDialogOrigin = null
-            },
+            onDismiss = { qiangZhiDialogStep = null },
             onConfirm = {
                 val current = viewModel.uiState.value
-                if (current.step != apiDialogStep || current.isLoading ||
-                    (apiDialogStep == ImportStep.WebView && apiDialogOrigin?.isCurrent() != true)
-                ) return@QiangZhiApiImportDialog
+                if (current.step != apiDialogStep || current.isLoading) return@QiangZhiApiImportDialog
+                if (apiDialogStep == ImportStep.WebView && apiDialogOrigin?.isCurrent() != true) {
+                    return@QiangZhiApiImportDialog
+                }
                 val fallbackBaseUrl = deriveQiangZhiBaseUrl(uiState.webUrl)
                 val baseUrl = if (qiangZhiBaseUrl.isBlank()) fallbackBaseUrl else qiangZhiBaseUrl
                 qiangZhiDialogStep = null
                 if (baseUrl.isBlank() || qiangZhiStudentId.isBlank() || qiangZhiPassword.isBlank()) {
-                    viewModel.updateResultText("强智 API 导入失败：请填写教务系统地址、学号和密码")
+                    viewModel.updateResultText(resources.getString(R.string.import_v2_qiangzhi_missing_fields))
                     return@QiangZhiApiImportDialog
                 }
                 viewModel.runQiangZhiApiImport(
@@ -411,7 +416,7 @@ fun ImportScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (currentState.step != ImportStep.WebView) TopAppBar(
                 title = {
                     AnimatedContent(
                         targetState = currentState.step,
@@ -463,6 +468,8 @@ fun ImportScreen(
                 ),
             )
         },
+        contentWindowInsets = if (currentState.step == ImportStep.WebView) WindowInsets(0, 0, 0, 0)
+        else ScaffoldDefaults.contentWindowInsets,
         containerColor = surfaces.pageBackground,
     ) { padding ->
         AnimatedContent(
@@ -506,9 +513,18 @@ fun ImportScreen(
                                 viewModel = viewModel,
                                 uiState = uiState,
                                 active = active,
+                                reachedReview = currentState.step == ImportStep.Review && currentState.parsedCourses.isNotEmpty(),
                                 ownsStep = { ownsStep() && latestVisit == currentVisit },
+                                registerActions = { actions ->
+                                    browserActions?.takeIf { it.session !== actions.session }?.let {
+                                        viewModel.cancelBrowserImportRead(it.session)
+                                    }
+                                    browserActions = actions
+                                    val unregister: () -> Unit = { if (browserActions === actions) browserActions = null }
+                                    unregister
+                                },
                                 qqGroup = qqGroup,
-                                onOpenQiangZhiDialog = { url, origin -> openQiangZhiDialog(ImportStep.WebView, url, origin) },
+                                onOpenQiangZhiDialog = { openQiangZhiDialog(ImportStep.WebView, it) },
                             )
                         }
                     }
@@ -1061,6 +1077,19 @@ private data class WebAddressObservation(
     val url: String,
 )
 
+/** 已发出的原生 Back。确认实际的历史下标前，标题栏仍显示旧入口。 */
+private data class WebImportPendingBack(val fromIndex: Int, val targetEntry: ImportBrowserModeEntry)
+
+private fun WebHistoryItem.importBrowserHistoryAddress() = ImportBrowserHistoryAddress(url, originalUrl)
+
+/** 系统返回只操作当前网页步骤登记的实例。 */
+private class ImportBrowserActions(
+    val back: () -> Unit,
+    val session: Any,
+    val captureReadOrigin: () -> ImportBrowserReadOrigin?,
+)
+
+/** 在主线程核对网络读取发起时的主文档。会话标识仅用于取消本浏览器的读取。 */
 internal class ImportBrowserReadOrigin(val session: Any, val isCurrent: () -> Boolean)
 
 private data class ImportUndoTarget(
@@ -1083,6 +1112,20 @@ internal fun importDiagnosticRetry(
     else -> ImportDiagnosticRetry.Extract.takeIf { canExtract }
 }
 
+private class ImportBrowserModeRequest(
+    val document: ImportBrowserDocument,
+    val mode: ImportBrowserMode,
+)
+
+
+/** 探针必须仍属于同一浏览器、导航和触发窗口。 */
+private data class WebImportHintRequest(
+    val browser: WebView,
+    val epoch: Int,
+    val url: String,
+    val token: Any,
+)
+
 /** 共用正方确认界面，回执仍交给各自入口的来源校验与预览。 */
 private sealed interface PendingZhengfangReview {
     val contentTerm: String
@@ -1097,14 +1140,6 @@ private sealed interface PendingZhengfangReview {
         override val reviewKind: ZhengfangReviewKind get() = requireNotNull(capture.reviewKind)
     }
 }
-
-/** 探针必须仍属于同一浏览器、导航和触发窗口。 */
-private data class WebImportHintRequest(
-    val browser: WebView,
-    val epoch: Int,
-    val url: String,
-    val token: Any,
-)
 
 // 比较 WebView 的实际地址，保留原始 origin、path 和 query。
 private fun isWebAddressFragmentChange(previous: String, next: String): Boolean =
@@ -1124,18 +1159,21 @@ private fun WebViewStep(
     viewModel: ImportViewModel,
     uiState: ImportUiState,
     active: Boolean,
+    reachedReview: Boolean,
     ownsStep: () -> Boolean,
+    registerActions: (ImportBrowserActions) -> (() -> Unit),
+    onOpenQiangZhiDialog: (String) -> Unit,
     qqGroup: String?,
-    onOpenQiangZhiDialog: (String, ImportBrowserReadOrigin) -> Unit,
 ) {
     val schoolAdapter = uiState.webSchoolAdapter
     val genericProvider = uiState.genericWebProvider
     val smart = uiState.smartWebImport
     val latestOwnsStep by rememberUpdatedState(ownsStep)
     var disposed by remember { mutableStateOf(false) }
+    var exiting by remember { mutableStateOf(false) }
     fun ownsBrowser(): Boolean {
         val live = viewModel.uiState.value
-        return !disposed && latestOwnsStep() && live.webSchoolAdapter?.id == schoolAdapter?.id &&
+        return !disposed && !exiting && latestOwnsStep() && live.webSchoolAdapter?.id == schoolAdapter?.id &&
             live.genericWebProvider == genericProvider && live.smartWebImport == smart
     }
     DisposableEffect(Unit) { onDispose { disposed = true } }
@@ -1151,48 +1189,66 @@ private fun WebViewStep(
         }
         return
     }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val resources by rememberUpdatedState(LocalResources.current)
+    val focusManager = LocalFocusManager.current
+    val feedback = LocalDawnFeedback.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val hostView = LocalView.current
+    val browserScope = rememberCoroutineScope()
     var webView: WebView? by remember { mutableStateOf(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var browserAddress by remember { mutableStateOf(uiState.webUrl) }
-    var addressDraft by remember { mutableStateOf<String?>(null) }
-    val inputUrl by remember { derivedStateOf { addressDraft ?: browserAddress } }
-    var isLoading by remember { mutableStateOf(false) }
+    var addressDraft by remember { mutableStateOf<TextFieldValue?>(null) }
+    var pageLoading by remember { mutableStateOf(false) }
+    var pendingBack by remember { mutableStateOf<WebImportPendingBack?>(null) }
+    val pageBusy by remember { derivedStateOf { pageLoading || pendingBack != null } }
+    var requestedMode by remember { mutableStateOf<ImportBrowserModeRequest?>(null) }
+    var modeReload by remember { mutableStateOf<ImportBrowserModeReload?>(null) }
+    val isLoading by remember { derivedStateOf { pageBusy || requestedMode != null || modeReload != null } }
     var webProgress by remember { mutableIntStateOf(0) }
+    val modePreferences = remember(context) {
+        ImportBrowserModePreferences(context.getSharedPreferences("import_browser_modes", android.content.Context.MODE_PRIVATE))
+    }
+    val schoolId = schoolAdapter?.schoolId
+    var modeEntry by remember { mutableStateOf(modePreferences.initialEntry(schoolId)) }
+    val modeHistory = remember { ImportBrowserModeHistory() }
+    var syncHistoryUserAgent by remember { mutableStateOf(false) }
+    val browserMode = modeEntry.mode
+    var showModePostRejection by remember { mutableStateOf(false) }
+    var defaultUserAgent by remember { mutableStateOf("") }
+    var showBrowserModeMenu by remember { mutableStateOf(false) }
     // 地址栏的提交证据独立于采集使用的 pageEpoch。
     var connectionNavigation by remember { mutableStateOf(Any()) }
     var committedAddress by remember { mutableStateOf<WebAddressObservation?>(null) }
     var finishedSecureAddress by remember { mutableStateOf<WebAddressObservation?>(null) }
     var pageLoadFailed by remember { mutableStateOf(false) }
-    var pageEpoch by remember { mutableIntStateOf(0) }
+    var diagnosticDocument by remember { mutableStateOf<ImportBrowserDocument?>(null) }
     var showImportSupport by remember { mutableStateOf(false) }
+    var noTimetableFound by remember { mutableStateOf(false) }
+    var dockCompact by remember { mutableStateOf(false) }
+    var dockHidden by rememberSaveable { mutableStateOf(false) }
+    val dockScroll = remember { ImportBrowserDockScroll() }
+    val density = LocalDensity.current
+    val collapseDistance by rememberUpdatedState(with(density) { 48.dp.toPx() })
+    val expandDistance by rememberUpdatedState(with(density) { 24.dp.toPx() })
+    var pageEpoch by remember { mutableIntStateOf(0) }
     var showGenericFallback by remember { mutableStateOf(false) }
     class ExtractionRequest(
         val document: ImportBrowserDocument,
-        val fromDiagnosticRetry: Boolean,
         val queryModern: Boolean,
+        val fromDiagnosticRetry: Boolean,
     )
     class ZhengfangReviewRequest(val document: ImportBrowserDocument, val review: PendingZhengfangReview)
-    var pendingZhengfangReview by remember { mutableStateOf<ZhengfangReviewRequest?>(null) }
+
     var requestedExtraction by remember { mutableStateOf<ExtractionRequest?>(null) }
     var pendingExtractionFocus by remember { mutableStateOf<ExtractionRequest?>(null) }
+    var pendingZhengfangReview by remember { mutableStateOf<ZhengfangReviewRequest?>(null) }
     var capturingSchool by remember { mutableStateOf(false) }
     var captureToken by remember { mutableStateOf<Any?>(null) }
     var captureJob by remember { mutableStateOf<Job?>(null) }
     var recheckJob by remember { mutableStateOf<Job?>(null) }
     val browserSession = remember { Any() }
-    DisposableEffect(viewModel, browserSession) {
-        onDispose { viewModel.cancelBrowserImportRead(browserSession) }
-    }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val hintSession = remember { WebImportHintSession() }
-    var pageHint by remember { mutableStateOf<WebImportPageHint?>(null) }
-    var timetableDetected by remember { mutableStateOf(false) }
-    var diagnosticDocument by remember { mutableStateOf<ImportBrowserDocument?>(null) }
-    var hintRequest by remember { mutableStateOf<WebImportHintRequest?>(null) }
-    var hintScript by remember { mutableStateOf<String?>(null) }
-
     fun currentDocument(document: ImportBrowserDocument): Boolean =
         ownsBrowser() && document.view === webView && document.epoch == pageEpoch &&
             document.view.url == document.url && !pageLoadFailed
@@ -1202,6 +1258,15 @@ private fun WebViewStep(
         ownsBrowser() && document.view === webView && document.epoch == pageEpoch &&
             (document.view.url ?: browserAddress) == document.url
 
+    fun dismissExtraction(request: ExtractionRequest) {
+        if (requestedExtraction !== request) return
+        requestedExtraction = null
+        // 诊断重试保留底层窗口和原按钮，由系统恢复该窗口的焦点。
+        if (!request.fromDiagnosticRetry && currentDocument(request.document) && !dockHidden) {
+            pendingExtractionFocus = request
+        }
+    }
+
     fun captureReadOrigin(): ImportBrowserReadOrigin? {
         val browser = webView ?: return null
         val document = ImportBrowserDocument(browser, pageEpoch, browser.url ?: return null)
@@ -1209,15 +1274,16 @@ private fun WebViewStep(
         return ImportBrowserReadOrigin(browserSession) { currentDocument(document) }
     }
 
-    fun openDiagnostic() {
-        if (requestedExtraction != null) return
-        val current = webView ?: return
-        val document = ImportBrowserDocument(current, pageEpoch, current.url ?: browserAddress)
-        if (currentDiagnostic(document)) {
-            pendingExtractionFocus = null
-            diagnosticDocument = document
-        }
+    fun clearModeRequest() {
+        requestedMode = null
     }
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val hintSession = remember { WebImportHintSession() }
+    var pageHint by remember { mutableStateOf<WebImportPageHint?>(null) }
+    var timetableDetected by remember { mutableStateOf(false) }
+    var hintRequest by remember { mutableStateOf<WebImportHintRequest?>(null) }
+    var hintScript by remember { mutableStateOf<String?>(null) }
 
     fun clearPageHint() {
         hintSession.cancel()
@@ -1233,7 +1299,7 @@ private fun WebViewStep(
     }
 
     fun requestHint(view: WebView, clear: Boolean = false) {
-        if (!ownsBrowser() || view !== webView || pageLoadFailed) return
+        if (!ownsBrowser() || view !== webView || pageLoadFailed || pendingBack != null || modeReload != null) return
         if (clear) clearPageHint()
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val url = view.url?.takeIf { URLUtil.isNetworkUrl(it) } ?: return
@@ -1244,7 +1310,10 @@ private fun WebViewStep(
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> clearPageHint()
+                Lifecycle.Event.ON_PAUSE -> {
+                    pendingExtractionFocus = null
+                    clearPageHint()
+                }
                 Lifecycle.Event.ON_RESUME -> webView?.let { requestHint(it) }
                 else -> Unit
             }
@@ -1277,6 +1346,7 @@ private fun WebViewStep(
                 sample = { script?.let { evaluateWebViewHintScript(request.browser, it) } },
                 show = { hint ->
                     pageHint = hint
+                    // 只有探针明确发布 null 才表示命中课表，初始无结果不算命中。
                     timetableDetected = hint == null
                 },
             )
@@ -1323,6 +1393,8 @@ private fun WebViewStep(
     fun invalidatePage() {
         pageEpoch++
         viewModel.cancelBrowserImportRead(browserSession)
+        clearModeRequest()
+        dockScroll.reset()
         captureToken = null
         captureJob?.cancel()
         captureJob = null
@@ -1334,7 +1406,9 @@ private fun WebViewStep(
         pendingZhengfangReview = null
         diagnosticDocument = null
         showImportSupport = false
+        noTimetableFound = false
     }
+
     /** 捕获及后续应用结果都绑定真实浏览器、导航代数和本轮提取。 */
     fun launchBrowserCapture(current: WebView, work: suspend (isCurrent: () -> Boolean) -> Unit) {
         val startUrl = current.url ?: return
@@ -1344,7 +1418,7 @@ private fun WebViewStep(
         capturingSchool = true
         fun isCurrent() = ownsBrowser() && captureToken === token &&
             webView === current && pageEpoch == epoch && current.url == startUrl && !pageLoadFailed
-        val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
+        val job = browserScope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (isCurrent()) work(::isCurrent)
             } finally {
@@ -1374,14 +1448,194 @@ private fun WebViewStep(
         }
     }
 
-    // 退出动画不延长页面捕获的有效期。
-    LaunchedEffect(active) {
-        if (!active) {
-            invalidatePage()
-            coroutineScope.coroutineContext.cancelChildren()
+    suspend fun readZhengfang(current: WebView, isCurrent: () -> Boolean, queryModern: Boolean = false) = captureGenericZhengfangPage(
+        current, modeEntry.key, genericProvider == TimetableHtmlProvider.ZHENGFANG || smart, isCurrent,
+        queryModern = queryModern,
+    )
+
+    suspend fun recheckZhengfang(
+        current: WebView,
+        capture: ZhengfangMobilePageCapture.Ready,
+        isCurrent: () -> Boolean,
+    ): Boolean = recheckBrowserCapture(isCurrent) {
+        if (capture.queriedModern) matchesZhengfangModernSnapshot(current, capture.contentTerm, capture.revision, isCurrent)
+        else readZhengfang(current, isCurrent) == capture
+    }
+
+    suspend fun previewZhengfang(
+        current: WebView,
+        capture: ZhengfangMobilePageCapture.Ready,
+        isCurrent: () -> Boolean,
+    ) {
+        viewModel.parseZhengfangMobileTimetable(capture, isCurrent) { recheckZhengfang(current, capture, isCurrent) }
+    }
+
+    suspend fun recheckSchoolSchedule(
+        current: WebView,
+        capture: SchoolScheduleCapture,
+        confirmedTerm: String,
+        isCurrent: () -> Boolean,
+    ): Boolean = recheckBrowserCapture(isCurrent) {
+        if (capture.queriedModern) {
+            val revision = capture.revision ?: return@recheckBrowserCapture false
+            matchesZhengfangModernSnapshot(current, confirmedTerm, revision, isCurrent)
+        } else captureSchoolSchedule(
+            current, capture.adapter, semesterConfirmed = true, confirmedTerm = confirmedTerm, sameNavigation = isCurrent,
+        ).getOrNull()?.let(capture::matchesVisibleResult) == true
+    }
+
+    suspend fun previewSchoolSchedule(
+        current: WebView,
+        capture: SchoolScheduleCapture,
+        confirmedTerm: String,
+        isCurrent: () -> Boolean,
+    ) {
+        viewModel.parseSelectedSchool(capture, confirmedTerm, isCurrent) {
+            if (capture.requiresVisibleRecheck) recheckSchoolSchedule(current, capture, confirmedTerm, isCurrent)
+            else isCurrent()
         }
     }
-    val noDataMessage = "未识别到课程数据。请确认：\n1. 已登录教务系统\n2. 位于个人课表页面\n3. 页面已完全加载"
+
+    /** 显式导航可取消未完成的切档。POST 被拒绝时仍保留已显示的主文档。 */
+    fun cancelBrowserModeChange(browser: WebView, stopReload: Boolean = true) {
+        clearModeRequest()
+        if (modeReload == null) return
+        modeReload = null
+        if (stopReload) browser.stopLoading()
+        browser.settings.userAgentString = modeEntry.mode.userAgent(defaultUserAgent)
+        pageLoading = false
+    }
+
+    fun historyModeEntry(history: WebBackForwardList, index: Int): ImportBrowserModeEntry? =
+        history.getItemAtIndex(index)?.let { modeHistory.entryAt(index, it.importBrowserHistoryAddress()) }
+            ?.let(modePreferences::restore)
+
+    fun syncBrowserUserAgentWhenIdle(browser: WebView) {
+        if (!syncHistoryUserAgent || pendingBack != null || modeReload != null || browser.progress != 100) return
+        syncHistoryUserAgent = false
+        val ua = modeEntry.mode.userAgent(defaultUserAgent)
+        if (browser.settings.userAgentString != ua) browser.settings.userAgentString = ua
+    }
+
+    fun finishBrowserBack(browser: WebView, history: WebBackForwardList) {
+        val back = pendingBack ?: return
+        pendingBack = null
+        if (schoolId != null) return
+        val index = history.currentIndex
+        if (index in 0 until back.fromIndex) {
+            // 原生 Back 可能跳过条目。重定向后地址变化时使用已选中的历史槽位归属。
+            modeEntry = historyModeEntry(history, index)
+                ?: back.targetEntry.takeIf { index == back.fromIndex - 1 }
+                ?: modePreferences.initialEntry(null)
+            history.currentItem?.url?.let {
+                browserAddress = it
+                viewModel.updateWebUrl(it)
+            }
+        }
+        // 拒绝重发表单时下标仍在原页，恢复原来的 UA。加载中的页面等到空闲才同步。
+        syncHistoryUserAgent = true
+        syncBrowserUserAgentWhenIdle(browser)
+    }
+
+    fun goBackInBrowser() {
+        if (!ownsBrowser()) return
+        if (showBrowserModeMenu) {
+            showBrowserModeMenu = false
+            return
+        }
+        if (addressDraft != null) {
+            addressDraft = null
+            focusManager.clearFocus()
+            keyboard?.hide()
+            return
+        }
+        val browser = webView
+        if (ViewCompat.getRootWindowInsets(hostView)?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+            context.getSystemService(InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(browser?.windowToken ?: hostView.windowToken, 0)
+            return
+        }
+        requestedExtraction?.let {
+            dismissExtraction(it)
+            return
+        }
+        if (diagnosticDocument != null) {
+            diagnosticDocument = null
+            return
+        }
+        when (importBrowserBackAction(pendingBack != null) { browser?.canGoBack() == true }) {
+            ImportBrowserBackAction.WAIT -> return
+            ImportBrowserBackAction.ROOT_PROMPT -> {
+                feedback?.showToast(resources.getString(R.string.import_browser_back_at_root))
+                return
+            }
+            ImportBrowserBackAction.PAGE -> Unit
+        }
+        if (browser == null) return
+        val history = browser.copyBackForwardList()
+        val targetIndex = history.currentIndex - 1
+        if (targetIndex < 0) return
+        val target = history.getItemAtIndex(targetIndex) ?: return
+        invalidatePage()
+        clearPageHint()
+        cancelBrowserModeChange(browser)
+        showModePostRejection = false
+        resetConnectionForNavigation(browser, target.url.orEmpty())
+        val targetEntry = if (schoolId == null) {
+            historyModeEntry(history, targetIndex) ?: modePreferences.initialEntry(null)
+        } else modeEntry
+        pendingBack = WebImportPendingBack(history.currentIndex, targetEntry)
+        syncHistoryUserAgent = false
+        val ua = targetEntry.mode.userAgent(defaultUserAgent)
+        if (browser.settings.userAgentString != ua) {
+            if (browser.progress < 100) browser.stopLoading()
+            browser.settings.userAgentString = ua
+        }
+        browser.goBack()
+    }
+
+    fun canExitBrowser(): Boolean {
+        val live = viewModel.uiState.value
+        return !exiting && (!live.isLoading || viewModel.isBrowserImportReading(browserSession) || captureJob?.isActive == true)
+    }
+
+    fun exitBrowser() {
+        if (!ownsBrowser() || !canExitBrowser()) return
+        val cancelledCapture = captureJob
+        viewModel.cancelBrowserImportRead(browserSession)
+        invalidatePage()
+        clearPageHint()
+        if (!viewModel.uiState.value.isLoading) {
+            viewModel.setStep(ImportStep.Input)
+            webView?.stopLoading()
+        } else {
+            // 等同一个浏览器任务取消完成，ViewModel 随后释放本轮解析状态。
+            exiting = true
+            webView?.stopLoading()
+            browserScope.launch {
+                cancelledCapture?.join()
+                if (latestOwnsStep()) viewModel.setStep(ImportStep.Input)
+                exiting = false
+            }
+        }
+    }
+
+    DisposableEffect(hostView, context, viewModel) {
+        val unregister = registerActions(ImportBrowserActions(::goBackInBrowser, browserSession, ::captureReadOrigin))
+        onDispose {
+            viewModel.cancelBrowserImportRead(browserSession)
+            unregister()
+        }
+    }
+
+    // 退出动画不延长网页采集的有效期。
+    LaunchedEffect(active) {
+        if (!active) {
+            browserScope.coroutineContext.cancelChildren()
+            showBrowserModeMenu = false
+        }
+    }
+    val noDataMessage = stringResource(R.string.import_v2_no_data)
     fun normalizeUrl(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return null
@@ -1426,22 +1680,88 @@ private fun WebViewStep(
         schoolAdapter?.let { SchoolCapturePolicy.navigation(it, url, mainFrame) != SchoolNavigation.BLOCK }
             ?: isSafeHttpUrl(url)
 
-    fun allowedHttpUrl(url: String?): String? =
-        url?.takeIf(::isSafeHttpUrl)?.takeIf { isAllowedNavigation(it) }
+    /** 地址栏与应用主动发起的重载共用当前浏览会话的入口校验。 */
+    fun allowedHttpUrl(url: String?): String? = url?.takeIf(::isSafeHttpUrl)?.takeIf { isAllowedNavigation(it) }
 
+    // 无入口地址时只显示 Compose 输入。此状态属于当前浏览会话，网页跳转不会重建 WebView。
     var browserEntryUrl by remember { mutableStateOf(allowedHttpUrl(normalizeHttpUrl(uiState.webUrl))) }
+
+    fun prepareMainFrameLoad(url: String) {
+        pendingBack = null
+        awaitHintNavigation(url)
+        clearConnectionIndicator()
+        invalidatePage()
+        webProgress = 0
+        pageLoading = true
+    }
+
+    fun canQueryModernOn(url: String): Boolean =
+        (schoolAdapter != null || genericProvider == TimetableHtmlProvider.ZHENGFANG || smart) &&
+            allowsTaishanZhengfangModernQuery(schoolAdapter, modeEntry.key, url)
+
+    val canQueryModern = canQueryModernOn(browserAddress)
+
+    fun setBrowserMode(mode: ImportBrowserMode) {
+        if (!ownsBrowser() || pendingBack != null || pageLoadFailed || modeReload != null || requestedMode != null) return
+        showBrowserModeMenu = false
+        if (mode == modeEntry.mode) {
+            if (modeEntry.key == null) modeEntry = modePreferences.select(modeEntry, mode)
+            return
+        }
+        showModePostRejection = false
+        invalidatePage()
+        clearPageHint()
+        val browser = webView
+        if (browser == null || !pageBusy && allowedHttpUrl(browser.url) == null) {
+            modeEntry = modePreferences.select(modeEntry, mode)
+            browser?.settings?.userAgentString = mode.userAgent(defaultUserAgent)
+            return
+        }
+        val url = allowedHttpUrl(browser.url) ?: return
+        requestedMode = ImportBrowserModeRequest(ImportBrowserDocument(browser, pageEpoch, url), mode)
+    }
+
+    // 当前文档完成加载后才读取快捷入口，重载同址也会取消原请求。
+    LaunchedEffect(requestedMode, pageBusy, webProgress, active) {
+        val request = requestedMode ?: return@LaunchedEffect
+        val document = request.document
+        val browser = document.view
+        fun current() = requestedMode === request && currentDocument(document)
+        if (!active || !current() || pageBusy || browser.progress != 100) return@LaunchedEffect
+        val mode = request.mode
+        val ua = mode.userAgent(defaultUserAgent)
+        val reloadUrl = importBrowserModeReloadUrl(allowedHttpUrl(document.url), pageBusy, browser.progress)
+        requestedMode = null
+        if (browser.settings.userAgentString != ua && reloadUrl != null) {
+            modeReload = ImportBrowserModeReload(mode)
+            invalidatePage()
+            clearPageHint()
+            webProgress = 0
+            // 原文档证书、提示和 UA 归属要等新主文档到来才更新。
+            browser.settings.userAgentString = ua
+            browser.reload()
+        } else {
+            browser.settings.userAgentString = ua
+            modeEntry = modePreferences.select(modeEntry, mode)
+            requestHint(browser)
+        }
+    }
 
     fun loadUrlIfValid(raw: String) {
         if (!ownsBrowser()) return
         val safeUrl = allowedHttpUrl(normalizeHttpUrl(raw))
         if (safeUrl == null) {
-            val message = if (schoolAdapter == null) R.string.import_browser_invalid_url else R.string.import_browser_school_https
-            viewModel.updateResultText(context.getString(message))
+            val error = if (schoolAdapter == null) R.string.import_browser_invalid_url else R.string.import_browser_school_https
+            viewModel.updateResultText(resources.getString(error))
+            feedback?.showToast(resources.getString(error), FeedbackKind.WARNING)
             return
         }
+        focusManager.clearFocus()
+        keyboard?.hide()
         viewModel.updateResultText("")
         val browser = webView
         if (browser == null && browserEntryUrl == null) {
+            // 手动提交启用本会话的页面提示。工厂应用入口 UA 后统一发起首载。
             hintSession.submitAddress(safeUrl)
             browserAddress = safeUrl
             addressDraft = null
@@ -1450,6 +1770,11 @@ private fun WebViewStep(
             return
         }
         if (browser == null) return
+        val previousLoadPending = isLoading
+        invalidatePage()
+        cancelBrowserModeChange(browser)
+        showModePostRejection = false
+        modeEntry = modePreferences.submitAddress(modeEntry, schoolId, safeUrl)
         browserAddress = safeUrl
         addressDraft = null
         resetConnectionForNavigation(browser, safeUrl)
@@ -1457,7 +1782,18 @@ private fun WebViewStep(
         hintSession.submitAddress(safeUrl, sameDocument)
         pageLoadFailed = hintSession.hasFailed
         clearPageHint()
-        invalidatePage()
+        val ua = modeEntry.mode.userAgent(defaultUserAgent)
+        if (browser.settings.userAgentString != ua) {
+            // 地址栏导航已取代旧请求。先停止旧加载，再用新入口 UA 发起用户提交的 URL。
+            if (previousLoadPending || browser.progress < 100) browser.stopLoading()
+            browser.settings.userAgentString = ua
+        }
+        pendingBack = null
+        syncHistoryUserAgent = false
+        if (!sameDocument) {
+            webProgress = 0
+            pageLoading = true
+        }
         if (schoolAdapter == null) viewModel.updateWebUrl(safeUrl)
         browser.loadUrl(safeUrl)
     }
@@ -1471,291 +1807,105 @@ private fun WebViewStep(
         }
     }
 
-    fun reloadDocument() {
-        if (!ownsBrowser()) return
-        awaitHintNavigation(webView?.url)
-        clearConnectionIndicator()
-        invalidatePage()
-        webView?.reload()
+    fun openDiagnostic() {
+        if (requestedExtraction != null) return
+        val current = webView ?: return
+        val document = ImportBrowserDocument(current, pageEpoch, current.url ?: browserAddress)
+        if (currentDiagnostic(document)) {
+            pendingExtractionFocus = null
+            diagnosticDocument = document
+        }
     }
 
+    fun canUseDiagnostic(document: ImportBrowserDocument) =
+        diagnosticDocument === document && currentDiagnostic(document) && pendingBack == null &&
+            requestedMode == null && modeReload == null && !capturingSchool && !isLoading &&
+            !viewModel.uiState.value.isLoading
+
+    val qiangZhiBaseUrl = deriveQiangZhiBaseUrl(uiState.webUrl)
+    val showQiangZhiHint = schoolAdapter == null && isQiangZhiHost(uiState.webUrl)
     fun canReadDocument(document: ImportBrowserDocument): Boolean =
         currentDocument(document) && !capturingSchool && !isLoading && !viewModel.uiState.value.isLoading
 
-    fun dismissExtraction(request: ExtractionRequest) {
-        if (requestedExtraction !== request) return
-        requestedExtraction = null
-        // 诊断重试沿用底层窗口，由系统恢复诊断按钮焦点。
-        if (!request.fromDiagnosticRetry && currentDocument(request.document)) pendingExtractionFocus = request
-    }
-
-    fun canQueryModernOn(url: String): Boolean =
-        (schoolAdapter != null || genericProvider == TimetableHtmlProvider.ZHENGFANG || smart) &&
-            allowsTaishanZhengfangModernQuery(schoolAdapter, importBrowserOriginModeKey(uiState.webUrl), url)
-
-    fun requestExtraction(document: ImportBrowserDocument, fromDiagnosticRetry: Boolean = false) {
-        if (!canReadDocument(document) || requestedExtraction != null || pendingZhengfangReview != null) return
+    fun requestExtraction(document: ImportBrowserDocument, fromDiagnosticRetry: Boolean = false): Boolean {
+        if (!canReadDocument(document) || requestedExtraction != null || pendingZhengfangReview != null) return false
         if (schoolAdapter != null && !SchoolCapturePolicy.canCapture(schoolAdapter, document.url)) {
-            viewModel.updateResultText(context.getString(R.string.import_browser_extract_school_page_required))
-            return
+            viewModel.updateResultText(resources.getString(R.string.import_browser_extract_school_page_required))
+            return false
         }
-        if (!isSafeHttpUrl(document.url) || !isAllowedNavigation(document.url) ||
-            (schoolAdapter == null && genericProvider == null && !smart)
-        ) return
+        if (allowedHttpUrl(document.url) == null || (schoolAdapter == null && genericProvider == null && !smart)) return false
         pendingExtractionFocus = null
-        requestedExtraction = ExtractionRequest(document, fromDiagnosticRetry, queryModern = canQueryModernOn(document.url))
+        requestedExtraction = ExtractionRequest(
+            document, queryModern = canQueryModernOn(document.url), fromDiagnosticRetry = fromDiagnosticRetry,
+        )
+        return true
     }
 
+    // 消费当前确认后才启动读取。即使旧弹窗的回调还在队列中，也不能作用于新的请求。
     fun acceptExtraction(request: ExtractionRequest): Boolean {
         if (requestedExtraction !== request) return false
         requestedExtraction = null
         val document = request.document
         if (!canReadDocument(document) || pendingZhengfangReview != null ||
             (request.fromDiagnosticRetry && diagnosticDocument !== document) ||
-            request.queryModern != canQueryModernOn(document.url) ||
-            (schoolAdapter != null && !SchoolCapturePolicy.canCapture(schoolAdapter, document.url))
+            (schoolAdapter != null && !SchoolCapturePolicy.canCapture(schoolAdapter, document.url)) ||
+            request.queryModern != canQueryModernOn(document.url)
         ) return false
         if (request.fromDiagnosticRetry) diagnosticDocument = null
+        noTimetableFound = false
         return true
-    }
-
-    suspend fun readZhengfang(current: WebView, isCurrent: () -> Boolean, queryModern: Boolean = false) = captureGenericZhengfangPage(
-        current, importBrowserOriginModeKey(uiState.webUrl), genericProvider == TimetableHtmlProvider.ZHENGFANG || smart, isCurrent,
-        queryModern = queryModern,
-    )
-
-    suspend fun recheckZhengfang(
-        current: WebView,
-        capture: ZhengfangMobilePageCapture.Ready,
-        isCurrent: () -> Boolean,
-    ): Boolean = recheckBrowserCapture(isCurrent) {
-        if (capture.queriedModern) matchesZhengfangModernSnapshot(current, capture.contentTerm, capture.revision, isCurrent)
-        else isCurrent() && readZhengfang(current, isCurrent) == capture
-    }
-
-    suspend fun previewZhengfang(
-        current: WebView,
-        capture: ZhengfangMobilePageCapture.Ready,
-        isCurrent: () -> Boolean,
-    ) {
-        viewModel.parseZhengfangMobileTimetable(capture, isCurrent) { recheckZhengfang(current, capture, isCurrent) }
-    }
-
-    suspend fun recheckSchoolSchedule(
-        current: WebView,
-        capture: SchoolScheduleCapture,
-        confirmedTerm: String,
-        isCurrent: () -> Boolean,
-    ): Boolean = recheckBrowserCapture(isCurrent) {
-        if (capture.queriedModern) {
-            val revision = capture.revision ?: return@recheckBrowserCapture false
-            matchesZhengfangModernSnapshot(current, confirmedTerm, revision, isCurrent)
-        } else captureSchoolSchedule(
-            current, capture.adapter, semesterConfirmed = true, confirmedTerm = confirmedTerm, sameNavigation = isCurrent,
-        ).getOrNull()?.let(capture::matchesVisibleResult) == true
-    }
-
-    suspend fun previewSchoolSchedule(
-        current: WebView,
-        capture: SchoolScheduleCapture,
-        confirmedTerm: String,
-        isCurrent: () -> Boolean,
-    ) {
-        viewModel.parseSelectedSchool(capture, confirmedTerm, isCurrent) {
-            if (capture.requiresVisibleRecheck) recheckSchoolSchedule(current, capture, confirmedTerm, isCurrent)
-            else isCurrent()
-        }
-    }
-
-    fun extractTimetable(document: ImportBrowserDocument, queryModern: Boolean) {
-        if (!currentDocument(document) || capturingSchool || isLoading || viewModel.uiState.value.isLoading) return
-        if (genericProvider == null && !uiState.smartWebImport) return
-        val current = document.view
-        launchBrowserCapture(current) { sameNavigation ->
-            try {
-                val handledZhengfang = handleZhengfangWebExtract(
-                    read = { readZhengfang(current, sameNavigation, queryModern = queryModern) },
-                    isCurrent = sameNavigation,
-                    onBlocked = { blocked ->
-                        val message = if (blocked.code == "week_scope_unverified") {
-                            R.string.import_browser_zhengfang_week_view
-                        } else blocked.message
-                        viewModel.updateResultText(context.getString(message))
-                    },
-                    onReview = {
-                        pendingZhengfangReview = ZhengfangReviewRequest(document, PendingZhengfangReview.Generic(it))
-                    },
-                    onLocalPreview = { previewZhengfang(current, it, sameNavigation) },
-                )
-                if (handledZhengfang) return@launchBrowserCapture
-                val script = withContext(Dispatchers.IO) {
-                    context.assets.open("school-catalog/generic-capture.js").bufferedReader().use { it.readText() }
-                }
-                if (!sameNavigation()) return@launchBrowserCapture
-                if (uiState.smartWebImport) {
-                    val probeScript = WebViewEduFingerprintProbe.withTimetableCapture(script)
-                    val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation))
-                    if (!sameNavigation()) return@launchBrowserCapture
-                    if (captured == null || captured.localHtml.isBlank()) {
-                        viewModel.updateResultText(noDataMessage)
-                        return@launchBrowserCapture
-                    }
-                    val check: suspend () -> Boolean = {
-                        recheckBrowserCapture(sameNavigation) {
-                            WebViewEduFingerprintProbe.decode(
-                                evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation),
-                            ) == captured && sameNavigation()
-                        }
-                    }
-                    viewModel.parseSmartTimetable(captured, sameNavigation, check)
-                } else if (genericProvider != null) {
-                    val html = parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation))
-                    if (!sameNavigation()) return@launchBrowserCapture
-                    if (html.isBlank()) {
-                        viewModel.updateResultText(noDataMessage)
-                    } else {
-                        viewModel.parseGenericTimetable(html, genericProvider, isCurrent = sameNavigation) {
-                            recheckBrowserCapture(sameNavigation) {
-                                parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation)) == html
-                            }
-                        }
-                    }
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                if (sameNavigation()) viewModel.updateResultText("课表提取失败，请稍后重试")
-            }
-        }
     }
 
     val reviewRequest = pendingZhengfangReview
     if (active && reviewRequest != null && currentDocument(reviewRequest.document)) {
-        val review = reviewRequest.review
-        val mobile = review.reviewKind == ZhengfangReviewKind.MOBILE
+        val zhengfangReview = reviewRequest.review
+        val mobileReview = zhengfangReview.reviewKind == ZhengfangReviewKind.MOBILE
+        val action = if (mobileReview) R.string.import_zhengfang_v9_mobile_review_action
+            else R.string.import_zhengfang_v9_desktop_review_action
+        val body = if (mobileReview) R.string.import_zhengfang_v9_mobile_review_body else R.string.import_zhengfang_v9_desktop_review_body
         DawnConfirmDialog(
             onDismissRequest = { if (pendingZhengfangReview === reviewRequest) pendingZhengfangReview = null },
             title = stringResource(
-                if (mobile) R.string.import_zhengfang_v9_mobile_review_title else R.string.import_zhengfang_v9_desktop_review_title,
+                if (mobileReview) R.string.import_zhengfang_v9_mobile_review_title else R.string.import_zhengfang_v9_desktop_review_title,
             ),
-            message = stringResource(
-                if (mobile) R.string.import_zhengfang_v9_mobile_review_body else R.string.import_zhengfang_v9_desktop_review_body,
-                review.contentTerm,
-            ),
-            confirmText = stringResource(
-                if (mobile) R.string.import_zhengfang_v9_mobile_review_action else R.string.import_zhengfang_v9_desktop_review_action,
-            ),
+            message = stringResource(body, zhengfangReview.contentTerm),
+            confirmText = stringResource(action),
             cancelText = stringResource(R.string.import_v2_cancel),
             closeOnAction = false,
-            onConfirm = confirm@{
-                if (pendingZhengfangReview !== reviewRequest || !canReadDocument(reviewRequest.document)) return@confirm
-                val document = reviewRequest.document
+            onConfirm = review@{
+                if (pendingZhengfangReview !== reviewRequest || !canReadDocument(reviewRequest.document)) return@review
+                val current = reviewRequest.document.view
                 pendingZhengfangReview = null
-                launchBrowserCapture(document.view) { current ->
-                    when (review) {
-                        is PendingZhengfangReview.Generic -> previewZhengfang(document.view, review.capture, current)
+                launchBrowserCapture(current) { sameNavigation ->
+                    val matches = when (zhengfangReview) {
+                        is PendingZhengfangReview.Generic ->
+                            recheckZhengfang(current, zhengfangReview.capture, sameNavigation)
                         is PendingZhengfangReview.School ->
-                            previewSchoolSchedule(document.view, review.capture, review.contentTerm, current)
+                            recheckSchoolSchedule(current, zhengfangReview.capture, zhengfangReview.contentTerm, sameNavigation)
+                    }
+                    if (!matches) {
+                        if (sameNavigation()) {
+                            viewModel.updateResultText(resources.getString(R.string.import_zhengfang_v9_changed))
+                        }
+                        return@launchBrowserCapture
+                    }
+                    when (zhengfangReview) {
+                        is PendingZhengfangReview.Generic ->
+                            previewZhengfang(current, zhengfangReview.capture, sameNavigation)
+                        is PendingZhengfangReview.School ->
+                            previewSchoolSchedule(current, zhengfangReview.capture, zhengfangReview.contentTerm, sameNavigation)
                     }
                 }
             },
         )
     }
-
     val extraction = requestedExtraction
-    if (active && extraction != null && currentDocument(extraction.document) && schoolAdapter == null) {
-        key(extraction) {
-            DawnConfirmDialog(
-                onDismissRequest = { dismissExtraction(extraction) },
-                title = stringResource(R.string.import_browser_extract),
-                message = stringResource(
-                    if (extraction.queryModern) R.string.import_zhengfang_v9_mobile_query_instruction
-                    else R.string.import_browser_extract_current_page,
-                ),
-                confirmText = stringResource(
-                    if (extraction.queryModern) R.string.import_zhengfang_v9_mobile_query else R.string.import_v2_read_schedule,
-                ),
-                cancelText = stringResource(R.string.import_v2_cancel),
-                closeOnAction = false,
-                onConfirm = { if (acceptExtraction(extraction)) extractTimetable(extraction.document, extraction.queryModern) },
-            )
-        }
-    }
-
-    val extractionDocument = webView?.let { view -> view.url?.let { ImportBrowserDocument(view, pageEpoch, it) } }
-    val extractionEnabled = active && extractionDocument?.let(::currentDocument) == true &&
-        !capturingSchool && !isLoading && !uiState.isLoading
-    val dockStatus = when {
-        capturingSchool || uiState.isLoading -> ImportBrowserDockStatus.Extracting
-        timetableDetected -> ImportBrowserDockStatus.Detected
-        else -> ImportBrowserDockStatus.Waiting
-    }
-    val extractFocusRequester = remember { FocusRequester() }
-    val focusReturn = pendingExtractionFocus
-    if (focusReturn != null) {
-        val hostWindow = LocalWindowInfo.current
-        val windowFocused = hostWindow.isWindowFocused
-        LaunchedEffect(focusReturn, extractionEnabled, windowFocused) {
-            if (!extractionEnabled || !windowFocused) return@LaunchedEffect
-            // 等宿主窗口退场交接后恢复键盘焦点。读屏焦点由系统处理。
-            withFrameNanos { }
-            if (pendingExtractionFocus !== focusReturn || !hostWindow.isWindowFocused) return@LaunchedEffect
-            pendingExtractionFocus = null
-            if (!canReadDocument(focusReturn.document) || requestedExtraction != null ||
-                diagnosticDocument != null ||
-                !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            ) return@LaunchedEffect
-            runCatching { extractFocusRequester.requestFocus(FocusDirection.Enter) }
-        }
-    }
-    diagnosticDocument?.takeIf { active && currentDiagnostic(it) }?.let { document ->
-        fun canUseDiagnostic() = diagnosticDocument === document && currentDiagnostic(document) &&
-            !capturingSchool && !isLoading && !viewModel.uiState.value.isLoading
-        fun retryAction() = importDiagnosticRetry(
-            actionAllowed = canUseDiagnostic(),
-            pageLoadFailed = pageLoadFailed,
-            canReload = isSafeHttpUrl(document.url) && isAllowedNavigation(document.url),
-            canExtract = currentDocument(document) && extractionEnabled,
-        )
-        val retry = retryAction()
-        val dismiss = { if (diagnosticDocument === document) diagnosticDocument = null }
-        DawnErrorDetailSheet(
-            onDismissRequest = dismiss,
-            title = stringResource(R.string.import_browser_help_title),
-            summary = stringResource(R.string.import_browser_help_steps),
-            extraActions = if (canUseDiagnostic()) {
-                listOf(DawnFeedbackAction(stringResource(R.string.import_support_qq)) {
-                    if (requestedExtraction == null && canUseDiagnostic()) {
-                        dismiss()
-                        showImportSupport = true
-                    }
-                })
-            } else emptyList(),
-            onRetry = if (retry != null) {
-                {
-                    if (requestedExtraction == null && retryAction() == retry) {
-                        when (retry) {
-                            ImportDiagnosticRetry.Reload -> {
-                                dismiss()
-                                reloadDocument()
-                            }
-                            ImportDiagnosticRetry.Extract -> requestExtraction(document, fromDiagnosticRetry = true)
-                        }
-                    }
-                }
-            } else null,
-        )
-    }
-
-    if (active && ownsBrowser() && showImportSupport) {
-        ImportSupportDialog(qqGroup, onDismiss = { showImportSupport = false })
-    }
-
-    val qiangZhiBaseUrl = deriveQiangZhiBaseUrl(uiState.webUrl)
-    val showQiangZhiHint = schoolAdapter == null && isQiangZhiHost(uiState.webUrl)
     if (active && extraction != null && currentDocument(extraction.document) && schoolAdapter != null) key(extraction) {
         var termInput by remember { mutableStateOf("") }
         val term = findTimetableTerms(termInput).singleOrNull()
+        val mobileDetailsRequiredMessage = stringResource(R.string.import_zhengfang_v9_mobile_details_required)
+        val mobileQueryFailedMessage = stringResource(R.string.import_zhengfang_v9_mobile_query_failed)
+        val mobileGridMismatchMessage = stringResource(R.string.import_zhengfang_v9_mobile_grid_mismatch)
         DawnActionDialog(
             onDismissRequest = { dismissExtraction(extraction) },
             title = stringResource(R.string.import_v2_term_title),
@@ -1766,10 +1916,8 @@ private fun WebViewStep(
                 Button(enabled = available && term != null, onClick = read@{
                     val confirmed = term ?: return@read
                     if (!acceptExtraction(extraction)) return@read
-                    val document = extraction.document
-                    val currentWebView = document.view
+                    val currentWebView = extraction.document.view
                     launchBrowserCapture(currentWebView) { stillOnPage ->
-                        if (!stillOnPage()) return@launchBrowserCapture
                         val result = runSuspendCatching {
                             viewModel.verifySchoolCapture(schoolAdapter)
                             if (!stillOnPage()) return@runSuspendCatching null
@@ -1785,7 +1933,7 @@ private fun WebViewStep(
                                 if (capture != null) {
                                     if (capture.reviewKind != null) {
                                         pendingZhengfangReview = ZhengfangReviewRequest(
-                                            document, PendingZhengfangReview.School(capture, confirmed),
+                                            extraction.document, PendingZhengfangReview.School(capture, confirmed),
                                         )
                                     } else previewSchoolSchedule(currentWebView, capture, confirmed, stillOnPage)
                                 }
@@ -1793,15 +1941,13 @@ private fun WebViewStep(
                             onFailure = { error ->
                                 val catalogError = error as? SchoolCatalogImportException
                                 val message = when (catalogError?.errorCode) {
-                                    "mobile_details_required" -> R.string.import_zhengfang_v9_mobile_details_required
-                                    "mobile_query_failed" -> R.string.import_zhengfang_v9_mobile_query_failed
-                                    "mobile_grid_mismatch" -> R.string.import_zhengfang_v9_mobile_grid_mismatch
-                                    else -> null
+                                    "week_scope_unverified" -> resources.getString(R.string.import_browser_zhengfang_week_view)
+                                    "mobile_details_required" -> mobileDetailsRequiredMessage
+                                    "mobile_query_failed" -> mobileQueryFailedMessage
+                                    "mobile_grid_mismatch" -> mobileGridMismatchMessage
+                                    else -> catalogError?.message ?: resources.getString(R.string.import_v2_school_capture_failed)
                                 }
-                                viewModel.updateResultText(
-                                    message?.let { context.getString(it) } ?: catalogError?.message
-                                        ?: "无法读取该校课表，请核对学期或改用文件导入",
-                                )
+                                viewModel.updateResultText(message)
                             },
                         )
                     }
@@ -1829,116 +1975,335 @@ private fun WebViewStep(
     if (active && showGenericFallback) {
         GenericTimetableDialog(
             onDismiss = { showGenericFallback = false },
-            onChoose = { if (ownsBrowser()) viewModel.openGenericTimetable(it) },
-            onSmart = guardedSmartAction(ownsBrowser = ::ownsBrowser, onSmart = viewModel::openSmartTimetable),
+            onChoose = {
+                if (ownsBrowser()) {
+                    invalidatePage()
+                    viewModel.openGenericTimetable(it)
+                }
+            },
+            onSmart = guardedSmartAction(ownsBrowser = ::ownsBrowser, onSmart = {
+                invalidatePage()
+                viewModel.openSmartTimetable()
+            }),
         )
     }
-    Column(modifier = Modifier.fillMaxSize().imePadding()) {
-        val scheme = MaterialTheme.colorScheme
-        val surfaces = rememberDawnSurfacePalette()
-        val addressWidth = if (LocalConfiguration.current.screenWidthDp >= 840) Modifier.widthIn(max = 600.dp) else Modifier
-        val browser = webView
-        val secureAddress = if (active && !isLoading && addressDraft == null) verifiedAddress(browser) else null
-        val showSecureConnection = secureAddress != null &&
-            secureAddress.url == browser?.url && secureAddress.url == browserAddress
-        Surface(color = surfaces.pageBackground, modifier = Modifier.fillMaxWidth()) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(
-                    modifier = addressWidth.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ImportAddressField(
-                        value = inputUrl,
-                        enabled = active,
-                        showSecureConnection = showSecureConnection,
-                        onChange = { if (ownsBrowser()) addressDraft = it },
-                        onGo = { loadUrlIfValid(inputUrl) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        onClick = { loadUrlIfValid(inputUrl) },
-                        enabled = active,
-                        modifier = Modifier.heightIn(min = 44.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                    ) { Text(stringResource(R.string.import_v2_go)) }
+    fun extractTimetable(request: ExtractionRequest) {
+        if (!acceptExtraction(request)) return
+        val current = request.document.view
+        launchBrowserCapture(current) { sameNavigation ->
+            try {
+                val handledZhengfang = handleZhengfangWebExtract(
+                    read = { readZhengfang(current, sameNavigation, queryModern = request.queryModern) },
+                    isCurrent = sameNavigation,
+                    onBlocked = { blocked ->
+                        val message = if (blocked.code == "week_scope_unverified") {
+                            R.string.import_browser_zhengfang_week_view
+                        } else blocked.message
+                        viewModel.updateResultText(resources.getString(message))
+                    },
+                    onReview = {
+                        pendingZhengfangReview = ZhengfangReviewRequest(request.document, PendingZhengfangReview.Generic(it))
+                    },
+                    onLocalPreview = { previewZhengfang(current, it, sameNavigation) },
+                )
+                if (handledZhengfang) return@launchBrowserCapture
+                val script = withContext(Dispatchers.IO) {
+                    context.assets.open("school-catalog/generic-capture.js").bufferedReader().use { it.readText() }
                 }
-                pageHint?.takeIf { active }?.let { hint ->
-                    Surface(
-                        modifier = addressWidth.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
-                        shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-                        color = scheme.secondaryContainer,
-                        contentColor = scheme.onSecondaryContainer,
-                    ) {
-                        Text(
-                            text = stringResource(hint.message),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                if (!sameNavigation()) return@launchBrowserCapture
+                if (uiState.smartWebImport) {
+                    val probeScript = WebViewEduFingerprintProbe.withTimetableCapture(script)
+                    val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation))
+                    if (!sameNavigation()) return@launchBrowserCapture
+                    if (captured == null || captured.localHtml.isBlank()) {
+                        viewModel.updateResultText(noDataMessage)
+                        noTimetableFound = true
+                        return@launchBrowserCapture
+                    }
+                    val check: suspend () -> Boolean = {
+                        recheckBrowserCapture(sameNavigation) {
+                            WebViewEduFingerprintProbe.decode(
+                                evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation),
+                            ) == captured && sameNavigation()
+                        }
+                    }
+                    viewModel.parseSmartTimetable(captured, sameNavigation, check)
+                } else if (genericProvider != null) {
+                    val html = parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation))
+                    if (!sameNavigation()) return@launchBrowserCapture
+                    if (html.isBlank()) {
+                        viewModel.updateResultText(noDataMessage)
+                        noTimetableFound = true
+                    } else {
+                        viewModel.parseGenericTimetable(html, genericProvider, isCurrent = sameNavigation) {
+                            recheckBrowserCapture(sameNavigation) {
+                                parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation)) == html
+                            }
+                        }
                     }
                 }
-                ImportVisibility(visible = isLoading) {
-                    LinearProgressIndicator(
-                        progress = { webProgress / 100f },
-                        modifier = Modifier.fillMaxWidth().height(2.dp),
-                        color = scheme.primary,
-                        trackColor = scheme.surfaceVariant,
-                    )
-                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                if (sameNavigation()) viewModel.updateResultText(resources.getString(R.string.import_v2_extract_failed))
             }
         }
+    }
 
-        ImportVisibility(visible = schoolAdapter != null || genericProvider != null) {
-            val mode = if (schoolAdapter != null) {
-                val schoolName = uiState.schoolCatalog?.schools?.firstOrNull { it.id == schoolAdapter.schoolId }?.name
-                listOfNotNull(schoolName, schoolAdapter.campus, stringResource(R.string.import_v2_school_hint)).joinToString(" · ")
-            } else {
-                genericProvider?.let { stringResource(R.string.import_v2_generic_hint, it.label) }.orEmpty()
-            }
-            Text(
-                text = mode,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
+    if (active && extraction != null && currentDocument(extraction.document) && schoolAdapter == null) {
+        key(extraction) {
+            DawnConfirmDialog(
+                onDismissRequest = { dismissExtraction(extraction) },
+                title = stringResource(R.string.import_browser_extract),
+                message = stringResource(
+                    if (extraction.queryModern) R.string.import_zhengfang_v9_mobile_query_instruction
+                    else R.string.import_browser_extract_current_page,
+                ),
+                confirmText = stringResource(
+                    if (extraction.queryModern) R.string.import_zhengfang_v9_mobile_query else R.string.import_v2_read_schedule,
+                ),
+                cancelText = stringResource(R.string.import_v2_cancel),
+                closeOnAction = false,
+                onConfirm = { extractTimetable(extraction) },
             )
         }
+    }
 
-        ImportVisibility(visible = showQiangZhiHint) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                color = scheme.secondaryContainer.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Info, null, tint = scheme.primary, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = stringResource(R.string.import_v2_qiangzhi_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        enabled = active,
-                        onClick = { captureReadOrigin()?.let { onOpenQiangZhiDialog(qiangZhiBaseUrl, it) } },
-                    ) { Text(stringResource(R.string.import_v2_qiangzhi_switch)) }
-                }
+    val canOpenPersonal = (schoolAdapter != null || genericProvider == TimetableHtmlProvider.ZHENGFANG ||
+        pageHint == WebImportPageHint.ZHENGFANG_PENDING) &&
+        allowsZhengfangV9Entry(schoolAdapter, modeEntry.key, browserAddress)
+    fun reloadOrStop() {
+        val browser = webView ?: return
+        if (!ownsBrowser() || pendingBack != null) return
+        val currentUrl = browser.url
+        val url = allowedHttpUrl(currentUrl ?: browserAddress) ?: return
+        showModePostRejection = false
+        if (isLoading) {
+            if (requestedMode != null && modeReload == null && !pageBusy) {
+                // 切档还在探测入口时，旧文档仍有效，只取消待执行的模式切换。
+                cancelBrowserModeChange(browser)
+                requestHint(browser)
+                return
             }
+            cancelBrowserModeChange(browser)
+            browser.stopLoading()
+            pageLoading = false
+            webProgress = 100
+            awaitHintNavigation(url)
+            hintSession.failNavigation(url)
+            pageLoadFailed = true
+            clearConnectionIndicator()
+            invalidatePage()
+            viewModel.updateResultText(resources.getString(R.string.import_browser_stopped))
+        } else {
+            viewModel.updateResultText("")
+            prepareMainFrameLoad(url)
+            if (currentUrl != null) browser.reload() else browser.loadUrl(url)
         }
+    }
 
+    val browser = webView
+    val secureAddress = if (active && !isLoading && addressDraft == null) verifiedAddress(browser) else null
+    val showSecureConnection = secureAddress != null &&
+        secureAddress.url == browser?.url && secureAddress.url == browserAddress
+    val modeSwitching = requestedMode != null || modeReload != null
+    val canExtract = active && !capturingSchool && !isLoading && !uiState.isLoading
+    val extractionComplete = pendingZhengfangReview != null || (!active && reachedReview)
+    val dockStatus = when {
+        extractionComplete -> ImportBrowserDockStatus.Extracted
+        capturingSchool || uiState.isLoading -> ImportBrowserDockStatus.Extracting
+        timetableDetected -> ImportBrowserDockStatus.Detected
+        else -> ImportBrowserDockStatus.Waiting
+    }
+    val addressHint = when {
+        showModePostRejection -> R.string.import_browser_mode_post_rejected
+        canQueryModern && !pageLoadFailed -> R.string.import_zhengfang_v9_mobile_query_instruction
+        else -> pageHint?.message
+    }
+    val diagnosticMessage = listOfNotNull(
+        uiState.resultText.takeIf { it.isNotBlank() && it != noDataMessage },
+        addressHint?.let { stringResource(it) },
+    ).distinct().joinToString("\n\n").takeIf(String::isNotBlank)
+    val extractionDocument = browser?.let { view ->
+        view.url?.let { ImportBrowserDocument(view, pageEpoch, it) }
+    }
+    // 保留实际触发按钮的可聚焦语义。等待确认时由 requestExtraction 拦截重复触发。
+    val extractionEnabled = canExtract && extractionDocument != null && !pageLoadFailed && !extractionComplete
+    val extractFocusRequester = remember { FocusRequester() }
+    val focusReturn = pendingExtractionFocus
+    if (focusReturn != null) {
+        val hostWindow = LocalWindowInfo.current
+        val windowFocused = hostWindow.isWindowFocused
+        LaunchedEffect(focusReturn, extractionEnabled, dockHidden, windowFocused) {
+            if (!extractionEnabled || dockHidden || !windowFocused) return@LaunchedEffect
+            // 等宿主窗口退场交接后恢复键盘焦点。读屏焦点由系统处理。
+            withFrameNanos { }
+            if (pendingExtractionFocus !== focusReturn || !hostWindow.isWindowFocused) return@LaunchedEffect
+            pendingExtractionFocus = null
+            if (!canReadDocument(focusReturn.document) || dockHidden || requestedExtraction != null ||
+                diagnosticDocument != null || pendingZhengfangReview != null ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) return@LaunchedEffect
+            runCatching { extractFocusRequester.requestFocus(FocusDirection.Enter) }
+        }
+    }
+    diagnosticDocument?.takeIf { active && currentDiagnostic(it) }?.let { document ->
+        val title = stringResource(R.string.import_browser_help_title)
+        val summary = when {
+            pageLoadFailed -> stringResource(R.string.import_feedback_browser_reload_summary)
+            noTimetableFound -> noDataMessage
+            else -> stringResource(R.string.import_feedback_browser_check_summary)
+        }
+        val details = stringResource(R.string.import_browser_help_steps)
+        val canAct = canUseDiagnostic(document)
+        fun retryAction() = importDiagnosticRetry(
+            actionAllowed = canUseDiagnostic(document),
+            pageLoadFailed = pageLoadFailed,
+            canReload = allowedHttpUrl(document.view.url ?: browserAddress) != null,
+            // 保持原重试节点挂载，确认叠在现有抽屉窗口上。
+            canExtract = currentDocument(document) && pendingZhengfangReview == null && canExtract,
+        )
+        val retry = retryAction()
+        val dismiss = { if (diagnosticDocument === document) diagnosticDocument = null }
+        DawnErrorDetailSheet(
+            onDismissRequest = dismiss,
+            title = title,
+            summary = listOfNotNull(summary, diagnosticMessage, details).distinct().joinToString("\n\n"),
+            onRetry = if (retry != null) {
+                {
+                    if (requestedExtraction == null && retryAction() == retry) {
+                        when (retry) {
+                            ImportDiagnosticRetry.Reload -> {
+                                dismiss()
+                                reloadOrStop()
+                            }
+                            ImportDiagnosticRetry.Extract -> requestExtraction(document, fromDiagnosticRetry = true)
+                        }
+                    }
+                }
+            } else null,
+            extraActions = if (canAct) {
+                listOf(DawnFeedbackAction(stringResource(R.string.import_support_qq)) {
+                    if (requestedExtraction == null && canUseDiagnostic(document)) {
+                        dismiss()
+                        showImportSupport = true
+                    }
+                })
+            } else emptyList(),
+        )
+    }
+    if (active && ownsBrowser() && showImportSupport) {
+        ImportSupportDialog(qqGroup, onDismiss = { showImportSupport = false })
+    }
+    val pagePalette = rememberDawnSettingsSurfacePalette()
+    Column(Modifier.fillMaxSize().background(pagePalette.page).imePadding()
+        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
+        ImportBrowserToolbar(
+            address = browserAddress,
+            draft = addressDraft,
+            secure = showSecureConnection,
+            active = active,
+            canExit = active && canExitBrowser(),
+            canReload = active && browser != null && pendingBack == null && allowedHttpUrl(browser.url ?: browserAddress) != null,
+            canStop = active && browser != null && isLoading && pendingBack == null &&
+                allowedHttpUrl(browser.url ?: browserAddress) != null,
+            progress = if (isLoading) webProgress / 100f else 1f,
+            mode = browserMode,
+            modeEnabled = active && !modeSwitching && pendingBack == null && !pageLoadFailed,
+            menuExpanded = showBrowserModeMenu,
+            onExit = ::exitBrowser,
+            onEdit = {
+                if (ownsBrowser()) {
+                    addressDraft = TextFieldValue(browserAddress, selection = TextRange(0, browserAddress.length))
+                }
+            },
+            onDraftChange = { if (ownsBrowser()) addressDraft = it },
+            onEditEnd = { addressDraft = null },
+            onGo = { addressDraft?.text?.let(::loadUrlIfValid) },
+            onReloadOrStop = ::reloadOrStop,
+            onMenuChange = { if (ownsBrowser()) showBrowserModeMenu = it },
+            onMode = { setBrowserMode(it) },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(if (dockHidden) R.string.import_browser_show_dock else R.string.import_browser_hide_dock)) },
+                onClick = {
+                    if (ownsBrowser()) {
+                        showBrowserModeMenu = false
+                        diagnosticDocument = null
+                        pendingExtractionFocus = null
+                        dockHidden = !dockHidden
+                    }
+                },
+            )
+            if (schoolAdapter != null) DropdownMenuItem(
+                text = { Text(stringResource(R.string.import_v2_generic_web)) },
+                enabled = canExtract,
+                onClick = {
+                    if (ownsBrowser()) {
+                        showBrowserModeMenu = false
+                        showGenericFallback = true
+                    }
+                },
+            )
+            if (showQiangZhiHint) DropdownMenuItem(
+                text = { Text(stringResource(R.string.import_v2_qiangzhi_switch)) },
+                enabled = canExtract,
+                onClick = {
+                    if (ownsBrowser()) {
+                        showBrowserModeMenu = false
+                        onOpenQiangZhiDialog(qiangZhiBaseUrl)
+                    }
+                },
+            )
+            if (!dockHidden) DropdownMenuItem(
+                text = { Text(stringResource(if (dockCompact) R.string.import_browser_expand_dock else R.string.import_browser_collapse_dock)) },
+                onClick = {
+                    if (ownsBrowser()) {
+                        showBrowserModeMenu = false
+                        diagnosticDocument = null
+                        dockScroll.reset()
+                        dockCompact = !dockCompact
+                    }
+                },
+            )
+        }
+        if (active && pageLoadFailed && uiState.resultText.isNotBlank()) {
+            DawnInlineBanner(
+                kind = FeedbackKind.ERROR,
+                title = uiState.resultText,
+                actionLabel = stringResource(R.string.import_browser_help_title).takeIf { browser != null },
+                onAction = ::openDiagnostic,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
         // 只有已校验的入口地址才创建原生浏览器。
         key(webViewGeneration) {
             val launchUrl = browserEntryUrl
             if (launchUrl != null) AndroidView(
                 factory = { ctx ->
                 WebView(ctx).apply {
+                    // 将原生绘制限制在网页视口，避免覆盖固定地址栏。
+                    outlineProvider = ViewOutlineProvider.BOUNDS
+                    clipToOutline = true
+                    setOnScrollChangeListener { _, _, y, _, previousY ->
+                        if (ownsBrowser() && this === webView && !pageBusy && addressDraft == null) {
+                            dockCompact = dockScroll.update(y - previousY, dockCompact, collapseDistance, expandDistance)
+                        } else {
+                            dockScroll.reset()
+                        }
+                    }
                     // 活动页面仍由 WebView 处理触摸，退场页面只保留画面。
                     setOnTouchListener { _, event ->
                         val blocked = !ownsBrowser()
-                        if (!blocked && event.actionMasked == MotionEvent.ACTION_UP) requestHint(this)
+                        if (!blocked) {
+                            if (event.actionMasked == MotionEvent.ACTION_DOWN && addressDraft != null) {
+                                addressDraft = null
+                                focusManager.clearFocus()
+                                keyboard?.hide()
+                            }
+                            if (event.actionMasked == MotionEvent.ACTION_UP) requestHint(this)
+                        }
                         blocked
                     }
                     setOnKeyListener { _, _, event ->
@@ -1947,6 +2312,14 @@ private fun WebViewStep(
                     }
                     tag = {
                         if (webView === this) {
+                            viewModel.cancelBrowserImportRead(browserSession)
+                            pendingBack = null
+                            pageLoading = false
+                            modeHistory.clear()
+                            syncHistoryUserAgent = false
+                            clearModeRequest()
+                            modeReload = null
+                            showModePostRejection = false
                             awaitHintNavigation()
                             clearConnectionIndicator()
                             invalidatePage()
@@ -1963,6 +2336,7 @@ private fun WebViewStep(
                     settings.setAllowFileAccessFromFileURLs(false)
                     settings.setAllowUniversalAccessFromFileURLs(false)
                     settings.javaScriptCanOpenWindowsAutomatically = false
+                    settings.setSupportMultipleWindows(false)
                     settings.mixedContentMode = if (schoolAdapter == null) WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         else WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     settings.javaScriptEnabled = true
@@ -1981,19 +2355,26 @@ private fun WebViewStep(
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
                         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     }
-                    // 修正部分教务系统对 WebView UA 的屏蔽
-                    settings.userAgentString = settings.userAgentString.replace("wv", "")
+                    // 创建或恢复浏览器时，首个 loadUrl 之前先应用入口的 UA。
+                    val entryUrl = if (webViewGeneration == 0) launchUrl
+                        else allowedHttpUrl(normalizeHttpUrl(uiState.webUrl))
+                    if (webViewGeneration == 0 && ownsBrowser()) {
+                        modeEntry = modePreferences.submitAddress(modeEntry, schoolId, launchUrl)
+                    }
+                    defaultUserAgent = settings.userAgentString
+                    settings.userAgentString = modeEntry.mode.userAgent(defaultUserAgent)
                     webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                            if (!ownsBrowser() || view !== webView) return
+                            if (!ownsBrowser() || view == null || view !== webView) return
                             webProgress = newProgress.coerceIn(0, 100)
-                            isLoading = newProgress < 100
+                            if (webProgress == 100) syncBrowserUserAgentWhenIdle(view)
                         }
                     }
 
                     webViewClient = object : WebViewClient() {
                         private fun prepareHintNavigation(view: WebView?, targetUrl: String, redirect: Boolean = false) {
                             if (view !== webView) return
+                            invalidatePage()
                             val previous = view?.url
                             if (!redirect && previous != null && isWebAddressFragmentChange(previous, targetUrl)) {
                                 clearPageHint()
@@ -2011,6 +2392,7 @@ private fun WebViewStep(
                             val url = request?.url?.toString().orEmpty()
                             if (url == "about:blank") {
                                 if (view === webView && request?.isForMainFrame == true) {
+                                    invalidatePage()
                                     awaitHintNavigation(url)
                                     clearConnectionIndicator()
                                 }
@@ -2030,6 +2412,7 @@ private fun WebViewStep(
                             val targetUrl = url.orEmpty()
                             if (targetUrl == "about:blank") {
                                 if (view === webView) {
+                                    invalidatePage()
                                     awaitHintNavigation(targetUrl)
                                     clearConnectionIndicator()
                                 }
@@ -2048,7 +2431,7 @@ private fun WebViewStep(
                             request: WebResourceRequest?,
                             error: WebResourceError?
                         ) {
-                            if (reportMainFrameFailure(view, request)) isLoading = false
+                            if (reportMainFrameFailure(view, request)) pageLoading = false
                         }
 
                         override fun onReceivedHttpError(
@@ -2059,23 +2442,47 @@ private fun WebViewStep(
                             reportMainFrameFailure(view, request)
                         }
 
+                        override fun onFormResubmission(
+                            view: WebView?,
+                            dontResend: android.os.Message?,
+                            resend: android.os.Message?,
+                        ) {
+                            // 继续由平台拒绝重发登录等表单。取消可能没有后续的页面结束回调。
+                            super.onFormResubmission(view, dontResend, resend)
+                            if (ownsBrowser() && view != null && view === webView) {
+                                val switching = modeReload != null || requestedMode != null
+                                if (switching) {
+                                    cancelBrowserModeChange(view, stopReload = false)
+                                    showModePostRejection = true
+                                }
+                                if (pendingBack != null) finishBrowserBack(view, view.copyBackForwardList())
+                                pageLoading = false
+                                if (switching) requestHint(view)
+                            }
+                        }
+
                         private fun reportMainFrameFailure(view: WebView?, request: WebResourceRequest?): Boolean {
                             if (!ownsBrowser() || view == null || view !== webView ||
                                 request == null || !request.isForMainFrame
                             ) return false
                             // 加载期间 view.url 可能仍是上一页。用已收到的主帧开始或重定向地址核对错误回执。
                             if (!hintSession.failNavigation(request.url.toString())) return false
+                            if (modeReload != null) cancelBrowserModeChange(view)
                             pageLoadFailed = true
+                            pageLoading = false
+                            if (pendingBack != null) finishBrowserBack(view, view.copyBackForwardList())
                             invalidatePage()
                             clearPageHint()
                             clearConnectionIndicator()
-                            viewModel.updateResultText("页面加载失败，请检查网络或网址后重试。")
+                            viewModel.updateResultText(resources.getString(R.string.import_v2_page_load_failed))
                             return true
                         }
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             super.onPageStarted(view, url, favicon)
                             if (!ownsBrowser() || view !== webView) return
+                            showModePostRejection = false
+                            modeReload = modeReload?.copy(started = true)
                             hintSession.startNavigation(url)
                             pageLoadFailed = hintSession.hasFailed
                             clearPageHint()
@@ -2083,7 +2490,7 @@ private fun WebViewStep(
                             invalidatePage()
                             if (!pageLoadFailed) {
                                 webProgress = 0
-                                isLoading = true
+                                pageLoading = true
                             }
                             url?.let {
                                 browserAddress = it
@@ -2093,15 +2500,24 @@ private fun WebViewStep(
 
                         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                             super.doUpdateVisitedHistory(view, url, isReload)
-                            if (ownsBrowser() && view === webView) {
-                                if (view != null && view.url == url &&
-                                    (url == null || isReload || !adoptVerifiedFragment(view, url))
-                                ) {
+                            if (ownsBrowser() && view != null && view === webView && view.url == url) {
+                                if (schoolId == null || pendingBack != null) {
+                                    val history = view.copyBackForwardList()
+                                    val fromIndex = pendingBack?.fromIndex
+                                    if (fromIndex != null && history.currentIndex in 0 until fromIndex) {
+                                        finishBrowserBack(view, history)
+                                    }
+                                    if (schoolId == null && pendingBack == null && history.currentIndex >= 0) {
+                                        val addresses = List(history.size) { history.getItemAtIndex(it)?.importBrowserHistoryAddress() }
+                                        modeHistory.record(addresses, history.currentIndex, modeEntry)
+                                    }
+                                }
+                                invalidatePage()
+                                if (url == null || isReload || !adoptVerifiedFragment(view, url)) {
                                     if (committedAddress?.url != url) committedAddress = null
                                     if (finishedSecureAddress?.url != url) finishedSecureAddress = null
                                 }
-                                if (view != null && view.url == url) invalidatePage()
-                                if (view != null && view.url == url) requestHint(view, clear = true)
+                                requestHint(view, clear = true)
                             }
                         }
 
@@ -2111,6 +2527,10 @@ private fun WebViewStep(
                             val visibleUrl = view.url ?: return
                             if (visibleUrl != url && !isWebAddressFragmentChange(url, visibleUrl)) return
                             if (!hintSession.commitVisible(url)) return
+                            modeReload?.visibleMode?.let { mode ->
+                                modeEntry = modePreferences.select(modeEntry, mode)
+                                modeReload = null
+                            }
                             if (visibleUrl == url) {
                                 committedAddress = WebAddressObservation(view, connectionNavigation, url)
                             }
@@ -2122,7 +2542,12 @@ private fun WebViewStep(
                             if (!ownsBrowser() || view == null || view !== webView || url == null ||
                                 !hintSession.finishNavigation(url)
                             ) return
-                            isLoading = false
+                            pageLoading = false
+                            pendingBack?.let { back ->
+                                val history = view.copyBackForwardList()
+                                if (history.currentIndex in 0 until back.fromIndex) finishBrowserBack(view, history)
+                            }
+                            syncBrowserUserAgentWhenIdle(view)
                             if (view.url == url) {
                                 // 证书只取自当前 WebView 的主页面。地址文本本身不能证明连接状态。
                                 if (!adoptVerifiedFragment(view, url)) {
@@ -2147,19 +2572,20 @@ private fun WebViewStep(
                             detail: android.webkit.RenderProcessGoneDetail
                         ): Boolean {
                             if (ownsBrowser() && view === webView) {
-                                viewModel.updateResultText("网页脚本进程已重建，请重试提取。")
+                                viewModel.updateResultText(resources.getString(R.string.import_v2_renderer_recreated))
                             }
                             return resetWebViewAfterRendererLoss(view)
                         }
                     }
                     webView = this
-                    val entryUrl = if (webViewGeneration == 0) launchUrl
-                        else allowedHttpUrl(normalizeHttpUrl(uiState.webUrl)) ?: launchUrl
-                    if (ownsBrowser()) {
+                    if (ownsBrowser() && entryUrl != null) {
                         browserAddress = entryUrl
-                        awaitHintNavigation(entryUrl)
-                        clearConnectionIndicator()
+                        prepareMainFrameLoad(entryUrl)
+                        // 已通过当前学校导航校验。提示仍须等待主文档可见，只发布固定分类信号。
+                        if (schoolAdapter != null) hintSession.submitAddress(entryUrl)
                         loadUrl(entryUrl)
+                    } else if (ownsBrowser() && uiState.webUrl.isNotBlank()) {
+                        viewModel.updateResultText(resources.getString(R.string.import_v2_invalid_url))
                     }
                 }
                 },
@@ -2171,11 +2597,13 @@ private fun WebViewStep(
                         browser.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     }
                 },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.fillMaxSize().clipToBounds(),
                 onRelease = { view ->
+                    view.setOnScrollChangeListener(null)
                     if (webView === view) {
+                        modeHistory.clear()
+                        syncHistoryUserAgent = false
+                        pendingBack = null
                         awaitHintNavigation()
                         clearConnectionIndicator()
                         invalidatePage()
@@ -2187,165 +2615,41 @@ private fun WebViewStep(
                         view.destroy()
                     }
                 },
-            ) else {
-                Spacer(Modifier.weight(1f))
-            }
+            )
         }
 
-        // 状态提示栏 (显示解析中或错误信息)
-        val noDataText = stringResource(R.string.import_v2_no_data)
-        val statusMessage = when {
-            uiState.isLoading -> stringResource(R.string.import_v2_parsing)
-            uiState.resultText == noDataMessage -> noDataText
-            else -> uiState.resultText
-        }
-        ImportResultVisibility(statusMessage) { message ->
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow
+            val reducedMotion = LocalReducedMotion.current
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !dockHidden,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 12.dp),
+                enter = if (reducedMotion) {
+                    fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
+                } else {
+                    slideInVertically(DawnMotionTokens.updateLivePillSpring()) { it } +
+                        fadeIn(tween(DawnMotionTokens.DURATION_QUICK_MS))
+                },
+                exit = if (reducedMotion) {
+                    fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS))
+                } else {
+                    slideOutVertically(DawnMotionTokens.updateLivePillSpring()) { it } +
+                        fadeOut(tween(DawnMotionTokens.DURATION_QUICK_MS))
+                },
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (uiState.isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        val isError = message.contains("失败") || message.contains("未识别") || message == noDataText
-                        val icon = if (isError) Icons.Default.Warning else Icons.Default.Info
-                        val tint = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                        Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
-                    }
-                    Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        }
-        
-        // 浏览器操作栏和学校回退合用一个安全区。
-        Surface(color = surfaces.cardBackground, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                HorizontalDivider(thickness = 0.75.dp, color = surfaces.cardBorder)
-                ImportVisibility(visible = schoolAdapter != null && !capturingSchool && !uiState.isLoading) {
-                    FlowRow(
-                        modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TextButton(onClick = { if (ownsBrowser()) showGenericFallback = true }) {
-                            Text(stringResource(R.string.import_v2_generic_web))
-                        }
-                        TextButton(onClick = { if (ownsBrowser()) viewModel.setStep(ImportStep.Input) }) {
-                            Text(stringResource(R.string.import_v2_back_to_files))
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                OutlinedButton(
-                    enabled = active,
-                    onClick = ::reloadDocument,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.import_v2_refresh))
-                }
-                
                 ImportBrowserDock(
                     status = dockStatus,
-                    compact = false,
+                    compact = dockCompact,
                     enabled = extractionEnabled,
-                    notice = null,
+                    notice = uiState.resultText.takeIf { it.isNotBlank() && canExtract && !pageLoadFailed }
+                        ?: if (showModePostRejection) diagnosticMessage else null,
                     onDiagnostic = ::openDiagnostic,
-                    onExtract = { if (extractionEnabled) extractionDocument?.let { requestExtraction(it) } },
+                    onExtract = {
+                        if (extractionEnabled) extractionDocument?.let { requestExtraction(it) }
+                    },
                     extractFocusRequester = extractFocusRequester,
-                    modifier = Modifier.weight(1f),
                 )
-                }
             }
         }
     }
-}
-
-/** 紧凑地址输入保留键盘前往、清除和 URL 校验的原入口。 */
-@Composable
-private fun ImportAddressField(
-    value: String,
-    enabled: Boolean,
-    showSecureConnection: Boolean,
-    onChange: (String) -> Unit,
-    onGo: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val surfaces = rememberDawnSurfacePalette()
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val label = stringResource(R.string.import_v2_address)
-    val connectionLabel = if (showSecureConnection) stringResource(R.string.import_v2_secure_connection) else null
-    val shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium)
-    BasicTextField(
-        value = value,
-        onValueChange = onChange,
-        enabled = enabled,
-        modifier = modifier.semantics {
-            contentDescription = label
-            if (connectionLabel != null) stateDescription = connectionLabel
-        },
-        interactionSource = interaction,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
-        cursorBrush = SolidColor(scheme.primary),
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { onGo() }),
-        decorationBox = { innerTextField ->
-            Surface(
-                shape = shape,
-                color = surfaces.cardBackground,
-                border = if (focused) BorderStroke(1.dp, scheme.primary) else dawnCardBorder(),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = if (showSecureConnection) Icons.Default.Lock else Icons.Default.Language,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = scheme.onSurfaceVariant,
-                    )
-                    Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                        if (value.isEmpty()) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        innerTextField()
-                    }
-                    if (value.isNotEmpty()) {
-                        IconButton(
-                            enabled = enabled,
-                            onClick = { onChange("") },
-                            modifier = Modifier.size(44.dp),
-                        ) { Icon(Icons.Default.Close, stringResource(R.string.import_v2_clear_address)) }
-                    } else {
-                        Spacer(Modifier.width(4.dp))
-                    }
-                }
-            }
-        },
-    )
 }
 
 /** 旧窗口回调可能已入队，调用前再检查它是否仍拥有浏览器。 */

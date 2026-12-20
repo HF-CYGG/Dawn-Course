@@ -399,6 +399,8 @@ class ImportViewModel @Inject constructor(
      */
     fun setStep(step: ImportStep) {
         if (_uiState.value.isLoading) return
+        visibleWebParseOwner = null
+
         pendingWakeUpShareKey = null
         pendingHtmlFile = null
         _uiState.update { 
