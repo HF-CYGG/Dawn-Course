@@ -2,10 +2,12 @@ package com.dawncourse.feature.widget
 
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -37,6 +39,7 @@ class WidgetSchemeCLayoutTest {
         assertTrue(tall.footerFits)
         assertFalse(schemeCStandardRows(218.dp, remainingCount = 6, fontScale = 1.5f).footerFits)
         assertEquals(1, schemeCStandardRows(218.dp, remainingCount = 1, fontScale = 1f).followUpCount)
+        assertEquals(0, schemeCStandardRows(168.dp, remainingCount = 6, fontScale = 1f, hasDayToggle = true).followUpCount)
     }
 
     @Test
@@ -59,5 +62,32 @@ class WidgetSchemeCLayoutTest {
         assertEquals(WidgetSelectedDay.TODAY, widgetSelectedDay(today, date))
         assertEquals(WidgetSelectedDay.TOMORROW, widgetSelectedDay(tomorrow, date))
         assertNull(widgetSelectedDay(tomorrow, date.plusDays(1)))
+    }
+
+    @Test
+    fun `明确目标可重复选择和切回并按实例用途日期与时区拒绝旧操作`() {
+        val date = LocalDate.of(2026, 12, 18)
+        val zone = ZoneId.of("Asia/Shanghai")
+        val sameDateOtherZone = ZoneId.of("Asia/Tokyo")
+        val now = date.atTime(20, 0).atZone(zone).toInstant()
+        val scope = widgetDayActionScope(date, zone)
+        val remaining = mutablePreferencesOf().also { WidgetBinding(profileId = 12).writeTo(it) }
+        val nextOnly = mutablePreferencesOf().also { WidgetBinding(profileId = 13, purpose = WidgetPurpose.NEXT).writeTo(it) }
+
+        repeat(2) { remaining.applyWidgetDaySelection(WidgetSelectedDay.TOMORROW, scope, now, zone) }
+        assertEquals(WidgetSelectedDay.TOMORROW, widgetSelectedDay(remaining, date))
+        remaining.applyWidgetDaySelection(WidgetSelectedDay.TODAY, scope, now, sameDateOtherZone)
+        assertEquals(WidgetSelectedDay.TOMORROW, widgetSelectedDay(remaining, date))
+
+        remaining.applyWidgetDaySelection(WidgetSelectedDay.TODAY, scope, now, zone)
+        assertEquals(WidgetSelectedDay.TODAY, widgetSelectedDay(remaining, date))
+        remaining.applyWidgetDaySelection(WidgetSelectedDay.TOMORROW, scope, now.plusSeconds(4 * 3_600), zone)
+        assertEquals(WidgetSelectedDay.TODAY, widgetSelectedDay(remaining, date))
+        assertNull(widgetSelectedDay(remaining, date.plusDays(1)))
+        assertEquals(WidgetBinding(profileId = 12), WidgetBinding.readFrom(remaining))
+
+        nextOnly.applyWidgetDaySelection(WidgetSelectedDay.TOMORROW, scope, now, zone)
+        assertNull(widgetSelectedDay(nextOnly, date))
+        assertEquals(WidgetBinding(profileId = 13, purpose = WidgetPurpose.NEXT), WidgetBinding.readFrom(nextOnly))
     }
 }

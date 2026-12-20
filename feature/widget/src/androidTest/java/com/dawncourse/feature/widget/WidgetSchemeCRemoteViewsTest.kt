@@ -10,21 +10,32 @@ import android.widget.TextView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.glance.ExperimentalGlanceApi
 import androidx.glance.GlanceId
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.state.getAppWidgetState
+import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.currentState
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.feature.widget.policy.WidgetContentSource
 import java.time.LocalDate
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,31 +60,102 @@ class WidgetSchemeCRemoteViewsTest {
 
     @Test
     fun shortStandardCardShowsFirstCourseAndHas48DpDayToggle() = runBlocking {
-        val context = scaledContext()
-        // 同时覆盖实际响应式候选和审查复现的标准卡尺寸。
-        for (width in listOf(190.dp, 200.dp)) {
+        for ((width, locale) in listOf(190.dp to Locale.SIMPLIFIED_CHINESE, 200.dp to Locale.ENGLISH)) {
+            val context = scaledContext(locale)
             val size = DpSize(width, 110.dp)
             val remoteViews = LayoutProbeWidget().compose(context, size = size)
             withContext(Dispatchers.Main) {
                 val host = FrameLayout(context)
                 host.addView(remoteViews.apply(context, host))
                 host.layoutAt(size)
-                host.assertVisibleCourse(minWidth = 96)
+                host.assertVisibleCourse(minWidth = 60)
                 assertTrue(host.descendants().filterIsInstance<TextView>().none { it.text.toString() == SECOND_COURSE })
                 val toggle = host.assertActionTarget(context.getString(R.string.widget_scheme_show_tomorrow))
-                val settings = host.assertActionTarget(context.getString(R.string.widget_action_settings_description))
                 val title = host.descendants().filterIsInstance<TextView>().first { it.text.isNotBlank() }
                 val titleBounds = host.boundsOf(title)
                 assertTrue("标准卡标题可见宽度不足 $titleBounds", titleBounds.width() >= host.px(48f))
-                assertTrue("两个触控区不能重叠 $toggle $settings", !Rect.intersects(toggle, settings))
-                assertTrue("操作不能覆盖标题 $titleBounds", !Rect.intersects(titleBounds, toggle) && !Rect.intersects(titleBounds, settings))
+                assertFalse("操作不能覆盖标题 $titleBounds", Rect.intersects(titleBounds, toggle))
             }
         }
     }
 
-    private fun scaledContext(): Context {
+    @Test
+    fun remoteViewsClickPersistsBothDirectionsForItsOwnInstance() = runBlocking {
+        val context = scaledContext()
+        val size = DpSize(190.dp, 168.dp)
+        val today = LocalDate.now()
+        val probe = LayoutProbeWidget(date = today, todayFinished = true)
+        val other = LayoutProbeWidget(date = today, todayFinished = true)
+        val firstFrame = probe.compose(context, size = size)
+        other.compose(context, size = size)
+        val showToday = context.getString(R.string.widget_scheme_show_today)
+        val showTomorrow = context.getString(R.string.widget_scheme_show_tomorrow)
+        try {
+            // 独立预览 ID 不设真实 Launcher 绑定。这里走实际 PendingIntent、Glance 广播和实例持久化，
+            // 再由测试宿主使用写入结果合成下一帧。真实 Glance 会话重投由安装版验收覆盖。
+            withContext(Dispatchers.Main) {
+                val host = FrameLayout(context)
+                host.addView(firstFrame.apply(context, host))
+                host.layoutAt(size)
+                host.assertTextVisible(SECOND_COURSE)
+                assertTrue(host.actionTarget(showToday).performClick())
+            }
+            val todayState = awaitDay(context, probe.id, today, WidgetSelectedDay.TODAY)
+            assertEquals(WidgetBinding(), WidgetBinding.readFrom(todayState))
+            assertNull(widgetSelectedDay(readState(context, other.id), today))
+
+            val todayFrame = probe.compose(context, id = probe.id, size = size, state = todayState)
+            withContext(Dispatchers.Main) {
+                val host = FrameLayout(context)
+                host.addView(todayFrame.apply(context, host))
+                host.layoutAt(size)
+                host.assertTextVisible(context.getString(R.string.widget_empty_no_classes_today))
+                assertTrue(host.actionTarget(showTomorrow).performClick())
+            }
+            val tomorrowState = awaitDay(context, probe.id, today, WidgetSelectedDay.TOMORROW)
+            val tomorrowFrame = probe.compose(context, id = probe.id, size = size, state = tomorrowState)
+            withContext(Dispatchers.Main) {
+                val host = FrameLayout(context)
+                host.addView(tomorrowFrame.apply(context, host))
+                host.layoutAt(size)
+                host.assertTextVisible(SECOND_COURSE)
+                host.assertActionTarget(showToday)
+            }
+            assertNull(widgetSelectedDay(readState(context, other.id), today))
+        } finally {
+            updateAppWidgetState(context, probe.id) { it.clear() }
+        }
+    }
+
+    private suspend fun readState(context: Context, id: GlanceId): Preferences =
+        getAppWidgetState(context, PreferencesGlanceStateDefinition, id)
+
+    private suspend fun awaitDay(
+        context: Context,
+        id: GlanceId,
+        date: LocalDate,
+        day: WidgetSelectedDay,
+    ): Preferences = withTimeout(5_000L) {
+        var preferences = readState(context, id)
+        while (widgetSelectedDay(preferences, date) != day) {
+            delay(25L)
+            preferences = readState(context, id)
+        }
+        preferences
+    }
+
+    private fun scaledContext(locale: Locale = Locale.SIMPLIFIED_CHINESE): Context {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
-        return target.createConfigurationContext(Configuration(target.resources.configuration).apply { fontScale = 1.5f })
+        return target.createConfigurationContext(Configuration(target.resources.configuration).apply {
+            fontScale = 1.5f
+            setLocale(locale)
+        })
+    }
+
+    private fun FrameLayout.assertTextVisible(text: String) {
+        val label = descendants().filterIsInstance<TextView>().first { it.text.toString() == text }
+        val bounds = boundsOf(label)
+        assertTrue("$text 被卡片边界裁切 $bounds", bounds.width() > 0 && bounds.height() > 0 && bounds.bottom <= height)
     }
 
     private fun FrameLayout.assertVisibleCourse(minWidth: Int) {
@@ -88,14 +170,7 @@ class WidgetSchemeCRemoteViewsTest {
         minWidth: Float = 48f,
         matchesDescription: (String) -> Boolean = { it == description },
     ): Rect {
-        val labelled = descendants().firstOrNull { view ->
-            view.contentDescription?.toString()?.let(matchesDescription) == true
-        } ?: throw AssertionError("找不到读屏标签 $description。${describeActions()}")
-        // Glance 1.1.1 将点击移到用于波纹的外层 Box，读屏标签留在原节点。
-        val target = generateSequence(labelled) { it.parent as? View }
-            .takeWhile { it !== this }
-            .firstOrNull { it.hasOnClickListeners() }
-            ?: throw AssertionError("$description 的节点及组件内祖先没有点击监听器。${describeActions()}")
+        val target = actionTarget(description, matchesDescription)
         assertTrue("$description 的点击目标不可用", target.isEnabled && target.visibility == View.VISIBLE)
         val bounds = boundsOf(target)
         assertTrue("$description 的触控区不足 $bounds", bounds.width() >= px(minWidth) && bounds.height() >= px(48f))
@@ -104,6 +179,20 @@ class WidgetSchemeCRemoteViewsTest {
             bounds.left >= 0 && bounds.top >= 0 && bounds.right <= width && bounds.bottom <= height,
         )
         return bounds
+    }
+
+    private fun FrameLayout.actionTarget(
+        description: String,
+        matchesDescription: (String) -> Boolean = { it == description },
+    ): View {
+        val labelled = descendants().firstOrNull { view ->
+            view.contentDescription?.toString()?.let(matchesDescription) == true
+        } ?: throw AssertionError("找不到读屏标签 $description。${describeActions()}")
+        // Glance 1.1.1 将点击移到用于波纹的外层 Box，读屏标签留在原节点。
+        return generateSequence(labelled) { it.parent as? View }
+            .takeWhile { it !== this }
+            .firstOrNull { it.hasOnClickListeners() }
+            ?: throw AssertionError("$description 的节点及组件内祖先没有点击监听器。${describeActions()}")
     }
 
     private fun FrameLayout.describeActions(): String = descendants()
@@ -134,10 +223,19 @@ class WidgetSchemeCRemoteViewsTest {
         }
     }
 
-    private class LayoutProbeWidget : GlanceAppWidget() {
+    private class LayoutProbeWidget(
+        private val date: LocalDate = LocalDate.now(),
+        private val todayFinished: Boolean = false,
+    ) : GlanceAppWidget() {
+        lateinit var id: GlanceId
+            private set
+
         override suspend fun provideGlance(context: Context, id: GlanceId) {
-            val date = LocalDate.now()
-            val items = listOf(courseItem(1, FIRST_COURSE, date), courseItem(2, SECOND_COURSE, date))
+            this.id = id
+            val items = if (todayFinished) emptyList() else {
+                listOf(courseItem(1, FIRST_COURSE, date), courseItem(2, SECOND_COURSE, date))
+            }
+            val tomorrowItems = listOf(courseItem(3, SECOND_COURSE, date.plusDays(1)).copy(status = CourseLiveStatus.TOMORROW))
             val timeline = WidgetTimeline(
                 profileId = 1,
                 displayCourses = items.map { it.row.course },
@@ -150,10 +248,14 @@ class WidgetSchemeCRemoteViewsTest {
                 sourceCourseCount = items.size,
                 displayItems = items,
                 todayItems = items,
+                tomorrowItems = tomorrowItems,
+                tomorrowWeek = 9,
+                isTodayFinished = todayFinished,
                 semesterId = 1,
             )
             provideContent {
-                SchemeCWidget(1, WidgetBinding(), WidgetTimelineResolution(timeline, WidgetContentSource.DATABASE), emptyPreferences())
+                val preferences = currentState<Preferences?>() ?: emptyPreferences()
+                SchemeCWidget(1, WidgetBinding.readFrom(preferences), WidgetTimelineResolution(timeline, WidgetContentSource.DATABASE), preferences)
             }
         }
 

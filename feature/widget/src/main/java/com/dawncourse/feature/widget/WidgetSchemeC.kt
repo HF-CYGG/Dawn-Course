@@ -54,6 +54,7 @@ private val standardSize = DpSize(datedBarSize.width, 110.dp)
 private val largeSize = DpSize(standardSize.width, 220.dp)
 
 private val headerHeight = 30.dp
+private val dayToggleTargetSize = 48.dp
 private val panelVerticalPadding = 12.dp
 
 /** 供 DawnWidget 的 SizeMode.Responsive 使用。无匹配时，宿主选择最小面积的无图标横条。 */
@@ -83,8 +84,17 @@ private fun compactRowHeightEstimate(fontScale: Float): Dp = if (fontScale > 1.2
 /** 标准卡先为顶栏和首节玻璃内卡留空间，超出配额的后续课程进入次标题或底栏。 */
 internal data class SchemeCStandardRows(val followUpCount: Int, val footerFits: Boolean)
 
-internal fun schemeCStandardRows(height: Dp, remainingCount: Int, fontScale: Float): SchemeCStandardRows {
-    val headerSpace = if (fontScale > 1.25f) 32.dp else headerHeight
+internal fun schemeCStandardRows(
+    height: Dp,
+    remainingCount: Int,
+    fontScale: Float,
+    hasDayToggle: Boolean = false,
+): SchemeCStandardRows {
+    val headerSpace = when {
+        hasDayToggle -> dayToggleTargetSize
+        fontScale > 1.25f -> 32.dp
+        else -> headerHeight
+    }
     val remainingHeight = height - panelVerticalPadding * 2 - headerSpace - featuredHeightEstimate(fontScale)
     val rowHeight = compactRowHeightEstimate(fontScale)
     val rows = (remainingHeight.value / rowHeight.value).toInt().coerceIn(0, 2).coerceAtMost(remainingCount)
@@ -107,7 +117,7 @@ private data class WidgetPage(
     val squareTitle: String,
     val emptyText: String,
     val updateText: String?,
-    val toggleDate: LocalDate?,
+    val dayActionScope: String?,
     val showTomorrow: Boolean,
 )
 
@@ -123,14 +133,15 @@ internal fun SchemeCWidget(id: Int, binding: WidgetBinding, resolved: WidgetTime
     val layout = schemeCLayoutFor(size)
     val timeline = resolved?.timeline
     val now = Instant.now()
-    val today = now.atZone(ZoneId.systemDefault()).toLocalDate()
+    val zone = ZoneId.systemDefault()
+    val today = now.atZone(zone).toLocalDate()
     val locale = context.resources.configuration.locales[0]
-    val toggleDate = timeline?.today?.takeIf {
+    val selectableDate = timeline?.today?.takeIf {
         binding.purpose == WidgetPurpose.REMAINING && timeline.profileId != null &&
             timeline.semesterId != null && !timeline.isBeforeSemesterStart && it == today
     }
-    val selection = toggleDate?.let { date -> widgetSelectedDay(prefs, date) }
-    val isAutoTomorrow = toggleDate != null && selection == null && timeline != null &&
+    val selection = selectableDate?.let { date -> widgetSelectedDay(prefs, date) }
+    val isAutoTomorrow = selectableDate != null && selection == null &&
         timeline.isTodayFinished && timeline.todayItems.isEmpty() && timeline.tomorrowItems.isNotEmpty()
     val showTomorrow = selection == WidgetSelectedDay.TOMORROW || isAutoTomorrow
     val entries = when {
@@ -162,6 +173,8 @@ internal fun SchemeCWidget(id: Int, binding: WidgetBinding, resolved: WidgetTime
     val squareDate = if (isAutoTomorrow) context.getString(R.string.widget_scheme_finished_tomorrow) else weekdayText ?: scope
     val emptyText = when {
         showTomorrow -> context.getString(R.string.widget_scheme_no_tomorrow)
+        selection == WidgetSelectedDay.TODAY && timeline?.todayCourseCount == 0 ->
+            context.getString(R.string.widget_empty_no_classes_today)
         timeline?.emptyMessage is WidgetEmptyMessage.Label -> context.getString(timeline.emptyMessage.resId)
         timeline?.emptyMessage is WidgetEmptyMessage.DaysUntilSemesterStart -> {
             val days = timeline.emptyMessage.days
@@ -186,7 +199,8 @@ internal fun SchemeCWidget(id: Int, binding: WidgetBinding, resolved: WidgetTime
         squareTitle = listOfNotNull(squareDate, weekText).joinToString(" · "),
         emptyText = emptyText,
         updateText = updateText,
-        toggleDate = toggleDate,
+        // 两个方向都基于设备今天，明日页面的日期只用于展示和课程详情。
+        dayActionScope = selectableDate?.let { widgetDayActionScope(it, zone) },
         showTomorrow = showTomorrow,
     )
     val shell = GlanceModifier.fillMaxSize()
@@ -317,8 +331,9 @@ private fun WidgetCoursePanel(
     val fontScale = context.resources.configuration.fontScale
     val large = layout == SchemeCLayout.LARGE
     val compactVertical = !large && size.height < 140.dp
+    val hasDayToggle = page.dayActionScope != null
     val remainingCount = (page.entries.size - 1).coerceAtLeast(0)
-    val standardRows = if (large) null else schemeCStandardRows(size.height, remainingCount, fontScale)
+    val standardRows = if (large) null else schemeCStandardRows(size.height, remainingCount, fontScale, hasDayToggle)
     val overflow = standardRows?.let { remainingCount - it.followUpCount }?.takeIf { it > 0 }
         ?.let { context.resources.getQuantityString(R.plurals.widget_scheme_more, it, it) }
     val overflowInFooter = standardRows?.footerFits == true
@@ -328,10 +343,18 @@ private fun WidgetCoursePanel(
         page.updateText,
     ).joinToString(" · ")
     val verticalPad = if (compactVertical) 8.dp else panelVerticalPadding
+    // 短卡把顶栏外边距让给胶囊热区，保留首课可用高度。
+    val topPad = if (compactVertical && hasDayToggle) 0.dp else verticalPad
+    val bottomPad = if (compactVertical && hasDayToggle) 4.dp else verticalPad
+    val headerGap = when {
+        !compactVertical -> 8.dp
+        hasDayToggle -> 0.dp
+        else -> 4.dp
+    }
 
-    Column(shell.padding(horizontal = 14.dp, vertical = verticalPad)) {
+    Column(shell.padding(start = 14.dp, top = topPad, end = 14.dp, bottom = bottomPad)) {
         Row(
-            modifier = GlanceModifier.fillMaxWidth().height(headerHeight),
+            modifier = GlanceModifier.fillMaxWidth().height(if (hasDayToggle) dayToggleTargetSize else headerHeight),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -349,12 +372,12 @@ private fun WidgetCoursePanel(
                     )
                 }
             }
-            if (page.toggleDate != null) {
-                WidgetDayTogglePill(page.toggleDate, showTomorrow = page.showTomorrow)
+            if (page.dayActionScope != null) {
+                WidgetDayTogglePill(page.dayActionScope, showTomorrow = page.showTomorrow)
             }
         }
 
-        Spacer(GlanceModifier.height(if (compactVertical) 4.dp else 8.dp))
+        Spacer(GlanceModifier.height(headerGap))
 
         if (page.entries.isEmpty()) {
             Box(
@@ -406,7 +429,7 @@ private fun WidgetCoursePanel(
 
 /** 顶栏右侧「看明日 / 看今日」原地切换圆角胶囊。 */
 @Composable
-private fun WidgetDayTogglePill(pageDate: LocalDate, showTomorrow: Boolean) {
+private fun WidgetDayTogglePill(actionScope: String, showTomorrow: Boolean) {
     val context = LocalContext.current
     val target = if (showTomorrow) WidgetSelectedDay.TODAY else WidgetSelectedDay.TOMORROW
     val description = context.getString(
@@ -415,11 +438,13 @@ private fun WidgetDayTogglePill(pageDate: LocalDate, showTomorrow: Boolean) {
     val label = context.getString(if (showTomorrow) R.string.widget_scheme_today else R.string.widget_scheme_tomorrow)
     Box(
         modifier = GlanceModifier
-            .height(headerHeight)
-            .clickable(selectWidgetDay(target, pageDate))
+            .height(dayToggleTargetSize)
+            .clickable(selectWidgetDay(target, actionScope))
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
+        // Glance 的 RemoteViews 无最小宽度修饰符，空白子项提供下限，文案仍可自然扩宽。
+        Spacer(GlanceModifier.width(dayToggleTargetSize).height(1.dp))
         Text(
             text = label,
             modifier = GlanceModifier
