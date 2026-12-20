@@ -19,18 +19,9 @@ import android.webkit.WebViewClient
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -1510,11 +1501,17 @@ fun QidiAutoSyncScreen(
                             liveRegion = LiveRegionMode.Polite
                         },
                     )
-                    if (loading) QidiProgressIndicator(reducedMotion)
+                    AnimatedVisibility(
+                        visible = loading,
+                        enter = DawnMotionTokens.cardExpandEnter(reducedMotion),
+                        exit = DawnMotionTokens.cardExpandExit(reducedMotion),
+                    ) {
+                        QidiProgressIndicator(reducedMotion)
+                    }
                     AnimatedVisibility(
                         visible = needManualLogin,
-                        enter = qidiPanelEnter(reducedMotion),
-                        exit = qidiPanelExit(reducedMotion),
+                        enter = DawnMotionTokens.cardExpandEnter(reducedMotion),
+                        exit = DawnMotionTokens.cardExpandExit(reducedMotion),
                     ) {
                         Column(
                             modifier = Modifier
@@ -2488,24 +2485,6 @@ private fun QidiLogEntry(log: SyncLog, modifier: Modifier = Modifier) {
         )
     }
 }
-
-/** 验证面板展开时遵循系统减弱动效偏好。 */
-private fun qidiPanelEnter(reducedMotion: Boolean): EnterTransition =
-    if (reducedMotion) {
-        fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
-    } else {
-        expandVertically(DawnMotionTokens.smoothSpring()) +
-            fadeIn(tween(DawnMotionTokens.DURATION_QUICK_MS, delayMillis = 40, easing = DawnMotionTokens.EaseOutStrong))
-    }
-
-/** 验证面板以较短的退场释放空间。 */
-private fun qidiPanelExit(reducedMotion: Boolean): ExitTransition =
-    if (reducedMotion) {
-        fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS))
-    } else {
-        shrinkVertically(DawnMotionTokens.snappySpring()) +
-            fadeOut(tween(DawnMotionTokens.DURATION_PRESS_MS, easing = DawnMotionTokens.EaseOutStrong))
-    }
 
 /** 保留步骤控件的状态驱动入口，用外侧连接线呈现三步进度。 */
 @OptIn(ExperimentalAnimationApi::class)
