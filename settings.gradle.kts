@@ -114,6 +114,7 @@ include(":feature:import")
 include(":feature:widget") // Phase 3
 include(":feature:settings") // Phase 4
 include(":feature:update")
+include(":feature:alarm")
 include(":feature:availability")
 include(":benchmark")
 include(":baselineprofile")
