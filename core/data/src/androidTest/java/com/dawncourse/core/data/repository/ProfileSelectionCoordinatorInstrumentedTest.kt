@@ -888,6 +888,43 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun roomAliasesRemainInRoomButRepeatedImportAndOccurrenceReadUseOneCourse() = runBlocking {
+        val profile = insertProfile("合成课表", 0)
+        val zone = ZoneId.of("Asia/Shanghai")
+        val start = LocalDate.of(2026, 9, 7)
+        val semester = database.semesterDao().insertSemester(SemesterEntity(
+            profileId = profile, name = "合成学期", startDate = start.atStartOfDay(zone).toInstant().toEpochMilli(),
+            weekCount = 16,
+        ))
+        val original = course(semester, 0, false).copy(
+            name = "合成课程", teacher = "甲", location = "本部 J1-402A 机房", dayOfWeek = 1,
+            startWeek = 1, endWeek = 16, color = "#112233",
+        )
+        val alternate = original.copy(location = "J1-402A机房", color = "#445566")
+        val ids = database.courseDao().insertCourses(listOf(original, alternate))
+        val before = database.courseDao().getCoursesBySemesterOnce(semester)
+        val import = importCommitRepository()
+        val request = ImportCommitRequest(
+            ImportDestination.OverwriteSemester(profile, semester), NewSemesterSpec("合成学期", 1L, 16),
+            listOf(alternate.copy(color = "#778899").toDomain()),
+        )
+        for (mode in listOf(ImportApplyMode.MERGE, ImportApplyMode.MERGE, ImportApplyMode.REPLACE)) {
+            val preview = import.previewChanges(request, mode).getOrThrow()
+            assertTrue(preview.changes.isEmpty())
+            assertEquals(ImportChangeResult.NoChanges, import.commitChanges(preview, preview.changes.map { it.id }.toSet()))
+        }
+
+        val day = start.plusWeeks(11)
+        val occurrences = calendarRepository().readOccurrences(semester, day, day, zone, emptyList()).getOrThrow()
+        assertEquals(ids.first(), occurrences.single().id.courseId)
+        val protectedOccurrences = calendarRepository().readOccurrences(
+            semester, day, day, zone, emptyList(), protectedCourseIds = setOf(ids.last()),
+        ).getOrThrow()
+        assertEquals(ids.toSet(), protectedOccurrences.map { it.id.courseId }.toSet())
+        assertEquals(before, database.courseDao().getCoursesBySemesterOnce(semester))
+    }
+
+    @Test
     fun importDiffRejectsStalePreviewAndUndoAfterLaterEdits() = runBlocking {
         val profileId = insertProfile("A", 0)
         val semesterId = insertSemester(profileId)
