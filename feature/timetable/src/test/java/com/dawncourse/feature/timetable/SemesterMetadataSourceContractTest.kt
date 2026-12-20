@@ -39,7 +39,7 @@ class SemesterMetadataSourceContractTest {
     fun editorShowsNoSemesterStateAndDisablesSave() {
         assertTrue(editorScreen.contains("hasValidSemester"))
         assertTrue(editorScreen.contains("请先在设置中选择当前学期"))
-        assertTrue(editorScreen.contains("enabled = name.isNotBlank() && hasValidSemester"))
+        assertTrue(editorScreen.contains("enabled = canSubmitCourseEditor"))
     }
 
     @Test

@@ -109,4 +109,6 @@
     <string name="course_v2_all_weeks">Every week</string>
     <string name="course_v2_reschedule_scope_changed">The active timetable changed. Go back and try again.</string>
     <string name="course_v2_ends_next_day">Ends the next day</string>
+    <string name="course_v2_editor_load_failed">Could not load the course or its short name. Try again.</string>
+    <string name="course_v2_editor_retry_load">Retry loading</string>
 </resources>

@@ -137,19 +137,35 @@ class CourseEditorViewModel @Inject constructor(
         saveCoursesInternal(confirmed.courses, confirmed.onSaved, confirmed.onConflict, confirmed)
     }
 
+    private val _loadFailed = MutableStateFlow(false)
+    val loadFailed = _loadFailed.asStateFlow()
+    private var loading = false
+
     init {
-        if (courseId != 0L) {
-            viewModelScope.launch {
+        loadExistingCourse()
+    }
+
+    /** 读取课程失败后，保留编辑会话并允许重新加载。 */
+    fun loadExistingCourse() {
+        if (courseId <= 0L || loading || _course.value != null) return
+        loading = true
+        _loadFailed.value = false
+        viewModelScope.launch {
+            try {
                 val activeContext = runSuspendCatching {
                     timetableProfileRepository.getActiveContext()
-                }.getOrElse { _operationError.value = EDITOR_OPERATION_FAILURE_MESSAGE; return@launch }
+                }.getOrElse { _loadFailed.value = true; return@launch }
                 val loadedCourse = runSuspendCatching {
                     repository.getCourseById(courseId)
-                }.getOrElse { _operationError.value = EDITOR_OPERATION_FAILURE_MESSAGE; return@launch }
+                }.getOrElse { _loadFailed.value = true; return@launch }
                 if (loadedCourse != null && activeContext?.semester?.id == loadedCourse.semesterId) {
                     editingProfileId.value = activeContext.profile.id
                     _course.value = loadedCourse
+                } else {
+                    _loadFailed.value = true
                 }
+            } finally {
+                loading = false
             }
         }
     }

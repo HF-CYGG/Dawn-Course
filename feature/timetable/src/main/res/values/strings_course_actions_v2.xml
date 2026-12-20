@@ -109,4 +109,6 @@
     <string name="course_v2_all_weeks">全周</string>
     <string name="course_v2_reschedule_scope_changed">活动课表已变化，请返回后重试。</string>
     <string name="course_v2_ends_next_day">次日下课</string>
+    <string name="course_v2_editor_load_failed">无法读取课程或简称，请重试。</string>
+    <string name="course_v2_editor_retry_load">重试加载</string>
 </resources>

@@ -30,4 +30,12 @@ class CourseEditorCompletionPolicyTest {
 
         assertTrue(completed)
     }
+
+    @Test
+    fun `普通保存需要课程名、有效学期和非空周次`() {
+        assertFalse(canSubmitCourseEditor("有课程名", hasValidSemester = false, hasNonEmptyWeeks = true))
+        assertFalse(canSubmitCourseEditor(" ", hasValidSemester = true, hasNonEmptyWeeks = true))
+        assertTrue(canSubmitCourseEditor("有课程名", hasValidSemester = true, hasNonEmptyWeeks = true))
+        assertFalse(canSubmitCourseEditor("有课程名", hasValidSemester = true, hasNonEmptyWeeks = false))
+    }
 }

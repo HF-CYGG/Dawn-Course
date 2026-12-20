@@ -64,6 +64,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dawncourse.feature.timetable.CourseEditorLoading
 import com.dawncourse.feature.timetable.CourseEditorScreen
 import com.dawncourse.feature.timetable.CourseEditorViewModel
 import com.dawncourse.feature.timetable.CourseDetailSheet
@@ -825,6 +826,10 @@ class MainActivity : ComponentActivity() {
                                 val hasValidTargetSemester by courseEditorViewModel.hasValidTargetSemester.collectAsStateWithLifecycle()
                                 val editorOperationError by courseEditorViewModel.operationError.collectAsStateWithLifecycle()
                                 val conflictPrompt by courseEditorViewModel.conflictPrompt.collectAsStateWithLifecycle()
+                                val editorLoadFailed by courseEditorViewModel.loadFailed.collectAsStateWithLifecycle()
+                                val finishEditor: () -> Unit = {
+                                    if (navController.currentBackStackEntry == backStackEntry) navController.popBackStack()
+                                }
                                 val quickAdd = backStackEntry.arguments?.let { args ->
                                     val day = args.getLong("slotDay", Long.MIN_VALUE)
                                     val week = args.getInt("slotWeek")
@@ -843,9 +848,7 @@ class MainActivity : ComponentActivity() {
                                 // 如果是编辑模式且课程数据尚未加载完成，显示 Loading
                                 val isEditing = courseId != null && courseId != "0"
                                 if (isEditing && course == null) {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator()
-                                    }
+                                    CourseEditorLoading(editorLoadFailed, courseEditorViewModel::loadExistingCourse, finishEditor)
                                 } else {
                                     CourseEditorScreen(
                                         course = course,

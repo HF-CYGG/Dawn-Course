@@ -1,6 +1,7 @@
 package com.dawncourse.feature.timetable
 
 import android.widget.Toast
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateContentSize
@@ -115,6 +116,50 @@ import com.dawncourse.core.ui.theme.tabularNumbers
 import com.dawncourse.core.ui.util.CourseColorUtils
 import kotlin.math.floor
 
+/** 课程加载失败后，保留同一个编辑入口与同色顶栏供用户重试。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CourseEditorLoading(loadFailed: Boolean, onRetry: () -> Unit, onBack: () -> Unit) {
+    val surfaces = rememberDawnSurfacePalette()
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {},
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.timetable_back),
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = surfaces.pageBackground,
+                ),
+            )
+        },
+        containerColor = surfaces.pageBackground,
+    ) { padding ->
+        Box(
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (loadFailed) {
+                Column(
+                    Modifier.padding(DawnDesignTokens.ScreenHorizontalPadding),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(stringResource(R.string.course_v2_editor_load_failed), textAlign = TextAlign.Center)
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.course_v2_editor_retry_load)) }
+                    TextButton(onClick = onBack) { Text(stringResource(R.string.timetable_back)) }
+                }
+            } else {
+                CircularProgressIndicator()
+            }
+        }
+    }
+}
+
 /**
  * 课程编辑/添加界面
  *
@@ -175,6 +220,8 @@ fun CourseEditorScreen(
     val focusManager = LocalFocusManager.current
     val surfaces = rememberDawnSurfacePalette()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val hasNonEmptyWeeks = timeSlots.isNotEmpty() && timeSlots.all { it.selectedWeeks.isNotEmpty() }
+
     if (conflictPrompt != null) {
         DawnActionDialog(
             onDismissRequest = onConflictDismissed,
@@ -220,9 +267,10 @@ fun CourseEditorScreen(
                                     )
                                 }
                             }
-                            onSaveClick(coursesToSave)
+                            if (coursesToSave.isEmpty()) return@Button
+                    onSaveClick(coursesToSave)
                         },
-                        enabled = name.isNotBlank() && hasValidSemester,
+                        enabled = canSubmitCourseEditor(name, hasValidSemester, hasNonEmptyWeeks),
                         modifier = Modifier.padding(end = 8.dp)
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -308,6 +356,13 @@ fun CourseEditorScreen(
         }
     }
 }
+
+/** 课程保存需要名称、有效学期及每个时段都有周次。 */
+internal fun canSubmitCourseEditor(
+    name: String,
+    hasValidSemester: Boolean,
+    hasNonEmptyWeeks: Boolean,
+): Boolean = name.isNotBlank() && hasValidSemester && hasNonEmptyWeeks
 
 /** ID 仅用于编辑草稿，在列表增删时跟随时段本身。 */
 private data class TimeSlotState(
