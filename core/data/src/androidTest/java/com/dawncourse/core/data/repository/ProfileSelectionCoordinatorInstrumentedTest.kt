@@ -1,5 +1,6 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.domain.model.Course
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import com.dawncourse.core.domain.model.TeachingDayOverride
@@ -1153,6 +1154,70 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         assertTrue(runCatching { repository.saveCourseEditShortName(result.receipt, "过期简称") }.isFailure)
         assertEquals(null, persistedSettings.getCourseShortName(id))
         assertEquals("后续调整", repository.getCourseById(id)?.location)
+    }
+
+    @Test
+    fun queuedNonDuplicateOverlapRequiresFreshConfirmationBeforeCourseEditCommits() = runBlocking {
+        val profile = insertProfile("编辑冲突", 0)
+        val semester = insertSemester(profile)
+        val active = activateTestSemester(profile, semester)
+        val repository = courseRepository()
+        val id = repository.insertCourse(course(semester, 0L, false).toDomain())
+        val original = requireNotNull(repository.getCourseById(id))
+        val plan = original.copy(dayOfWeek = 2, startSection = 2, weekType = Course.WEEK_TYPE_ODD)
+        val overlap = course(semester, 0L, false).copy(dayOfWeek = 2, startSection = 3, duration = 1)
+        val approvedId = database.courseDao().insertCourse(overlap.copy(name = "已确认重叠"))
+        val approved = requireNotNull(repository.getCourseById(approvedId))
+
+        val saving = mutationGate.withMutation {
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                repository.saveCourseEditIfScopeActive(profile, active.profile.uuid, original, listOf(plan), setOf(approved))
+            }
+            database.withTransaction {
+                database.courseDao().insertCourse(overlap.copy(name = "新增重叠"))
+                database.courseDao().insertCourse(overlap.copy(name = "仅双周", weekType = Course.WEEK_TYPE_EVEN))
+            }
+            waiting
+        }
+
+        val conflicts = (saving.await() as CourseRepository.ScopedEditResult.ConflictsChanged).conflicts
+        assertEquals(setOf("已确认重叠", "新增重叠"), conflicts.mapTo(hashSetOf(), Course::name))
+        assertEquals(original, repository.getCourseById(id))
+        val retried = repository.saveCourseEditIfScopeActive(profile, active.profile.uuid, original, listOf(plan), conflicts.toSet())
+        assertTrue(retried is CourseRepository.ScopedEditResult.Saved)
+        assertEquals(plan.dayOfWeek, repository.getCourseById(id)?.dayOfWeek)
+    }
+
+    @Test
+    fun newOverlapWithARetainedWeekRejectsTheWholeRescheduleSplit() = runBlocking {
+        val profile = insertProfile("调课冲突", 0)
+        val semester = insertSemester(profile)
+        val active = activateTestSemester(profile, semester)
+        val repository = courseRepository()
+        val id = repository.insertCourse(course(semester, 0L, false).toDomain())
+        val original = requireNotNull(repository.getCourseById(id))
+        val retained = original.copy(id = 0L, startWeek = 5, originId = id)
+        val moved = original.copy(id = 0L, dayOfWeek = 2, endWeek = 4, originId = id, isModified = true)
+        val candidates = listOf(retained, moved)
+
+        val saving = mutationGate.withMutation {
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                repository.saveCourseEditIfScopeActive(profile, active.profile.uuid, original, candidates, emptySet())
+            }
+            database.withTransaction {
+                val competing = course(semester, 0L, false).copy(name = "保留周次的重叠", startWeek = 7, endWeek = 7)
+                database.courseDao().insertCourse(competing)
+            }
+            waiting
+        }
+
+        val conflicts = (saving.await() as CourseRepository.ScopedEditResult.ConflictsChanged).conflicts
+        assertEquals("保留周次的重叠", conflicts.single().name)
+        assertEquals(original, repository.getCourseById(id))
+        assertEquals(setOf(id, conflicts.single().id), database.courseDao().getCoursesBySemesterOnce(semester).map { it.id }.toSet())
+        // 旧调用方仍由自己的确认流程决定是否保存重叠。
+        assertEquals(CourseRepository.AtomicSaveResult.Success, repository.saveCoursesIfScopeActive(profile, semester, candidates, id))
+        assertEquals(null, repository.getCourseById(id))
     }
 
     @Test
