@@ -285,6 +285,7 @@ fun ImportScreen(
 
     // 导入页面一进入就捕获目标；解析期间用户切换课表也不会重新定向本次提交。
     LaunchedEffect(targetProfileId) {
+        viewModel.refreshImportSources()
         viewModel.beginImport(targetProfileId)
     }
 

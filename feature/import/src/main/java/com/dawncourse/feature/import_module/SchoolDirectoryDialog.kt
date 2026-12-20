@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.feature.import_module.catalog.PilotCapturePolicy
 import com.dawncourse.core.domain.model.SchoolCatalogMode
 import com.dawncourse.core.domain.model.SchoolCatalogSchool
 import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
@@ -296,8 +297,13 @@ internal fun SchoolDirectoryDialog(
                     )
                 } else {
                     val adapters = remember(catalog, shown.id) { catalog?.adapters.orEmpty().filter { it.schoolId == shown.id } }
+                    val repositories = remember(adapters) { adapters.flatMap { it.sourceRepositories }.distinct() }
                     // 详情列表使用独立滚动位置；实际进入入口前用最新目录重新核对授权。
                     key(shown.id) {
+                        var repository by rememberSaveable { mutableStateOf<String?>(null) }
+                        val selectedRepository = repository?.takeIf { it in repositories }
+                        val visibleAdapters = if (selectedRepository == null) adapters
+                            else adapters.filter { selectedRepository in it.sourceRepositories }
                         LazyColumn(
                             modifier = pageModifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 16.dp),
@@ -307,7 +313,12 @@ internal fun SchoolDirectoryDialog(
                             directoryStatusLabel(state, noMatches = false)?.let { label ->
                                 item(key = "directoryStatus") { DirectoryStatus(label) }
                             }
-                            items(adapters, key = { it.id }) { adapter ->
+                            if (repositories.isNotEmpty()) {
+                                item(key = "schoolRepositories") {
+                                    SchoolRepositoryMenu(repositories, selectedRepository, active) { repository = it }
+                                }
+                            }
+                            items(visibleAdapters, key = { it.id }) { adapter ->
                                 val allowed = catalog?.let { canOpenSchoolAdapter(adapter, it) } == true || canImportSchoolFile(adapter)
                                 SchoolAdapterChoice(
                                     adapter = adapter,
@@ -331,7 +342,7 @@ internal fun SchoolDirectoryDialog(
                                     },
                                 )
                             }
-                            if (adapters.none { adapter ->
+                            if (visibleAdapters.none { adapter ->
                                     catalog?.let { canOpenSchoolAdapter(adapter, it) } == true || canImportSchoolFile(adapter)
                                 }) {
                                 item(key = "directoryFileFallback") {
@@ -917,7 +928,19 @@ private fun SchoolAdapterChoice(
             adapter.entryCheckedOn?.let {
                 Text(stringResource(R.string.review_v2_checked_on, it.toString()), style = MaterialTheme.typography.bodySmall.tabularNumbers())
             }
+            if (PilotCapturePolicy.requiresRecipe(adapter)) {
+                Text(stringResource(R.string.import_support_pilot_unavailable), style = MaterialTheme.typography.bodySmall)
+            }
             adapter.supportNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            val repositories = adapter.sourceRepositories.map { repository ->
+                stringResource(schoolRepositoryLabel(repository))
+            }.joinToString(" · ")
+            if (repositories.isNotEmpty()) {
+                val repositoryText = listOfNotNull(
+                    repositories, adapter.sourceRevision?.take(12), adapter.sourceMaintainer,
+                ).joinToString(" · ")
+                Text(repositoryText, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
             if (adapter.supports.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     adapter.supports.forEach { field ->
@@ -932,6 +955,43 @@ private fun SchoolAdapterChoice(
                         else R.string.review_v2_open_portal,
                     ))
                 }
+            }
+        }
+    }
+}
+
+private fun schoolRepositoryLabel(repository: String): Int =
+    if (repository == "ShiGuangSchedule/shiguang_warehouse") R.string.school_parser_shiguang
+    else R.string.school_parser_qingyu
+
+@Composable
+private fun SchoolRepositoryMenu(
+    repositories: List<String>,
+    selected: String?,
+    active: Boolean,
+    onSelect: (String?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }, enabled = active, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(stringResource(selected?.let(::schoolRepositoryLabel) ?: R.string.school_repository_all))
+        }
+        AnimatedDropdownMenu(expanded = expanded && active, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.school_repository_all)) },
+                    onClick = {
+                        expanded = false
+                        onSelect(null)
+                    },
+            )
+            repositories.forEach { repository ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(schoolRepositoryLabel(repository))) },
+                    onClick = {
+                        expanded = false
+                        onSelect(repository)
+                    },
+                )
             }
         }
     }

@@ -436,6 +436,11 @@ class ImportViewModel @Inject constructor(
         if (catalogReadJob?.isActive == true || !refresh && _uiState.value.schoolCatalog != null) return
         _uiState.update { it.copy(schoolDirectoryLoading = true) }
         catalogReadJob = viewModelScope.launch {
+            if (refresh && _uiState.value.schoolCatalog == null) {
+                schoolCatalogRepository.getCatalog().getOrNull()?.let { local ->
+                    _uiState.update { it.copy(schoolCatalog = local, recentSchoolIds = recentSchoolIds()) }
+                }
+            }
             val catalog = schoolCatalogRepository.getCatalog(refresh)
             _uiState.update { state ->
                 state.copy(
@@ -448,6 +453,9 @@ class ImportViewModel @Inject constructor(
         }
     }
 
+    /** 进入导入时刷新公开目录。 */
+    internal fun refreshImportSources() = loadSchoolDirectory(refresh = true)
+
     /** 只长期保存最近使用的目录 ID；登录仍由用户在现有 WebView 内完成。 */
     fun openSchool(id: String) {
         val state = _uiState.value
@@ -458,7 +466,9 @@ class ImportViewModel @Inject constructor(
         val loginUrl = adapter.loginUrl ?: return
         val recent = updateRecentSchool(adapter.schoolId)
         setStep(ImportStep.WebView)
-        _uiState.update { it.copy(webUrl = loginUrl, webSchoolAdapter = adapter, recentSchoolIds = recent) }
+        _uiState.update {
+            it.copy(webUrl = loginUrl, webSchoolAdapter = adapter, recentSchoolIds = recent)
+        }
     }
 
     /** 通用网页会话从地址输入开始，不继承学校入口、签名 scope 或登录地址。 */
@@ -764,11 +774,12 @@ class ImportViewModel @Inject constructor(
         val term = findTimetableTerms(confirmedTerm).singleOrNull() ?: return
         if (capture.academicTerm?.let { it != term } == true) return
         parseVisibleWebTimetable(isCurrent, sameCapture, "正在本地解析学校课表") { stillCurrent ->
-            val preview = schoolCatalogParser.parse(adapter, capture).getOrThrow()
             val schoolName = state.schoolCatalog?.schools?.firstOrNull { it.id == adapter.schoolId }?.name
+            val preview = schoolCatalogParser.parse(adapter, capture).getOrThrow()
             val source = listOfNotNull(schoolName, adapter.campus, adapter.name).joinToString(" · ")
+            val parserLabel = application.getString(R.string.school_parser_generic)
             showCourseReview(
-                preview.courses, "$source · $term · 请核对课程与学期",
+                preview.courses, application.getString(R.string.school_parser_review_source, source, term, parserLabel),
                 suggestTimes = false, sourceAcademicTerm = term, schoolPreview = preview,
                 allowReplace = capture.kind != SchoolScheduleCapture.Kind.ZHENGFANG_V9,
                 isCurrent = {
