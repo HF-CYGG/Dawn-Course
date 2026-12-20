@@ -1,5 +1,6 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.data.local.entity.CourseCalendarEntity
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -69,6 +70,21 @@ class CourseCalendarRepositoryInstrumentedTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun roomCalendarJsonReadsLegacyRuleAndPersistsItsNewNote() = runBlocking {
+        val semesterId = course.semesterId
+        val legacyJson = """
+            {"datedSectionTimes":[],"teachingDayOverrides":[{"firstDate":"$date","lastDate":"$date","moveOriginal":false}],"occurrenceOverrides":[]}
+        """.trimIndent()
+        database.courseCalendarDao().save(CourseCalendarEntity(semesterId, legacyJson))
+        val legacy = calendar.observePolicy(semesterId).first().teachingDayOverrides.single()
+        assertEquals(TeachingDayOverride(date), legacy)
+
+        val annotated = legacy.copy(note = "校运会\n全日停课")
+        calendar.updatePolicy(semesterId) { it.copy(teachingDayOverrides = listOf(annotated)) }.getOrThrow()
+        assertEquals(annotated, calendar.observePolicy(semesterId).first().teachingDayOverrides.single())
     }
 
     /** 两个入口都在上一笔写入持锁时提交，依次对同一文档的不同字段生效。 */

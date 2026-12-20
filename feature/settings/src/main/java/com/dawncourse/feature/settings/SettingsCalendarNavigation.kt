@@ -43,6 +43,11 @@ internal val settingsSemesterEditorSaver = listSaver<SettingsSemesterEditor?, An
 internal val SettingsPage.editsCalendar: Boolean
     get() = this == SettingsPage.SemesterCalendar || this == SettingsPage.TeachingDayRules
 
+/** 活动目标同一性用于隔离草稿和已提交的动态规则。 */
+internal fun SettingsCalendarTarget.sameScope(other: SettingsCalendarTarget): Boolean =
+    profileId == other.profileId && profileUuid == other.profileUuid &&
+        semester.id == other.semester.id && generation == other.generation
+
 internal fun SettingsCalendarTarget.matchesActiveScope(
     active: ActiveTimetableContext?,
     currentSemester: Semester?,

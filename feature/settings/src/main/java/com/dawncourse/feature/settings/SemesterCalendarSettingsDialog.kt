@@ -35,6 +35,8 @@ internal data class SettingsCalendarTarget(
     val profileUuid: String,
     val semester: Semester,
     val policy: CourseCalendarPolicy,
+    /** 规则快照所属的学期世代，同一 ID 下的恢复或重建会更换该值。 */
+    val generation: String,
 )
 
 /** 区间起止日使用原有 ISO 输入，编辑位置只在当前页面草稿内生效。 */

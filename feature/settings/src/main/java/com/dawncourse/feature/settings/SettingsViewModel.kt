@@ -1,5 +1,6 @@
 package com.dawncourse.feature.settings
 
+import android.os.SystemClock
 import android.webkit.URLUtil
 import com.dawncourse.core.domain.model.WebDavBackupCatalog
 import kotlinx.coroutines.flow.onEach
@@ -46,8 +47,11 @@ import com.dawncourse.core.domain.model.LocalBackupResult
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.DatedSectionTimes
+import com.dawncourse.core.domain.model.ScheduleScope
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.TeachingDayOverride
+import java.time.LocalDate
+import java.time.ZoneId
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,6 +75,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -255,8 +260,10 @@ class SettingsViewModel @Inject constructor(
     internal val activeCalendar = activeTimetableContext.flatMapLatest { context ->
         val semester = context?.semester
         if (context == null || semester == null) flowOf(null)
-        else courseCalendarRepository.observePolicy(semester.id).map { policy ->
-            SettingsCalendarTarget(context.profile.id, context.profile.uuid, semester, policy)
+        else courseCalendarRepository.observeScopedPolicy(ScheduleScope(context.profile.uuid, semester.id)).map { snapshot ->
+            snapshot?.takeIf { it.semester == semester }?.let {
+                SettingsCalendarTarget(context.profile.id, context.profile.uuid, it.semester, it.policy, it.generation)
+            }
         }
     }.catch { failure ->
         if (failure is CancellationException) throw failure
@@ -281,15 +288,148 @@ class SettingsViewModel @Inject constructor(
         }.getOrThrow()
     }.onSuccess { refreshWidgets() }
 
-    /** 按同一学期快照提交整日安排。作息和单次调整取事务内最新值。 */
-    internal suspend fun saveTeachingDayRules(
+    private val _teachingDayEditor = MutableStateFlow<TeachingDayEditorState?>(null)
+    internal val teachingDayEditor = _teachingDayEditor.asStateFlow()
+    private val _teachingDaySaving = MutableStateFlow(false)
+    internal val teachingDaySaving = _teachingDaySaving.asStateFlow()
+    private val teachingDayReceiptChannel = Channel<TeachingDayChangeReceipt>(Channel.BUFFERED)
+    internal val teachingDayReceipts = teachingDayReceiptChannel.receiveAsFlow()
+    private val _teachingDayUndos = MutableStateFlow<List<TeachingDayUndo>>(emptyList())
+    internal val teachingDayUndos = _teachingDayUndos.asStateFlow()
+    private var teachingDayVisit: Long? = null
+
+    /** 页面访问改变时消费旧动作。Activity 重建会重新登记同一次访问。 */
+    internal fun trackTeachingDayVisit(visit: Long?) {
+        teachingDayVisit = visit
+        val now = SystemClock.elapsedRealtime()
+        _teachingDayUndos.value = _teachingDayUndos.value.filter { it.visit == visit && it.remainingMillis(now) > 0L }
+    }
+
+    /** 打开指定访问的单条草稿，避免旋转时重新用最新规则替代用户原本编辑的记录。 */
+    internal fun editTeachingDay(visit: Long, target: SettingsCalendarTarget, original: TeachingDayOverride? = null) {
+        if (_teachingDaySaving.value || activeCalendar.value?.sameScope(target) != true) return
+        val deviceZone = ZoneId.systemDefault()
+        val fields = original?.editorFields() ?: TeachingDayRuleEdit(
+            TeachingDayRuleKind.SINGLE_CANCEL, LocalDate.now(target.policy.resolveZone(deviceZone)),
+        )
+        _teachingDayEditor.value = TeachingDayEditorState(visit, target, original, fields, deviceZone)
+    }
+
+    internal fun updateTeachingDayFields(editor: TeachingDayEditorState, fields: TeachingDayRuleEdit) {
+        val current = _teachingDayEditor.value
+        if (!_teachingDaySaving.value && current != null && current.session === editor.session) {
+            _teachingDayEditor.value = current.copy(fields = fields, error = null)
+        }
+    }
+
+    internal fun closeTeachingDayEditor(editor: TeachingDayEditorState) {
+        if (!_teachingDaySaving.value && _teachingDayEditor.value?.session === editor.session) _teachingDayEditor.value = null
+    }
+
+    internal fun saveTeachingDay(editor: TeachingDayEditorState) {
+        val current = _teachingDayEditor.value ?: return
+        if (current.session !== editor.session || _teachingDaySaving.value) return
+        val (replacement, zone) = current.fields.resolve(current.target, current.deviceZone)
+        replacement ?: return
+        changeTeachingDay(current.target, zone, current.original, replacement) { result ->
+            if (_teachingDayEditor.value === current) {
+                _teachingDayEditor.value = result.exceptionOrNull()?.let { current.copy(error = it) }
+            }
+        }
+    }
+
+    /** 规则提交删除后才开始计算撤销期限。 */
+    internal fun removeTeachingDay(
+        visit: Long,
         target: SettingsCalendarTarget,
-        rules: List<TeachingDayOverride>,
-    ): Result<Unit> = runSuspendCatching {
-        courseCalendarRepository.updatePolicyIfScopeActive(target.profileId, target.semester.id, target.profileUuid) { latest ->
-            latest.replaceTeachingDayRules(target.policy.teachingDayOverrides, rules)
-        }.getOrThrow()
-    }.onSuccess { refreshWidgets() }
+        original: TeachingDayOverride,
+        undoDurationMillis: Long,
+    ) {
+        val zone = target.policy.resolveZone(ZoneId.systemDefault())
+        changeTeachingDay(target, zone, original, replacement = null) { result ->
+            val error = result.exceptionOrNull()
+            if (error != null) {
+                teachingDayReceiptChannel.trySend(TeachingDayChangeReceipt(visit, target, error))
+            } else if (teachingDayVisit == visit) {
+                val undo = TeachingDayUndo(visit, target, original, zone, SystemClock.elapsedRealtime() + undoDurationMillis)
+                _teachingDayUndos.value = _teachingDayUndos.value + undo
+                trackUndoExpiry(undo)
+            }
+        }
+    }
+
+    /** 每份撤销只恢复原学期中的原规则。失败时可在原期限内重试。 */
+    internal fun restoreTeachingDay(undo: TeachingDayUndo) {
+        if (undo !in _teachingDayUndos.value) return
+        if (teachingDayVisit != undo.visit || undo.remainingMillis(SystemClock.elapsedRealtime()) == 0L) {
+            consumeTeachingDayUndo(undo)
+            return
+        }
+        changeTeachingDay(undo.target, undo.expectedZone, original = null, replacement = undo.removed, restoring = true) { result ->
+            if (result.isSuccess) {
+                consumeTeachingDayUndo(undo)
+            } else {
+                _teachingDayUndos.value = _teachingDayUndos.value.map {
+                    if (it.token === undo.token) it.copy(presentation = it.presentation + 1) else it
+                }
+            }
+            teachingDayReceiptChannel.trySend(TeachingDayChangeReceipt(undo.visit, undo.target, result.exceptionOrNull()))
+        }
+    }
+
+    private fun consumeTeachingDayUndo(undo: TeachingDayUndo) {
+        _teachingDayUndos.value = _teachingDayUndos.value.filterNot { it.token === undo.token }
+    }
+
+    /** 消费、访问离开及已提交的作用域变化均会结束等待，即使界面暂时停止收集。 */
+    private fun trackUndoExpiry(undo: TeachingDayUndo) = viewModelScope.launch {
+        withTimeoutOrNull(undo.remainingMillis(SystemClock.elapsedRealtime())) {
+            combine(activeTimetableContext, activeCalendar, teachingDayUndos) { active, target, pending ->
+                val noLongerPending = pending.none { it.token === undo.token }
+                val scopeChanged = active != null && !undo.target.matchesActiveScope(active, active.semester)
+                val policyContextChanged = target != null && target.matchesActiveScope(active, active?.semester) &&
+                    undo.remainingForVisit(undo.visit, target, ZoneId.systemDefault(), SystemClock.elapsedRealtime()) == 0L
+                noLongerPending || scopeChanged || policyContextChanged
+            }.first { it }
+        }
+        consumeTeachingDayUndo(undo)
+    }
+
+    /** 作用域及原规则由事务检查。写入由 ViewModel 持有，窗口重建不会打断操作或丢失回执。 */
+    private fun changeTeachingDay(
+        target: SettingsCalendarTarget,
+        expectedZone: ZoneId,
+        original: TeachingDayOverride?,
+        replacement: TeachingDayOverride?,
+        restoring: Boolean = false,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        if (_teachingDaySaving.value) {
+            onResult(Result.failure(TeachingDayRulesChanged()))
+            return
+        }
+        _teachingDaySaving.value = true
+        viewModelScope.launch {
+            try {
+                val result = courseCalendarRepository.updatePolicyIfScopeActive(
+                    profileId = target.profileId,
+                    semesterId = target.semester.id,
+                    expectedProfileUuid = target.profileUuid,
+                    expectedSemester = target.semester,
+                    expectedGeneration = target.generation,
+                ) { latest ->
+                    if (latest.resolveZone(ZoneId.systemDefault()) != expectedZone) {
+                        throw TeachingDayRulesChanged()
+                    }
+                    latest.changeTeachingDayRule(original, replacement, restoring)
+                }
+                if (result.isSuccess) refreshWidgets()
+                onResult(result)
+            } finally {
+                _teachingDaySaving.value = false
+            }
+        }
+    }
 
     fun refreshWidgets() {
         launchSettingsOperation { sendWidgetUpdateBroadcast() }

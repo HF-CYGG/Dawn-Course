@@ -11,6 +11,7 @@ import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.TeachingDayOverride
 import com.dawncourse.core.domain.model.TriggerKind
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -46,6 +47,39 @@ class CourseCalendarTest {
             occurrences.map { it.startAt })
         assertEquals(occurrences, resolve(semester, listOf(weeklyCourse), first, second, schoolZone, times, policy))
     }
+
+    @Test
+    fun nonMondayTeachingWeeksResolveSourceDatesAndKeepTeachingParity() {
+        val wednesday = monday.plusDays(2)
+        val deviceZone = ZoneId.of("America/Los_Angeles")
+        val semester = semester.copy(startDate = wednesday.atStartOfDay(zone).toInstant().toEpochMilli(), weekCount = 2)
+        val policy = CourseCalendarPolicy(timeZoneId = zone.id)
+        val oddDate = requireNotNull(semester.resolveTeachingWeekSourceDate(1, DayOfWeek.TUESDAY, deviceZone, policy))
+        val evenDate = requireNotNull(semester.resolveTeachingWeekSourceDate(2, DayOfWeek.TUESDAY, deviceZone, policy))
+        assertEquals(wednesday.plusDays(6), oddDate)
+        assertEquals(wednesday.plusDays(13), evenDate)
+        assertEquals(wednesday.minusDays(1), semester.resolveTeachingWeekSourceDate(
+            1, DayOfWeek.TUESDAY, deviceZone, CourseCalendarPolicy(),
+        ))
+        assertEquals(null, semester.resolveTeachingWeekSourceDate(0, DayOfWeek.FRIDAY, deviceZone, policy))
+        assertEquals(null, semester.resolveTeachingWeekSourceDate(3, DayOfWeek.FRIDAY, deviceZone, policy))
+
+        val odd = course.copy(dayOfWeek = DayOfWeek.TUESDAY.value, endWeek = 2)
+        val even = odd.copy(id = 20L, weekType = Course.WEEK_TYPE_EVEN)
+        val firstTarget = wednesday.plusDays(10)
+        val secondTarget = wednesday.plusDays(11)
+        val days = listOf(
+            TeachingDayOverride(firstTarget, teachingDate = oddDate, note = "套用第一周"),
+            TeachingDayOverride(secondTarget, teachingDate = evenDate),
+        )
+        val mapped = resolve(semester, listOf(odd, even), firstTarget, secondTarget, deviceZone, times,
+            policy.copy(teachingDayOverrides = days))
+        assertEquals(listOf(odd.id, even.id), mapped.map { it.id.courseId })
+        assertEquals(listOf(1, 2), mapped.map { it.teachingWeek })
+        assertEquals(listOf(oddDate, evenDate), mapped.map { it.teachingDate })
+    }
+
+    @Test
     fun crossWeekMoveUsesTeachingParityAndActualDatedSchedule() {
         val saturday = monday.plusDays(12)
         val policy = CourseCalendarPolicy(

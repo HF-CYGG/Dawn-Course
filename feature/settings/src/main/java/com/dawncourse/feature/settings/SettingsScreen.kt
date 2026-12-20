@@ -6,11 +6,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import com.dawncourse.core.ui.components.DawnSyncConnectionState
 import com.dawncourse.core.ui.feedback.DawnToastPlacement
 import java.text.DateFormat
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Semester
@@ -72,6 +76,7 @@ import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import com.dawncourse.core.ui.theme.rememberListInsets
 import com.dawncourse.core.ui.theme.tabularNumbers
 import java.text.SimpleDateFormat
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 
@@ -139,6 +144,9 @@ fun SettingsScreen(
     val currentSemester by viewModel.currentSemester.collectAsStateWithLifecycle()
     val activeTimetableContext by viewModel.activeTimetableContext.collectAsStateWithLifecycle()
     val activeCalendar by viewModel.activeCalendar.collectAsStateWithLifecycle()
+    val teachingDayEditor by viewModel.teachingDayEditor.collectAsStateWithLifecycle()
+    val teachingDaySaving by viewModel.teachingDaySaving.collectAsStateWithLifecycle()
+    val teachingDayUndos by viewModel.teachingDayUndos.collectAsStateWithLifecycle()
     val boundProvider by viewModel.boundProvider.collectAsStateWithLifecycle()
     val lastSyncDesc by viewModel.lastSyncDescription.collectAsStateWithLifecycle()
     // WebDAV 同步状态
@@ -196,6 +204,8 @@ fun SettingsScreen(
     var calendarPickerVisit by rememberSaveable { mutableStateOf<Long?>(null) }
     var backupExportVisit by rememberSaveable { mutableStateOf<Long?>(null) }
     var backupImportVisit by rememberSaveable { mutableStateOf<Long?>(null) }
+    var teachingDayError by remember { mutableStateOf<TeachingDayChangeReceipt?>(null) }
+    val activeTeachingTarget = activeCalendar?.takeIf { it.matchesActiveScope(activeTimetableContext, currentSemester) }
 
     fun showError(message: Int) {
         feedback?.showToast(resources.getString(message), FeedbackKind.ERROR)
@@ -214,6 +224,7 @@ fun SettingsScreen(
         if (page in pageStack || pageMotion.layers != null) return
         semesterDialogRequest = null
         pageVisit++
+        viewModel.trackTeachingDayVisit(pageVisit.takeIf { page == SettingsPage.TeachingDayRules })
         pageStack = pageStack + page
         pageMotion.push(origin, page)
     }
@@ -225,7 +236,8 @@ fun SettingsScreen(
 
     fun canLeavePage(): Boolean = screenPresent && dialogState == SettingsDialogState.None && semesterEditor == null &&
         when (currentPage) {
-            SettingsPage.SemesterCalendar, SettingsPage.TeachingDayRules -> !calendarSaving
+            SettingsPage.SemesterCalendar -> !calendarSaving
+            SettingsPage.TeachingDayRules -> !viewModel.teachingDaySaving.value
             SettingsPage.DataSync -> !localBackupBusy()
             SettingsPage.WebDavSync -> !viewModel.webDavBusy.value
             else -> true
@@ -233,6 +245,7 @@ fun SettingsScreen(
 
     fun commitPop() {
         semesterDialogRequest = null
+        if (currentPage == SettingsPage.TeachingDayRules) viewModel.trackTeachingDayVisit(null)
         pageVisit++
         pageStack = pageStack.dropLast(1)
     }
@@ -256,8 +269,10 @@ fun SettingsScreen(
             Toast.makeText(context, R.string.settings_navigation_calendar_target_changed, Toast.LENGTH_SHORT).show()
             return
         }
-        calendarTarget = target
-        calendarKey = target.restorationKey(page)
+        if (page == SettingsPage.SemesterCalendar) {
+            calendarTarget = target
+            calendarKey = target.restorationKey(page)
+        }
         navigateToPage(page)
         calendarVisit = pageVisit
     }
@@ -279,7 +294,7 @@ fun SettingsScreen(
     }
 
     suspend fun persistCalendarEditor(ownsPage: () -> Boolean, save: suspend () -> Result<Unit>): Result<Unit> {
-        if (!ownsPage() || calendarSaving) return Result.failure(IllegalStateException())
+        if (!ownsPage() || calendarSaving || viewModel.teachingDaySaving.value) return Result.failure(IllegalStateException())
         calendarSaving = true
         return try {
             save()
@@ -288,6 +303,58 @@ fun SettingsScreen(
         }
     }
 
+    fun teachingReceiptMatches(receipt: TeachingDayChangeReceipt): Boolean =
+        ownsVisit(SettingsPage.TeachingDayRules, receipt.visit) &&
+            viewModel.activeCalendar.value?.sameScope(receipt.target) == true &&
+            viewModel.activeTimetableContext.value?.let {
+                it.profile.id == receipt.target.profileId && it.profile.uuid == receipt.target.profileUuid &&
+                    it.semester?.id == receipt.target.semester.id
+            } == true
+
+    LaunchedEffect(currentPage, pageVisit) {
+        viewModel.trackTeachingDayVisit(pageVisit.takeIf { currentPage == SettingsPage.TeachingDayRules })
+    }
+
+    val targetForUndo = activeTeachingTarget
+    if (feedback != null && targetForUndo != null && currentPage == SettingsPage.TeachingDayRules && pageMotion.layers == null) {
+        for (undo in teachingDayUndos) key(undo.token) {
+            val remaining = undo.remainingForVisit(pageVisit, targetForUndo, ZoneId.systemDefault(), SystemClock.elapsedRealtime())
+            if (remaining > 0L) {
+                LaunchedEffect(feedback, lifecycle, resources, undo) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        val duration = undo.remainingMillis(SystemClock.elapsedRealtime())
+                        if (duration == 0L) return@repeatOnLifecycle
+                        val handle = feedback.showToast(
+                            resources.getString(R.string.profile_v2_rules_removed),
+                            kind = FeedbackKind.SUCCESS,
+                            actionLabel = resources.getString(R.string.profile_v2_rules_undo),
+                            onAction = {
+                                if (ownsVisit(SettingsPage.TeachingDayRules, undo.visit)) {
+                                    viewModel.restoreTeachingDay(undo)
+                                }
+                            },
+                            durationMs = duration,
+                            actionKey = undo.token,
+                        )
+                        try {
+                            handle.awaitDismissed()
+                        } finally {
+                            handle.dismiss()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(viewModel, feedback, resources) {
+        viewModel.teachingDayReceipts.collect { receipt ->
+            if (!teachingReceiptMatches(receipt)) return@collect
+            teachingDayError = receipt.takeIf { it.error != null }
+            if (receipt.error == null) {
+                feedback?.showToast(resources.getString(R.string.profile_v2_rules_restored), FeedbackKind.SUCCESS)
+            }
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshAutoMuteDndAvailability()
         viewModel.refreshScheduleReliabilityAvailability()
@@ -583,6 +650,7 @@ fun SettingsScreen(
     val predictiveBack = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     val backBlockedForDisplay = when (currentPage) {
         SettingsPage.DataSync -> localBackupState.isProcessing || localBackupPreviewState.isLoading
+        SettingsPage.TeachingDayRules -> teachingDaySaving
         SettingsPage.WebDavSync -> webDavBusy
         else -> false
     }
@@ -719,30 +787,55 @@ fun SettingsScreen(
                                             settings = settings,
                                             onSaveTimes = { times -> if (ownsPage()) viewModel.setSectionTimes(times) },
                                         )
-                                        SettingsPage.SemesterCalendar, SettingsPage.TeachingDayRules -> {
+                                        SettingsPage.SemesterCalendar -> {
                                             val target = calendarTarget ?: restoredCalendar
                                             if (target == null) {
                                                 val restoring = calendarKey != null && activeCalendar == null &&
                                                     (activeTimetableContext == null || activeTimetableContext?.semester != null)
                                                 CalendarEditorUnavailable(restoring)
                                             } else key(calendarVisit) {
-                                                if (page == SettingsPage.SemesterCalendar) {
-                                                    SemesterCalendarSettingsPage(
-                                                        target = target,
-                                                        settings = settings,
-                                                        onDismiss = guard(::goBack),
-                                                        onSave = { defaults, dated ->
-                                                            persistCalendarEditor(ownsPage) { viewModel.saveCalendarTimes(target, defaults, dated) }
-                                                        },
-                                                    )
-                                                } else {
-                                                    TeachingDayRulesSettingsPage(
-                                                        target = target,
-                                                        onDismiss = guard(::goBack),
-                                                        onSave = { rules ->
-                                                            persistCalendarEditor(ownsPage) { viewModel.saveTeachingDayRules(target, rules) }
-                                                        },
-                                                    )
+                                                SemesterCalendarSettingsPage(
+                                                    target = target,
+                                                    settings = settings,
+                                                    onDismiss = guard(::goBack),
+                                                    onSave = { defaults, dated ->
+                                                        persistCalendarEditor(ownsPage) { viewModel.saveCalendarTimes(target, defaults, dated) }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                        SettingsPage.TeachingDayRules -> {
+                                            val target = activeTeachingTarget
+                                            if (target == null) {
+                                                if (activeTimetableContext?.let { it.semester == null } == true) {
+                                                    SettingsNoSemesterBanner(guard(onOpenProfileManager))
+                                                } else CalendarEditorUnavailable(restoring = true)
+                                            } else {
+                                                val error = teachingDayError?.takeIf { it.visit == visit && it.target.sameScope(target) }
+                                                TeachingDayRulesSettingsPage(
+                                                    target = target, saving = teachingDaySaving, error = error?.error,
+                                                    onAdd = guard { viewModel.editTeachingDay(pageVisit, target) },
+                                                    onEdit = { if (ownsPage()) viewModel.editTeachingDay(pageVisit, target, it) },
+                                                    onRemove = { rule ->
+                                                        if (ownsPage()) {
+                                                            teachingDayError = null
+                                                            viewModel.removeTeachingDay(pageVisit, target, rule, teachingDayUndoTimeout(context))
+                                                        }
+                                                    },
+                                                    onDismissError = guard { teachingDayError = null },
+                                                )
+                                                val editor = teachingDayEditor?.takeIf {
+                                                    it.visit == visit && it.target.sameScope(target)
+                                                }
+                                                if (editor != null && ownsPage()) {
+                                                    key(editor.session) {
+                                                        TeachingDayRuleEditor(
+                                                            editor = editor, latest = target, saving = teachingDaySaving,
+                                                            onChange = { if (ownsPage()) viewModel.updateTeachingDayFields(editor, it) },
+                                                            onDismiss = { viewModel.closeTeachingDayEditor(editor) },
+                                                            onConfirm = { if (ownsPage()) viewModel.saveTeachingDay(editor) },
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -905,6 +998,27 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+/** 在窗口侧读取辅助技术时限。VM 按该时限为同一次删除固定截止时间。 */
+private fun teachingDayUndoTimeout(context: Context): Long {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return TEACHING_DAY_UNDO_DURATION_MS
+    val accessibility = context.getSystemService(AccessibilityManager::class.java) ?: return TEACHING_DAY_UNDO_DURATION_MS
+    val flags = AccessibilityManager.FLAG_CONTENT_ICONS or AccessibilityManager.FLAG_CONTENT_TEXT or
+        AccessibilityManager.FLAG_CONTENT_CONTROLS
+    return accessibility.getRecommendedTimeoutMillis(TEACHING_DAY_UNDO_DURATION_MS.toInt(), flags)
+        .toLong().coerceAtLeast(TEACHING_DAY_UNDO_DURATION_MS)
+}
+
+/** 仅在已读到活动课表且确实没有学期时显示可恢复入口。 */
+@Composable
+private fun SettingsNoSemesterBanner(onOpenProfileManager: () -> Unit) {
+    DawnInlineBanner(
+        kind = FeedbackKind.WARNING,
+        title = stringResource(R.string.settings_no_semester_hint),
+        actionLabel = stringResource(R.string.profile_management_title),
+        onAction = onOpenProfileManager,
+    )
 }
 
 @Composable

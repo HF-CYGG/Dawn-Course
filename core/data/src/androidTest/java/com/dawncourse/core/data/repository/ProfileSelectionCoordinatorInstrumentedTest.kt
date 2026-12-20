@@ -1,5 +1,9 @@
 package com.dawncourse.core.data.repository
 
+import androidx.room.withTransaction
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
+import java.time.Duration
 import android.content.Context
 import com.dawncourse.core.data.local.entity.SyncSourceBindingEntity
 import com.dawncourse.core.data.local.entity.EduSyncRunEntity
@@ -583,6 +587,75 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         assertTrue(switching.await() is ProfileMutationResult.Success)
         assertTrue(saving.await().isFailure)
         assertEquals(initial, calendar.observePolicy(semester).first())
+    }
+
+    @Test
+    fun queuedSemesterEditRejectsTeachingDayWriteBasedOnThePreviousStartDate() = runBlocking {
+        val profile = insertProfile("整日安排", 0)
+        val semesterId = insertSemester(profile)
+        val active = activateTestSemester(profile, semesterId)
+        val original = requireNotNull(active.semester)
+        val calendar = calendarRepository()
+        val changed = requireNotNull(database.semesterDao().getSemesterById(semesterId))
+            .copy(startDate = original.startDate + Duration.ofDays(1).toMillis())
+        val target = TeachingDayOverride(LocalDate.parse("2026-09-07"), note = "校运会")
+        val saving = mutationGate.withMutation {
+            val saving = async(start = CoroutineStart.UNDISPATCHED) {
+                calendar.updatePolicyIfScopeActive(profile, semesterId, active.profile.uuid, expectedSemester = original) {
+                    error("学期已变化时不得执行转换")
+                }
+            }
+            database.semesterDao().updateSemester(changed)
+            saving
+        }
+
+        assertTrue(saving.await().exceptionOrNull() is CourseCalendarRepository.UpdateRejected)
+        assertNull(database.courseCalendarDao().get(semesterId))
+        calendar.updatePolicyIfScopeActive(profile, semesterId, active.profile.uuid, expectedSemester = changed.toDomain()) {
+            it.copy(teachingDayOverrides = listOf(target))
+        }.getOrThrow()
+        assertEquals(listOf(target), calendar.observePolicy(semesterId).first().teachingDayOverrides)
+    }
+
+    @Test
+    fun recreatedSemesterRejectsOldCalendarGenerationEvenWhenMetadataAndPolicyMatch() = runBlocking {
+        val profileId = insertProfile("整日安排", 0)
+        val semesterId = insertSemester(profileId)
+        val active = activateTestSemester(profileId, semesterId)
+        val scope = ScheduleScope(active.profile.uuid, semesterId)
+        val calendar = calendarRepository()
+        val rule = TeachingDayOverride(LocalDate.parse("2026-09-07"), note = "校运会")
+        val policy = CourseCalendarPolicy(teachingDayOverrides = listOf(rule))
+        calendar.savePolicy(semesterId, policy).getOrThrow()
+        val original = requireNotNull(calendar.observeScopedPolicy(scope).first())
+
+        mutationGate.withProfileMutation {
+            database.withTransaction {
+                val semester = requireNotNull(database.semesterDao().getSemesterById(semesterId))
+                database.semesterDao().deleteSemester(semester)
+                database.semesterDao().insertSemester(semester)
+                database.courseCalendarDao().save(policy.encodePolicy(semesterId))
+            }
+        }
+        val recreated = requireNotNull(calendar.observeScopedPolicy(scope).first())
+        assertEquals(original.semester, recreated.semester)
+        assertEquals(original.policy, recreated.policy)
+        assertTrue(original.generation != recreated.generation)
+
+        val rejected = calendar.updatePolicyIfScopeActive(
+            profileId, semesterId, scope.profileUuid,
+            expectedSemester = original.semester, expectedGeneration = original.generation,
+        ) { error("旧世代不得执行转换") }
+        assertTrue(rejected.exceptionOrNull() is CourseCalendarRepository.UpdateRejected)
+        assertEquals(recreated, calendar.observeScopedPolicy(scope).first())
+
+        val times = listOf(SectionTime("08:00", "09:00"))
+        calendar.updatePolicy(semesterId) { it.copy(defaultSectionTimes = times) }.getOrThrow()
+        calendar.updatePolicyIfScopeActive(
+            profileId, semesterId, scope.profileUuid,
+            expectedSemester = recreated.semester, expectedGeneration = recreated.generation,
+        ) { it.copy(teachingDayOverrides = emptyList()) }.getOrThrow()
+        assertEquals(CourseCalendarPolicy(defaultSectionTimes = times), calendar.observePolicy(semesterId).first())
     }
 
     @Test

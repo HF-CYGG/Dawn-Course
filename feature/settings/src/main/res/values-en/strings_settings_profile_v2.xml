@@ -56,7 +56,7 @@
     <string name="profile_v2_rules_move">Move the original teaching day</string>
     <string name="profile_v2_rules_move_on">Regular classes are cancelled on the original date</string>
     <string name="profile_v2_rules_move_off">Classes remain on the original date</string>
-    <string name="profile_v2_rules_undo">Undo last removal</string>
+    <string name="profile_v2_rules_undo">Undo</string>
     <string name="profile_v2_rules_add">Add teaching day rule</string>
     <string name="profile_v2_rules_save">Save rules</string>
     <string name="profile_v2_rules_changed">Teaching day rules have changed. Close and reopen this dialog to edit the latest rules.</string>
@@ -77,4 +77,22 @@
     <string name="profile_v2_color_hue">Hue</string>
     <string name="profile_v2_color_saturation">Saturation</string>
     <string name="profile_v2_color_value">Value</string>
+    <string name="profile_v2_rules_empty_explanation">Set days off or reuse a teaching day for holidays, exams, or makeup days.</string>
+    <string name="profile_v2_rules_active">Active rules</string>
+    <string name="profile_v2_rules_duration">Days off: %1$d</string>
+    <string name="profile_v2_rules_source_summary">Use the schedule for %1$s</string>
+    <string name="profile_v2_rules_remove_date">Remove the rule for %1$s</string>
+    <string name="profile_v2_rules_date_weekday">%1$s %2$s</string>
+    <string name="profile_v2_rules_note">Note</string>
+    <string name="profile_v2_rules_note_hint">Optional, e.g. New Year’s Day</string>
+    <string name="profile_v2_rules_show_advanced">Show advanced options</string>
+    <string name="profile_v2_rules_hide_advanced">Hide advanced options</string>
+    <string name="profile_v2_rules_exact">Specific date</string>
+    <string name="profile_v2_rules_single_short">One day</string>
+    <string name="profile_v2_rules_range_short">Range</string>
+    <string name="profile_v2_rules_apply_short">Apply</string>
+    <string name="profile_v2_rules_source_label">Use schedule</string>
+    <string name="profile_v2_rules_outside_teaching_weeks">Weekday shortcuts apply within the term. Choose a specific source date in Advanced options.</string>
+    <string name="profile_v2_rules_removed">Teaching day rule removed</string>
+    <string name="profile_v2_rules_restored">Teaching day rule restored</string>
 </resources>

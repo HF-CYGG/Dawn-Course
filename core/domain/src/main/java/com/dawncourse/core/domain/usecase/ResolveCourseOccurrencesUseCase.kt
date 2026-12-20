@@ -9,11 +9,13 @@ import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.collapseEquivalentCourses
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 import javax.inject.Inject
 
 /** 从同一学期快照解析闭区间内真正发生的课次。 */
@@ -121,6 +123,26 @@ fun Semester.effectiveTeachingWeekCount(courses: Iterable<Course>): Int = teachi
 
 internal fun teachingWeekLimit(configuredWeeks: Int, maxCourseWeek: Int?): Int =
     maxOf(configuredWeeks, (maxCourseWeek ?: 0).coerceAtMost(MAX_WEEKS))
+
+/**
+ * 在指定教学周的 7 天内定位一个公历星期，供生成整日规则的源日期使用。
+ * 周区间以学期起点在 [CourseCalendarPolicy.resolveZone] 生效时区中的日期为锚点。
+ *
+ * @param week 从 1 开始的教学周次。
+ * @param zoneId 未固定学期时区时使用的设备时区。
+ * @return 源日期，周次超出学期配置周数时返回 `null`。
+ * @throws IllegalArgumentException 学期配置了无效的时区 ID。
+ */
+fun Semester.resolveTeachingWeekSourceDate(
+    week: Int,
+    dayOfWeek: DayOfWeek,
+    zoneId: ZoneId,
+    policy: CourseCalendarPolicy,
+): LocalDate? {
+    if (week !in 1..weekCount) return null
+    val weekStart = teachingStartDate(policy.resolveZone(zoneId)).plusWeeks((week - 1).toLong())
+    return weekStart.with(TemporalAdjusters.nextOrSame(dayOfWeek))
+}
 
 private fun Semester.teachingStartDate(zoneId: ZoneId): LocalDate =
     Instant.ofEpochMilli(startDate).atZone(zoneId).toLocalDate()

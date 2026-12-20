@@ -4,10 +4,13 @@ import androidx.room.withTransaction
 import com.dawncourse.core.data.local.AppDatabase
 import com.dawncourse.core.data.local.entity.CourseCalendarEntity
 import com.dawncourse.core.data.local.entity.toDomain
+import com.dawncourse.core.data.local.entity.toEntity
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.CourseOccurrenceId
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.model.ScopedCourseCalendarPolicy
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
@@ -36,6 +39,18 @@ class CourseCalendarRepositoryImpl @Inject constructor(
 ) : CourseCalendarRepository {
     override fun observePolicy(semesterId: Long): Flow<CourseCalendarPolicy> =
         database.courseCalendarDao().observe(semesterId).map { it?.decodePolicy() ?: CourseCalendarPolicy() }
+
+    override fun observeScopedPolicy(scope: ScheduleScope): Flow<ScopedCourseCalendarPolicy?> =
+        database.courseCalendarDao().observeScoped(scope.profileUuid, scope.semesterId).map { row ->
+            row?.let {
+                ScopedCourseCalendarPolicy(
+                    semester = it.semester.toDomain(),
+                    policy = it.payload?.let { payload -> CourseCalendarEntity(scope.semesterId, payload).decodePolicy() }
+                        ?: CourseCalendarPolicy(),
+                    generation = it.generation,
+                )
+            }
+        }
 
     override suspend fun readOccurrences(
         semesterId: Long,
@@ -67,8 +82,19 @@ class CourseCalendarRepositoryImpl @Inject constructor(
         semesterId: Long,
         expectedProfileUuid: String,
         expectedCourse: Course?,
+        expectedSemester: Semester?,
+        expectedGeneration: String?,
         transform: (CourseCalendarPolicy) -> CourseCalendarPolicy,
     ): Result<Unit> = withActiveCalendarTransaction(profileId, semesterId, expectedProfileUuid) {
+        if (expectedSemester != null && database.semesterDao().getSemesterById(semesterId) != expectedSemester.toEntity()) {
+            throw CourseCalendarRepository.UpdateRejected("学期信息已变化，请重新打开")
+        }
+        if (expectedGeneration != null) {
+            val tracked = database.scheduleChangeDao().read(expectedProfileUuid, semesterId)
+            if (tracked?.takeUnless { it.deleted }?.generation != expectedGeneration) {
+                throw CourseCalendarRepository.UpdateRejected("学期已被替换，请重新打开")
+            }
+        }
         if (expectedCourse != null) requireCurrentCourse(semesterId, expectedCourse)
         updatePolicyLocked(semesterId, transform)
     }

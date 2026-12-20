@@ -56,7 +56,7 @@
     <string name="profile_v2_rules_move">移动原教学日</string>
     <string name="profile_v2_rules_move_on">原教学日不再按常规排课</string>
     <string name="profile_v2_rules_move_off">原教学日保留课程</string>
-    <string name="profile_v2_rules_undo">撤销上次移除</string>
+    <string name="profile_v2_rules_undo">撤销</string>
     <string name="profile_v2_rules_add">添加日期安排</string>
     <string name="profile_v2_rules_save">保存安排</string>
     <string name="profile_v2_rules_changed">整日教学安排已变化，请关闭并重新打开后编辑。</string>
@@ -77,4 +77,22 @@
     <string name="profile_v2_color_hue">色相</string>
     <string name="profile_v2_color_saturation">饱和度</string>
     <string name="profile_v2_color_value">亮度</string>
+    <string name="profile_v2_rules_empty_explanation">可为节假日、考试周或调休补课设置停课与课表套用</string>
+    <string name="profile_v2_rules_active">已生效规则</string>
+    <string name="profile_v2_rules_duration">停课 %1$d 天</string>
+    <string name="profile_v2_rules_source_summary">套用 %1$s 的课表</string>
+    <string name="profile_v2_rules_remove_date">移除 %1$s 的安排</string>
+    <string name="profile_v2_rules_date_weekday">%1$s %2$s</string>
+    <string name="profile_v2_rules_note">备注</string>
+    <string name="profile_v2_rules_note_hint">选填，如元旦放假</string>
+    <string name="profile_v2_rules_show_advanced">展开高级选项</string>
+    <string name="profile_v2_rules_hide_advanced">收起高级选项</string>
+    <string name="profile_v2_rules_exact">指定日期</string>
+    <string name="profile_v2_rules_outside_teaching_weeks">快捷套用须选在本学期教学周内，可在高级选项指定原教学日。</string>
+    <string name="profile_v2_rules_removed">日期安排已移除</string>
+    <string name="profile_v2_rules_restored">日期安排已恢复</string>
+    <string name="profile_v2_rules_single_short">单日</string>
+    <string name="profile_v2_rules_range_short">区间</string>
+    <string name="profile_v2_rules_apply_short">套用</string>
+    <string name="profile_v2_rules_source_label">套用课表</string>
 </resources>
