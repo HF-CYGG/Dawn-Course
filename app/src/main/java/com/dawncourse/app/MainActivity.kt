@@ -946,6 +946,7 @@ class MainActivity : ComponentActivity() {
                                     onNavigateToZfSync = {
                                         navController.navigate("zf_sync")
                                     },
+                                    onOpenSyncCenter = { navController.navigate("edu_sync_center") },
                                     onOpenCollaboration = { navController.navigate("dawn_tools") },
                                     onQuickAdd = { slot ->
                                         navController.navigate(

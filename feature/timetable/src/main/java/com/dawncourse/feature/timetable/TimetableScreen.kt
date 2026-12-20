@@ -105,6 +105,7 @@ fun TimetableRoute(
     onNavigateToQidiSync: () -> Unit,
     onNavigateToZfSync: () -> Unit,
     onQuickAdd: ((TimetableQuickAdd) -> Unit)? = null,
+    onOpenSyncCenter: (() -> Unit)? = null,
     onOpenCollaboration: (() -> Unit)? = null,
 ) {
     val now = clock.collectAsStateWithLifecycle()
@@ -119,7 +120,7 @@ fun TimetableRoute(
         onUserMessageShown = { viewModel.userMessageShown() },
         onAddClick = onAddClick,
         onImportClick = onImportClick,
-        onSyncClick = {
+        onSyncClick = onOpenSyncCenter ?: {
             when (boundProvider) {
                 SyncProviderType.QIDI -> onNavigateToQidiSync()
                 SyncProviderType.ZF -> onNavigateToZfSync()
