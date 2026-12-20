@@ -925,6 +925,67 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     }
 
     @Test
+    fun repeatedExactImportPreservesBothColoredRowsAndTheShortName() = runBlocking {
+        val profile = insertProfile("合成课表", 0)
+        val semester = insertSemester(profile)
+        val original = course(semester, 0L, false).copy(
+            name = "合成课程", teacher = "甲", location = "本部 J3-413", color = "#112233",
+        )
+        val ids = database.courseDao().insertCourses(listOf(original, original.copy(color = "#445566")))
+        val namedId = ids.last()
+        persistedSettings.setCourseShortName(namedId, "自定义简称")
+        val before = database.courseDao().getCoursesBySemesterOnce(semester)
+        val importer = importCommitRepository(persistedSettings)
+        val request = ImportCommitRequest(
+            ImportDestination.OverwriteSemester(profile, semester), NewSemesterSpec("合成学期", 1L, 20),
+            listOf(original.copy(color = "").toDomain()),
+        )
+
+        for (mode in listOf(ImportApplyMode.MERGE, ImportApplyMode.MERGE, ImportApplyMode.REPLACE)) {
+            val preview = importer.previewChanges(request, mode).getOrThrow()
+            assertTrue(preview.changes.isEmpty())
+            val selected = preview.changes.map { it.id }.toSet()
+            assertEquals(ImportChangeResult.NoChanges, importer.commitChanges(preview, selected))
+        }
+
+        assertEquals(before, database.courseDao().getCoursesBySemesterOnce(semester))
+        assertEquals(mapOf(namedId to "自定义简称"), persistedSettings.settings.first().courseShortNames)
+    }
+
+    @Test
+    fun replaceKeepsAllStoredSpellingsWhenOneIsProtectedByAShortName() = runBlocking {
+        val profile = insertProfile("合成课表", 0)
+        val semester = insertSemester(profile)
+        val original = course(semester, 0L, false).copy(
+            name = "合成课程", teacher = "甲", location = "本部 J1-402A 机房", color = "#112233",
+        )
+        val other = original.copy(location = "J1-402A机房", color = "#445566")
+        val ids = database.courseDao().insertCourses(listOf(original, other))
+        persistedSettings.setCourseShortName(ids.first(), "自定义简称")
+        val before = database.courseDao().getCoursesBySemesterOnce(semester)
+        val import = importCommitRepository(persistedSettings)
+        val matchingProtected = original.copy(color = "").toDomain()
+        val added = matchingProtected.copy(name = "独立新课", startSection = 3)
+        val request = ImportCommitRequest(
+            ImportDestination.OverwriteSemester(profile, semester), NewSemesterSpec("合成学期", 1L, 20),
+            listOf(matchingProtected, added),
+        )
+        val variant = matchingProtected.copy(location = "J1-402A 机房")
+        val protectedMatch = import.previewChanges(request.copy(courses = listOf(variant)), ImportApplyMode.REPLACE).getOrThrow()
+        assertEquals(variant, protectedMatch.changes.single().after)
+        assertEquals(null, protectedMatch.changes.single().before)
+
+        val reviewed = import.previewChanges(request, ImportApplyMode.REPLACE).getOrThrow()
+        assertEquals(added, reviewed.changes.single().after)
+        assertEquals(null, reviewed.changes.single().before)
+        assertTrue(import.commitChanges(reviewed, reviewed.changes.map { it.id }.toSet()) is ImportChangeResult.Committed)
+
+        val after = database.courseDao().getCoursesBySemesterOnce(semester)
+        assertEquals(before, after.filter { it.id in ids })
+        assertEquals(added, after.single { it.id !in ids }.copy(id = 0L).toDomain())
+    }
+
+    @Test
     fun importDiffRejectsStalePreviewAndUndoAfterLaterEdits() = runBlocking {
         val profileId = insertProfile("A", 0)
         val semesterId = insertSemester(profileId)
