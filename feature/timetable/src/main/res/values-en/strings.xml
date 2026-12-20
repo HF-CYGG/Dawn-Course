@@ -12,7 +12,7 @@
     <string name="timetable_adjustment_records">Adjustment history</string>
     <string name="timetable_return_to_week_grid">Back to weekly timetable</string>
     <string name="timetable_today_heading">%1$d/%2$d · Today’s courses</string>
-    <string name="timetable_next_day_heading">%1$d/%2$d · Next teaching day</string>
+    <string name="timetable_next_day_heading">%1$d/%2$d · Tomorrow’s courses</string>
     <string name="timetable_time_pending">Period %1$d · Time pending</string>
     <string name="timetable_back">Back</string>
     <string name="timetable_clear">Clear</string>
@@ -143,4 +143,8 @@
     <string name="mute_recovery_channel_description">Alerts you when automatic restoration of the ringer fails</string>
     <string name="mute_recovery_notification_title">Ringer restoration needs attention</string>
     <string name="mute_recovery_notification_content">Open Dawn Course to retry or confirm that you restored the ringer manually</string>
+    <string name="timetable_tomorrow_empty">No classes tomorrow</string>
+    <string name="timetable_today_active_heading">In progress</string>
+    <string name="timetable_today_upcoming_heading">Upcoming classes</string>
+    <string name="timetable_today_ended_heading">Completed classes</string>
 </resources>

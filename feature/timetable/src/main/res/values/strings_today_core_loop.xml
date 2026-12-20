@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="today_core_date">%1$d月%2$d日</string>
+    <string name="today_core_subtitle">%1$s%2$s · %3$s</string>
+    <string name="today_core_subtitle_no_week">%1$s · %2$s</string>
+    <string name="today_core_week">周课表</string>
+    <string name="today_core_remaining">进行中 · 剩余 %1$d 分钟</string>
+</resources>

@@ -12,7 +12,7 @@
     <string name="timetable_adjustment_records">调整记录</string>
     <string name="timetable_return_to_week_grid">返回周课表</string>
     <string name="timetable_today_heading">%1$d月%2$d日 · 今日课程</string>
-    <string name="timetable_next_day_heading">%1$d月%2$d日 · 下一教学日</string>
+    <string name="timetable_next_day_heading">%1$d月%2$d日 · 明日课程</string>
     <string name="timetable_time_pending">第 %1$d 节 · 待配置时间</string>
     <string name="timetable_back">返回</string>
     <string name="timetable_clear">清除</string>
@@ -145,4 +145,8 @@
     <string name="diagnostics_reschedule">重新排程</string>
     <string name="diagnostics_test_live">测试实况</string>
     <string name="diagnostics_end_test">结束测试</string>
+    <string name="timetable_tomorrow_empty">明日无课</string>
+    <string name="timetable_today_active_heading">正在进行</string>
+    <string name="timetable_today_upcoming_heading">待上课程</string>
+    <string name="timetable_today_ended_heading">已结束课程</string>
 </resources>

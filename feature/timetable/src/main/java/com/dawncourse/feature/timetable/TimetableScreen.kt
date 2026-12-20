@@ -177,6 +177,7 @@ internal fun TimetableScreen(
     onUndoOccurrenceAdjustment: ((CourseAdjustmentScope, CourseOccurrenceOverride, (String?) -> Unit) -> Unit)? = null,
 ) {
     val readyState = uiState as? TimetableUiState.Success
+    val noActiveSemester = readyState != null && readyState.semester == null
     val adjustmentScope = readyState?.semester?.let { semester ->
         readyState.activeProfileUuid?.let { uuid -> CourseAdjustmentScope(semester.profileId, semester.id, uuid) }
     }
@@ -301,7 +302,7 @@ internal fun TimetableScreen(
             DisposableEffect(motion) { onDispose { motion.dispose() } }
             motion
         } else null
-        val todayListVisible = !wide && readyState != null && showToday
+        val todayListVisible = !wide && readyState != null && !noActiveSemester && showToday
         val weekIsVisible by rememberUpdatedState(!todayListVisible)
         val currentWeekPages by rememberUpdatedState(weekPages)
         // Fully drawn 和资源标记共用实际绘制记录，避免将预组合、加载或退场页面算作就绪。
@@ -323,7 +324,7 @@ internal fun TimetableScreen(
             }
         }
         // 局部弹窗打开时停用课表手势和打开今日列表的无障碍动作。
-        val canSwipeBetweenViews = !wide && readyState != null && selectedCourse == null &&
+        val canSwipeBetweenViews = !wide && readyState != null && !noActiveSemester && selectedCourse == null &&
             adjustmentTarget == null && makeupSlot == null && !showAdjustmentRecords &&
             rescheduleCourse == null && coursesToDelete == null
         val openToday: (() -> Unit)? = if (canSwipeBetweenViews && !todayListVisible) {
@@ -406,7 +407,7 @@ internal fun TimetableScreen(
                 Row(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f).then(if (wide) Modifier else Modifier.clipToBounds())) {
                         val outgoingToday = pageMotion?.outgoingToday
-                        if (readyState != null && (todayListVisible || outgoingToday == true)) {
+                        if (readyState != null && !noActiveSemester && (todayListVisible || outgoingToday == true)) {
                             TimetableMotionPage(today = true, active = todayListVisible, motion = pageMotion) {
                                 TodayTimetable(
                                     state = readyState,
@@ -629,7 +630,7 @@ internal fun TimetableScreen(
                             }
                         }
                     }
-                    if (wide && readyState != null) TodayTimetable(
+                    if (wide && readyState != null && !noActiveSemester) TodayTimetable(
                         state = readyState,
                         clock = now,
                         touchSequence = touchSequence,
