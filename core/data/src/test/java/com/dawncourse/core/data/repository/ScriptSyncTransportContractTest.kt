@@ -46,4 +46,17 @@ class ScriptSyncTransportContractTest {
         )
         return candidates.first(File::isFile).readText()
     }
+
+    @Test
+    fun `教务脚本主入口只读取允许的 APK 资产`() {
+        val path = "src/main/java/com/dawncourse/core/data/repository/ScriptSyncRepositoryImpl.kt"
+        val source = (File(path).takeIf(File::isFile) ?: File("core/data/$path")).readText()
+        val read = source.substringAfter("override suspend fun getScript(")
+            .substringBefore("override suspend fun prepareCatalogScriptCandidate(")
+        assertTrue(read.contains("category !in ASSET_DIRECTORIES"))
+        assertTrue(read.contains("SCRIPT_FILE_NAME.matches(scriptName)"))
+        assertTrue(read.contains("context.assets.open("))
+        assertFalse(read.contains("getScriptWithInfo"))
+        assertFalse(read.contains("newCall("))
+    }
 }

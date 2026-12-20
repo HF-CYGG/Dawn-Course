@@ -20,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.io.FileNotFoundException
 import java.net.URLEncoder
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -93,8 +94,13 @@ class ScriptSyncRepositoryImpl @Inject constructor(
         val source: String
     )
 
-    override suspend fun getScript(scriptName: String, category: String, pullTaskId: String): String {
-        return getScriptWithInfo(scriptName, category, pullTaskId).content
+    override suspend fun getScript(scriptName: String, category: String, pullTaskId: String): String = withContext(Dispatchers.IO) {
+        if (category !in ASSET_DIRECTORIES || !SCRIPT_FILE_NAME.matches(scriptName)) return@withContext ""
+        try {
+            context.assets.open("$category/$scriptName").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: FileNotFoundException) {
+            ""
+        }
     }
 
     override suspend fun prepareCatalogScriptCandidate(
@@ -1199,6 +1205,8 @@ class ScriptSyncRepositoryImpl @Inject constructor(
     }
 
     private companion object {
+        val ASSET_DIRECTORIES = setOf("js", "parsers", "runtime")
+        val SCRIPT_FILE_NAME = Regex("[A-Za-z0-9_-]+\\.js")
         const val MAX_SCRIPT_BYTES = 512 * 1024
         const val MAX_BUNDLE_BYTES = 512 * 1024
         val ASSET_VERSION = Regex("@version\\s+(\\d{1,9})")
