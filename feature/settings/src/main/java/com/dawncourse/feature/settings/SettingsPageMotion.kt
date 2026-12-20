@@ -44,7 +44,8 @@ internal class SettingsPageMotion(private val scope: CoroutineScope) {
 
     var layers by mutableStateOf<Layers?>(null)
         private set
-    private var progress by mutableFloatStateOf(1f)
+    var progress by mutableFloatStateOf(1f)
+        private set
     private var reducedMotion by mutableStateOf(false)
     private var velocity = 0f
     private var settle: Job? = null
@@ -143,7 +144,8 @@ internal class SettingsPageMotion(private val scope: CoroutineScope) {
         val sign = if (direction == LayoutDirection.Ltr) 1f else -1f
         translationX = if (reducedMotion) 0f else size.width * sign *
             (if (front) 0.18f * (1f - fraction) else -0.18f * fraction)
-        alpha = if (front) fraction else 1f - fraction
+        // 父标题淡出后子标题才出现，长标题在中点也不会重叠。
+        alpha = (if (front) 2f * fraction - 1f else 1f - 2f * fraction).coerceIn(0f, 1f)
     }
 }
 

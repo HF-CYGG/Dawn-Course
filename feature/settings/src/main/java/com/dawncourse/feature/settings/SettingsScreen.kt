@@ -2,9 +2,13 @@ package com.dawncourse.feature.settings
 
 import android.Manifest
 import android.text.format.DateUtils
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.platform.LocalConfiguration
 import com.dawncourse.core.ui.components.DawnSyncConnectionState
 import com.dawncourse.core.ui.feedback.DawnToastPlacement
+import com.dawncourse.core.ui.theme.rememberDawnSyncBackupPalette
 import java.text.DateFormat
 import android.content.Context
 import android.content.Intent
@@ -26,7 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.filled.*
@@ -658,6 +662,7 @@ fun SettingsScreen(
     val surfaces = rememberDawnSettingsSurfacePalette()
     val layoutDirection = LocalLayoutDirection.current
     val aboutPalette = rememberDawnUpdatePalette()
+    val syncPalette = rememberDawnSyncBackupPalette()
     val layers = pageMotion.layers
     // 已回到设置根页时将下一次返回交给宿主，即使正文仍在完成退场。
     val handlesBack = isNavigationTop() && pageStack.size > 1
@@ -712,32 +717,20 @@ fun SettingsScreen(
     Scaffold(
         containerColor = surfaces.page,
         topBar = {
-            TopAppBar(
-                title = {
-                    Box(Modifier.fillMaxWidth().clipToBounds()) {
-                        if (layers == null) {
-                            SettingsPageTitle(currentPage, active = true)
-                        } else {
-                            SettingsPageTitle(layers.parent, active = false, modifier = pageMotion.moveTitle(false, layoutDirection))
-                            SettingsPageTitle(layers.child, active = false, modifier = pageMotion.moveTitle(true, layoutDirection))
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        enabled = !backBlockedForDisplay && canLeavePage() &&
-                            (layers == null || pageMotion.canPop(currentPage)),
-                        onClick = ::goBack,
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.settings_back))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = surfaces.page,
-                    scrolledContainerColor = surfaces.page,
-                    titleContentColor = surfaces.onSurface,
-                    navigationIconContentColor = surfaces.onSurface,
-                ),
+            SettingsTransitionTopAppBar(
+                currentPage = currentPage,
+                layers = layers,
+                pageMotion = pageMotion,
+                surfacesPage = surfaces.page,
+                surfacesInk = surfaces.onSurface,
+                aboutPage = aboutPalette.surfaceL0,
+                aboutInk = aboutPalette.textPrimary,
+                syncPage = syncPalette.surfaceL0,
+                syncInk = syncPalette.textPrimary,
+                layoutDirection = layoutDirection,
+                navigationEnabled = !backBlockedForDisplay && canLeavePage() &&
+                    (layers == null || pageMotion.canPop(currentPage)),
+                onBack = ::goBack,
             )
         },
     ) { insets ->
@@ -1058,6 +1051,76 @@ private fun CalendarEditorUnavailable(restoring: Boolean) {
     }
 }
 
+/** 仅在顶栏作用域内读取转场进度，让背景色、前景色与高度平滑过渡且不触发正文重组。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsTransitionTopAppBar(
+    currentPage: SettingsPage,
+    layers: SettingsPageMotion.Layers?,
+    pageMotion: SettingsPageMotion,
+    surfacesPage: Color,
+    surfacesInk: Color,
+    aboutPage: Color,
+    aboutInk: Color,
+    syncPage: Color,
+    syncInk: Color,
+    layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+    navigationEnabled: Boolean,
+    onBack: () -> Unit,
+) {
+    fun pageColor(page: SettingsPage): Color = when {
+        page.isSyncPage -> syncPage
+        page == SettingsPage.About -> aboutPage
+        else -> surfacesPage
+    }
+    fun pageInk(page: SettingsPage): Color = when {
+        page.isSyncPage -> syncInk
+        page == SettingsPage.About -> aboutInk
+        else -> surfacesInk
+    }
+    // 统一所有设置页顶栏高度，消除 Home 与 DataSync 等页面切换时的首帧高度跳变。
+    val expandedHeight = TopAppBarDefaults.TopAppBarExpandedHeight
+    val contentColor = pageInk(currentPage)
+
+    TopAppBar(
+        modifier = Modifier.drawBehind {
+            // 底色插值下沉到绘制阶段读取 progress，避免 120Hz 转场帧引发顶栏与 Scaffold 重组。
+            val bg = if (layers == null) {
+                pageColor(currentPage)
+            } else {
+                lerpColor(pageColor(layers.parent), pageColor(layers.child), pageMotion.progress.coerceIn(0f, 1f))
+            }
+            drawRect(bg)
+        },
+        title = {
+            // 固定最小高度并垂直居中，避免不同字号标题在 layers 切换时上下跳动。
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 32.dp).clipToBounds(),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (layers == null) {
+                    SettingsPageTitle(currentPage, active = true)
+                } else {
+                    SettingsPageTitle(layers.parent, active = false, modifier = pageMotion.moveTitle(false, layoutDirection))
+                    SettingsPageTitle(layers.child, active = false, modifier = pageMotion.moveTitle(true, layoutDirection))
+                }
+            }
+        },
+        navigationIcon = {
+            IconButton(enabled = navigationEnabled, onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.settings_back))
+            }
+        },
+        expandedHeight = expandedHeight,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent,
+            titleContentColor = contentColor,
+            navigationIconContentColor = contentColor,
+        ),
+    )
+}
+
 @Composable
 private fun SettingsPageTitle(page: SettingsPage, active: Boolean, modifier: Modifier = Modifier) {
     Text(
@@ -1065,7 +1128,11 @@ private fun SettingsPageTitle(page: SettingsPage, active: Boolean, modifier: Mod
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         fontWeight = FontWeight.SemiBold,
-        fontSize = if (page == SettingsPage.Home) 24.sp else 17.sp,
+        fontSize = when {
+            page == SettingsPage.Home -> 24.sp
+            page.isSyncPage -> 18.sp
+            else -> 17.sp
+        },
         modifier = Modifier.fillMaxWidth().then(modifier).then(
             if (active) Modifier.semantics { heading() }
             else Modifier.clearAndSetSemantics { hideFromAccessibility() },
@@ -1266,3 +1333,6 @@ private fun CurrentTimetableCard(title: String, timetable: ActiveTimetableContex
         }
     }
 }
+
+private val SettingsPage.isSyncPage: Boolean
+    get() = this == SettingsPage.DataSync || this == SettingsPage.WebDavSync
