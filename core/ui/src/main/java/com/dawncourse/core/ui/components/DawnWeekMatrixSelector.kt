@@ -37,7 +37,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.ui.R
-import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
 import com.dawncourse.core.ui.theme.tabularNumbers
 import java.text.NumberFormat
@@ -189,7 +188,6 @@ private fun DawnWeekCell(
     )
     Box(
         modifier = modifier.heightIn(min = 48.dp)
-            .pressScale(interactionSource, enabled = enabled, pressedScale = 0.94f)
             .clip(shape)
             .background(background)
             .border(
