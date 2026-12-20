@@ -2607,15 +2607,12 @@ private fun AnimatedStepCard(
             StepState.ACTIVE -> lerp(surfaces.cardBackground, scheme.primaryContainer, 0.18f)
             StepState.COMPLETED -> surfaces.cardBackground
         },
-        animationSpec = if (reducedMotion) snap() else tween(
-            durationMillis = DawnMotionTokens.DURATION_QUICK_MS,
-            easing = DawnMotionTokens.EaseOutStrong,
-        ),
+        animationSpec = DawnMotionTokens.quickColorTween(reducedMotion),
         label = "qidiStepSurface",
     )
     val borderColor by animateColorAsState(
         targetValue = if (state == StepState.ACTIVE) scheme.primary.copy(alpha = 0.45f) else surfaces.cardBorder,
-        animationSpec = if (reducedMotion) snap() else tween(DawnMotionTokens.DURATION_QUICK_MS),
+        animationSpec = DawnMotionTokens.quickColorTween(reducedMotion),
         label = "qidiStepBorder",
     )
 
@@ -2647,12 +2644,7 @@ private fun AnimatedStepCard(
         AnimatedContent(
             targetState = state,
             modifier = Modifier.align(Alignment.TopStart).padding(top = nodeTop).clearAndSetSemantics {},
-            transitionSpec = {
-                val enterDuration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_QUICK_MS
-                val exitDuration = if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_PRESS_MS
-                fadeIn(tween(enterDuration, easing = DawnMotionTokens.EaseOutStrong)) togetherWith
-                    fadeOut(tween(exitDuration, easing = DawnMotionTokens.EaseOutStrong))
-            },
+            transitionSpec = { DawnMotionTokens.cardMicroFadeTransform(reducedMotion) },
             label = "qidiTimelineNode",
         ) { nodeState ->
             val (background, foreground) = when (nodeState) {
@@ -2707,19 +2699,8 @@ private fun AnimatedStepCard(
                 AnimatedContent(
                     targetState = state,
                     transitionSpec = {
-                        val enter = if (reducedMotion) {
-                            fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
-                        } else {
-                            fadeIn(tween(DawnMotionTokens.DURATION_MENU_MS, delayMillis = 50, easing = DawnMotionTokens.EaseOutStrong))
-                        }
-                        val exit = fadeOut(tween(
-                            if (reducedMotion) DawnMotionTokens.DURATION_REDUCED_MS else DawnMotionTokens.DURATION_PRESS_MS,
-                            easing = DawnMotionTokens.EaseOutStrong,
-                        ))
-                        (enter togetherWith exit).using(
-                            SizeTransform { _, _ ->
-                                if (reducedMotion) snap() else DawnMotionTokens.smoothSpring()
-                            },
+                        DawnMotionTokens.cardTabTransform(reducedMotion).using(
+                            SizeTransform { _, _ -> DawnMotionTokens.cardSizeSpec(reducedMotion) },
                         )
                     },
                     label = "qidiStepContent",
