@@ -8,7 +8,6 @@ import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.repository.SchoolCatalogRepository
-import com.dawncourse.core.domain.repository.ScriptSyncRepository
 import com.dawncourse.feature.import_module.engine.ParserSelectionPolicy
 import com.dawncourse.feature.import_module.engine.QiangZhiApiEngine
 import com.dawncourse.feature.import_module.engine.ScriptEngine
@@ -35,11 +34,10 @@ internal data class SchoolCatalogPreview(
     val totalWeeks: Int? = null,
 )
 
-/** 所选学校的捕获只执行随包解析器或与目录精确绑定的已验签解析器。 */
+/** 所选学校的捕获只执行随包解析器。 */
 class SchoolCatalogParser @Inject constructor(
     @ApplicationContext private val context: Context,
     private val catalogRepository: SchoolCatalogRepository,
-    private val scriptRepository: ScriptSyncRepository,
     private val scriptEngine: ScriptEngine,
     private val qiangZhi: QiangZhiApiEngine,
 ) {
@@ -56,22 +54,13 @@ class SchoolCatalogParser @Inject constructor(
             if (PilotCapturePolicy.requiresRecipe(adapter) || capture.kind == SchoolScheduleCapture.Kind.PILOT_JSON) {
                 throw schoolCaptureError("script_untrusted")
             }
-            val pin = adapter.scriptPin
-            val courses = if (pin == null && capture.kind == SchoolScheduleCapture.Kind.QIANGZHI_GRID_JSON) {
+            val courses = if (capture.kind == SchoolScheduleCapture.Kind.QIANGZHI_GRID_JSON) {
                 qiangZhi.parseJson(capture.input)
-            } else if (pin == null && adapter.catalogProvider() == "QIANGZHI" &&
-                capture.input.contains("class=\"kbcontent\"")
+            } else if (adapter.catalogProvider() == "QIANGZHI" && capture.input.contains("class=\"kbcontent\"")
             ) {
                 qiangZhi.parseHtmlWithJsoup(capture.input).ifEmpty { parseBuiltIn(adapter, capture) }
-            } else if (pin == null) {
-                parseBuiltIn(adapter, capture)
             } else {
-                val pinned = scriptRepository.prepareCatalogScriptCandidate(
-                    adapter, ScriptEngine.SUPPORTED_PARSER_API_VERSION, ScriptEngine.SUPPORTED_CONTRACT_VERSION,
-                ) ?: throw schoolCaptureError("script_untrusted")
-                // 网络下载可能与目录刷新并行，执行前必须重新核对入口、状态及整个 pin。
-                verifyCurrentAdapter(adapter, capture)
-                execute(capture.input, pinned.content, pinned.dependencyContents.ifEmpty { defaultDependencies() })
+                parseBuiltIn(adapter, capture)
             }
             verifyCurrentAdapter(adapter, capture)
             validatedPreview(courses)
@@ -89,9 +78,7 @@ class SchoolCatalogParser @Inject constructor(
     internal suspend fun verifyCurrentAdapter(adapter: SchoolCatalogAdapter) {
         val snapshot = catalogRepository.getCatalog().getOrNull() ?: throw schoolCaptureError("entry_mismatch")
         if (snapshot.adapters.firstOrNull { it.id == adapter.id } != adapter) throw schoolCaptureError("entry_mismatch")
-        if (adapter.scriptPin != null && snapshot.isStale || PilotCapturePolicy.requiresRecipe(adapter)) {
-            throw schoolCaptureError("script_untrusted")
-        }
+        if (PilotCapturePolicy.requiresRecipe(adapter)) throw schoolCaptureError("script_untrusted")
     }
 
     private suspend fun verifyCurrentAdapter(adapter: SchoolCatalogAdapter, capture: SchoolScheduleCapture) {
@@ -110,9 +97,6 @@ class SchoolCatalogParser @Inject constructor(
         }
         return execute(capture.input, readAsset("parsers/$parser"), catalogParserDependencies(parser).map(::readAsset))
     }
-
-    private fun defaultDependencies(): List<String> =
-        listOf(readAsset("parsers/${ParserSelectionPolicy.COMMON_PARSER_UTILS}"))
 
     /** 执行器的输入、输出和时间限制继续由既有 QuickJS 子进程统一执行。 */
     private suspend fun execute(input: String, parser: String, dependencies: List<String>): List<ParsedCourse> {
