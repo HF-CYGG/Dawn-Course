@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/transfer_nfc_connection"
+    android:requireDeviceUnlock="true"
+    android:requireDeviceScreenOn="true">
+    <aid-group
+        android:category="other"
+        android:description="@string/transfer_nfc_connection">
+        <aid-filter android:name="F04441574E5452414E5346455201" />
+    </aid-group>
+</host-apdu-service>
