@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -28,6 +29,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -48,13 +51,17 @@ import com.dawncourse.core.data.local.startup.DatabaseRecoveryReason
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.domain.model.WebDavCredentials
 import com.dawncourse.core.domain.util.runSuspendCatching
-import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.components.DawnSheetHeader
+import com.dawncourse.core.ui.feedback.DawnFeedbackController
+import com.dawncourse.core.ui.feedback.DawnFeedbackHost
+import com.dawncourse.core.ui.feedback.DawnHoldConfirmSheet
 import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.Typography
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
+import com.dawncourse.core.ui.theme.rememberSystemReducedMotion
 import kotlinx.coroutines.launch
 
 /** 可恢复模式下，结果跟随发起该操作的卡片。 */
@@ -75,6 +82,7 @@ fun DatabaseRecoveryScreen(
     reason: DatabaseRecoveryReason,
     entryMode: DatabaseRecoveryEntryMode,
     runtime: DatabaseStartupRuntime,
+    feedback: DawnFeedbackController,
     onRestartRequired: () -> Boolean
 ) {
     val context = LocalContext.current
@@ -89,6 +97,7 @@ fun DatabaseRecoveryScreen(
     // 只在当前界面内存保留密码，避免明文进入可恢复的 Activity 状态。
     var password by remember { mutableStateOf("") }
     var confirmAbandon by rememberSaveable { mutableStateOf(false) }
+    val abandonFocusRequester = remember { FocusRequester() }
     val markerRetryFailedMessage = stringResource(R.string.database_recovery_marker_retry_failed)
     val actionFailureMessage = stringResource(R.string.database_recovery_action_failed)
 
@@ -127,7 +136,7 @@ fun DatabaseRecoveryScreen(
         if (uri != null) submit(RecoveryAction.LOCAL_BACKUP) { runtime.restoreFromLocalBackup(uri) }
     }
 
-    StaticStartupTheme {
+    StaticStartupTheme(feedback) {
         StartupSafeContent(centered = entryMode != DatabaseRecoveryEntryMode.ACTIONS_AVAILABLE) {
             DawnSheetHeader(
                 title = stringResource(R.string.database_recovery_title),
@@ -257,7 +266,8 @@ fun DatabaseRecoveryScreen(
                                 )
                             }
                             OutlinedButton(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .focusRequester(abandonFocusRequester),
                                 enabled = !busy,
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.error),
                                 border = dawnCardBorder(scheme.error.copy(alpha = 0.35f)),
@@ -272,43 +282,22 @@ fun DatabaseRecoveryScreen(
             }
         }
 
-        // 二次确认复用同一个静态主题。只有可恢复模式且空闲时才向 Runtime 提交。
+        // 只有当前恢复页上的长按完成且空闲时才向 Runtime 提交。
         if (confirmAbandon && entryMode == DatabaseRecoveryEntryMode.ACTIONS_AVAILABLE) {
-            val scheme = MaterialTheme.colorScheme
-            val dismiss: () -> Unit = { if (!busy) confirmAbandon = false }
-            DawnActionDialog(
-                onDismissRequest = dismiss,
+            DawnHoldConfirmSheet(
+                onDismissRequest = { if (!busy) confirmAbandon = false },
                 title = stringResource(R.string.database_recovery_abandon_confirm_title),
-                icon = Icons.Rounded.Warning,
-                iconTint = scheme.error,
-                onClose = dismiss,
-                isSaving = busy,
-                actions = { enabled ->
-                    TextButton(onClick = dismiss, enabled = enabled) {
-                        Text(stringResource(R.string.database_recovery_cancel))
-                    }
-                    Button(
-                        enabled = enabled,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = scheme.error,
-                            contentColor = scheme.onError,
-                        ),
-                        onClick = {
-                            if (confirmAbandon && !busy) {
-                                confirmAbandon = false
-                                submit(RecoveryAction.ABANDON) { runtime.abandonInaccessibleData() }
-                            }
-                        },
-                    ) {
-                        Text(stringResource(R.string.database_recovery_abandon_confirm))
+                message = stringResource(R.string.database_recovery_abandon_confirm_message),
+                targetKey = reason,
+                isBusy = busy,
+                returnFocusRequester = abandonFocusRequester,
+                onConfirm = {
+                    if (confirmAbandon && !busy) {
+                        confirmAbandon = false
+                        submit(RecoveryAction.ABANDON) { runtime.abandonInaccessibleData() }
                     }
                 },
-            ) {
-                Text(
-                    stringResource(R.string.database_recovery_abandon_confirm_message),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+            )
         }
     }
 }
@@ -372,13 +361,20 @@ fun DatabaseStartupBlockedScreen() {
     }
 }
 
-/** 启动故障面共享纯静态颜色和排版，系统深浅模式不依赖应用数据。 */
+/** 启动故障面共享静态颜色和排版，深浅模式与减弱动效均由系统提供。 */
 @Composable
-internal fun StaticStartupTheme(content: @Composable () -> Unit) {
+internal fun StaticStartupTheme(
+    feedback: DawnFeedbackController? = null,
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) startupDarkColors else startupLightColors,
         typography = Typography,
-        content = content,
+        content = {
+            CompositionLocalProvider(LocalReducedMotion provides rememberSystemReducedMotion()) {
+                if (feedback == null) content() else DawnFeedbackHost(feedback, content)
+            }
+        },
     )
 }
 

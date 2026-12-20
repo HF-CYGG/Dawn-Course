@@ -133,6 +133,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.LifecycleEventObserver
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.feedback.DawnFeedbackController
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
@@ -148,6 +149,7 @@ import kotlin.math.roundToInt
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val isBenchmarkMode: Boolean by lazy { BenchmarkMode.isEnabled(applicationContext) }
+    private val feedback = DawnFeedbackController()
 
     /** Activity 注入 Runtime 本身不会解析 AppDatabase。 */
     @Inject
@@ -305,6 +307,7 @@ class MainActivity : ComponentActivity() {
                         reason = startupState.reason,
                         entryMode = startupState.entryMode,
                         runtime = databaseStartupRuntime,
+                        feedback = feedback,
                         onRestartRequired = { ControlledProcessRestarter.restart(this@MainActivity) }
                     )
                 }
