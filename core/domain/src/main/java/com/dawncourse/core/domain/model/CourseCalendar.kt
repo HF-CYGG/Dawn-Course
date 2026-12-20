@@ -3,6 +3,7 @@ package com.dawncourse.core.domain.model
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 
 /** 在闭区间内使用指定作息，空作息表示该日期待配置。 */
 data class DatedSectionTimes(
@@ -40,7 +41,15 @@ data class CourseCalendarPolicy(
     val datedSectionTimes: List<DatedSectionTimes> = emptyList(),
     val teachingDayOverrides: List<TeachingDayOverride> = emptyList(),
     val occurrenceOverrides: List<CourseOccurrenceOverride> = emptyList(),
-)
+    /** IANA 时区 ID。旧规则与未指定的学期继承调用者的设备时区。 */
+    val timeZoneId: String? = null,
+) {
+    /** 教学日期和开课时间使用同一时区解释。 */
+    fun resolveZone(deviceZoneId: ZoneId): ZoneId = timeZoneId?.let { id ->
+        require(id in ZoneId.getAvailableZoneIds()) { "学期时区必须为有效的 IANA 时区" }
+        ZoneId.of(id)
+    } ?: deviceZoneId
+}
 
 /** 日期规则在备份里的目标学期。 */
 data class SemesterCalendarPolicy(val semesterId: Long, val policy: CourseCalendarPolicy)
