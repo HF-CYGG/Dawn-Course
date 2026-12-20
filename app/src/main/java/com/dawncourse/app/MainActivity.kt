@@ -34,7 +34,6 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.enableEdgeToEdge
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.dawncourse.core.domain.model.AppThemeMode
 import com.dawncourse.core.ui.theme.DawnTheme
@@ -121,13 +120,6 @@ import androidx.compose.ui.platform.LocalView
 import android.os.Trace
 import java.util.concurrent.atomic.AtomicBoolean
 import com.dawncourse.core.domain.util.runSuspendCatching
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Warning
@@ -139,9 +131,6 @@ import com.dawncourse.core.ui.feedback.DawnFeedbackController
 import com.dawncourse.core.ui.feedback.DawnFeedbackHost
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.theme.DawnDesignTokens
-import com.dawncourse.core.ui.theme.DawnMotionTokens
-import com.dawncourse.core.ui.theme.LocalReducedMotion
-import kotlin.math.roundToInt
 
 /**
  * 应用程序主 Activity
@@ -686,24 +675,16 @@ class MainActivity : ComponentActivity() {
                             pendingWidgetCourse = null
                         }
                         // 仅实时导航图过渡，启动决策与快照立即切换。
-                        val reducedMotion = LocalReducedMotion.current
-                        NavHost(
-                            navController = navController,
-                            startDestination = "timetable",
-                            enterTransition = { liveNavEnter(reducedMotion, 0.18f, DawnMotionTokens.DURATION_PAGE_MS) },
-                            exitTransition = { liveNavExit(reducedMotion, -0.08f, 240, targetAlpha = 0.85f) },
-                            popEnterTransition = { liveNavEnter(reducedMotion, -0.08f, 240, initialAlpha = 0.85f) },
-                            popExitTransition = { liveNavExit(reducedMotion, 0.18f, DawnMotionTokens.DURATION_PAGE_MS) },
-                        ) {
+                        DawnLiveNavHost(navController) {
                             // 课程表主页面
-                            composable("timetable") {
+                            livePage("timetable") {
                                 val timetableViewModel = remember {
                                     databaseStartupRuntime.runWhileReady {
                                         ViewModelProvider(this@MainActivity)[TimetableViewModel::class.java].also {
                                             timetableActions = it
                                         }
                                     }
-                                } ?: return@composable
+                                } ?: return@livePage
                                 SideEffect { timetableViewModel.updateActiveTimetable(currentTimetableContext) }
                                 TimetableRoute(
                                     viewModel = timetableViewModel,
@@ -737,7 +718,7 @@ class MainActivity : ComponentActivity() {
                             }
                             
                             // 导入页面
-                            composable("import") {
+                            livePage("import") {
                                 ImportScreen(
                                     onImportSuccess = {
                                         // 导入成功后返回上一页
@@ -745,7 +726,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                             }
-                            composable(
+                            livePage(
                                 route = "shared_timetable/{requestId}",
                                 arguments = listOf(navArgument("requestId") { type = NavType.LongType }),
                             ) { entry ->
@@ -759,7 +740,7 @@ class MainActivity : ComponentActivity() {
                             }
 
                             // 设置页面
-                            composable("settings") { entry ->
+                            livePage("settings") { entry ->
                                 var hasWidgetInstances by remember { mutableStateOf<Boolean?>(null) }
                                 var showWidgetManualAddHint by rememberSaveable { mutableStateOf(false) }
                                 LaunchedEffect(entry) {
@@ -799,12 +780,12 @@ class MainActivity : ComponentActivity() {
                                     } == true,
                                 )
                             }
-                            composable("reminder_diagnostics") {
+                            livePage("reminder_diagnostics") {
                                 ReminderDiagnosticsRoute(onBack = { navController.popBackStack() })
                             }
 
                             // 独立多课表管理页面，feature 仅接收导航回调。
-                            composable("profile_manager") {
+                            livePage("profile_manager") {
                                 ProfileManagementScreen(
                                     onBackClick = { navController.popBackStack() },
                                     onImport = { profileId ->
@@ -814,7 +795,7 @@ class MainActivity : ComponentActivity() {
                             }
 
                             // 从课表管理进入时显式携带目标 Profile；导入 ViewModel 会在页面进入时冻结该落点。
-                            composable(
+                            livePage(
                                 route = "profile_import?targetProfileId={targetProfileId}",
                                 arguments = listOf(navArgument("targetProfileId") {
                                     type = NavType.LongType
@@ -830,7 +811,7 @@ class MainActivity : ComponentActivity() {
                             
 
                             // 正方自动同步页面（复用同一实现）
-                            composable("zf_sync") {
+                            livePage("zf_sync") {
                                 QidiAutoSyncScreen(
                                     onBackClick = { navController.popBackStack() },
                                     onFinish = { navController.popBackStack() },
@@ -840,7 +821,7 @@ class MainActivity : ComponentActivity() {
                             
                             // 课程编辑页面，支持添加新课程和编辑已有课程
                             // 使用可选参数 courseId，如果不传则默认为新建模式
-                            composable(
+                            livePage(
                                 route = "course_editor?courseId={courseId}&slotDay={slotDay}&slotWeek={slotWeek}&slotSection={slotSection}",
                                 arguments = listOf(navArgument("courseId") {
                                     type = NavType.StringType
@@ -1279,34 +1260,6 @@ private fun Modifier.onFirstStartupDraw(section: String, onDrawn: (() -> Unit)? 
             if (callback != null) view.post { callback?.invoke() }
         }
     }
-}
-
-/** 实时导航进入过渡，减弱动效时只使用固定时长的淡入。 */
-private fun liveNavEnter(
-    reducedMotion: Boolean,
-    offsetFraction: Float,
-    durationMillis: Int,
-    initialAlpha: Float = 0f,
-): EnterTransition {
-    if (reducedMotion) return fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
-    return slideInHorizontally(
-        animationSpec = tween(durationMillis, easing = DawnMotionTokens.EaseDrawer),
-        initialOffsetX = { (it * offsetFraction).roundToInt() },
-    ) + fadeIn(tween(durationMillis, easing = DawnMotionTokens.EaseDrawer), initialAlpha)
-}
-
-/** 实时导航退出过渡，返回时按进入路径的反方向移动。 */
-private fun liveNavExit(
-    reducedMotion: Boolean,
-    offsetFraction: Float,
-    durationMillis: Int,
-    targetAlpha: Float = 0f,
-): ExitTransition {
-    if (reducedMotion) return fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS))
-    return slideOutHorizontally(
-        animationSpec = tween(durationMillis, easing = DawnMotionTokens.EaseDrawer),
-        targetOffsetX = { (it * offsetFraction).roundToInt() },
-    ) + fadeOut(tween(durationMillis, easing = DawnMotionTokens.EaseDrawer), targetAlpha)
 }
 
 /** 根数据流失败时的最小安全界面；此处不创建任何导航或功能 ViewModel。 */

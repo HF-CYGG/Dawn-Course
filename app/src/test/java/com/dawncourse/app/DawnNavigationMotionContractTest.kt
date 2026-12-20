@@ -1,0 +1,76 @@
+package com.dawncourse.app
+
+import com.dawncourse.core.ui.theme.DawnPageTransitionType.MODAL_RISE
+import com.dawncourse.core.ui.theme.DawnPageTransitionType.SPATIAL_PUSH
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** 覆盖导航模板、实际模态路径及未知路由的安全回退。 */
+class DawnNavigationMotionContractTest {
+    @Test
+    fun successiveReturnsUseTheVeilOfEachAnimatedOutgoingPage() {
+        val importType = resolvePageTransitionType("profile_import?targetProfileId=12")
+        val profileType = resolvePageTransitionType("profile_manager")
+
+        assertEquals(LivePageVeil(0.34f, 260), livePageVeil(importType, popping = true))
+        assertEquals(LivePageVeil(0.28f, 280), livePageVeil(profileType, popping = true))
+        assertEquals(LivePageVeil(0.34f, 300), livePageVeil(importType, popping = false))
+        assertEquals(LivePageVeil(0.28f, 280), livePageVeil(profileType, popping = false))
+    }
+
+    @Test
+    fun modalTasksRiseForTemplatesAndConcreteRoutes() {
+        val destinations = listOf(
+            "import",
+            "profile_import",
+            "profile_import?targetProfileId={targetProfileId}",
+            "profile_import?targetProfileId=12",
+            "shared_timetable/{requestId}",
+            "shared_timetable/12",
+            "course_editor",
+            "course_editor?courseId={courseId}&slotDay={slotDay}&slotWeek={slotWeek}&slotSection={slotSection}",
+            "course_editor?slotDay=1&slotWeek=2&slotSection=3",
+        )
+        for (route in destinations) {
+            assertEquals(route, MODAL_RISE, resolvePageTransitionType(route))
+        }
+    }
+
+    @Test
+    fun ordinaryPagesPushIncludingEveryToolDestination() {
+        val destinations = listOf(
+            "timetable",
+            "settings",
+            "profile_manager",
+            "reminder_diagnostics",
+            "zf_sync?provider={provider}",
+            "dawn_tools",
+            "smart_alarm",
+            "transfer_hub?profileId={profileId}",
+            "collaborate_hub",
+            "availability_send",
+            "availability_receive",
+            "edu_sync_center",
+            "edu_notification/{runId}",
+            "edu_course/{profile}/{semester}/{course}",
+        )
+
+        for (route in destinations) {
+            assertEquals(route, SPATIAL_PUSH, resolvePageTransitionType(route))
+        }
+    }
+
+    @Test
+    fun incompleteInvalidAndUnknownPathsPush() {
+        val destinations = listOf(
+            null, "", " ", "import_legacy", "import/12", "course_editor/12", "unknown",
+            "shared_timetable", "shared_timetable/", "shared_timetable/abc", "shared_timetable/-1",
+            "shared_timetable/0", "shared_timetable/12/extra", "shared_timetable/{unregistered}",
+            "shared_timetable/9223372036854775808",
+        )
+
+        for (route in destinations) {
+            assertEquals(route, SPATIAL_PUSH, resolvePageTransitionType(route))
+        }
+    }
+}

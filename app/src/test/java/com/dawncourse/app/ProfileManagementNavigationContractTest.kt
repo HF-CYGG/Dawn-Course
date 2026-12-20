@@ -12,7 +12,7 @@ class ProfileManagementNavigationContractTest {
 
     @Test
     fun appRegistersIndependentProfileManagerRoute() {
-        assertTrue(mainActivity.contains("composable(\"profile_manager\")"))
+        assertTrue(mainActivity.contains("livePage(\"profile_manager\")"))
         assertTrue(mainActivity.contains("onOpenProfileManager ="))
         assertTrue(mainActivity.contains("ProfileManagementScreen("))
     }

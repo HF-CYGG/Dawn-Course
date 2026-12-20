@@ -20,7 +20,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -38,8 +40,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlin.math.roundToInt
+
+/** 根导航根据路由用途选择整屏过渡。 */
+enum class DawnPageTransitionType {
+    /** 层级页从逻辑末端整幅推入。 */
+    SPATIAL_PUSH,
+
+    /** 临时任务页从底部整幅升起。 */
+    MODAL_RISE,
+}
 
 /**
  * 全局减弱动画状态上下文
@@ -214,6 +227,77 @@ object DawnMotionTokens {
             sizeTransform = null,
         )
     }
+
+    /** 层级页推入和返回时长。 */
+    const val DURATION_PAGE_SNAPPY_MS = 280
+
+    /** 模态任务的进入时长。 */
+    const val DURATION_MODAL_ENTER_MS = 300
+
+    /** 模态任务的返回时长。 */
+    const val DURATION_MODAL_EXIT_MS = 260
+
+    /** 层级底页水平位移占页面宽度的比例。 */
+    const val PAGE_BG_PARALLAX_FRACTION = 0.20f
+
+    /** 层级底页退让后保留的缩放比例。 */
+    const val PAGE_BG_SCALE = 0.95f
+
+    /** 层级底页由导航容器绘制的黑色遮罩透明度。 */
+    const val PAGE_BG_SCRIM_ALPHA = 0.28f
+
+    /** 模态底页退让后保留的缩放比例。 */
+    const val PAGE_MODAL_BG_SCALE = 0.94f
+
+    /** 模态底页由导航容器绘制的黑色遮罩透明度。 */
+    const val PAGE_MODAL_BG_SCRIM_ALPHA = 0.34f
+
+    /** 普通层级页保持全不透明，从逻辑末端进入。 */
+    fun pagePushEnter(reducedMotion: Boolean, layoutDirection: LayoutDirection): EnterTransition =
+        if (reducedMotion) reducedEnter() else slideInHorizontally(pageTween(DURATION_PAGE_SNAPPY_MS)) {
+            it * layoutDirection.endDirection
+        }
+
+    /** 普通底页向逻辑起点退让。遮罩由持有页面层次的导航容器绘制。 */
+    fun pagePushExit(reducedMotion: Boolean, layoutDirection: LayoutDirection): ExitTransition =
+        if (reducedMotion) reducedExit() else {
+            slideOutHorizontally(pageTween(DURATION_PAGE_SNAPPY_MS)) {
+                (-it * PAGE_BG_PARALLAX_FRACTION * layoutDirection.endDirection).roundToInt()
+            } + scaleOut(pageTween(DURATION_PAGE_SNAPPY_MS), targetScale = PAGE_BG_SCALE)
+        }
+
+    /** 普通底页由退让位置恢复到原始几何。 */
+    fun pagePushPopEnter(reducedMotion: Boolean, layoutDirection: LayoutDirection): EnterTransition =
+        if (reducedMotion) reducedEnter() else {
+            slideInHorizontally(pageTween(DURATION_PAGE_SNAPPY_MS)) {
+                (-it * PAGE_BG_PARALLAX_FRACTION * layoutDirection.endDirection).roundToInt()
+            } + scaleIn(pageTween(DURATION_PAGE_SNAPPY_MS), initialScale = PAGE_BG_SCALE)
+        }
+
+    /** 当前层级页保持全不透明，向逻辑末端退出。 */
+    fun pagePushPopExit(reducedMotion: Boolean, layoutDirection: LayoutDirection): ExitTransition =
+        if (reducedMotion) reducedExit() else slideOutHorizontally(pageTween(DURATION_PAGE_SNAPPY_MS)) {
+            it * layoutDirection.endDirection
+        }
+
+    /** 模态任务页保持全不透明，从底部整幅进入。 */
+    fun pageModalEnter(reducedMotion: Boolean): EnterTransition =
+        if (reducedMotion) reducedEnter() else slideInVertically(pageTween(DURATION_MODAL_ENTER_MS)) { it }
+
+    /** 模态底页在原位缩进，遮罩由导航容器绘制。 */
+    fun pageModalExit(reducedMotion: Boolean): ExitTransition =
+        if (reducedMotion) reducedExit() else scaleOut(pageTween(DURATION_MODAL_ENTER_MS), targetScale = PAGE_MODAL_BG_SCALE)
+
+    /** 模态底页随任务页关闭恢复原始大小。 */
+    fun pageModalPopEnter(reducedMotion: Boolean): EnterTransition =
+        if (reducedMotion) reducedEnter() else scaleIn(pageTween(DURATION_MODAL_EXIT_MS), initialScale = PAGE_MODAL_BG_SCALE)
+
+    /** 模态任务页保持全不透明，向底部整幅退出。 */
+    fun pageModalPopExit(reducedMotion: Boolean): ExitTransition =
+        if (reducedMotion) reducedExit() else slideOutVertically(pageTween(DURATION_MODAL_EXIT_MS)) { it }
+
+    private val LayoutDirection.endDirection: Int
+        get() = if (this == LayoutDirection.Ltr) 1 else -1
 
     private fun <T> pageTween(duration: Int): FiniteAnimationSpec<T> = tween(duration, easing = EaseOutStrong)
     private fun reducedEnter(): EnterTransition = fadeIn(tween(DURATION_REDUCED_MS))
