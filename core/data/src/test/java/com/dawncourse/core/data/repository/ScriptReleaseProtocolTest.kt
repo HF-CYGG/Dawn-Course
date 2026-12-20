@@ -5,6 +5,7 @@ import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 import com.dawncourse.core.domain.model.SchoolCatalogMode
 import com.dawncourse.core.domain.model.SchoolCatalogScriptPin
 import com.dawncourse.core.domain.model.SchoolCatalogStatus
+import com.dawncourse.core.domain.repository.ScriptFetchResult
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -212,6 +213,41 @@ class ScriptReleaseProtocolTest {
     }
 
     @Test
+    fun `缓存重用同一个 release 时终态来自当时选中的签名发布周期`() {
+        val manifest = document("manifest")
+        val record = manifest.getAsJsonArray("scripts")[0].asJsonObject
+        val oldCycle = "2026-12-20T11:59:59.123456Z"
+        val newCycle = "2026-12-20T11:59:59.123457Z"
+        fun select(cycle: String): RemoteScriptDescriptor {
+            record.addProperty("publicationId", cycle)
+            val signed = signDocument(manifest, ScriptSignedDocument.MANIFEST)
+            val verified = requireNotNull(verifyScriptDocument(signed.toString(), ScriptSignedDocument.MANIFEST, ephemeralRsa))
+            return descriptor(verified.getAsJsonArray("scripts")[0].asJsonObject)
+        }
+        val oldDescriptor = select(oldCycle)
+        val bundle = document("bundle")
+        val cache = ScriptReleaseCache(temporaryFolder.newFolder())
+        val original = requireNotNull(verifyScopedParserBundle(
+            bundle.toString(), rsa, { error("向量为紧凑格式") }, ::bundledCommonUtils,
+        ) { matchesPinnedBundle(it, oldDescriptor) })
+        cache.stage(original)
+        assertTrue(cache.activate(original.scriptKey, original.releaseId))
+        val reused = requireNotNull(cache.readActive(original.scriptKey))
+        val oldAttempt = reused.toPreparedParserResult(oldDescriptor, "release_active")
+        val newAttempt = reused.toPreparedParserResult(select(newCycle), "release_active")
+        val attemptId = "11111111-1111-4111-8111-111111111111"
+        fun payload(result: ScriptFetchResult) =
+            requireNotNull(scriptActivationEventPayload(result, "parse_succeeded", "", attemptId))
+        assertEquals(oldCycle, payload(oldAttempt).get("publicationId").asString)
+        assertEquals(newCycle, payload(newAttempt).get("publicationId").asString)
+        assertEquals(attemptId, payload(oldAttempt).get("attemptId").asString)
+        assertEquals(oldAttempt.releaseId, payload(newAttempt).get("releaseId").asString)
+        assertEquals(oldDescriptor.sha256, payload(oldAttempt).get("scriptSha256").asString)
+        assertNull(scriptActivationEventPayload(oldAttempt.copy(publicationId = null), "parse_succeeded", "", attemptId))
+        assertNull(scriptActivationEventPayload(oldAttempt.copy(source = "catalog_pin"), "parse_succeeded", "", attemptId))
+    }
+
+    @Test
     fun `签名 active 元数据损坏时以同 release 重建并保留可信 previous stable`() {
         val root = temporaryFolder.newFolder()
         val cache = ScriptReleaseCache(root)
@@ -405,6 +441,7 @@ class ScriptReleaseProtocolTest {
             scopeKind = get("scopeKind").asString,
             scopeId = get("scopeId").asString,
             schoolSystemType = get("schoolSystemType").asString,
+            publicationId = get("publicationId")?.asString,
         )
     }
 

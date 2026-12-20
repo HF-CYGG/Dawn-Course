@@ -17,7 +17,6 @@ import java.util.Base64
 internal const val SCRIPT_BUNDLE_CONTENT_BYTES = 512 * 1024
 internal const val SCRIPT_BUNDLE_DOCUMENT_BYTES = SCRIPT_BUNDLE_CONTENT_BYTES * 4
 internal const val COMMON_PARSER_UTILS_NAME = "common_parser_utils.js"
-
 private const val COMMON_PARSER_UTILS_KEY = "parser/parsers/common_parser_utils.js/global/"
 private val dependencyScopeFields = setOf("scriptKey", "scopeKind", "scopeId", "schoolSystemType", "targetType")
 
@@ -89,7 +88,7 @@ internal fun matchesPinnedBundle(payload: JsonObject, descriptor: RemoteScriptDe
         artifact.string("alg") == "rsa-sha256" && payload.get("dependencies") is JsonArray
 }
 
-/** 通用解析只接受与当前教务系统一致的显式系统轨道和随包工具依赖。 */
+/** 通用解析只接受与当前教务系统一致的显式系统轨道与批准的共用工具。 */
 internal fun isSystemParserDescriptor(descriptor: RemoteScriptDescriptor, system: String): Boolean =
     system.isNotBlank() && system != "UNKNOWN" && descriptor.category == "parsers" &&
         descriptor.targetType == "parser" && descriptor.scopeKind == "system" &&
@@ -169,6 +168,7 @@ internal fun verifyStaticCatalogBundle(
     return ScriptFetchResult(
         content = verified.content, fromCloud = true, source = "catalog_pin", releaseId = release,
         scriptKey = pin.scriptKey, scopeKind = "school", scopeId = scope, schoolSystemType = system, version = version,
+        sha256 = pin.sha256,
     )
 }
 
@@ -223,6 +223,41 @@ private fun JsonObject.isOfficialParserDependency(): Boolean =
     string("scriptKey") == COMMON_PARSER_UTILS_KEY && string("scopeKind") == "global" &&
         string("scopeId") == "" && string("schoolSystemType") == "UNKNOWN" &&
         (!has("targetType") || string("targetType") == "parser")
+
+/** 缓存只保存不可变包，发布周期来自本次选择时验过签的 manifest。 */
+internal fun CachedScriptRelease.toPreparedParserResult(descriptor: RemoteScriptDescriptor, source: String): ScriptFetchResult =
+    ScriptFetchResult(
+        content, source == "release_staging", source, releaseId, scriptKey,
+        scopeKind = descriptor.scopeKind, scopeId = descriptor.scopeId,
+        schoolSystemType = descriptor.schoolSystemType, version = descriptor.version,
+        pendingActivation = source == "release_staging", dependencyContents = dependencies,
+        sha256 = descriptor.sha256, publicationId = descriptor.publicationId,
+    )
+
+/** 终态上报使用执行快照携带的周期。旧 manifest 仍可用于解析。 */
+internal fun scriptActivationEventPayload(
+    result: ScriptFetchResult,
+    eventType: String,
+    safeErrorCode: String,
+    attemptId: String?,
+): JsonObject? {
+    if (result.releaseId.isBlank()) return null
+    val payload = JsonObject().apply {
+        addProperty("releaseId", result.releaseId)
+        addProperty("schoolId", result.scopeId.takeIf { result.scopeKind == "school" }.orEmpty())
+        addProperty("schoolSystemType", result.schoolSystemType)
+        addProperty("eventType", eventType)
+        addProperty("errorCode", safeErrorCode)
+    }
+    if (attemptId != null) {
+        val selectedPublication = result.publicationId?.takeIf(String::isNotBlank) ?: return null
+        if (result.sha256.isBlank() || result.source == "catalog_pin") return null
+        payload.addProperty("attemptId", attemptId)
+        payload.addProperty("scriptSha256", result.sha256.lowercase(java.util.Locale.ROOT))
+        payload.addProperty("publicationId", selectedPublication)
+    }
+    return payload
+}
 
 private fun JsonObject.verifyArtifact(rsa: ScriptRsaSignature): String? {
     val content = string("content")?.takeIf { it.isNotBlank() } ?: return null
