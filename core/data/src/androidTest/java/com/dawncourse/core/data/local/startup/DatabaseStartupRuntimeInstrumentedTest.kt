@@ -158,13 +158,16 @@ class DatabaseStartupRuntimeInstrumentedTest {
         reopened.requireReadyDatabase().close()
     }
 
-    private fun newRuntime(): DatabaseStartupRuntime = DatabaseStartupRuntime(
-        context = context,
-        settingsRepository = SettingsRepositoryImpl(context),
-        activeProfileSelectionStore = ActiveProfileSelectionStore(context.settingsDataStore),
-        backupRecoveryRequiredStore = BackupRecoveryRequiredStore(context),
-        mutationGate = OperationalDataMutationGate(),
-    )
+    private fun newRuntime(): DatabaseStartupRuntime {
+        val gate = OperationalDataMutationGate()
+        return DatabaseStartupRuntime(
+            context = context,
+            settingsRepository = SettingsRepositoryImpl(context, context.settingsDataStore, gate),
+            activeProfileSelectionStore = ActiveProfileSelectionStore(context.settingsDataStore),
+            backupRecoveryRequiredStore = BackupRecoveryRequiredStore(context),
+            mutationGate = gate,
+        )
+    }
 
     private suspend fun awaitTerminal(runtime: DatabaseStartupRuntime): DatabaseRuntimeState =
         withTimeout(30_000L) {

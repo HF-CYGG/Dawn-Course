@@ -4,6 +4,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 进程内所有 Operational Model 写入共用的线性化门。
@@ -14,6 +15,7 @@ import kotlinx.coroutines.sync.Mutex
 @Singleton
 class OperationalDataMutationGate @Inject constructor() {
     private val mutex = Mutex()
+    private val profileMutex = Mutex()
     private val permanentlyBlocked = AtomicBoolean(false)
 
     /** 取得独占 lease；已永久关闭时绝不允许进入业务写入。 */
@@ -43,6 +45,17 @@ class OperationalDataMutationGate @Inject constructor() {
             lease.release()
         }
     }
+
+    /** 设置 DataStore 与业务领取按同一把锁排序。Room 已隔离时仍可恢复或补偿设置。 */
+    internal suspend fun <T> withSettingsCommit(block: suspend () -> T): T = mutex.withLock { block() }
+
+    /** 遵循业务门禁、课表写入锁、Room 的唯一顺序。 */
+    internal suspend fun <T> withProfileMutation(block: suspend () -> T): T =
+        withMutation { withProfileLockHeldByMutation(block) }
+
+    /** 已持有业务门禁 lease 的恢复和复合提交使用同一课表锁。 */
+    internal suspend fun <T> withProfileLockHeldByMutation(block: suspend () -> T): T =
+        profileMutex.withLock { block() }
 
     /** 只允许持有者在释放前调用的独占 lease。 */
     internal class Lease internal constructor(

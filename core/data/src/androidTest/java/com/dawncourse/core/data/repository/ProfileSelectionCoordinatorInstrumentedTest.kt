@@ -9,6 +9,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dawncourse.core.data.local.AppDatabase
+import com.dawncourse.core.data.local.ScheduleChangeTracking
 import com.dawncourse.core.data.local.entity.CourseEntity
 import com.dawncourse.core.data.local.entity.toDomain
 import com.dawncourse.core.data.local.entity.SemesterEntity
@@ -79,12 +80,23 @@ class ProfileSelectionCoordinatorInstrumentedTest {
     private lateinit var mutationGate: OperationalDataMutationGate
     private lateinit var repairTransactionRunner: CountingProfileSelectionRepairTransactionRunner
     private lateinit var settingsRepository: SettingsRepository
+    private lateinit var persistedSettings: SettingsRepositoryImpl
     private lateinit var startupSnapshotRuntime: StartupSnapshotRuntime
 
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        settingsRepository = object : SettingsRepository by SettingsRepositoryImpl(context) {
+        database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .addCallback(ScheduleChangeTracking.onCreate)
+            .build()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        preferencesFile = File(context.cacheDir, "profile-selection-${UUID.randomUUID()}.preferences_pb")
+        val delegate = PreferenceDataStoreFactory.create(scope = scope) { preferencesFile }
+        failingDataStore = WriteThenThrowDataStore(delegate)
+        mutationGate = OperationalDataMutationGate()
+        persistedSettings = SettingsRepositoryImpl(context, failingDataStore, mutationGate)
+        settingsRepository = object : SettingsRepository by persistedSettings {
             override val settings = MutableStateFlow(AppSettings(sectionTimes = listOf(SectionTime("07:00", "08:00"))))
             override val selectedSemesterId = MutableStateFlow<Long?>(null)
 
@@ -97,13 +109,6 @@ class ProfileSelectionCoordinatorInstrumentedTest {
                 settings.value = settings.value.copy(sectionTimes = times)
             }
         }
-        database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        preferencesFile = File(context.cacheDir, "profile-selection-${UUID.randomUUID()}.preferences_pb")
-        val delegate = PreferenceDataStoreFactory.create(scope = scope) { preferencesFile }
-        failingDataStore = WriteThenThrowDataStore(delegate)
         activeStore = ActiveProfileSelectionStore(failingDataStore)
         startupSnapshotRuntime = scheduleMutationTestRuntime(activeStore)
         repairTransactionRunner = CountingProfileSelectionRepairTransactionRunner(database)
@@ -116,7 +121,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             activeSelectionStore = activeStore,
             legacySemesterSelectionStore = SemesterSelectionStore(failingDataStore),
             credentialsRepository = FakeCredentialsRepository(),
-            mutationGate = OperationalDataMutationGate().also { mutationGate = it },
+            mutationGate = mutationGate,
             startupSnapshotRuntime = startupSnapshotRuntime,
             repairTransactionRunner = repairTransactionRunner,
         )

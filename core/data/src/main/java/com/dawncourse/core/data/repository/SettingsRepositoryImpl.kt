@@ -20,13 +20,18 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.dawncourse.core.domain.model.AppFontStyle
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.DividerType
+import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
 import com.dawncourse.core.domain.repository.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -49,11 +54,10 @@ internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDat
  */
 @Singleton
 class SettingsRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val dataStore: DataStore<Preferences>,
+    private val mutationGate: OperationalDataMutationGate,
 ) : SettingsRepository {
-
-    /** DataStore 实例 */
-    private val dataStore = context.settingsDataStore
 
     /**
      * DataStore Key 集合
@@ -186,18 +190,7 @@ class SettingsRepositoryImpl @Inject constructor(
         val maxDailySections = preferences[PreferencesKeys.MAX_DAILY_SECTIONS] ?: 12
         val defaultCourseDuration = preferences[PreferencesKeys.DEFAULT_COURSE_DURATION] ?: 2
         
-        // 节次时间序列化解析：start,end|start,end
-        val sectionTimesString = preferences[PreferencesKeys.SECTION_TIMES] ?: ""
-        val sectionTimes = if (sectionTimesString.isNotEmpty()) {
-            sectionTimesString.split("|").mapNotNull { pair ->
-                val parts = pair.split(",")
-                if (parts.size == 2) {
-                    com.dawncourse.core.domain.model.SectionTime(parts[0], parts[1])
-                } else null
-            }
-        } else {
-            emptyList()
-        }
+        val sectionTimes = preferences.readSectionTimes()
 
         // 视觉与显示相关设置读取
         val cardCornerRadius = preferences[PreferencesKeys.CARD_CORNER_RADIUS] ?: AppSettings.DEFAULT_CARD_CORNER_RADIUS
@@ -389,12 +382,21 @@ class SettingsRepositoryImpl @Inject constructor(
     /**
      * 设置节次时间并序列化存储
      */
-    override suspend fun setSectionTimes(times: List<com.dawncourse.core.domain.model.SectionTime>) {
-        dataStore.edit { preferences ->
-            val serialized = times.joinToString("|") { "${it.startTime},${it.endTime}" }
-            preferences[PreferencesKeys.SECTION_TIMES] = serialized
+    override suspend fun setSectionTimes(times: List<SectionTime>) {
+        val serialized = times.joinToString("|") { "${it.startTime},${it.endTime}" }
+        mutationGate.withSettingsCommit {
+            commitSettings { it[PreferencesKeys.SECTION_TIMES] = serialized }
         }
     }
+
+    /** 领取方已持有业务门禁。直接读已提交的作息，保留 DataStore 故障。 */
+    internal suspend fun readCommittedSectionTimes(): List<SectionTime> = dataStore.data.first().readSectionTimes()
+
+    private fun Preferences.readSectionTimes(): List<SectionTime> =
+        this[PreferencesKeys.SECTION_TIMES].orEmpty().split('|').mapNotNull { pair ->
+            val parts = pair.split(',')
+            if (parts.size == 2) SectionTime(parts[0], parts[1]) else null
+        }
 
     /**
      * 设置课程卡片圆角半径
@@ -477,9 +479,11 @@ class SettingsRepositoryImpl @Inject constructor(
      * 清空所有设置
      */
     override suspend fun clearAllSettings() {
-        dataStore.edit { preferences ->
-            SemesterSelectionStore.preserveSelection(preferences) {
-                clear()
+        mutationGate.withSettingsCommit {
+            commitSettings { preferences ->
+                SemesterSelectionStore.preserveSelection(preferences) {
+                    clear()
+                }
             }
         }
     }
@@ -633,9 +637,11 @@ class SettingsRepositoryImpl @Inject constructor(
      * 用于云端恢复场景，一次性写入所有字段。
      */
     override suspend fun setAllSettings(settings: AppSettings) {
-        dataStore.edit { preferences ->
-            SemesterSelectionStore.preserveSelection(preferences) {
-                writeAllSettings(settings)
+        mutationGate.withSettingsCommit {
+            commitSettings { preferences ->
+                SemesterSelectionStore.preserveSelection(preferences) {
+                    writeAllSettings(settings)
+                }
             }
         }
     }
@@ -653,6 +659,13 @@ class SettingsRepositoryImpl @Inject constructor(
             preferences[SemesterSelectionStore.SELECTED_SEMESTER_ID_KEY] =
                 selectedSemesterId ?: SemesterSelectionStore.NO_SELECTION_ID
         }
+    }
+
+    /** 写入一旦交给 DataStore，等待其提交回执后才允许释放门禁。 */
+    private suspend fun commitSettings(change: (MutablePreferences) -> Unit) {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) { dataStore.edit { change(it) } }
+        currentCoroutineContext().ensureActive()
     }
 
     /** 将完整设置写入当前 MutablePreferences；调用方决定是否保留或覆盖选择键。 */
