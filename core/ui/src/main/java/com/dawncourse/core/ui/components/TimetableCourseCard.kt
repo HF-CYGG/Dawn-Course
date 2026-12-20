@@ -83,12 +83,6 @@ fun TimetableCourseCard(
             // 有壁纸时抬升非本周卡片底色不透明度，避免与文字透明叠加导致难以辨认。
             colorScheme.surface.copy(alpha = 0.78f)
         } else {
-    val effectiveSurface = if (isWallpaperSet && wallpaperContrast != Color.Unspecified) {
-        // 按壁纸采样对比度推导真实底层明暗，防止主题 surface 在合成校验时反向否定壁纸文字色。
-        if (wallpaperContrast.luminance() >= 0.5f) Color(0xFF141416) else Color.White
-    } else {
-        colorScheme.surface
-    }
             colorScheme.surfaceContainerHighest.copy(alpha = 0.50f)
         }
     }
@@ -100,6 +94,12 @@ fun TimetableCourseCard(
         else -> 0.58f
     }
     val wallpaperContrast = LocalWallpaperContrastColor.current
+    val effectiveSurface = if (isWallpaperSet && wallpaperContrast != Color.Unspecified) {
+        // 按壁纸采样对比度推导真实底层明暗，防止主题 surface 在合成校验时反向否定壁纸文字色。
+        if (wallpaperContrast.luminance() >= 0.5f) Color(0xFF141416) else Color.White
+    } else {
+        colorScheme.surface
+    }
     val preferredTextColor = if (isCurrentWeek) {
         if (isWallpaperSet && settings.cardAlpha < 0.45f && wallpaperContrast != Color.Unspecified) {
             wallpaperContrast
