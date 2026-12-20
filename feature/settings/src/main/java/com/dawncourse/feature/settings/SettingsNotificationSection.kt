@@ -25,12 +25,20 @@ internal fun SettingsNotificationSection(
     onOpenReminderDiagnostics: (() -> Unit)?,
     onOpenExactAlarmSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onOpenSmartAlarm: (() -> Unit)? = null,
 ) {
     val currentSettings = rememberUpdatedState(settings)
     val reminderDraft = remember { SettingsSliderDraft(wholeNumbers = true) }
     reminderDraft.ObservePersistedValue { currentSettings.value.reminderMinutes.toFloat() }
     val minutesFormat = stringResource(R.string.settings_minutes)
     PreferenceCategory(title = stringResource(R.string.settings_notification_preferences)) {
+        if (onOpenSmartAlarm != null) SettingRow(
+            title = stringResource(R.string.next_alarm_title),
+            icon = { Icon(Icons.Default.Alarm, null) },
+            onClick = onOpenSmartAlarm,
+            showArrow = true,
+            showDivider = true,
+        )
         SwitchSetting(
             title = stringResource(R.string.settings_class_reminder),
             description = stringResource(R.string.settings_reminder_desc, settings.reminderMinutes),

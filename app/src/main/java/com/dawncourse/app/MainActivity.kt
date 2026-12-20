@@ -1083,6 +1083,9 @@ class MainActivity : ComponentActivity() {
                                     onOpenReminderDiagnostics = {
                                         navController.navigate("reminder_diagnostics")
                                     },
+                                    onOpenTransfer = { navController.navigate("transfer_hub") },
+                                    onOpenCollaboration = { navController.navigate("collaborate_hub") },
+                                    onOpenSmartAlarm = { navController.navigate("smart_alarm") },
                                     onOpenEduSync = { navController.navigate("edu_sync_center?fromSyncBackup=true") },
                                     eduPendingReview = verifiedReview,
                                     hasAvailableUpdate = verifiedAvailableUpdate?.let { info ->

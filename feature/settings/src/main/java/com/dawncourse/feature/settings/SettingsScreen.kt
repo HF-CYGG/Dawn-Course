@@ -155,6 +155,9 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
     onOpenReminderDiagnostics: (() -> Unit)? = null,
     hasAvailableUpdate: Boolean,
+    onOpenTransfer: (() -> Unit)? = null,
+    onOpenCollaboration: (() -> Unit)? = null,
+    onOpenSmartAlarm: (() -> Unit)? = null,
     onOpenEduSync: (() -> Unit)? = null,
     onRefreshWidget: (() -> Unit)? = null,
     onConfigureWidget: (() -> Unit)? = null,
@@ -851,6 +854,9 @@ fun SettingsScreen(
                                                 versionName = versionName,
                                                 hasAvailableUpdate = hasAvailableUpdate,
                                                 onOpenProfileManager = guard(onOpenProfileManager),
+                                                onOpenTransfer = onOpenTransfer?.let { guard(it) },
+                                                onOpenCollaboration = onOpenCollaboration?.let { guard(it) },
+                                                onOpenSmartAlarm = onOpenSmartAlarm?.let { guard(it) },
                                                 onOpenPage = { if (ownsPage()) navigateToPage(it) },
                                             )
                                         }
@@ -967,6 +973,7 @@ fun SettingsScreen(
                                                 onSetCourseStatusNotification = { if (ownsPage()) setCourseStatusNotification(it) },
                                                 onRequestAutoMutePermission = guard { dialogState = SettingsDialogState.Permission },
                                                 onOpenReminderDiagnostics = onOpenReminderDiagnostics?.let { guard(it) },
+                                                onOpenSmartAlarm = onOpenSmartAlarm?.let { guard(it) },
                                                 onOpenExactAlarmSettings = guard {
                                                     openExternal(
                                                         Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")),
@@ -1345,6 +1352,9 @@ private fun SettingsHome(
     hasAvailableUpdate: Boolean,
     onOpenProfileManager: () -> Unit,
     onOpenPage: (SettingsPage) -> Unit,
+    onOpenTransfer: (() -> Unit)?,
+    onOpenCollaboration: (() -> Unit)?,
+    onOpenSmartAlarm: (() -> Unit)?,
 ) {
     val needsNotificationCheck = !scheduleReliabilityAvailability.exactAlarmAvailable ||
         (settings.enableAutoMute && autoMuteDndCapability.shouldRequestPolicyAccess)
@@ -1379,6 +1389,30 @@ private fun SettingsHome(
                 { SettingsHealthPill(available = false, checkLabel = true) }
             } else null,
         )
+    }
+    if (onOpenTransfer != null || onOpenCollaboration != null || onOpenSmartAlarm != null) {
+        PreferenceCategory(title = stringResource(R.string.next_tools_group)) {
+            if (onOpenTransfer != null) SettingsCategoryEntryRow(
+                title = stringResource(R.string.next_transfer_title),
+                icon = { Icon(Icons.Default.Share, null) },
+                tone = SettingsIconTone.Data,
+                onClick = onOpenTransfer,
+                showDivider = onOpenCollaboration != null || onOpenSmartAlarm != null,
+            )
+            if (onOpenCollaboration != null) SettingsCategoryEntryRow(
+                title = stringResource(R.string.next_availability_title),
+                icon = { Icon(Icons.Default.Groups, null) },
+                tone = SettingsIconTone.Appearance,
+                onClick = onOpenCollaboration,
+                showDivider = onOpenSmartAlarm != null,
+            )
+            if (onOpenSmartAlarm != null) SettingsCategoryEntryRow(
+                title = stringResource(R.string.next_alarm_title),
+                icon = { Icon(Icons.Default.Alarm, null) },
+                tone = SettingsIconTone.Notification,
+                onClick = onOpenSmartAlarm,
+            )
+        }
     }
     PreferenceCategory(title = stringResource(R.string.settings_home_data_group)) {
         SettingsCategoryEntryRow(
