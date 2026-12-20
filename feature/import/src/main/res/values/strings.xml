@@ -139,4 +139,6 @@
     <string name="import_v2_export_write_error">保存失败，请重试</string>
     <string name="import_v2_no_data">未识别到课程数据。请确认已登录教务系统、已打开个人课表，并等待页面加载完成。</string>
     <string name="import_v2_file_picker_error">无法打开课表文件选择器</string>
+    <string name="import_v2_course_details">课程详情</string>
+    <string name="import_v2_course_span_format">%1$d-%2$d周 %3$d-%4$d节</string>
 </resources>

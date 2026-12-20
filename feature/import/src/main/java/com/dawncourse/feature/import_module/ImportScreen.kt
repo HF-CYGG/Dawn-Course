@@ -2,6 +2,7 @@
 
 package com.dawncourse.feature.import_module
 
+import androidx.compose.ui.graphics.graphicsLayer
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.content.Intent
@@ -571,7 +572,7 @@ private fun ParsedCourseList(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "课程详情",
+                text = stringResource(R.string.import_v2_course_details),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(start = 16.dp)
@@ -581,7 +582,7 @@ private fun ParsedCourseList(
                 modifier = Modifier.padding(end = 8.dp)
             ) {
                 Text(
-                    text = if (expanded) "收起" else "展开全部",
+                    text = stringResource(if (expanded) R.string.import_v2_collapse else R.string.import_v2_show_all),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -603,19 +604,16 @@ private fun ParsedCourseList(
                 // 始终显示前 3 项
                 courses.take(3).forEachIndexed { index, course ->
                     ParsedCourseItem(course = course, onDelete = { onDelete(index) })
-                    if (index < courses.size - 1 && (index < 2 || expanded)) {
+                    if (index < courses.size - 1 && index < 2) {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
                     }
                 }
 
                 // 展开后显示剩余项
                 if (courses.size > 3) {
-                    AnimatedVisibility(
-                        visible = expanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
+                    DawnUnfold(expanded = expanded) {
                         Column {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
                             courses.drop(3).forEachIndexed { index, course ->
                                 // index 从 0 开始，所以实际索引是 index + 3
                                 ParsedCourseItem(course = course, onDelete = { onDelete(index + 3) })
@@ -664,7 +662,13 @@ private fun ParsedCourseItem(
             }
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "${course.startWeek}-${course.endWeek}周 ${course.startSection}-${course.endSection}节",
+                text = stringResource(
+                    R.string.import_v2_course_span_format,
+                    course.startWeek,
+                    course.endWeek,
+                    course.startSection,
+                    course.endSection,
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -672,7 +676,7 @@ private fun ParsedCourseItem(
         IconButton(onClick = onDelete) {
             Icon(
                 Icons.Default.Delete,
-                contentDescription = "删除",
+                contentDescription = stringResource(R.string.import_v2_delete_course),
                 tint = MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
                 modifier = Modifier.size(20.dp)
             )
@@ -2789,9 +2793,10 @@ private fun ImportDestinationSection(
     val profileNameCounts = remember(uiState.profileTargets) {
         uiState.profileTargets.groupingBy { it.profileName }.eachCount()
     }
+    val hint = if (uiState.reviewAllowsReplace) R.string.import_destination_hint else R.string.import_zhengfang_v9_merge_only
     DawnSectionCard(title = stringResource(R.string.import_destination_title)) {
         Text(
-            stringResource(if (uiState.reviewAllowsReplace) R.string.import_destination_hint else R.string.import_zhengfang_v9_merge_only),
+            stringResource(hint),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -3133,7 +3138,7 @@ fun InfoPill(text: String) {
 
 /** 配置和作息预览共用一张卡片，保留日期与节次的确认入口。 */
 @Composable
-fun ConfigSection(
+private fun ConfigSection(
     uiState: ImportUiState,
     isExpanded: Boolean,
     visible: Boolean,
@@ -3148,7 +3153,7 @@ fun ConfigSection(
     val reducedMotion = LocalReducedMotion.current
     val rotation by animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
-        animationSpec = if (reducedMotion) snap() else DawnMotionTokens.snappySpring(),
+        animationSpec = if (reducedMotion) snap() else DawnMotionTokens.unfoldSpring(),
         label = "importConfigExpand",
     )
     val locale = LocalConfiguration.current.locales[0]
@@ -3200,9 +3205,9 @@ fun ConfigSection(
                     color = scheme.onSurfaceVariant,
                 )
             }
-            Icon(Icons.Default.ExpandMore, null, modifier = Modifier.rotate(rotation))
+            Icon(Icons.Default.ExpandMore, null, modifier = Modifier.graphicsLayer { rotationZ = rotation })
         }
-        ImportVisibility(visible = isExpanded) {
+        DawnUnfold(expanded = isExpanded) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HorizontalDivider(color = surfaces.divider)
                 OutlinedButton(
