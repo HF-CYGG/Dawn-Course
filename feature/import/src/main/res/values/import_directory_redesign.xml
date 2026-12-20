@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="directory_search_hint">校名、别名或网址</string>
+    <string name="directory_recent">最近使用</string>
+    <string name="directory_no_match">未找到“%1$s”</string>
+    <string name="directory_try_generic">可直接尝试通用教务解析</string>
+    <string name="directory_index_label">学校字母索引</string>
+    <string name="directory_index_jump">按字母跳转</string>
+</resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="directory_search_hint">School name, alias or URL</string>
+    <string name="directory_recent">Recently used</string>
+    <string name="directory_no_match">No results for “%1$s”</string>
+    <string name="directory_try_generic">Try a generic academic system</string>
+    <string name="directory_index_label">School alphabet index</string>
+    <string name="directory_index_jump">Jump by letter</string>
+</resources>

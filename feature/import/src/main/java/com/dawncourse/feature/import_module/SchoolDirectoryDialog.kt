@@ -1,5 +1,34 @@
 package com.dawncourse.feature.import_module
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.focusable
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntSize
+import com.dawncourse.core.ui.components.AnimatedDropdownMenu
+import com.dawncourse.core.ui.components.dawnSettingsClickable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import android.icu.text.AlphabeticIndex
 import android.icu.util.ULocale
 import androidx.activity.compose.BackHandler
@@ -89,6 +118,11 @@ internal data class SchoolDirectoryGroup(val letter: String, val schools: List<S
 /** 数字开头和没有字母索引的校名放在最后一组。 */
 private const val OTHER_SCHOOL_GROUP = "#"
 
+private val DirectoryIndexTouchSize = 48.dp
+private val DirectoryIndexLabelWidth = 20.dp
+private val DirectoryIndexBubbleSize = 40.dp
+private const val DIRECTORY_INDEX_FEEDBACK_MS = 600L
+
 /** 使用同一套简体中文拼音规则分组与排序，复用不可变 ICU 索引。 */
 private object SchoolDirectoryPinyin {
     private val alphabet = AlphabeticIndex<Unit>(ULocale("zh_Hans_CN@collation=pinyin"))
@@ -138,6 +172,23 @@ internal fun searchDirectorySchools(catalog: SchoolCatalogSnapshot?, query: Stri
     }
 }
 
+/** 仅过滤已按拼音排好序的分组列表，避免输入搜索词时重复调用 ICU 排序器。 */
+internal fun filterDirectoryGroups(
+    groups: List<SchoolDirectoryGroup>,
+    schoolUrls: Map<String, List<String>>,
+    query: String,
+): List<SchoolDirectoryGroup> {
+    val terms = query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
+    if (terms.isEmpty()) return groups
+    return groups.mapNotNull { group ->
+        val matched = group.schools.filter { school ->
+            val fields = school.aliases + school.name + schoolUrls[school.id].orEmpty()
+            terms.all { term -> fields.any { it.contains(term, ignoreCase = true) } }
+        }
+        matched.takeIf { it.isNotEmpty() }?.let { SchoolDirectoryGroup(group.letter, it) }
+    }
+}
+
 /** 搜索学校后选择具体校区和身份，保留目录列表的滚动位置。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -150,14 +201,29 @@ internal fun SchoolDirectoryDialog(
     onFile: (String) -> Unit,
     onGenericFile: () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var selectedSchoolId by remember { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedSchoolId by rememberSaveable { mutableStateOf<String?>(null) }
     // 学校列表只使用这一份状态，切到适配器时不重新创建，也不把适配器位置写入学校列表。
     val schoolListState = rememberLazyListState()
     val catalog = state.schoolCatalog
     val latestCatalog by rememberUpdatedState(catalog)
-    val groups = remember(catalog, query) { groupDirectorySchools(searchDirectorySchools(catalog, query)) }
+    val allGroups = remember(catalog) { groupDirectorySchools(catalog?.schools.orEmpty()) }
+    val schoolUrls = remember(catalog) {
+        catalog?.adapters.orEmpty()
+            .groupBy({ it.schoolId }, { it.loginUrl })
+            .mapValues { (_, urls) -> urls.filterNotNull() }
+    }
+    val groups = remember(allGroups, schoolUrls, query) {
+        filterDirectoryGroups(allGroups, schoolUrls, query)
+    }
     val groupIndices = remember(groups) { directoryGroupHeaderIndices(groups) }
+    var previousQuery by rememberSaveable { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (query != previousQuery) {
+            previousQuery = query
+            schoolListState.scrollToItem(0)
+        }
+    }
     val selectedSchool = catalog?.schools?.firstOrNull { it.id == selectedSchoolId }
     // 同一过渡驱动标题、返回和正文；目录刷新同一个学校时仍使用原有页面键。
     val pageTransition = updateTransition(targetState = selectedSchool, label = "schoolDirectoryPage")
@@ -250,6 +316,7 @@ internal fun SchoolDirectoryDialog(
                         SchoolDirectoryList(
                             state, query, groups, groupIndices, schoolListState, reduced, active, pageModifier,
                             showIndex = !imeVisible && query.isBlank(),
+                            onGenericWeb = { if (selectedSchoolId == null && active) onGenericWeb() },
                             fallbackActions = listActions,
                             onQuery = { if (selectedSchoolId == null && active) query = it },
                             onSchool = { id -> if (selectedSchoolId == null && active) selectedSchoolId = id },
@@ -337,6 +404,7 @@ private fun DirectoryStatus(label: Int) {
 }
 
 /** 搜索、缓存提示及字母索引共用列表数据源。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SchoolDirectoryList(
     state: ImportUiState,
@@ -348,191 +416,383 @@ private fun SchoolDirectoryList(
     active: Boolean,
     modifier: Modifier,
     showIndex: Boolean,
+    onGenericWeb: () -> Unit,
     fallbackActions: (@Composable () -> Unit)?,
     onQuery: (String) -> Unit,
     onSchool: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-    var draggingLetter by remember { mutableStateOf<String?>(null) }
-    var requestedLetter by remember(groups) { mutableStateOf<String?>(null) }
-    val statusLabel = directoryStatusLabel(state, noMatches = groups.isEmpty())
-    val headerOffset = if (statusLabel != null) 1 else 0
-    val visibleLetter by remember(groupIndices, schoolListState, headerOffset) {
+    val labels = remember(groups) { groups.map { it.letter } }
+    val canJumpByLetter = active && showIndex && labels.isNotEmpty()
+    val density = LocalDensity.current
+    val indexTouchSizePx = with(density) { DirectoryIndexTouchSize.roundToPx() }
+    var indexMenuInSearch by remember { mutableStateOf(false) }
+    val statusLabel = directoryStatusLabel(state, noMatches = groups.isEmpty() && query.isBlank())
+    val recent = remember(state.schoolCatalog, state.recentSchoolIds, query) {
+        if (query.isNotBlank()) null else state.recentSchoolIds.firstNotNullOfOrNull { id ->
+            state.schoolCatalog?.schools?.firstOrNull { it.id == id }
+        }
+    }
+    val headerOffset = (if (statusLabel != null) 1 else 0) + (if (recent != null) 2 else 0)
+    val visibleLetter = remember(groupIndices, schoolListState, headerOffset) {
         derivedStateOf {
             groupIndices.entries.lastOrNull { it.value + headerOffset <= schoolListState.firstVisibleItemIndex }?.key
         }
     }
-    val activeLetter = draggingLetter ?: requestedLetter ?: visibleLetter
+    val jumpToLetter: (String) -> Unit = { letter ->
+        if (active) {
+            groupIndices[letter]?.let { index ->
+                scope.launch { schoolListState.scrollToItem(index + headerOffset) }
+            }
+        }
+    }
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextField(
             value = query,
             onValueChange = { onQuery(it.take(80)) },
-            label = { Text(stringResource(R.string.import_school_directory_search), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text(stringResource(R.string.directory_search_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             singleLine = true,
             enabled = active,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
             shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = if (query.isNotEmpty()) {
-                {
-                    IconButton(onClick = { onQuery("") }, enabled = active) {
-                        Icon(Icons.Rounded.Clear, stringResource(R.string.review_v2_clear_search))
+            trailingIcon = when {
+                query.isNotEmpty() -> {
+                    {
+                        IconButton(onClick = { onQuery("") }, enabled = active) {
+                            Icon(Icons.Rounded.Clear, stringResource(R.string.review_v2_clear_search))
+                        }
                     }
                 }
-            } else null,
+                canJumpByLetter && indexMenuInSearch -> {
+                    { DirectoryIndexMenu(labels, onSelect = jumpToLetter) }
+                }
+                else -> null
+            },
             colors = TextFieldDefaults.colors(
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
                 disabledIndicatorColor = Color.Transparent,
+                focusedContainerColor = rememberDawnSettingsSurfacePalette().inset,
+                unfocusedContainerColor = rememberDawnSettingsSurfacePalette().inset,
+                disabledContainerColor = rememberDawnSettingsSurfacePalette().inset,
             ),
         )
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val labelLineHeight = MaterialTheme.typography.labelSmall.lineHeight
-            val lineHeight = with(LocalDensity.current) { labelLineHeight.toDp() }
-            val indexFits = showIndex && groups.isNotEmpty() && maxHeight >= maxOf(15.dp, lineHeight) * groups.size
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().weight(1f).onSizeChanged {
+                // 列表留不下完整热区时，索引入口借用搜索栏尾部。
+                indexMenuInSearch = it.height < indexTouchSizePx
+            },
+        ) {
+            val canPlaceIndex = canJumpByLetter && constraints.maxHeight >= indexTouchSizePx
+            val indexLabelStyle = MaterialTheme.typography.labelSmall
+            val railFits = if (canPlaceIndex) {
+                val textMeasurer = rememberTextMeasurer()
+                val largestLabel = remember(labels, textMeasurer, indexLabelStyle) {
+                    labels.fold(IntSize.Zero) { largest, label ->
+                        val measured = textMeasurer.measure(
+                            label,
+                            style = indexLabelStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                        ).size
+                        IntSize(maxOf(largest.width, measured.width), maxOf(largest.height, measured.height))
+                    }
+                }
+                // 给每个字母留出实测单行高度，随当前字号、字体与密度变化。
+                largestLabel.height <= constraints.maxHeight / labels.size &&
+                    largestLabel.width <= with(density) { DirectoryIndexLabelWidth.roundToPx() }
+            } else false
             Row(Modifier.fillMaxSize()) {
-                LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = schoolListState, userScrollEnabled = active) {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(0f to Color.White, 0.86f to Color.White, 1f to Color.Transparent),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }, state = schoolListState,
+                    contentPadding = PaddingValues(start = 14.dp, end = 4.dp, bottom = 88.dp),
+                    userScrollEnabled = active,
+                ) {
                     if (statusLabel != null) item(key = "directoryStatus") { DirectoryStatus(statusLabel) }
+                    if (recent != null) {
+                        item(key = "recentHeader") {
+                            Text(stringResource(R.string.directory_recent), Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium)
+                        }
+                        item(key = "recentSchool") {
+                            DirectorySchoolRow(
+                                name = recent.name,
+                                first = true,
+                                last = true,
+                                active = active,
+                                modifier = if (reduced) Modifier else Modifier.animateItem(),
+                            ) { onSchool(recent.id) }
+                        }
+                    }
                     groups.forEach { group ->
-                        item(key = "group:${group.letter}") {
-                            val row = if (reduced) Modifier else Modifier.animateItem()
+                        stickyHeader(key = "group:${group.letter}") {
                             Text(
-                                group.letter, row.padding(start = 8.dp, top = 8.dp, bottom = 4.dp).semantics { heading() },
+                                group.letter,
+                                Modifier.fillMaxWidth().background(rememberDawnSettingsSurfacePalette().block)
+                                    .padding(start = 8.dp, top = 8.dp, bottom = 4.dp).semantics { heading() },
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
-                        items(group.schools, key = { "school:${it.id}" }) { school ->
-                            val row = if (reduced) Modifier else Modifier.animateItem()
-                            TextButton(
-                                onClick = { onSchool(school.id) },
-                                enabled = active,
-                                modifier = row.fillMaxWidth().heightIn(min = 48.dp),
-                            ) {
-                                val label = if (school.id in state.recentSchoolIds) {
-                                    stringResource(R.string.import_school_directory_recent, school.name)
-                                } else school.name
-                                Text(label, modifier = Modifier.fillMaxWidth())
+                        items(group.schools.size, key = { "school:${group.schools[it].id}" }) { index ->
+                            val school = group.schools[index]
+                            DirectorySchoolRow(
+                                name = school.name,
+                                first = index == 0,
+                                last = index == group.schools.lastIndex,
+                                active = active,
+                                modifier = if (reduced) Modifier else Modifier.animateItem(),
+                            ) { onSchool(school.id) }
+                        }
+                    }
+                    if (groups.isEmpty() && query.isNotBlank() && !state.schoolDirectoryLoading) {
+                        item(key = "emptyAction") {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(stringResource(R.string.directory_no_match, query), style = MaterialTheme.typography.titleSmall)
+                                Text(stringResource(R.string.directory_try_generic), style = MaterialTheme.typography.bodySmall)
+                                ImportPillButton(stringResource(R.string.import_school_directory_generic_web), onGenericWeb, enabled = active)
                             }
                         }
                     }
                     if (fallbackActions != null) item(key = "directoryFallback") { fallbackActions() }
                 }
-                if (indexFits) DirectoryIndex(
-                    letters = groups.map { it.letter },
-                    activeLetter = activeLetter,
-                    active = active,
-                    onDragLetter = { draggingLetter = it },
-                    onSelect = { letter ->
-                        if (active) groupIndices[letter]?.let { index ->
-                            requestedLetter = letter
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            scope.launch {
-                                try {
-                                    schoolListState.scrollToItem(index + headerOffset)
-                                } finally {
-                                    if (requestedLetter == letter) requestedLetter = null
-                                }
-                            }
-                        }
-                    },
-                )
-            }
-            // 气泡不拦截列表手势，退场时保留最后一个字母完成淡出。
-            var bubbleLabel by remember { mutableStateOf<String?>(null) }
-            SideEffect { if (draggingLetter != null) bubbleLabel = draggingLetter }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = draggingLetter != null && active && indexFits,
-                modifier = Modifier.align(Alignment.Center).semantics { hideFromAccessibility() },
-                enter = fadeIn(tween(if (reduced) DawnMotionTokens.DURATION_REDUCED_MS else 160)),
-                exit = fadeOut(tween(if (reduced) DawnMotionTokens.DURATION_REDUCED_MS else 120)),
-            ) {
-                Box(
-                    Modifier.size(48.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        draggingLetter ?: bubbleLabel.orEmpty(),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        style = MaterialTheme.typography.titleLarge,
+                if (railFits) {
+                    DirectoryIndex(
+                        labels = labels,
+                        labelStyle = indexLabelStyle,
+                        visibleLetter = visibleLetter,
+                        reduced = reduced,
+                        onSelect = jumpToLetter,
                     )
+                } else if (canPlaceIndex) {
+                    DirectoryIndexMenu(labels, onSelect = jumpToLetter)
                 }
             }
         }
     }
 }
 
-/** 字母逐项提供无障碍点击，同时支持在整条索引上滑动。 */
+/** 列表按行懒加载，首尾圆角拼成分组，避免整组学校同时组合。 */
+@Composable
+private fun DirectorySchoolRow(
+    name: String,
+    first: Boolean,
+    last: Boolean,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val radius = DawnDesignTokens.RadiusMedium
+    val shape = RoundedCornerShape(
+        topStart = if (first) radius else 0.dp, topEnd = if (first) radius else 0.dp,
+        bottomStart = if (last) radius else 0.dp, bottomEnd = if (last) radius else 0.dp,
+    )
+    Column(modifier.fillMaxWidth().clip(shape).background(rememberDawnSettingsSurfacePalette().inset)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).dawnSettingsClickable(onClick = onClick, enabled = active)
+            .padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+            Text(name, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (!last) ImportGroupDivider(start = 14.dp)
+    }
+}
+
+/** 紧凑模式列出所有实际分组，菜单可滚动，学校列表仍按行懒加载。 */
+@Composable
+private fun DirectoryIndexMenu(labels: List<String>, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(DirectoryIndexTouchSize)) {
+            Icon(Icons.Rounded.SortByAlpha, stringResource(R.string.directory_index_jump))
+        }
+        AnimatedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 288.dp),
+        ) {
+            labels.forEach { label ->
+                val jumpLabel = if (label == OTHER_SCHOOL_GROUP) {
+                    stringResource(R.string.import_school_directory_jump_other)
+                } else {
+                    stringResource(R.string.import_school_directory_jump_group, label)
+                }
+                DropdownMenuItem(
+                    text = { Text(jumpLabel) },
+                    onClick = {
+                        expanded = false
+                        onSelect(label)
+                    },
+                    enabled = expanded,
+                    modifier = Modifier.heightIn(min = DirectoryIndexTouchSize),
+                )
+            }
+        }
+    }
+}
+
+/** 整条索引作为可调节控件，触摸连续拖选，键盘与无障碍按字母调整。 */
 @Composable
 private fun DirectoryIndex(
-    letters: List<String>,
-    activeLetter: String?,
-    active: Boolean,
-    onDragLetter: (String?) -> Unit,
+    labels: List<String>,
+    labelStyle: TextStyle,
+    visibleLetter: State<String?>,
+    reduced: Boolean,
     onSelect: (String) -> Unit,
 ) {
     val currentOnSelect by rememberUpdatedState(onSelect)
-    val currentOnDrag by rememberUpdatedState(onDragLetter)
-    var height by remember { mutableIntStateOf(0) }
+    val feedbackScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
-    Column(
-        Modifier.width(40.dp).fillMaxHeight().onSizeChanged { height = it.height }
-            .pointerInput(letters, height, active) {
-                if (!active || letters.isEmpty()) return@pointerInput
-                var lastLetter: String? = null
-                fun selectAt(y: Float) {
-                    val index = (y / height.coerceAtLeast(1) * letters.size).toInt().coerceIn(letters.indices)
-                    val letter = letters[index]
-                    if (lastLetter != letter) {
-                        lastLetter = letter
-                        currentOnDrag(letter)
-                        currentOnSelect(letter)
+    var bubbleLabel by remember(labels) { mutableStateOf("") }
+    var bubbleVisible by remember(labels) { mutableStateOf(false) }
+    var hideBubbleJob by remember(labels) { mutableStateOf<Job?>(null) }
+    val activeLetter = if (bubbleVisible) bubbleLabel else visibleLetter.value
+    val selectedIndex = labels.indexOf(activeLetter).coerceAtLeast(0)
+    val label = stringResource(R.string.directory_index_label)
+
+    fun hideBubbleAfterPause() {
+        hideBubbleJob?.cancel()
+        hideBubbleJob = feedbackScope.launch {
+            delay(DIRECTORY_INDEX_FEEDBACK_MS)
+            // 退场时保留字母，让最后一帧与可见状态一致。
+            bubbleVisible = false
+        }
+    }
+
+    fun choose(index: Int, held: Boolean = false) {
+        val letter = labels[index.coerceIn(labels.indices)]
+        bubbleLabel = letter
+        bubbleVisible = true
+        currentOnSelect(letter)
+        if (held) hideBubbleJob?.cancel() else hideBubbleAfterPause()
+    }
+
+    fun indexAt(y: Float, height: Int): Int =
+        (y / height.coerceAtLeast(1) * labels.size).toInt().coerceIn(labels.indices)
+
+    Box(Modifier.width(DirectoryIndexTouchSize).fillMaxHeight()) {
+        Column(
+            Modifier.fillMaxSize()
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) {
+                        false
+                    } else {
+                        when (event.key) {
+                            Key.DirectionDown, Key.DirectionRight -> {
+                                choose(selectedIndex + 1)
+                                true
+                            }
+                            Key.DirectionUp, Key.DirectionLeft -> {
+                                choose(selectedIndex - 1)
+                                true
+                            }
+                            Key.Enter, Key.Spacebar, Key.DirectionCenter -> {
+                                choose(selectedIndex)
+                                true
+                            }
+                            else -> false
+                        }
                     }
                 }
-                try {
-                    detectDragGestures(
-                        onDragStart = { offset -> selectAt(offset.y) },
-                        onDragEnd = {
-                            lastLetter = null
-                            currentOnDrag(null)
-                        },
-                        onDragCancel = {
-                            lastLetter = null
-                            currentOnDrag(null)
-                        },
-                        onDrag = { change, _ ->
-                            selectAt(change.position.y)
-                            change.consume()
-                        },
-                    )
-                } finally {
-                    currentOnDrag(null)
+                .focusable()
+                .clearAndSetSemantics {
+                    contentDescription = label
+                    stateDescription = labels[selectedIndex]
+                    if (labels.size > 1) {
+                        progressBarRangeInfo = ProgressBarRangeInfo(
+                            current = selectedIndex.toFloat(),
+                            range = 0f..labels.lastIndex.toFloat(),
+                            steps = labels.size - 2,
+                        )
+                        setProgress { value ->
+                            choose(value.roundToInt())
+                            true
+                        }
+                    } else {
+                        onClick {
+                            choose(0)
+                            true
+                        }
+                    }
                 }
-            },
-    ) {
-        letters.forEach { letter ->
-            val isCurrent = letter == activeLetter
-            val description = if (letter == OTHER_SCHOOL_GROUP) {
-                stringResource(R.string.import_school_directory_jump_other)
-            } else {
-                stringResource(R.string.import_school_directory_jump_group, letter)
+                .pointerInput(labels) {
+                    detectTapGestures { offset ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        choose(indexAt(offset.y, size.height))
+                    }
+                }
+                .pointerInput(labels) {
+                    var lastIndex: Int? = null
+                    fun selectAt(y: Float) {
+                        val index = indexAt(y, size.height)
+                        if (lastIndex == index) return
+                        if (lastIndex == null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        lastIndex = index
+                        choose(index, held = true)
+                    }
+                    fun finishDrag() {
+                        if (lastIndex == null) return
+                        lastIndex = null
+                        hideBubbleAfterPause()
+                    }
+                    try {
+                        detectDragGestures(
+                            onDragStart = { selectAt(it.y) },
+                            onDragEnd = ::finishDrag,
+                            onDragCancel = ::finishDrag,
+                            onDrag = { change, _ ->
+                                selectAt(change.position.y)
+                                change.consume()
+                            },
+                        )
+                    } finally {
+                        finishDrag()
+                    }
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            labels.forEach { letter ->
+                val isCurrent = letter == activeLetter
+                Box(
+                    Modifier.weight(1f).width(DirectoryIndexLabelWidth),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        letter,
+                        modifier = Modifier.background(
+                            if (isCurrent) scheme.primaryContainer else Color.Transparent,
+                            CircleShape,
+                        ),
+                        color = if (isCurrent) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        style = labelStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
+        }
+        val bubbleMotion = DawnMotionTokens.cardMicroFadeTransform(reduced)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = bubbleVisible,
+            modifier = Modifier.align(Alignment.CenterStart).offset(x = -DirectoryIndexBubbleSize)
+                .semantics { hideFromAccessibility() },
+            enter = bubbleMotion.targetContentEnter,
+            exit = bubbleMotion.initialContentExit,
+        ) {
             Box(
-                Modifier.weight(1f).fillMaxWidth().clickable(enabled = active, role = Role.Button) { currentOnSelect(letter) }
-                    .semantics {
-                        contentDescription = description
-                        selected = isCurrent
-                    },
+                Modifier.size(DirectoryIndexBubbleSize).background(scheme.primaryContainer, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    letter, maxLines = 1, textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .background(if (isCurrent) scheme.primaryContainer else Color.Transparent, CircleShape)
-                        .padding(horizontal = 5.dp),
-                    color = if (isCurrent) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                )
+                Text(bubbleLabel, color = scheme.onPrimaryContainer, style = MaterialTheme.typography.titleLarge)
             }
         }
     }
