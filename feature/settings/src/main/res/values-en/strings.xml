@@ -213,4 +213,8 @@
     <string name="profile_management_delete_semester_no_fallback">This timetable will have no semesters. You can create one here.</string>
     <string name="profile_management_success_delete_semester">Deleted semester “%1$s”</string>
     <string name="profile_management_failure_delete_semester">Could not delete the semester. Select a semester from the current list and confirm again.</string>
+    <string name="settings_widget_refresh_title">Refresh home screen widget</string>
+    <string name="settings_widget_refresh_desc">Sync the latest timetable to your widget right away</string>
+    <string name="settings_widget_configure_title">Widget settings</string>
+    <string name="settings_widget_configure_desc">Choose which timetable and scope the widget displays</string>
 </resources>

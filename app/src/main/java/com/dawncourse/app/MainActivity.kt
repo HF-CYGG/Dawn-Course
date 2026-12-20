@@ -876,6 +876,15 @@ class MainActivity : ComponentActivity() {
                                             Toast.makeText(this@MainActivity, R.string.widget_pin_failed, Toast.LENGTH_LONG).show()
                                         }
                                     },
+                                    onRefreshWidget = {
+                                        WidgetLauncher.refreshNow(applicationContext)
+                                        feedback.showToast(getString(R.string.widget_refresh_triggered), FeedbackKind.INFO)
+                                    },
+                                    onConfigureWidget = {
+                                        if (!WidgetLauncher.openConfiguration(this@MainActivity)) {
+                                            feedback.showToast(getString(R.string.widget_configure_unavailable), FeedbackKind.WARNING)
+                                        }
+                                    },
                                     onOpenReminderDiagnostics = {
                                         navController.navigate("reminder_diagnostics")
                                     },

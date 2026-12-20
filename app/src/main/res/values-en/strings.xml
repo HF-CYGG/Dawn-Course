@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_pin_failed">Could not request a home screen widget. Try again later.</string>
+    <string name="widget_refresh_triggered">Home screen widget refresh requested</string>
+    <string name="widget_configure_unavailable">No configurable widget found. Add it to your home screen first.</string>
     <string name="widget_course_unavailable">This class is no longer available. Refresh the home screen widget.</string>
     <string name="database_recovery_title">Timetable data recovery required</string>
     <string name="database_recovery_explanation">No new database was created and the existing database was not overwritten. Restore from an app backup or WebDAV; discard the old data only if you are certain it is no longer needed.</string>

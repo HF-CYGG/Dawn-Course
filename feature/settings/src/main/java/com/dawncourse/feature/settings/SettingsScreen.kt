@@ -141,6 +141,8 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
     onOpenReminderDiagnostics: (() -> Unit)? = null,
     hasAvailableUpdate: Boolean,
+    onRefreshWidget: (() -> Unit)? = null,
+    onConfigureWidget: (() -> Unit)? = null,
     isNavigationTop: () -> Boolean = { true },
     aboutUpdateState: SettingsAboutUpdateState = SettingsAboutUpdateState.Idle,
     onShowCurrentVersion: () -> Boolean = { false },
@@ -800,6 +802,8 @@ fun SettingsScreen(
                                             hasWidgetInstances = hasWidgetInstances,
                                             showWidgetManualAddHint = showWidgetManualAddHint,
                                             onAddWidget = guard(onAddWidget),
+                                    onRefreshWidget = onRefreshWidget?.let { guard(it) },
+                                    onConfigureWidget = onConfigureWidget?.let { guard(it) },
                                         )
                                         SettingsPage.SectionTimes -> SectionTimesSettingsPage(
                                             settings = settings,

@@ -213,4 +213,8 @@
     <string name="profile_management_delete_semester_no_fallback">删除后，此课表将没有学期。你可以在这里创建新学期。</string>
     <string name="profile_management_success_delete_semester">已删除学期「%1$s」</string>
     <string name="profile_management_failure_delete_semester">无法删除学期。请从当前列表重新选择学期并确认。</string>
+    <string name="settings_widget_refresh_title">刷新桌面小组件</string>
+    <string name="settings_widget_refresh_desc">立即同步当前课表到桌面小组件</string>
+    <string name="settings_widget_configure_title">桌面小组件设置</string>
+    <string name="settings_widget_configure_desc">配置小组件绑定的课表与显示范围</string>
 </resources>

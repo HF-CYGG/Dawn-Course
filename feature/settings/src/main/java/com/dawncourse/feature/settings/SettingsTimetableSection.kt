@@ -1,11 +1,7 @@
 package com.dawncourse.feature.settings
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -41,6 +37,8 @@ internal fun SettingsTimetableSection(
     hasWidgetInstances: Boolean?,
     showWidgetManualAddHint: Boolean,
     onAddWidget: () -> Unit,
+    onRefreshWidget: (() -> Unit)? = null,
+    onConfigureWidget: (() -> Unit)? = null,
 ) {
     val reducedMotion = LocalReducedMotion.current
     val currentSettings = rememberUpdatedState(settings)
@@ -122,40 +120,67 @@ internal fun SettingsTimetableSection(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    LayoutSection(settings, viewModel, hasWidgetInstances != false, widget = {
-        if (hasWidgetInstances != null) {
-            // 初始查询结束后直接显示当前布局，之后只随真实实例变化收合或展开。
-            AnimatedVisibility(
-                visible = !hasWidgetInstances,
-                enter = if (reducedMotion) fadeIn(tween(DawnMotionTokens.DURATION_REDUCED_MS))
-                    else expandVertically(DawnMotionTokens.smoothSpring()) + fadeIn(tween(200, delayMillis = 40)),
-                exit = if (reducedMotion) fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS))
-                    else shrinkVertically(DawnMotionTokens.snappySpring()) + fadeOut(tween(120)),
-            ) {
-                SettingRow(
-                    title = stringResource(R.string.settings_widget_title),
-                    description = if (showWidgetManualAddHint) null
-                        else stringResource(R.string.settings_widget_description),
-                    action = {
-                        val addDescription = stringResource(R.string.settings_widget_add_description)
-                        TextButton(
-                            onClick = onAddWidget,
-                            enabled = !hasWidgetInstances,
-                            modifier = Modifier.semantics { contentDescription = addDescription },
-                        ) {
-                            Text(stringResource(R.string.settings_widget_add))
+    val showWidgetSection = hasWidgetInstances == false ||
+        hasWidgetInstances == true && (onRefreshWidget != null || onConfigureWidget != null)
+    LayoutSection(settings, viewModel, !showWidgetSection, widget = {
+        AnimatedContent(
+            targetState = hasWidgetInstances,
+            transitionSpec = {
+                DawnMotionTokens.cardTabTransform(reducedMotion).using(
+                    SizeTransform { _, _ -> DawnMotionTokens.cardSizeSpec(reducedMotion) },
+                )
+            },
+            label = "TimetableWidgetState",
+        ) { hasInstances ->
+            if (hasInstances != null) {
+                Column {
+                    if (hasInstances) {
+                        if (onRefreshWidget != null) {
+                            SettingRow(
+                                title = stringResource(R.string.settings_widget_refresh_title),
+                                description = stringResource(R.string.settings_widget_refresh_desc),
+                                icon = { Icon(Icons.Default.Refresh, null) },
+                                onClick = onRefreshWidget,
+                                showDivider = onConfigureWidget != null,
+                            )
                         }
-                    },
-                ) {
-                    SettingsExpandable(visible = showWidgetManualAddHint) {
-                        Text(
-                            text = stringResource(R.string.settings_widget_manual_add),
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (onConfigureWidget != null) {
+                            SettingRow(
+                                title = stringResource(R.string.settings_widget_configure_title),
+                                description = stringResource(R.string.settings_widget_configure_desc),
+                                icon = { Icon(Icons.Default.Tune, null) },
+                                onClick = onConfigureWidget,
+                                showArrow = true,
+                            )
+                        }
+                    } else {
+                        // 初始查询结束后未检测到实例时显示添加入口，并支持不支持固定时的手动引导。
+                        SettingRow(
+                            title = stringResource(R.string.settings_widget_title),
+                            description = if (showWidgetManualAddHint) null
+                                else stringResource(R.string.settings_widget_description),
+                            action = {
+                                val addDescription = stringResource(R.string.settings_widget_add_description)
+                                TextButton(
+                                    onClick = onAddWidget,
+                                    enabled = !hasInstances,
+                                    modifier = Modifier.semantics { contentDescription = addDescription },
+                                ) {
+                                    Text(stringResource(R.string.settings_widget_add))
+                                }
+                            },
+                        ) {
+                            SettingsExpandable(visible = showWidgetManualAddHint) {
+                                Text(
+                                    text = stringResource(R.string.settings_widget_manual_add),
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
