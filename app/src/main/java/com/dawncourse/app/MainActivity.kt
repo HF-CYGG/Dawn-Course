@@ -603,11 +603,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 监听更新事件 (Toast)
+            // 更新事件由 Activity 转交给当前主题内的反馈宿主。
             if (!isBenchmarkMode) {
                 LaunchedEffect(Unit) {
-                    updateViewModel.eventFlow.collect { event ->
-                        when (event) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        updateViewModel.eventFlow.collect { event ->
+                            when (event) {
                                 is com.dawncourse.feature.update.UpdateEvent.IgnoreVersionFailed ->
                                     feedback.showToast(event.message, FeedbackKind.ERROR)
                                 is com.dawncourse.feature.update.UpdateEvent.DownloadBackgrounded ->
