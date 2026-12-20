@@ -1,5 +1,7 @@
 package com.dawncourse.feature.settings
 
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -63,8 +65,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -116,10 +116,10 @@ fun ProfileManagementScreen(
     viewModel: ProfileManagementViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val feedback = LocalDawnFeedback.current
     val resources = LocalResources.current
 
-    LaunchedEffect(viewModel, snackbarHostState) {
+    LaunchedEffect(viewModel, feedback, resources) {
         viewModel.events.collect { event ->
             val message = when (event) {
                 ProfileManagementEvent.LoadFailed -> resources.getString(R.string.profile_management_load_failed)
@@ -135,13 +135,12 @@ fun ProfileManagementScreen(
                     event.label.orEmpty(),
                 )
             }
-            snackbarHostState.showSnackbar(message)
+            feedback?.showToast(message, if (event is ProfileManagementEvent.MutationSucceeded) FeedbackKind.SUCCESS else FeedbackKind.ERROR)
         }
     }
 
     ProfileManagementContent(
         uiState = uiState,
-        snackbarHostState = snackbarHostState,
         onBackClick = onBackClick,
         onImport = onImport,
         onCreateProfile = viewModel::openCreateDialog,
@@ -167,7 +166,6 @@ fun ProfileManagementScreen(
 @Composable
 fun ProfileManagementContent(
     uiState: ProfileManagementUiState,
-    snackbarHostState: SnackbarHostState,
     onBackClick: () -> Unit,
     onImport: (Long) -> Unit,
     onCreateProfile: () -> Unit,
@@ -209,7 +207,6 @@ fun ProfileManagementContent(
                 ),
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (uiState.canMutate) {
                 FloatingActionButton(
@@ -1032,7 +1029,7 @@ private fun ProfileFormError.stringResourceId(): Int = when (this) {
     ProfileFormError.NO_CLONE_SOURCE -> R.string.profile_management_error_no_clone_source
 }
 
-/** 成功事件对应的本地化 Snackbar。 */
+/** 成功事件对应的本地化轻提示。 */
 @StringRes
 private fun ProfileMutationOperation.successStringResourceId(): Int = when (this) {
     ProfileMutationOperation.CREATE_PROFILE -> R.string.profile_management_success_create
@@ -1045,7 +1042,7 @@ private fun ProfileMutationOperation.successStringResourceId(): Int = when (this
     ProfileMutationOperation.PREVIEW_DELETION -> R.string.profile_management_success_preview
 }
 
-/** 失败事件对应的本地化 Snackbar。 */
+/** 失败事件对应的本地化轻提示。 */
 @StringRes
 private fun ProfileMutationOperation.failureStringResourceId(): Int = when (this) {
     ProfileMutationOperation.CREATE_PROFILE -> R.string.profile_management_failure_create

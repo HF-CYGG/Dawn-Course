@@ -217,7 +217,7 @@ data class ProfileSemesterUiModel(
     val isActive: Boolean,
 )
 
-/** 一次性 UI 事件，供 Snackbar 与主线后续对账接线。 */
+/** 管理页的一次性操作回执，由宿主的反馈层消费。 */
 sealed interface ProfileManagementEvent {
     /** 根数据流中断，页面保持空状态并提示用户重试。 */
     data object LoadFailed : ProfileManagementEvent
@@ -236,7 +236,7 @@ sealed interface ProfileManagementEvent {
     data class FormRejected(val error: ProfileFormError) : ProfileManagementEvent
 }
 
-/** 用户可见操作类型，由 Compose 映射为本地化 Snackbar。 */
+/** 用户可见操作类型，由 Compose 映射为本地化轻提示。 */
 enum class ProfileMutationOperation {
     CREATE_PROFILE,
     SWITCH_PROFILE,
