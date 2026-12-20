@@ -20,6 +20,7 @@ internal fun SettingsDataSyncSection(
     webDavConnection: DawnSyncConnectionState,
     webDavLastSuccess: String?,
     boundProvider: SyncProviderType?,
+    legacyUnbindTarget: EduUnbindTarget?,
     lastSyncDesc: String,
     onShowDialog: (SettingsDialogState) -> Unit,
     onOpenWebDav: () -> Unit,
@@ -74,10 +75,12 @@ internal fun SettingsDataSyncSection(
                 )
             },
             onClick = {
-                onShowDialog(
-                    if (boundProvider != null) SettingsDialogState.UnbindConfirm(boundProvider)
-                    else SettingsDialogState.BindZf,
-                )
+                if (boundProvider == null) {
+                    onShowDialog(SettingsDialogState.BindZf)
+                } else {
+                    legacyUnbindTarget?.takeIf { it.provider == boundProvider }
+                        ?.let { onShowDialog(SettingsDialogState.UnbindConfirm(it)) }
+                }
             },
             showArrow = true,
         )

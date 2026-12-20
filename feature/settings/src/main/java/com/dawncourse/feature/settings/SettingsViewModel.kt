@@ -1,5 +1,8 @@
 package com.dawncourse.feature.settings
 
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.dawncourse.core.domain.repository.CredentialUnbindRevision
 import android.os.SystemClock
 import android.webkit.URLUtil
 import com.dawncourse.core.domain.model.WebDavBackupCatalog
@@ -453,6 +456,32 @@ class SettingsViewModel @Inject constructor(
             initialValue = null
         )
 
+    /** 档案和凭据代际一并交给解绑控件，点击时沿用已展示的快照。 */
+    internal val eduUnbindTarget = activeTimetableContext
+        .map { it?.profile?.let { profile -> profile.id to profile.uuid } }
+        .distinctUntilChanged()
+        .flatMapLatest { identity ->
+            if (identity == null) flowOf(null)
+            else {
+                val (profileId, profileUuid) = identity
+                credentialsRepository.observeCredentialBindingRevision(profileUuid)
+                    .map { binding ->
+                        binding?.takeIf { (_, revision) -> revision.profileUuid == profileUuid }
+                            ?.let { (provider, revision) -> EduUnbindTarget(profileId, profileUuid, provider, revision) }
+                    }
+                    .onStart { emit(null) }
+            }
+        }
+        .catch { failure ->
+            if (failure is CancellationException || failure !is Exception) throw failure
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
+
+    /** 校验内存中的可见目标。持久层在选择锁内复核原始代际。 */
+    internal fun canUnbindEduCredentials(target: EduUnbindTarget): Boolean =
+        target.matches(activeTimetableContext.value, boundProvider.value) && eduUnbindTarget.value == target
+
     /**
      * 最近一次同步信息（格式化描述）
      */
@@ -569,19 +598,21 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 清除已绑定凭据
-     */
-    fun clearSyncCredentials() {
+    /** 确认时原样提交控件显示的代际，账号即使按同一类型换绑也会使旧确认失效。 */
+    internal fun unbindEduCredentials(
+        target: EduUnbindTarget,
+        onResult: (CredentialBindingUiEvent) -> Unit,
+    ) {
         viewModelScope.launch {
-            val profileId = runSuspendCatching { activeProfileId() }.getOrElse {
-                uiEventChannel.send(SettingsUiEvent.OperationFailed); return@launch
-            } ?: return@launch
-            val result = runSuspendCatching { publishCredentialBindingResult(
-                syncSourceBindingRepository.clearCredentialsAndUnbindIfActive(profileId),
-                CredentialBindingUiEvent.Cleared,
-            ) }
-            if (result.isFailure) uiEventChannel.send(SettingsUiEvent.OperationFailed)
+            val event = runSuspendCatching {
+                if (!canUnbindEduCredentials(target)) return@runSuspendCatching CredentialBindingUiEvent.Rejected
+                val result = syncSourceBindingRepository.clearCredentialsAndUnbindIfActive(
+                    target.profileId, target.provider, target.revision,
+                )
+                credentialBindingUiEvent(result, CredentialBindingUiEvent.Cleared)
+            }.getOrDefault(CredentialBindingUiEvent.Rejected)
+            onResult(event)
+            _credentialBindingEvents.emit(event)
         }
     }
 
@@ -1322,6 +1353,18 @@ class SettingsViewModel @Inject constructor(
     ) {
         _credentialBindingEvents.emit(credentialBindingUiEvent(result, successEvent))
     }
+}
+
+/** 解绑按钮展示的档案与凭据身份。在同提供者换绑时，原快照保有旧代际。 */
+internal data class EduUnbindTarget(
+    val profileId: Long,
+    val profileUuid: String,
+    val provider: SyncProviderType,
+    val revision: CredentialUnbindRevision,
+) {
+    fun matches(active: ActiveTimetableContext?, bound: SyncProviderType?): Boolean =
+        active != null && active.profile.id == profileId && active.profile.uuid == profileUuid &&
+            bound == provider && revision.profileUuid == profileUuid
 }
 
 /** 设置页凭据操作的语义结果；不携带硬编码用户文案。 */

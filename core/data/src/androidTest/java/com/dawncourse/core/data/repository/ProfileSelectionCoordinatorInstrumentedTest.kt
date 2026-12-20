@@ -1,5 +1,15 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.domain.repository.CredentialBindingMutationResult
+import com.dawncourse.core.domain.model.SyncCredentialType
+import com.dawncourse.core.domain.edusync.EduSyncTarget
+import com.dawncourse.core.domain.edusync.EduSyncState
+import com.dawncourse.core.domain.edusync.EduSyncRemoteSnapshot
+import com.dawncourse.core.domain.edusync.EduSyncRemoteKey
+import com.dawncourse.core.domain.edusync.EduSyncRemoteCourse
+import com.dawncourse.core.domain.edusync.EduSyncPlanner
+import com.dawncourse.core.domain.edusync.EduSyncInvalidation
+import com.dawncourse.core.domain.edusync.EduSyncMode
 import com.dawncourse.core.domain.model.Course
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -138,6 +148,75 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             repairTransactionRunner = repairTransactionRunner,
         )
     }
+
+    @Test
+    fun profileCredentialRotationRevokesOtherSemestersBeforeTheyCanEnqueueAndClearPurgesTheirDrafts() = runBlocking {
+        val profile = insertProfile("多学期教务", 0)
+        val profileUuid = requireNotNull(database.timetableProfileDao().getProfileById(profile)).uuid
+        val activeSemester = insertSemester(profile)
+        val targetSemester = insertSemester(profile)
+        database.timetableProfileDao().updateActiveSemesterId(profile, activeSemester)
+        activeStore.selectProfile(profile)
+        val binding = SyncSourceBindingEntity(UUID.randomUUID().toString(), profile, targetSemester, SyncProviderType.ZF.name, 1, 1)
+        database.syncSourceBindingDao().insert(binding)
+        val target = EduSyncTarget(ScheduleScope(profileUuid, targetSemester), binding.sourceBindingId)
+        val vault = CredentialsRepositoryImpl(ApplicationProvider.getApplicationContext(), database.timetableProfileDao(),
+            database.semesterDao(), SemesterSelectionStore(failingDataStore))
+        val localCoordinator = createCoordinator(activeStore, failingDataStore, mutationGate, credentialsRepository = vault)
+        val sync = EduSyncRepositoryImpl(database, mutationGate, vault, startupSnapshotRuntime, activeStore)
+        val credential = SyncCredentials(SyncProviderType.ZF, SyncCredentialType.PASSWORD, "synthetic-old", "fixture")
+        val strong = EduSyncRemoteCourse(EduSyncRemoteKey("course", "schedule"), course(0, 0, false).toDomain())
+        val weak = EduSyncRemoteCourse(null, strong.course.copy(name = "合成待审阅课程"))
+        try {
+            vault.saveCredentials(profile, credential)
+            sync.pinRemoteTerm(target, "synthetic-term").getOrThrow()
+            val initial = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+            sync.reportStage(initial.id, EduSyncState.FETCHING).getOrThrow()
+            sync.acceptSnapshot(initial.id, verifiedEduSnapshot(target, listOf(strong))).getOrThrow()
+            sync.acknowledgeEffects(initial.id).getOrThrow()
+            val pending = sync.enqueue(target, EduSyncMode.FOREGROUND).getOrThrow()
+            sync.reportStage(pending.id, EduSyncState.FETCHING).getOrThrow()
+            assertEquals(EduSyncState.CONFLICT_PENDING, sync.acceptSnapshot(pending.id,
+                verifiedEduSnapshot(target, listOf(strong, weak))).getOrThrow().state)
+
+            // 凭据文件已换代但 Room 失效事务尚未提交时，也不能复用仍存在的旧来源。
+            val oldUnbind = requireNotNull(localCoordinator.readCredentialUnbindRevision(profile, SyncProviderType.ZF))
+            assertEquals(SyncProviderType.ZF to oldUnbind, vault.observeCredentialBindingRevision(profileUuid).first())
+            assertEquals(null, sync.observeHistory(target).first().single { it.id == pending.id }.invalidation)
+            vault.saveCredentials(profile, credential.copy(username = "synthetic-new-file"))
+            assertTrue(vault.observeCredentialBindingRevision(profileUuid).first()?.second != oldUnbind)
+            assertTrue(database.eduSyncDao().source(binding.sourceBindingId) != null)
+            assertEquals(EduSyncInvalidation.REVIEW_EXPIRED,
+                sync.observeHistory(target).first().single { it.id == pending.id }.invalidation)
+            assertTrue(localCoordinator.clearCredentialsAndUnbindIfActive(profile, SyncProviderType.ZF, oldUnbind)
+                is CredentialBindingMutationResult.Rejected)
+            assertEquals("synthetic-new-file", vault.getCredentials(profile)?.username)
+            assertTrue(sync.enqueue(target, EduSyncMode.FOREGROUND).isFailure)
+            assertEquals(null, database.eduSyncDao().source(binding.sourceBindingId))
+            assertEquals(null, database.eduSyncDao().run(pending.id)?.reviewJson)
+            assertTrue(localCoordinator.saveCredentialsAndRebindIfActive(profile, credential) is CredentialBindingMutationResult.Success)
+            val currentUnbind = requireNotNull(localCoordinator.readCredentialUnbindRevision(profile, SyncProviderType.ZF))
+            assertTrue(localCoordinator.clearCredentialsAndUnbindIfActive(profile, SyncProviderType.QIDI, currentUnbind)
+                is CredentialBindingMutationResult.Rejected)
+            val differentProfile = insertProfile("别的活动课表", 1)
+            activeStore.selectProfile(differentProfile)
+            assertTrue(localCoordinator.clearCredentialsAndUnbindIfActive(profile, SyncProviderType.ZF, currentUnbind)
+                is CredentialBindingMutationResult.Rejected)
+            activeStore.selectProfile(profile)
+            assertEquals(credential, vault.getCredentials(profile))
+            assertTrue(localCoordinator.clearCredentialsAndUnbindIfActive(profile, SyncProviderType.ZF, currentUnbind)
+                is CredentialBindingMutationResult.Success)
+            assertEquals(null, vault.getCredentials(profile))
+            assertEquals(0, database.syncSourceBindingDao().countByProfile(profile))
+        } finally {
+            vault.clearCredentials(profile)
+        }
+    }
+
+    private fun verifiedEduSnapshot(target: EduSyncTarget, rows: List<EduSyncRemoteCourse>) = EduSyncRemoteSnapshot(
+        target, "synthetic-term", authenticated = true, tlsVerified = true, sourceVerified = true, complete = true,
+        confirmedEmpty = false, payloadSha256 = EduSyncPlanner.digest(rows), rows = rows,
+    )
 
     @After
     fun tearDown() {
@@ -1540,6 +1619,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         activeStore: ActiveProfileSelectionStore,
         dataStore: DataStore<Preferences>,
         mutationGate: OperationalDataMutationGate = OperationalDataMutationGate(),
+        credentialsRepository: CredentialsRepository = FakeCredentialsRepository(),
     ) = ProfileSelectionCoordinator(
         database = database,
         profileDao = database.timetableProfileDao(),
@@ -1548,7 +1628,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         bindingDao = database.syncSourceBindingDao(),
         activeSelectionStore = activeStore,
         legacySemesterSelectionStore = SemesterSelectionStore(dataStore),
-        credentialsRepository = FakeCredentialsRepository(),
+        credentialsRepository = credentialsRepository,
         mutationGate = mutationGate,
         startupSnapshotRuntime = scheduleMutationTestRuntime(activeStore),
         repairTransactionRunner = CountingProfileSelectionRepairTransactionRunner(database),

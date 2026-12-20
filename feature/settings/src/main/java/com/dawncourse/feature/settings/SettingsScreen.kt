@@ -156,6 +156,7 @@ fun SettingsScreen(
     val teachingDaySaving by viewModel.teachingDaySaving.collectAsStateWithLifecycle()
     val teachingDayUndos by viewModel.teachingDayUndos.collectAsStateWithLifecycle()
     val boundProvider by viewModel.boundProvider.collectAsStateWithLifecycle()
+    val eduUnbindTarget by viewModel.eduUnbindTarget.collectAsStateWithLifecycle()
     val lastSyncDesc by viewModel.lastSyncDescription.collectAsStateWithLifecycle()
     // WebDAV 同步状态
     val webDavCredentials by viewModel.webDavCredentials.collectAsStateWithLifecycle()
@@ -904,6 +905,7 @@ fun SettingsScreen(
                                             webDavConnection = webDavConnection,
                                             webDavLastSuccess = webDavLastSuccess,
                                             boundProvider = boundProvider,
+                                            legacyUnbindTarget = eduUnbindTarget?.takeIf(viewModel::canUnbindEduCredentials),
                                             lastSyncDesc = lastSyncDesc,
                                             onShowDialog = { if (ownsPage() && canOperateLocalBackup()) dialogState = it },
                                             onOpenWebDav = guard {

@@ -1,5 +1,6 @@
 package com.dawncourse.core.data.repository
 
+import com.dawncourse.core.domain.repository.CredentialUnbindRevision
 import androidx.room.withTransaction
 import com.dawncourse.core.data.local.AppDatabase
 import com.dawncourse.core.data.local.startup.DawnStartupTrace
@@ -665,9 +666,11 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
         try {
             val sourceBindingId = database.withTransaction {
-                if (semester == null) return@withTransaction null
                 val currentProfile = profileDao.getProfileById(profileId)
                     ?: error("课表在重绑期间被删除")
+                // 凭据按课表保存，其他学期即使仍持有原 binding，也必须重新确认来源。
+                database.eduSyncDao().invalidateProfileAuthorization(currentProfile.uuid)
+                if (semester == null) return@withTransaction null
                 val currentSemester = semesterDao.getSemesterById(semester.id)
                     ?: error("学期在重绑期间被删除")
                 check(currentProfile.activeSemesterId == semester.id && currentSemester.profileId == profileId) {
@@ -702,15 +705,38 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
     }
 
-    /** 清除凭据与 binding，先使文件失效，再在同一锁内使旧网络任务失效。 */
+    /** 只为当前活动课表的匹配凭据签发解绑确认依据。 */
+    internal suspend fun readCredentialUnbindRevision(
+        profileId: Long,
+        provider: SyncProviderType,
+    ): CredentialUnbindRevision? = withOperationalProfileMutation {
+        if (activeSelectionStore.activeProfileId.first() != profileId) return@withOperationalProfileMutation null
+        val profile = profileDao.getProfileById(profileId) ?: return@withOperationalProfileMutation null
+        val generation = credentialsRepository.readCredentialGeneration(profile.uuid, provider)
+            ?: return@withOperationalProfileMutation null
+        CredentialUnbindRevision(profile.uuid, generation)
+    }
+
+    /** 清除凭据与来源绑定，教务确认在同一选择锁内先复核当前凭据类型和代际。 */
     suspend fun clearCredentialsAndUnbindIfActive(
         profileId: Long,
+        expectedProvider: SyncProviderType? = null,
+        expectedRevision: CredentialUnbindRevision? = null,
     ): CredentialBindingMutationResult = withOperationalProfileMutation {
-        val activeProfileId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
-        if (activeProfileId != profileId || profileDao.getProfileById(profileId) == null) {
+        val selected = activeSelectionStore.rawActiveProfileId.first()
+        val activeProfileId = if (expectedProvider == null) resolveAndRepairSelectionLocked(selected) else selected
+        val profile = profileDao.getProfileById(profileId)
+        if (activeProfileId != profileId || profile == null) {
             return@withOperationalProfileMutation CredentialBindingMutationResult.Rejected("活动课表已变化")
         }
         val previousCredentials = credentialsRepository.getCredentials(profileId)
+        if (expectedProvider != null &&
+            (previousCredentials?.provider != expectedProvider || expectedRevision == null ||
+                expectedRevision.profileUuid != profile.uuid ||
+                expectedRevision.generation != credentialsRepository.readCredentialGeneration(profile.uuid, expectedProvider))
+        ) {
+            return@withOperationalProfileMutation CredentialBindingMutationResult.Rejected("教务账号已变化")
+        }
         try {
             credentialsRepository.clearCredentials(profileId)
         } catch (failure: Throwable) {
@@ -723,7 +749,10 @@ class ProfileSelectionCoordinator @Inject constructor(
             return@withOperationalProfileMutation CredentialBindingMutationResult.Rejected("清除凭据失败")
         }
         try {
-            database.withTransaction { bindingDao.deleteByProfile(profileId) }
+            database.withTransaction {
+                database.eduSyncDao().invalidateProfileAuthorization(profile.uuid)
+                bindingDao.deleteByProfile(profileId)
+            }
             CredentialBindingMutationResult.Success(null)
         } catch (failure: Throwable) {
             val rollbackFailure = restoreCredentials(profileId, previousCredentials)

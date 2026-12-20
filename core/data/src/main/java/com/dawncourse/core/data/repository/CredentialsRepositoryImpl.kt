@@ -1,5 +1,7 @@
 package com.dawncourse.core.data.repository
 
+import kotlinx.coroutines.flow.map
+import com.dawncourse.core.domain.repository.CredentialUnbindRevision
 import android.content.Context
 import androidx.security.crypto.EncryptedFile
 import androidx.security.crypto.MasterKey
@@ -174,6 +176,23 @@ class CredentialsRepositoryImpl @Inject constructor(
         .onStart { emit(Unit) }
         .mapLatest { getCredentials(profileId)?.provider }
         .distinctUntilChanged()
+
+    override suspend fun readCredentialGeneration(profileUuid: String, expectedProvider: SyncProviderType): String? =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val (provider, generation) = readCredentialIdentityLocked(profileUuid)
+                generation.takeIf { provider == expectedProvider }
+            }
+        }
+
+    override fun observeCredentialBindingRevision(
+        profileUuid: String,
+    ): Flow<Pair<SyncProviderType, CredentialUnbindRevision>?> =
+        observeCredentialGeneration(profileUuid).map { identity ->
+            val (provider, generation) = identity ?: return@map null
+            if (provider == null || generation.isNullOrBlank()) null
+            else provider to CredentialUnbindRevision(profileUuid, generation)
+        }.distinctUntilChanged()
 
     internal fun observeCredentialGeneration(profileUuid: String) = changes
         .onStart { emit(Unit) }

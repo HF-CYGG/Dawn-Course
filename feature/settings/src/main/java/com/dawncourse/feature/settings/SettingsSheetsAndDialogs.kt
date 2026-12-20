@@ -1,5 +1,7 @@
 package com.dawncourse.feature.settings
 
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.ClipData
 import androidx.compose.material.icons.outlined.PersonOutline
 import com.dawncourse.core.domain.model.WebDavBackupCatalog
@@ -110,7 +112,7 @@ internal sealed class SettingsDialogState {
     data object BindZf : SettingsDialogState()
     data object ClearAllData : SettingsDialogState()
     data object Permission : SettingsDialogState()
-    data class UnbindConfirm(val provider: SyncProviderType) : SettingsDialogState()
+    data class UnbindConfirm(val target: EduUnbindTarget) : SettingsDialogState()
 }
 
 /** 独立窗口沿用设置 ViewModel 的入口，当前学期编辑已由壳持有固定目标。 */
@@ -148,17 +150,24 @@ internal fun SettingsDialogManager(
                 onDismiss()
             },
         )
-        is SettingsDialogState.UnbindConfirm -> SettingsConfirmation(
-            title = stringResource(R.string.sheets_v2_unbind_title),
-            message = stringResource(R.string.sheets_v2_unbind_warning, dialogState.provider.name),
-            confirmLabel = R.string.sheets_v2_unbind,
-            destructive = true,
-            onDismiss = onDismiss,
-            onConfirm = {
-                viewModel.clearSyncCredentials()
-                onDismiss()
-            },
-        )
+        is SettingsDialogState.UnbindConfirm -> {
+            val active by viewModel.activeTimetableContext.collectAsStateWithLifecycle()
+            val bound by viewModel.boundProvider.collectAsStateWithLifecycle()
+            val currentTarget by viewModel.eduUnbindTarget.collectAsStateWithLifecycle()
+            val target = dialogState.target
+            DawnConfirmDialog(
+                title = stringResource(R.string.sheets_v2_unbind_title),
+                message = stringResource(R.string.sheets_v2_unbind_warning, target.provider.name),
+                confirmText = stringResource(R.string.sheets_v2_unbind),
+                destructive = true,
+                confirmEnabled = currentTarget == target && target.matches(active, bound),
+                onDismissRequest = onDismiss,
+                onConfirm = {
+                    viewModel.unbindEduCredentials(target) {}
+                    onDismiss()
+                },
+            )
+        }
         SettingsDialogState.ClearAllData -> SettingsConfirmation(
             title = stringResource(R.string.sheets_v2_clear_title),
             message = stringResource(R.string.sheets_v2_clear_warning),

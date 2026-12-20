@@ -18,6 +18,9 @@ interface CredentialsRepository {
      */
     suspend fun getCredentials(profileId: Long): SyncCredentials?
 
+    /** 读取匹配提供者的凭据代际，供有确认流程的解绑复核。 */
+    suspend fun readCredentialGeneration(profileUuid: String, expectedProvider: SyncProviderType): String? = null
+
     /**
      * 保存/更新凭据（覆盖写）
      *
@@ -40,4 +43,9 @@ interface CredentialsRepository {
      * 监听当前绑定的同步提供者（用于 UI 显示不同入口文案）
      */
     fun observeBoundProvider(profileId: Long): Flow<SyncProviderType?>
+
+    /** 观察已确定 UUID 的教务类型及对应的凭据代际，缺失或无法确认时返回空。 */
+    fun observeCredentialBindingRevision(
+        profileUuid: String,
+    ): Flow<Pair<SyncProviderType, CredentialUnbindRevision>?> = flowOf(null)
 }
