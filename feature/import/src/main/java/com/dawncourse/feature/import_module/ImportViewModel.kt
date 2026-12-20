@@ -13,6 +13,7 @@ import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.ImportCommitRequest
 import com.dawncourse.core.domain.model.ImportCommitResult
 import com.dawncourse.core.domain.model.ImportDestination
+import com.dawncourse.core.domain.model.ImportUndoPreview
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
@@ -72,7 +73,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -181,7 +185,7 @@ data class ImportUiState(
     val targetPolicy: CourseCalendarPolicy = CourseCalendarPolicy(),
     val targetReady: Boolean = true,
     val pendingChanges: ImportChangePreview? = null,
-    val lastBatchId: String? = null,
+    val committedBatchId: String? = null,
     val commitFinished: Boolean = false,
     /** 草稿日期来自用户配置或来源提供的日期，独立于校历确认和预览兜底。 */
     val hasConfiguredDraftStartDate: Boolean = false,
@@ -257,9 +261,12 @@ class ImportViewModel @Inject constructor(
     private val getEduFingerprintCatalog: GetEduFingerprintCatalogUseCase,
 ) : ViewModel() {
 
-    private val batchAccess = importBatchAccess(application)
     private val _uiState = MutableStateFlow(ImportUiState().withReviewSourceDate())
     val uiState = _uiState.asStateFlow()
+    private val batchAccess = importBatchAccess(application)
+    internal val latestBatchId = batchAccess.latestBatchId
+    private val _undoPreview = MutableStateFlow<ImportUndoPreview?>(null)
+    internal val undoPreview = _undoPreview.asStateFlow()
 
     /** 只登记可取消的浏览器网络读取。持久提交和撤销从不进入此槽位。 */
     private class BrowserImportRead(val origin: ImportBrowserReadOrigin) {
@@ -363,9 +370,17 @@ class ImportViewModel @Inject constructor(
             runSuspendCatching { diagnosticSampleRepository.cleanupExpired() }
         }
         viewModelScope.launch {
-            batchAccess.latestBatchId.collect { batchId ->
-                _uiState.update { it.copy(lastBatchId = batchId) }
-            }
+            val undoAvailableOnStep = uiState.map { state ->
+                !state.isLoading && (state.step == ImportStep.Input || state.step == ImportStep.Review && state.commitFinished)
+            }.distinctUntilChanged()
+            combine(latestBatchId, undoAvailableOnStep) { id, idle -> id.takeIf { idle } }
+                .distinctUntilChanged().collectLatest { id ->
+                    _undoPreview.value = null
+                    if (id != null) {
+                        val preview = batchAccess.previewLatestUndo(importCommitRepository).getOrNull()
+                        if (preview?.batchId == id && latestBatchId.value == id) _undoPreview.value = preview
+                    }
+                }
         }
         viewModelScope.launch {
             val lastImportUrl = runSuspendCatching {
@@ -393,9 +408,10 @@ class ImportViewModel @Inject constructor(
                 genericWebProvider = null,
                 smartWebImport = false,
                 parsedCourses = emptyList(),
-                reviewAllowsReplace = true,
                 commitFinished = false,
+                committedBatchId = null,
                 pendingChanges = null,
+                reviewAllowsReplace = true,
                 generatedSectionTimes = false,
                 sectionTimes = emptyList(),
                 showWakeUpShareConsent = false,
@@ -1189,7 +1205,7 @@ class ImportViewModel @Inject constructor(
             val result = runSuspendCatching { batchAccess.commitChanges(importCommitRepository, preview, selectedIds) }
                 .getOrElse { ImportChangeResult.Rejected("导入失败，请重试") }
             when (result) {
-                is ImportChangeResult.Committed -> finishImport("已应用 ${result.changedCourseCount} 项变更")
+                is ImportChangeResult.Committed -> finishImport(result.batchId, "已应用 ${result.changedCourseCount} 项变更")
                 ImportChangeResult.NoChanges -> _uiState.update { it.copy(isLoading = false, resultText = "未应用任何变更") }
                 is ImportChangeResult.Rejected -> _uiState.update {
                     it.copy(isLoading = false, resultText = "导入失败，请重新检查目标并预览差异")
@@ -1198,29 +1214,43 @@ class ImportViewModel @Inject constructor(
         }
     }
 
-    /** 读取最近的实际批次，撤销时复用仓库的修订检查。 */
-    fun undoLastImport() {
+    /** 读取确认前的最新资格，返回值必须与入口打开时的批次一致。 */
+    internal suspend fun readUndoPreview(expectedBatchId: String): ImportUndoPreview? {
+        if (latestBatchId.value != expectedBatchId) return null
+        val preview = batchAccess.previewLatestUndo(importCommitRepository).getOrNull()
+            ?.takeIf { it.batchId == expectedBatchId }
+        if (latestBatchId.value != expectedBatchId) return null
+        _undoPreview.value = preview
+        return preview?.takeIf { it.canUndo }
+    }
+
+    /** 只撤销明确确认的批次，持久资格在仓库事务内再校验。 */
+    internal fun undoLastImport(preview: ImportUndoPreview, step: ImportStep): Boolean {
         val state = _uiState.value
-        val batch = state.lastBatchId ?: return
-        if (state.isLoading) return
+        if (!preview.canUndo || state.isLoading || state.step != step || latestBatchId.value != preview.batchId ||
+            _undoPreview.value != preview ||
+            (step != ImportStep.Input && !(step == ImportStep.Review && state.commitFinished && state.committedBatchId == preview.batchId))
+        ) return false
         _uiState.update { it.copy(isLoading = true) }
         viewModelScope.launch {
-            when (runSuspendCatching { batchAccess.undoLatest(importCommitRepository, batch) }
-                .getOrElse { ImportChangeResult.Rejected("撤销失败") }) {
-                is ImportChangeResult.Committed -> {
-                    _uiState.update { it.copy(
-                        isLoading = false, commitFinished = false, resultText = "已撤销上次导入",
-                    ) }
-                    broadcastImportChange(application)
-                }
-                ImportChangeResult.NoChanges -> {
-                    _uiState.update { it.copy(isLoading = false, resultText = "此导入批次已不可用") }
-                }
-                is ImportChangeResult.Rejected -> _uiState.update {
-                    it.copy(isLoading = false, resultText = "无法撤销上次导入，课表可能已有后续修改")
-                }
+            val result = runSuspendCatching { batchAccess.undoLatest(importCommitRepository, expectedBatchId = preview.batchId) }
+                .getOrElse { ImportChangeResult.Rejected(application.getString(R.string.import_hub_undo_failed)) }
+            val message = when (result) {
+                is ImportChangeResult.Committed -> R.string.import_hub_undo_success
+                ImportChangeResult.NoChanges -> R.string.import_hub_undo_unavailable
+                is ImportChangeResult.Rejected -> R.string.import_hub_undo_failed
             }
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    commitFinished = it.commitFinished && result !is ImportChangeResult.Committed,
+                    committedBatchId = it.committedBatchId.takeUnless { result is ImportChangeResult.Committed },
+                    resultText = application.getString(message),
+                )
+            }
+            if (result is ImportChangeResult.Committed) broadcastImportChange(application)
         }
+        return true
     }
 
     /**
@@ -1375,7 +1405,7 @@ class ImportViewModel @Inject constructor(
                 is ImportCommitResult.Success -> {
                     val pendingTimes = if (request.initialSectionTimes.isNullOrEmpty()) "，学期作息待配置" else ""
                     val message = "已导入 ${result.committedCourseCount} 条课程$pendingTimes"
-                    finishImport(message)
+                    finishImport(result.batchId, message)
                 }
                 is ImportCommitResult.Rejected -> _uiState.update {
                     it.copy(isLoading = false, resultText = "导入失败，请检查目标与课程后重试")
@@ -1387,11 +1417,11 @@ class ImportViewModel @Inject constructor(
         }
     }
 
-    private fun finishImport(message: String) {
+    private fun finishImport(batchId: String?, message: String) {
         _uiState.update {
             it.copy(
                 isLoading = false, pendingChanges = null, resultText = message,
-                commitFinished = true,
+                committedBatchId = batchId, commitFinished = true,
             )
         }
         broadcastImportChange(application)

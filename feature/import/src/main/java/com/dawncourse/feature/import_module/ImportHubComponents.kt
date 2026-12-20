@@ -1,26 +1,30 @@
 package com.dawncourse.feature.import_module
 
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import com.dawncourse.core.ui.components.dawnSettingsClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.dawncourse.core.domain.model.ImportUndoPreview
+import com.dawncourse.core.ui.components.dawnSettingsClickable
+import com.dawncourse.core.ui.feedback.DawnFeedbackWindowSlot
 import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 
@@ -132,4 +136,56 @@ internal fun ImportHubGroup(content: @Composable ColumnScope.() -> Unit) {
             .background(rememberDawnSettingsSurfacePalette().card),
         content = content,
     )
+}
+
+/** 按钮只确认调用时展示的批次，等待仓库的修订校验和事务结果。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ImportUndoSheet(
+    preview: ImportUndoPreview,
+    pending: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val saving by rememberUpdatedState(pending)
+    val canChangeSheet = remember { { value: SheetValue -> value != SheetValue.Hidden || !saving } }
+    ModalBottomSheet(
+        onDismissRequest = { if (!pending) onDismiss() },
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = canChangeSheet,
+        ),
+        sheetGesturesEnabled = !pending,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !pending),
+        containerColor = rememberDawnSettingsSurfacePalette().block,
+        tonalElevation = 0.dp,
+    ) {
+        DawnFeedbackWindowSlot()
+        Column(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.import_v2_undo_last), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.import_hub_undo_target, preview.profileName, preview.semesterName),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(stringResource(R.string.import_hub_undo_body), style = MaterialTheme.typography.bodyMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (pending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                TextButton(onClick = onDismiss, enabled = !pending) {
+                    Text(stringResource(R.string.import_v2_cancel), maxLines = 1, softWrap = false)
+                }
+                ImportPillButton(
+                    stringResource(if (pending) R.string.import_hub_undo_pending else R.string.import_hub_undo_confirm),
+                    onConfirm,
+                    enabled = !pending,
+                )
+            }
+        }
+    }
 }

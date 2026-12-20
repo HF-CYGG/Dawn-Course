@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="import_hub_other_methods">其他方式</string>
+    <string name="import_hub_undo_short">撤销上次</string>
+    <string name="import_hub_undo_body">将尝试将课表恢复到上次导入前的状态。导入后若已修改课表，撤销可能无法执行。</string>
+    <string name="import_hub_undo_confirm">确认撤销</string>
+    <string name="import_hub_undo_pending">撤销中…</string>
+    <string name="import_hub_undo_target">课表：%1$s\n学期：%2$s</string>
+    <string name="import_hub_undo_success">已撤销上次导入</string>
+    <string name="import_hub_undo_unavailable">此导入批次已不可撤销</string>
+    <string name="import_hub_undo_failed">无法撤销，导入批次或课表可能已有后续修改。</string>
 </resources>

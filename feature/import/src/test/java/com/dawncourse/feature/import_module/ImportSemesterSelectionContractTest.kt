@@ -13,7 +13,7 @@ class ImportSemesterSelectionContractTest {
 
     @Test
     fun importCommitsCapturedDestinationWithoutGlobalDeleteOrLegacySettingsMirrors() {
-        assertTrue(importViewModelSource.contains("importCommitRepository.commit(request)"))
+        assertTrue(importViewModelSource.contains("batchAccess.commit(importCommitRepository, request)"))
         assertTrue(importViewModelSource.contains("fun beginImport(targetProfileId: Long? = null)"))
         assertTrue(importViewModelSource.contains("val destination = state.destination"))
         assertFalse(importViewModelSource.contains("courseRepository.deleteAllCourses()"))
@@ -21,6 +21,19 @@ class ImportSemesterSelectionContractTest {
         assertFalse(importViewModelSource.contains("settingsRepository.setCurrentSemesterName"))
         assertFalse(importViewModelSource.contains("settingsRepository.setStartDateTimestamp"))
         assertFalse(importViewModelSource.contains("settingsRepository.setTotalWeeks"))
+    }
+
+    @Test
+    fun onlyConfirmedLatestBatchCanReachUndo() {
+        val source = File("src/main/java/com/dawncourse/feature/import_module/ImportScreen.kt").readText()
+        val undo = importViewModelSource.substringAfter("fun undoLastImport(").substringBefore("private suspend fun showCourseReview(")
+        assertTrue(source.contains("undoTarget = ImportUndoTarget(step, expectedBatchId)"))
+        assertTrue(source.contains("viewModel.latestBatchId.value != target.batchId"))
+        assertTrue(source.contains("onConfirm = { undoPending = viewModel.undoLastImport(preview, target.step) }"))
+        assertTrue(undo.indexOf("latestBatchId.value != preview.batchId") in
+            0 until undo.indexOf("batchAccess.undoLatest("))
+        assertTrue(undo.contains("expectedBatchId = preview.batchId"))
+        assertFalse(importViewModelSource.contains("importCommitRepository.undo("))
     }
 
     @Test

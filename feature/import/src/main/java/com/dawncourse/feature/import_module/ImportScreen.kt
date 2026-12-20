@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +80,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
 import com.dawncourse.core.domain.model.ImportDestination
+import com.dawncourse.core.domain.model.ImportUndoPreview
 import com.dawncourse.core.domain.model.ImportApplyMode
 import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
@@ -192,6 +194,61 @@ fun ImportScreen(
     var schoolFileId by rememberSaveable { mutableStateOf<String?>(null) }
     var filePickerPending by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    val resources by rememberUpdatedState(LocalResources.current)
+    val latestBatchId by viewModel.latestBatchId.collectAsStateWithLifecycle()
+    val undoPreview by viewModel.undoPreview.collectAsStateWithLifecycle()
+    var undoTarget by remember { mutableStateOf<ImportUndoTarget?>(null) }
+    var undoConfirmedTarget by remember { mutableStateOf<ImportUndoTarget?>(null) }
+    var undoPending by rememberSaveable { mutableStateOf(false) }
+
+    fun requestUndo(step: ImportStep, expectedBatchId: String) {
+        val live = viewModel.uiState.value
+        if (live.step == step && !live.isLoading && !undoPending && viewModel.latestBatchId.value == expectedBatchId) {
+            undoTarget = ImportUndoTarget(step, expectedBatchId)
+            undoConfirmedTarget = null
+        }
+    }
+
+    LaunchedEffect(undoTarget, latestBatchId, uiState.step) {
+        val target = undoTarget ?: return@LaunchedEffect
+        if (undoPending) return@LaunchedEffect
+        if (latestBatchId != target.batchId || uiState.step != target.step) {
+            undoTarget = null
+            undoConfirmedTarget = null
+            return@LaunchedEffect
+        }
+        val preview = viewModel.readUndoPreview(target.batchId)
+        if (undoTarget != target || viewModel.latestBatchId.value != target.batchId ||
+            viewModel.uiState.value.step != target.step
+        ) return@LaunchedEffect
+        if (preview == null) {
+            undoTarget = null
+            viewModel.updateResultText(resources.getString(R.string.import_hub_undo_unavailable))
+        } else {
+            undoConfirmedTarget = target.copy(preview = preview)
+        }
+    }
+    LaunchedEffect(uiState.isLoading, undoPending) {
+        if (undoPending && !viewModel.uiState.value.isLoading) {
+            undoPending = false
+            undoTarget = null
+            undoConfirmedTarget = null
+        }
+    }
+    undoConfirmedTarget?.let { target ->
+        val preview = target.preview
+        if (preview != null && target.step == uiState.step && (undoPending || target.batchId == latestBatchId)) {
+            ImportUndoSheet(
+                preview = preview,
+                pending = undoPending,
+                onDismiss = {
+                    undoTarget = null
+                    undoConfirmedTarget = null
+                },
+                onConfirm = { undoPending = viewModel.undoLastImport(preview, target.step) },
+            )
+        }
+    }
     val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val selected = schoolFileId
         schoolFileId = null
@@ -297,8 +354,8 @@ fun ImportScreen(
         }
     }
 
-    // 提交和撤销期间留在检查页，直到事务返回结果。
-    BackHandler(enabled = uiState.step == ImportStep.Review && uiState.isLoading) {}
+    // 提交和撤销等待同一笔事务返回，避免从仍在写入的导入流程退出。
+    BackHandler(enabled = (uiState.step == ImportStep.Review && uiState.isLoading) || undoPending) {}
 
     val apiDialogStep = qiangZhiDialogStep
     val apiDialogOrigin = qiangZhiDialogOrigin
@@ -342,6 +399,12 @@ fun ImportScreen(
     val reducedMotion = LocalReducedMotion.current
     val surfaces = rememberDawnSurfacePalette()
     val currentState = uiState
+    val settingsPalette = rememberDawnSettingsSurfacePalette()
+    val currentUndoBatch = undoPreview?.takeIf { it.canUndo && it.batchId == latestBatchId }
+    var lastUndoBatch by remember { mutableStateOf(currentUndoBatch) }
+    if (currentUndoBatch != null) SideEffect { lastUndoBatch = currentUndoBatch }
+    val showUndoAction = currentState.step == ImportStep.Input && currentUndoBatch != null
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -362,13 +425,32 @@ fun ImportScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        enabled = currentState.step == ImportStep.Input || !currentState.isLoading,
+                        enabled = (currentState.step == ImportStep.Input && !undoPending) || !currentState.isLoading,
                         onClick = {
                             if (viewModel.uiState.value.step == ImportStep.Input) onImportSuccess()
                             else viewModel.setStep(ImportStep.Input)
                         },
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.import_v2_back))
+                    }
+                },
+                actions = {
+                    AnimatedVisibility(
+                        visible = showUndoAction,
+                        enter = fadeIn(DawnMotionTokens.quickFloatTween(reducedMotion)),
+                        exit = fadeOut(DawnMotionTokens.quickFloatTween(reducedMotion)),
+                    ) {
+                        val batch = currentUndoBatch ?: lastUndoBatch
+                        if (batch != null) {
+                            ImportPillButton(
+                                label = stringResource(R.string.import_hub_undo_short),
+                                onClick = { if (showUndoAction) requestUndo(ImportStep.Input, batch.batchId) },
+                                enabled = showUndoAction && !currentState.isLoading,
+                                modifier = Modifier.padding(end = 12.dp),
+                                color = settingsPalette.card,
+                                contentColor = settingsPalette.onSurface,
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -443,6 +525,9 @@ fun ImportScreen(
                                 active = active,
                                 ownsStep = { ownsStep() && latestVisit == currentVisit },
                                 onDone = onImportSuccess,
+                                onRequestUndo = undoPreview?.takeIf {
+                                    it.canUndo && it.batchId == latestBatchId && it.batchId == uiState.committedBatchId
+                                }?.let { preview -> { requestUndo(ImportStep.Review, preview.batchId) } },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -855,13 +940,6 @@ private fun SelectionStep(
                     onClick = { if (canSelect()) onOpenQiangZhiDialog(deriveQiangZhiBaseUrl(uiState.webUrl)) },
                 )
             }
-            if (uiState.lastBatchId != null) {
-                OutlinedButton(
-                    onClick = { if (canSelect()) viewModel.undoLastImport() },
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(R.string.import_v2_undo_last)) }
-            }
             ImportVisibility(visible = uiState.isLoading) {
                 DawnSectionCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -943,6 +1021,10 @@ private data class WebAddressObservation(
 )
 
 internal class ImportBrowserReadOrigin(val session: Any, val isCurrent: () -> Boolean)
+
+private data class ImportUndoTarget(
+    val step: ImportStep, val batchId: String, val preview: ImportUndoPreview? = null,
+)
 
 private data class ImportBrowserDocument(val view: WebView, val epoch: Int, val url: String)
 
@@ -2250,6 +2332,7 @@ private fun ReviewStep(
     active: Boolean,
     ownsStep: () -> Boolean,
     onDone: () -> Unit,
+    onRequestUndo: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     // 预览与操作使用同一份状态，脱离当前快照的旧操作不能提交。
@@ -2325,7 +2408,7 @@ private fun ReviewStep(
         onDeleteCourse = { index -> if (canEditReview()) viewModel.deleteParsedCourse(index) },
         onEditCourse = { index, course -> if (canEditReview()) viewModel.updateParsedCourse(index, course) },
         onDone = { if (canUseReview() && uiState.commitFinished) onDone() },
-        onUndo = { if (canUseReview() && uiState.lastBatchId != null) viewModel.undoLastImport() },
+        onUndo = onRequestUndo?.let { request -> { if (canUseReview()) request() } },
         onConfirm = { if (canEditReview()) viewModel.requestImportConfirmation() },
         onUpdateWeekCount = { if (isDraftDestination && canEditReview()) viewModel.updateReviewWeekCount(it) },
         onOpenDatePicker = { if (isDraftDestination && canEditReview()) showDatePicker = true },
@@ -2371,7 +2454,7 @@ private fun RefinedReviewScreen(
     onDeleteCourse: (Int) -> Unit,
     onEditCourse: (Int, ParsedCourse) -> Unit,
     onDone: () -> Unit,
-    onUndo: () -> Unit,
+    onUndo: (() -> Unit)?,
     onConfirm: () -> Unit,
     onUpdateWeekCount: (Int) -> Unit,
     onOpenDatePicker: () -> Unit,
@@ -2461,7 +2544,7 @@ private fun RefinedReviewScreen(
                 Text(message, style = MaterialTheme.typography.bodyMedium)
             }
             if (uiState.commitFinished) {
-                if (uiState.lastBatchId != null) OutlinedButton(onClick = onUndo, enabled = active && !uiState.isLoading) {
+                if (onUndo != null) OutlinedButton(onClick = onUndo, enabled = active && !uiState.isLoading) {
                     Text(stringResource(R.string.import_v2_undo_current))
                 }
             } else {
