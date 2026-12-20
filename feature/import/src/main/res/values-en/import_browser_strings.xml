@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_browser_mode">Browsing mode</string>
+    <string name="import_browser_mode_auto">Automatic</string>
+    <string name="import_browser_mode_desktop">Desktop</string>
+    <string name="import_browser_mode_mobile">Mobile</string>
+    <string name="import_browser_mode_switching">Switching browsing mode</string>
+    <string name="import_browser_mode_post_rejected">Switching modes here would resubmit a form. The previous mode is still active. Go back or open the original entry page from the address bar, then switch modes.</string>
+</resources>
