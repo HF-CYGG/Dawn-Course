@@ -23,11 +23,11 @@ fun createStartupSnapshot(
         emptyList()
     } else {
         courses
-            .asSequence()
             .filter { course -> course.semesterId == semester.id }
+            // 在省略备注、本地编辑和调课关联前，按实时课次的同一规则选择显示代表。
+            .collapseEquivalentCourses(settings.courseIdsWithShortNames())
             .map { course -> course.toStartupSnapshotCourse() }
             .sortedWith(STARTUP_SNAPSHOT_COURSE_ORDER)
-            .toList()
     }
     val unsigned = StartupSnapshot(
         protocolVersion = StartupSnapshot.CURRENT_PROTOCOL_VERSION,

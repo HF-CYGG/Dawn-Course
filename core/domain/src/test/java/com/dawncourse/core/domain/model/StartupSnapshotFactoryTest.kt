@@ -95,6 +95,37 @@ class StartupSnapshotFactoryTest {
     }
 
     @Test
+    fun `cold snapshot projects aliases before omitting course protection fields`() {
+        val context = ActiveTimetableContext(
+            profile = TimetableProfile(id = 9L, uuid = "profile-nine", name = "课表", activeSemesterId = 17L),
+            semester = Semester(id = 17L, profileId = 9L, name = "秋季", startDate = 1L, weekCount = 18),
+        )
+        val original = Course(id = 2L, semesterId = 17L, name = "合成课程", teacher = "甲", location = "本部 J3-413",
+            dayOfWeek = 1, startSection = 1, duration = 2, startWeek = 1, endWeek = 16)
+        val roomAlias = original.copy(id = 3L, location = "J3-413")
+        val enrichedTeacher = roomAlias.copy(teacher = "甲 教学班:01 考核方式:考试")
+        for (alias in listOf(roomAlias, enrichedTeacher)) {
+            val projected = createStartupSnapshot(context, listOf(alias, original), AppSettings(), 1L, "Asia/Shanghai")
+            assertEquals(listOf(2L), projected.courses.map { it.id })
+
+            for (protected in listOf(alias.copy(locallyEdited = true), alias.copy(note = "我的备注"), alias.copy(originId = 2))) {
+                val snapshot = createStartupSnapshot(context, listOf(original, protected), AppSettings(), 1L, "Asia/Shanghai")
+                assertEquals(listOf(2L, 3L), snapshot.courses.map { it.id })
+            }
+
+            val settings = AppSettings(courseShortNames = mapOf(alias.id to "自定义简称"))
+            val named = createStartupSnapshot(context, listOf(original, alias), settings, 1L, "Asia/Shanghai")
+            assertEquals(listOf(2L, 3L), named.courses.map { it.id })
+        }
+
+        val otherClass = enrichedTeacher.copy(id = 4L, teacher = "甲 教学班:02 考核方式:考试")
+        val conflicted = createStartupSnapshot(
+            context, listOf(original, enrichedTeacher, otherClass), AppSettings(), 1L, "Asia/Shanghai",
+        )
+        assertEquals(listOf(2L, 3L, 4L), conflicted.courses.map { it.id })
+    }
+
+    @Test
     fun `unknown live week type is not silently rewritten into a snapshot`() {
         val context = ActiveTimetableContext(
             profile = TimetableProfile(id = 9L, uuid = "profile-nine", name = "课表", activeSemesterId = 17L),
