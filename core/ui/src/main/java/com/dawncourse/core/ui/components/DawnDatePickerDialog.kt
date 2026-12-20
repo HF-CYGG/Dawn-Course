@@ -50,6 +50,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.dawncourse.core.ui.R
+import com.dawncourse.core.ui.feedback.DawnFeedbackWindowSlot
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.LocalReducedMotion
@@ -89,6 +90,7 @@ fun DawnDatePickerDialog(
             TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.dawn_cancel)) }
         },
     ) {
+        DawnFeedbackWindowSlot()
         DawnDatePickerBody(state, Modifier, title, colors)
     }
 }
@@ -242,6 +244,7 @@ private fun AnimatedDropdownMenuContent(
             onDismissRequest = { if (currentExpanded) dismiss() },
             properties = if (expanded) OpenMenuProperties else ClosingMenuProperties,
         ) {
+            if (expanded) DawnFeedbackWindowSlot(suppressToasts = true)
             val semantics = if (expanded) Modifier else Modifier.clearAndSetSemantics {
                 hideFromAccessibility()
             }
