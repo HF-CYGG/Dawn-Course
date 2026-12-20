@@ -171,9 +171,9 @@ class WebImportPageHintTest {
         val path = "src/main/java/com/dawncourse/feature/import_module"
         val root = listOf(File(path), File("feature/import/$path")).first(File::isDirectory)
         val screen = root.resolve("ImportScreen.kt").readText()
-        val extract = screen.substringBefore("onClick = extract@{").substringAfterLast("Button(") +
-            screen.substringAfter("onClick = extract@{").substringBefore("Text(\"一键提取\")")
-        assertTrue(extract.contains("enabled = active && !capturingSchool && !isLoading && !uiState.isLoading"))
+        val extract = screen.substringAfter("fun extractTimetable(document: ImportBrowserDocument)")
+            .substringBefore("val extractionDocument =")
+        assertTrue(screen.contains("enabled = extractionEnabled"))
         assertTrue(extract.contains("SchoolCapturePolicy.canCapture(schoolAdapter"))
         assertTrue(extract.contains("viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)"))
         assertTrue(extract.contains("viewModel.parseGenericTimetable(html, genericProvider)"))

@@ -131,6 +131,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Language
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.feedback.DawnErrorDetailSheet
 import com.dawncourse.core.ui.components.DawnEasedBottomBar
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.theme.DawnDesignTokens
@@ -941,6 +942,20 @@ private data class WebAddressObservation(
 
 private data class ImportBrowserDocument(val view: WebView, val epoch: Int, val url: String)
 
+internal enum class ImportDiagnosticRetry { Reload, Extract }
+
+/** 加载失败只允许重载，同一有效文档才能再次提取。 */
+internal fun importDiagnosticRetry(
+    actionAllowed: Boolean,
+    pageLoadFailed: Boolean,
+    canReload: Boolean,
+    canExtract: Boolean,
+): ImportDiagnosticRetry? = when {
+    !actionAllowed -> null
+    pageLoadFailed -> ImportDiagnosticRetry.Reload.takeIf { canReload }
+    else -> ImportDiagnosticRetry.Extract.takeIf { canExtract }
+}
+
 /** 探针必须仍属于同一浏览器、导航和触发窗口。 */
 private data class WebImportHintRequest(
     val browser: WebView,
@@ -1017,6 +1032,8 @@ private fun WebViewStep(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val hintSession = remember { WebImportHintSession() }
     var pageHint by remember { mutableStateOf<WebImportPageHint?>(null) }
+    var timetableDetected by remember { mutableStateOf(false) }
+    var diagnosticDocument by remember { mutableStateOf<ImportBrowserDocument?>(null) }
     var hintRequest by remember { mutableStateOf<WebImportHintRequest?>(null) }
     var hintScript by remember { mutableStateOf<String?>(null) }
 
@@ -1024,10 +1041,22 @@ private fun WebViewStep(
         ownsBrowser() && document.view === webView && document.epoch == pageEpoch &&
             document.view.url == document.url && !pageLoadFailed
 
+    // 固定排查文案也可用于失败的导航，但该身份不能授权读取网页内容。
+    fun currentDiagnostic(document: ImportBrowserDocument): Boolean =
+        ownsBrowser() && document.view === webView && document.epoch == pageEpoch &&
+            (document.view.url ?: browserAddress) == document.url
+
+    fun openDiagnostic() {
+        val current = webView ?: return
+        val document = ImportBrowserDocument(current, pageEpoch, current.url ?: browserAddress)
+        if (currentDiagnostic(document)) diagnosticDocument = document
+    }
+
     fun clearPageHint() {
         hintSession.cancel()
         hintRequest = null
         pageHint = null
+        timetableDetected = false
     }
 
     fun awaitHintNavigation(url: String? = null) {
@@ -1079,7 +1108,10 @@ private fun WebViewStep(
             WebImportHintProbe.check(
                 current = ::current,
                 sample = { script?.let { evaluateWebViewHintScript(request.browser, it) } },
-                show = { pageHint = it },
+                show = { hint ->
+                    pageHint = hint
+                    timetableDetected = hint == null
+                },
             )
         } finally {
             if (hintRequest === request) hintRequest = null
@@ -1123,6 +1155,7 @@ private fun WebViewStep(
 
     fun invalidatePage() {
         pageEpoch++
+        diagnosticDocument = null
         smartPageCheck = null
         if (ownsBrowser()) viewModel.invalidateSmartTimetableConsent()
     }
@@ -1296,6 +1329,104 @@ private fun WebViewStep(
             Text(stringResource(R.string.import_v2_diagnostic_body))
         }
     }
+    fun reloadDocument() {
+        if (!ownsBrowser()) return
+        awaitHintNavigation(webView?.url)
+        clearConnectionIndicator()
+        invalidatePage()
+        webView?.reload()
+    }
+
+    fun extractTimetable(document: ImportBrowserDocument) {
+        if (!currentDocument(document) || capturingSchool || isLoading || viewModel.uiState.value.isLoading) return
+        if (schoolAdapter != null) {
+            if (SchoolCapturePolicy.canCapture(schoolAdapter, document.url)) {
+                showSchoolTermDialog = true
+            } else {
+                viewModel.updateResultText("请在所选学校完成登录并打开个人课表，认证页面无法读取课程")
+            }
+            return
+        }
+        if (genericProvider == null && !uiState.smartWebImport) return
+        val current = document.view
+        val startUrl = document.url
+        val sameNavigation = { currentDocument(document) }
+        capturingSchool = true
+        coroutineScope.launch {
+            try {
+                val script = withContext(Dispatchers.IO) {
+                    context.assets.open("school-catalog/generic-capture.js").bufferedReader().use { it.readText() }
+                }
+                if (!sameNavigation()) return@launch
+                if (uiState.smartWebImport) {
+                    val probeScript = WebViewEduFingerprintProbe.withTimetableCapture(script)
+                    val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation))
+                    if (!ownsBrowser()) return@launch
+                    if (!sameNavigation() || captured == null || captured.localHtml.isBlank()) {
+                        viewModel.updateResultText(noDataMessage)
+                        return@launch
+                    }
+                    val check: suspend () -> Boolean = {
+                        sameNavigation() && WebViewEduFingerprintProbe.decode(
+                            evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation),
+                        ) == captured && sameNavigation()
+                    }
+                    smartPageCheck = check
+                    viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)
+                    if (!viewModel.uiState.value.showLlmConsentDialog) smartPageCheck = null
+                } else if (genericProvider != null) {
+                    val html = parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation))
+                    if (!ownsBrowser()) return@launch
+                    if (!sameNavigation()) {
+                        viewModel.updateResultText("网页已切换，请打开个人课表后重新提取")
+                    } else if (html.isBlank()) {
+                        viewModel.updateResultText(noDataMessage)
+                    } else {
+                        viewModel.parseGenericTimetable(html, genericProvider)
+                    }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                if (ownsBrowser()) viewModel.updateResultText("课表提取失败，请稍后重试")
+            } finally {
+                capturingSchool = false
+            }
+        }
+    }
+
+    val extractionDocument = webView?.let { view -> view.url?.let { ImportBrowserDocument(view, pageEpoch, it) } }
+    val extractionEnabled = active && extractionDocument?.let(::currentDocument) == true &&
+        !capturingSchool && !isLoading && !uiState.isLoading
+    val dockStatus = when {
+        capturingSchool || uiState.isLoading -> ImportBrowserDockStatus.Extracting
+        timetableDetected -> ImportBrowserDockStatus.Detected
+        else -> ImportBrowserDockStatus.Waiting
+    }
+    diagnosticDocument?.takeIf { active && currentDiagnostic(it) }?.let { document ->
+        val canAct = diagnosticDocument === document && !capturingSchool && !isLoading && !uiState.isLoading
+        val retry = importDiagnosticRetry(
+            actionAllowed = canAct,
+            pageLoadFailed = pageLoadFailed,
+            canReload = isSafeHttpUrl(document.url) && isAllowedNavigation(document.url),
+            canExtract = currentDocument(document) && extractionEnabled,
+        )
+        val dismiss = { if (diagnosticDocument === document) diagnosticDocument = null }
+        DawnErrorDetailSheet(
+            onDismissRequest = dismiss,
+            title = stringResource(R.string.import_browser_help_title),
+            summary = stringResource(R.string.import_browser_help_steps),
+            onRetry = when (retry) {
+                ImportDiagnosticRetry.Reload -> ({ if (currentDiagnostic(document)) reloadDocument() })
+                ImportDiagnosticRetry.Extract -> ({
+                    dismiss()
+                    extractTimetable(document)
+                })
+                null -> null
+            },
+        )
+    }
+
     val qiangZhiBaseUrl = deriveQiangZhiBaseUrl(uiState.webUrl)
     val showQiangZhiHint = schoolAdapter == null && isQiangZhiHost(uiState.webUrl)
     if (active && showSchoolTermDialog && schoolAdapter != null) {
@@ -1802,14 +1933,7 @@ private fun WebViewStep(
                 ) {
                 OutlinedButton(
                     enabled = active,
-                    onClick = {
-                        if (ownsBrowser()) {
-                            awaitHintNavigation(webView?.url)
-                            clearConnectionIndicator()
-                            invalidatePage()
-                            webView?.reload()
-                        }
-                    },
+                    onClick = ::reloadDocument,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
@@ -1817,72 +1941,15 @@ private fun WebViewStep(
                     Text(stringResource(R.string.import_v2_refresh))
                 }
                 
-                Button(
-                    enabled = active && !capturingSchool && !isLoading && !uiState.isLoading,
-                    onClick = extract@{
-                        if (!ownsBrowser() || capturingSchool || isLoading || viewModel.uiState.value.isLoading) return@extract
-                        if (schoolAdapter != null) {
-                            if (SchoolCapturePolicy.canCapture(schoolAdapter, webView?.url.orEmpty())) {
-                                showSchoolTermDialog = true
-                            } else {
-                                viewModel.updateResultText("请在所选学校完成登录并打开个人课表，认证页面无法读取课程")
-                            }
-                            return@extract
-                        }
-                        if (genericProvider == null && !uiState.smartWebImport) return@extract
-                        val current = webView ?: return@extract
-                        val startUrl = current.url ?: return@extract
-                        val document = ImportBrowserDocument(current, pageEpoch, startUrl)
-                        val sameNavigation = { currentDocument(document) }
-                        capturingSchool = true
-                        coroutineScope.launch {
-                            try {
-                                val script = withContext(Dispatchers.IO) {
-                                    context.assets.open("school-catalog/generic-capture.js").bufferedReader().use { it.readText() }
-                                }
-                                if (!sameNavigation()) return@launch
-                                if (uiState.smartWebImport) {
-                                    val probeScript = WebViewEduFingerprintProbe.withTimetableCapture(script)
-                                    val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation))
-                                    if (!ownsBrowser()) return@launch
-                                    if (!sameNavigation() || captured == null || captured.localHtml.isBlank()) {
-                                        viewModel.updateResultText(noDataMessage)
-                                        return@launch
-                                    }
-                                    val check: suspend () -> Boolean = {
-                                        sameNavigation() && WebViewEduFingerprintProbe.decode(
-                                            evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation),
-                                        ) == captured && sameNavigation()
-                                    }
-                                    smartPageCheck = check
-                                    viewModel.parseSmartTimetable(captured, startUrl, sameNavigation, check)
-                                    if (!viewModel.uiState.value.showLlmConsentDialog) smartPageCheck = null
-                                } else if (genericProvider != null) {
-                                    val html = parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation))
-                                    if (!ownsBrowser()) return@launch
-                                    if (!sameNavigation()) {
-                                        viewModel.updateResultText("网页已切换，请打开个人课表后重新提取")
-                                    } else if (html.isBlank()) {
-                                        viewModel.updateResultText(noDataMessage)
-                                    } else {
-                                        viewModel.parseGenericTimetable(html, genericProvider)
-                                    }
-                                }
-                            } catch (cancellation: CancellationException) {
-                                throw cancellation
-                            } catch (_: Exception) {
-                                if (ownsBrowser()) viewModel.updateResultText("课表提取失败，请稍后重试")
-                            } finally {
-                                capturingSchool = false
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("一键提取")
-                }
+                ImportBrowserDock(
+                    status = dockStatus,
+                    compact = false,
+                    enabled = extractionEnabled,
+                    notice = null,
+                    onDiagnostic = ::openDiagnostic,
+                    onExtract = { if (extractionEnabled) extractionDocument?.let(::extractTimetable) },
+                    modifier = Modifier.weight(1f),
+                )
                 }
             }
         }
