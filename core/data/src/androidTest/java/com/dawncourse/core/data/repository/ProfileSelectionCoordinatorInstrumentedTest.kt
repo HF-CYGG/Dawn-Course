@@ -1,5 +1,7 @@
 package com.dawncourse.core.data.repository
 
+import androidx.security.crypto.EncryptedFile
+import androidx.security.crypto.MasterKey
 import com.dawncourse.core.domain.usecase.DetectConflictUseCase
 import com.dawncourse.core.domain.model.SharedScheduleImportResult
 import com.dawncourse.core.domain.model.SharedScheduleImportRequest
@@ -1487,7 +1489,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         val marker = BackupRecoveryRequiredStore(AndroidBackupRecoveryRequiredMarker(File(context.cacheDir, "backup-${UUID.randomUUID()}")))
         val runtime = DatabaseStartupRuntime(context, persistedSettings, activeStore, marker, mutationGate)
         val restore = BackupRestoreCoordinator(database, persistedSettings, activeStore, coordinator, runtime, marker,
-            mutationGate, startupSnapshotRuntime, importCommitRepository())
+            mutationGate, startupSnapshotRuntime, importCommitRepository(), backupCredentialVault())
         val current = requireNotNull(coordinator.getActiveContext())
         val newProfile = current.profile.copy(uuid = UUID.randomUUID().toString())
         val newCourse = course(semester, 0L, false).copy(id = pendingDelete, name = "恢复的课程", endWeek = 21).toDomain()
@@ -1510,6 +1512,50 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         calendar.updatePolicyIfScopeActive(profile, semester, newProfile.uuid) { it.copy(defaultSectionTimes = times) }.getOrThrow()
         assertEquals(CourseCalendarPolicy(defaultSectionTimes = times, occurrenceOverrides = listOf(kept)),
             calendar.observePolicy(semester).first())
+    }
+
+    private fun backupCredentialVault() = CredentialsRepositoryImpl(
+        ApplicationProvider.getApplicationContext(),
+        database.timetableProfileDao(),
+        database.semesterDao(),
+        SemesterSelectionStore(failingDataStore),
+    )
+
+    @Test
+    fun legacyCredentialIsReadWithoutMigrationThenRemovedWithItsOriginalProfile() = runBlocking {
+        val profile = insertProfile("旧凭据所属课表", 0)
+        val fallbackId = insertProfile("保留课表", 1)
+        val semester = insertSemester(profile)
+        val active = activateTestSemester(profile, semester)
+        SemesterSelectionStore(failingDataStore).selectSemester(semester)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val legacyFile = File(context.filesDir, "dc_sync_credentials.json")
+        assertFalse(legacyFile.exists())
+        val vault = backupCredentialVault()
+        val localCoordinator = createCoordinator(activeStore, failingDataStore, mutationGate, credentialsRepository = vault)
+
+        try {
+            val key = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+            EncryptedFile.Builder(context, legacyFile, key, EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB)
+                .build().openFileOutput().use {
+                    it.write("""{"provider":"ZF","type":"PASSWORD","username":"synthetic-legacy","secret":"fixture"}""".toByteArray())
+                }
+            assertEquals("synthetic-legacy", vault.getCredentials(profile)?.username)
+            assertTrue(legacyFile.exists())
+            assertNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
+
+            val preview = requireNotNull(localCoordinator.previewDeletion(profile))
+            assertEquals(1, preview.credentialCount)
+            assertFalse(legacyFile.exists())
+            assertEquals(SyncProviderType.ZF, vault.observeCredentialBindingRevision(active.profile.uuid).first()?.first)
+            assertTrue(localCoordinator.delete(preview) is ProfileMutationResult.Success)
+            assertEquals(fallbackId, activeStore.activeProfileId.first())
+            assertNull(vault.getCredentials(fallbackId))
+            assertNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
+        } finally {
+            legacyFile.delete()
+            vault.clearCredentials(profile)
+        }
     }
 
     @Test
@@ -1543,7 +1589,7 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         val settingsFailure = IOException("synthetic settings write failure")
         val runtime = DatabaseStartupRuntime(context, persistedSettings, activeStore, marker, mutationGate)
         val restore = BackupRestoreCoordinator(database, persistedSettings, activeStore, coordinator, runtime, marker,
-            mutationGate, startupSnapshotRuntime, imports)
+            mutationGate, startupSnapshotRuntime, imports, backupCredentialVault())
         val settingsBefore = persistedSettings.settings.first()
         val replacementTimes = listOf(SectionTime("10:00", "11:00"))
         failingDataStore.failNextWrite = settingsFailure

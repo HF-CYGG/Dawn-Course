@@ -50,8 +50,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Profile 选择修复的唯一 Room 写事务入口，测试可精确验证是否发生修复事务。 */
@@ -77,13 +75,12 @@ class ProfileSelectionCoordinator @Inject constructor(
     private val bindingDao: SyncSourceBindingDao,
     private val activeSelectionStore: ActiveProfileSelectionStore,
     private val legacySemesterSelectionStore: SemesterSelectionStore,
-    private val credentialsRepository: CredentialsRepository,
+    @param:ProfileCredentialStore private val credentialsRepository: CredentialsRepository,
     private val mutationGate: OperationalDataMutationGate,
     private val startupSnapshotRuntime: StartupSnapshotRuntime,
     private val repairTransactionRunner: ProfileSelectionRepairTransactionRunner =
         ProfileSelectionRepairTransactionRunner(database),
 ) {
-    private val mutationMutex = Mutex()
 
     /**
      * 进程内只有一个活动上下文上游，避免多个 ViewModel/Widget 重复执行启动修复。
@@ -113,7 +110,7 @@ class ProfileSelectionCoordinator @Inject constructor(
      * 导入、自动更新等操作必须与切换课表串行，避免“新课表 + 旧课程”的瞬时组合。
      */
     internal suspend fun <T> withProfileMutationLock(block: suspend () -> T): T =
-        mutationMutex.withLock { block() }
+        mutationGate.withProfileLockHeldByMutation(block)
 
     /**
      * 将“门状态检查 + Profile 选择锁 + Room 事务”放在一个线性化区间。
@@ -124,12 +121,9 @@ class ProfileSelectionCoordinator @Inject constructor(
     private suspend fun <T> withOperationalProfileMutation(
         invalidateStartupSnapshot: Boolean = false,
         block: suspend () -> T,
-    ): T =
-        mutationGate.withMutation {
-            mutationMutex.withLock {
-                if (invalidateStartupSnapshot) startupSnapshotRuntime.withScheduleMutation(block) else block()
-            }
-        }
+    ): T = mutationGate.withProfileMutation {
+        if (invalidateStartupSnapshot) startupSnapshotRuntime.withScheduleMutation(block) else block()
+    }
 
     /**
      * 在 Profile 选择锁内取得并消费稳定上下文。

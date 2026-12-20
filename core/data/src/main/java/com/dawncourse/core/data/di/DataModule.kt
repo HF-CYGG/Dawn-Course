@@ -9,6 +9,8 @@ import com.dawncourse.core.data.repository.CourseRepositoryImpl
 import com.dawncourse.core.data.repository.ActiveTimetableActionGateImpl
 import com.dawncourse.core.data.repository.DiagnosticSampleRepositoryImpl
 import com.dawncourse.core.data.repository.CredentialsRepositoryImpl
+import com.dawncourse.core.data.repository.OperationalCredentialsRepository
+import com.dawncourse.core.data.repository.ProfileCredentialStore
 import com.dawncourse.core.data.repository.LocalBackupRepositoryImpl
 import com.dawncourse.core.data.repository.SyncStateRepositoryImpl
 import com.dawncourse.core.data.repository.TimetableSyncRepositoryImpl
@@ -203,13 +205,18 @@ abstract class RepositoryModule {
     ): SemesterRepository
 
     /**
-     * 绑定 [CredentialsRepository] 接口到 [CredentialsRepositoryImpl] 实现
-     * 负责用户凭证（如登录 Token）的安全存储
+     * 对外凭据写入通过操作门禁，教务派生授权随凭据变更失效。
      */
     @Binds
     @Singleton
     abstract fun bindCredentialsRepository(
-        impl: CredentialsRepositoryImpl
+        impl: OperationalCredentialsRepository,
+    ): CredentialsRepository
+
+    @Binds
+    @ProfileCredentialStore
+    abstract fun bindProfileCredentialStore(
+        impl: CredentialsRepositoryImpl,
     ): CredentialsRepository
 
     /** 绑定多课表聚合仓库。 */

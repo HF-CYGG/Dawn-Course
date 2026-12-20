@@ -16,6 +16,8 @@ import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.BackupRestoreMode
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
@@ -31,6 +33,7 @@ internal class BackupRestoreCoordinator @Inject constructor(
     private val mutationGate: OperationalDataMutationGate,
     private val startupSnapshotRuntime: StartupSnapshotRuntime,
     private val imports: ImportCommitRepositoryImpl,
+    private val credentials: CredentialsRepositoryImpl,
 ) {
     suspend fun restore(
         replacement: ValidatedBackupRestore,
@@ -41,6 +44,7 @@ internal class BackupRestoreCoordinator @Inject constructor(
         val lease = mutationGate.acquireLease()
         return try {
             profileSelectionCoordinator.withProfileMutationLock {
+                credentials.prepareBackupRestore(lease, mutationGate)
                 val selected = settingsRepository.selectedSemesterId.first()
                 val activeProfileId = activeProfileSelectionStore.activeProfileId.first()
                 val settings = settingsRepository.settings.first()
@@ -111,7 +115,11 @@ internal class BackupRestoreCoordinator @Inject constructor(
                                     )
                                     BackupRecoveryActivation.MarkerPersisted
                                 },
-                            )
+                            ).onSuccess {
+                                withContext(NonCancellable) {
+                                    credentials.cleanupCommittedOrphans(lease, mutationGate)
+                                }
+                            }
                         },
                         clearMarkerAndVerify = {
                             backupRecoveryRequiredStore.clearRequired()
