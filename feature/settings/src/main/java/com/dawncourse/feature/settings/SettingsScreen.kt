@@ -141,6 +141,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
     onOpenReminderDiagnostics: (() -> Unit)? = null,
     hasAvailableUpdate: Boolean,
+    isNavigationTop: () -> Boolean = { true },
     aboutUpdateState: SettingsAboutUpdateState = SettingsAboutUpdateState.Idle,
     onShowCurrentVersion: () -> Boolean = { false },
     updateCheckFocusRequester: FocusRequester? = null,
@@ -260,7 +261,7 @@ fun SettingsScreen(
     }
 
     fun goBack() {
-        if (!canLeavePage()) return
+        if (!isNavigationTop() || !canLeavePage()) return
         val page = currentPage
         val parent = pageStack.getOrNull(pageStack.lastIndex - 1)
         if (parent == null) {
@@ -656,7 +657,8 @@ fun SettingsScreen(
     val layoutDirection = LocalLayoutDirection.current
     val aboutPalette = rememberDawnUpdatePalette()
     val layers = pageMotion.layers
-    val handlesBack = pageStack.size > 1 || layers != null
+    // 已回到设置根页时将下一次返回交给宿主，即使正文仍在完成退场。
+    val handlesBack = isNavigationTop() && pageStack.size > 1
     val predictiveBack = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     val backBlockedForDisplay = when (currentPage) {
         SettingsPage.DataSync -> localBackupState.isProcessing || localBackupPreviewState.isLoading
@@ -669,7 +671,7 @@ fun SettingsScreen(
         val page = currentPage
         val parent = pageStack.getOrNull(pageStack.lastIndex - 1)
         val visit = pageVisit
-        if (parent == null || !canLeavePage() || !pageMotion.canPop(page)) {
+        if (!isNavigationTop() || parent == null || !canLeavePage() || !pageMotion.canPop(page)) {
             // 忙碌时仍接收并结束系统手势，避免下游返回回调退出整个设置。
             events.collect {}
         } else {
@@ -678,7 +680,7 @@ fun SettingsScreen(
             var committed = false
             try {
                 events.collect { pageMotion.followBack(pair, it.progress) }
-                if (canLeavePage() && pageVisit == visit && currentPage == page) {
+                if (isNavigationTop() && canLeavePage() && pageVisit == visit && currentPage == page) {
                     commitPop()
                     committed = true
                 }
