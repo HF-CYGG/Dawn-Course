@@ -1,45 +1,20 @@
 package com.dawncourse.core.ui.theme
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.dawncourse.core.ui.components.rememberDawnPressIndication
 
 /**
  * Dawn Course 统一视觉设计令牌（Surface Ladder、圆角阶梯、间距标尺）
@@ -185,6 +160,7 @@ fun DawnStatusPill(
  * @param labelOf 选项显示文案映射
  * @param onSelect 选中回调
  * @param modifier 外部修饰符
+ * @param enabled 是否允许切换选项
  */
 @Composable
 fun <T> DawnSegmentedControl(
@@ -193,94 +169,9 @@ fun <T> DawnSegmentedControl(
     labelOf: (T) -> String,
     onSelect: (Int, T) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     if (options.isEmpty()) return
     val safeSelected = selectedIndex.coerceIn(0, options.lastIndex)
-    val surfaces = rememberDawnSurfacePalette()
-    val reducedMotion = LocalReducedMotion.current
-    val haptic = LocalHapticFeedback.current
-    val trackPadding = 3.dp
-    val outerRadius = DawnDesignTokens.RadiusMedium
-    val innerRadius = DawnDesignTokens.concentricRadius(outerRadius, trackPadding)
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .clip(RoundedCornerShape(outerRadius))
-            .background(surfaces.trackBackground)
-            .border(0.5.dp, surfaces.cardBorder, RoundedCornerShape(outerRadius))
-            .padding(trackPadding),
-    ) {
-        val segmentWidth = maxWidth / options.size
-        // 在段索引空间保留瞬时速度，窗口宽度变化时直接用新段宽换算位置。
-        val indicatorIndex = animateFloatAsState(
-            targetValue = safeSelected.toFloat(),
-            animationSpec = if (reducedMotion) snap() else DawnMotionTokens.playfulSpring(),
-            label = "segmentedIndicatorOffset",
-        )
-
-        // 连续滑动的选中态胶囊
-        Box(
-            modifier = Modifier
-                .offset {
-                    // 在放置阶段读取动画值；系统关闭动效时立即对齐目标。
-                    val index = if (reducedMotion) safeSelected.toFloat() else indicatorIndex.value
-                    IntOffset((segmentWidth * index.coerceIn(0f, options.lastIndex.toFloat())).roundToPx(), 0)
-                }
-                .width(segmentWidth)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(innerRadius))
-                .background(surfaces.cardBackground)
-                .border(0.5.dp, surfaces.cardBorder, RoundedCornerShape(innerRadius)),
-        )
-
-        Row(
-            modifier = Modifier.fillMaxSize().selectableGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start,
-        ) {
-            options.forEachIndexed { index, option ->
-                val isSelected = index == safeSelected
-                val targetTextColor = if (isSelected) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                val textColor = animateColorAsState(
-                    targetValue = targetTextColor,
-                    animationSpec = if (reducedMotion) snap() else tween(DawnMotionTokens.DURATION_QUICK_MS),
-                    label = "segmentedTextColor",
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(innerRadius))
-                        .selectable(
-                            selected = isSelected,
-                            interactionSource = null,
-                            indication = rememberDawnPressIndication(inScrollableContainer = false),
-                            role = Role.Tab,
-                        ) {
-                            if (!isSelected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(index, option)
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = labelOf(option),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (reducedMotion) targetTextColor else textColor.value,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp),
-                    )
-                }
-            }
-        }
-    }
+    DawnSegmentedTrack(options, safeSelected, labelOf, onSelect, modifier, enabled)
 }

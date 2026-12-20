@@ -17,6 +17,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -158,6 +160,27 @@ object DawnMotionTokens {
 
     /** 颜色从当前状态收敛到新目标，减少动效时立即更新。 */
     fun quickColorTween(reducedMotion: Boolean): FiniteAnimationSpec<Color> =
+        if (reducedMotion) snap() else pageTween(DURATION_QUICK_MS)
+
+    /** 单选指示图形的轻弹，仅影响局部图形。 */
+    fun radioBounceTransform(reducedMotion: Boolean): ContentTransform =
+        if (reducedMotion) ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null) else {
+            ContentTransform(
+                targetContentEnter = scaleIn(playfulSpring(), initialScale = 0.65f) + fadeIn(pageTween(150)),
+                initialContentExit = scaleOut(pageTween(110), targetScale = 0.78f) + fadeOut(pageTween(100)),
+                sizeTransform = null,
+            )
+        }
+
+    /** 微状态的透明度反馈使用短缓动，减少动效时直接更新。 */
+    fun cardMicroFadeTransform(reducedMotion: Boolean): ContentTransform = ContentTransform(
+        targetContentEnter = if (reducedMotion) EnterTransition.None else fadeIn(quickFloatTween(false)),
+        initialContentExit = if (reducedMotion) ExitTransition.None else fadeOut(pageTween(120)),
+        sizeTransform = null,
+    )
+
+    /** 和颜色同步使用的浮点状态补间。 */
+    fun quickFloatTween(reducedMotion: Boolean): FiniteAnimationSpec<Float> =
         if (reducedMotion) snap() else pageTween(DURATION_QUICK_MS)
 
     private fun <T> pageTween(duration: Int): FiniteAnimationSpec<T> = tween(duration, easing = EaseOutStrong)
