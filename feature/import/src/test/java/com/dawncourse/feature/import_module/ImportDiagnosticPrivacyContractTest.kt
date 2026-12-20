@@ -143,6 +143,33 @@ class ImportDiagnosticPrivacyContractTest {
         }
     }
 
+    @Test
+    fun leavingBrowserCancelsOnlyItsReadAndDoesNotReleaseAnotherOperation() {
+        val viewModel = sourceFile("ImportViewModel.kt")
+        val screen = sourceFile("ImportScreen.kt")
+        val cancelling = viewModel.substringAfter("fun cancelBrowserImportRead(").substringBefore("private fun launchImportRead(")
+        assertTrue(cancelling.contains("it.origin.session === session"))
+        assertTrue(cancelling.indexOf("browserImportRead = null") in 0 until cancelling.indexOf("read.job?.cancel()"))
+        assertTrue(cancelling.contains("if (read.busy && _uiState.value.step == ImportStep.WebView)"))
+        assertTrue(screen.contains("onDispose { viewModel.cancelBrowserImportRead(browserSession) }"))
+        assertTrue(screen.contains("browserOrigin = apiDialogOrigin"))
+    }
+
+    @Test
+    fun sameUrlNavigationInvalidatesBrowserReadBeforeItCanPublish() {
+        val model = sourceFile("ImportViewModel.kt")
+        val screen = sourceFile("ImportScreen.kt")
+        val invalidation = screen.substringAfter("fun invalidatePage()").substringBefore("fun launchBrowserCapture")
+        val api = model.substringAfter("internal fun runQiangZhiApiImport(")
+        assertTrue(screen.contains("document.view === webView && document.epoch == pageEpoch"))
+        assertTrue(screen.contains("ImportBrowserReadOrigin(browserSession) { currentDocument(document) }"))
+        assertTrue(invalidation.indexOf("pageEpoch++") in 0 until invalidation.indexOf("cancelBrowserImportRead(browserSession)"))
+        assertTrue(model.contains("read.origin.isCurrent()"))
+        assertTrue(model.contains("totalWeeks, browserOrigin = null"))
+        assertTrue(api.contains("isCurrent = { current() }"))
+        assertTrue(api.contains("if (current()) _uiState.update"))
+    }
+
     private fun sourceFile(name: String): String {
         val candidates = listOf(
             File("src/main/java/com/dawncourse/feature/import_module/$name"),

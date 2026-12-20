@@ -107,10 +107,15 @@ import com.dawncourse.feature.import_module.catalog.ZhengfangReviewKind
 import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
 import com.dawncourse.core.ui.components.BatchGenerateTimeDialog
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.json.JSONTokener
@@ -180,6 +185,7 @@ fun ImportScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var qiangZhiDialogStep by remember { mutableStateOf<ImportStep?>(null) }
+    var qiangZhiDialogOrigin by remember { mutableStateOf<ImportBrowserReadOrigin?>(null) }
     var qiangZhiBaseUrl by remember { mutableStateOf("") }
     var qiangZhiStudentId by remember { mutableStateOf("") }
     var qiangZhiPassword by remember { mutableStateOf("") }
@@ -209,9 +215,10 @@ fun ImportScreen(
         }
     }
 
-    fun openQiangZhiDialog(step: ImportStep, defaultUrl: String) {
+    fun openQiangZhiDialog(step: ImportStep, defaultUrl: String, origin: ImportBrowserReadOrigin? = null) {
         val current = viewModel.uiState.value
-        if (current.step != step || current.isLoading) return
+        if (current.step != step || current.isLoading || (step == ImportStep.WebView && origin?.isCurrent() != true)) return
+        qiangZhiDialogOrigin = origin
         if (defaultUrl.isNotBlank()) qiangZhiBaseUrl = defaultUrl
         qiangZhiDialogStep = step
     }
@@ -278,7 +285,10 @@ fun ImportScreen(
     BackHandler(enabled = uiState.step == ImportStep.Review && uiState.isLoading) {}
 
     val apiDialogStep = qiangZhiDialogStep
-    if (apiDialogStep == uiState.step) {
+    val apiDialogOrigin = qiangZhiDialogOrigin
+    if (apiDialogStep == uiState.step &&
+        (apiDialogStep != ImportStep.WebView || apiDialogOrigin?.isCurrent() == true)
+    ) {
         QiangZhiApiImportDialog(
             baseUrl = qiangZhiBaseUrl,
             studentId = qiangZhiStudentId,
@@ -286,10 +296,15 @@ fun ImportScreen(
             onBaseUrlChange = { qiangZhiBaseUrl = it },
             onStudentIdChange = { qiangZhiStudentId = it },
             onPasswordChange = { qiangZhiPassword = it },
-            onDismiss = { qiangZhiDialogStep = null },
+            onDismiss = {
+                qiangZhiDialogStep = null
+                qiangZhiDialogOrigin = null
+            },
             onConfirm = {
                 val current = viewModel.uiState.value
-                if (current.step != apiDialogStep || current.isLoading) return@QiangZhiApiImportDialog
+                if (current.step != apiDialogStep || current.isLoading ||
+                    (apiDialogStep == ImportStep.WebView && apiDialogOrigin?.isCurrent() != true)
+                ) return@QiangZhiApiImportDialog
                 val fallbackBaseUrl = deriveQiangZhiBaseUrl(uiState.webUrl)
                 val baseUrl = if (qiangZhiBaseUrl.isBlank()) fallbackBaseUrl else qiangZhiBaseUrl
                 qiangZhiDialogStep = null
@@ -301,7 +316,8 @@ fun ImportScreen(
                     baseUrl = baseUrl,
                     studentId = qiangZhiStudentId,
                     password = qiangZhiPassword,
-                    totalWeeks = uiState.weekCount
+                    totalWeeks = uiState.weekCount,
+                    browserOrigin = apiDialogOrigin,
                 )
             }
         )
@@ -390,7 +406,7 @@ fun ImportScreen(
                                 active = active,
                                 ownsStep = { ownsStep() && latestVisit == currentVisit },
                                 qqGroup = qqGroup,
-                                onOpenQiangZhiDialog = { openQiangZhiDialog(ImportStep.WebView, it) },
+                                onOpenQiangZhiDialog = { url, origin -> openQiangZhiDialog(ImportStep.WebView, url, origin) },
                             )
                         }
                     }
@@ -910,6 +926,8 @@ private data class WebAddressObservation(
     val url: String,
 )
 
+internal class ImportBrowserReadOrigin(val session: Any, val isCurrent: () -> Boolean)
+
 private data class ImportBrowserDocument(val view: WebView, val epoch: Int, val url: String)
 
 internal enum class ImportDiagnosticRetry { Reload, Extract }
@@ -969,7 +987,7 @@ private fun WebViewStep(
     active: Boolean,
     ownsStep: () -> Boolean,
     qqGroup: String?,
-    onOpenQiangZhiDialog: (String) -> Unit,
+    onOpenQiangZhiDialog: (String, ImportBrowserReadOrigin) -> Unit,
 ) {
     val schoolAdapter = uiState.webSchoolAdapter
     val genericProvider = uiState.genericWebProvider
@@ -1021,6 +1039,13 @@ private fun WebViewStep(
     var requestedExtraction by remember { mutableStateOf<ExtractionRequest?>(null) }
     var pendingExtractionFocus by remember { mutableStateOf<ExtractionRequest?>(null) }
     var capturingSchool by remember { mutableStateOf(false) }
+    var captureToken by remember { mutableStateOf<Any?>(null) }
+    var captureJob by remember { mutableStateOf<Job?>(null) }
+    var recheckJob by remember { mutableStateOf<Job?>(null) }
+    val browserSession = remember { Any() }
+    DisposableEffect(viewModel, browserSession) {
+        onDispose { viewModel.cancelBrowserImportRead(browserSession) }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val hintSession = remember { WebImportHintSession() }
     var pageHint by remember { mutableStateOf<WebImportPageHint?>(null) }
@@ -1037,6 +1062,13 @@ private fun WebViewStep(
     fun currentDiagnostic(document: ImportBrowserDocument): Boolean =
         ownsBrowser() && document.view === webView && document.epoch == pageEpoch &&
             (document.view.url ?: browserAddress) == document.url
+
+    fun captureReadOrigin(): ImportBrowserReadOrigin? {
+        val browser = webView ?: return null
+        val document = ImportBrowserDocument(browser, pageEpoch, browser.url ?: return null)
+        if (!currentDocument(document)) return null
+        return ImportBrowserReadOrigin(browserSession) { currentDocument(document) }
+    }
 
     fun openDiagnostic() {
         if (requestedExtraction != null) return
@@ -1151,15 +1183,62 @@ private fun WebViewStep(
 
     fun invalidatePage() {
         pageEpoch++
+        viewModel.cancelBrowserImportRead(browserSession)
+        captureToken = null
+        captureJob?.cancel()
+        captureJob = null
+        recheckJob?.cancel()
+        recheckJob = null
+        capturingSchool = false
         requestedExtraction = null
         pendingExtractionFocus = null
         pendingZhengfangReview = null
         diagnosticDocument = null
         showImportSupport = false
     }
+    /** 捕获及后续应用结果都绑定真实浏览器、导航代数和本轮提取。 */
+    fun launchBrowserCapture(current: WebView, work: suspend (isCurrent: () -> Boolean) -> Unit) {
+        val startUrl = current.url ?: return
+        val epoch = pageEpoch
+        val token = Any()
+        captureToken = token
+        capturingSchool = true
+        fun isCurrent() = ownsBrowser() && captureToken === token &&
+            webView === current && pageEpoch == epoch && current.url == startUrl && !pageLoadFailed
+        val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                if (isCurrent()) work(::isCurrent)
+            } finally {
+                if (captureToken === token) {
+                    captureJob = null
+                    capturingSchool = false
+                }
+            }
+        }
+        captureJob = job
+        job.start()
+    }
+
+    /** ViewModel 提交预览前的重读也由网页持有，换页时取消旧文档上的 JS 等待。 */
+    suspend fun recheckBrowserCapture(isCurrent: () -> Boolean, check: suspend () -> Boolean): Boolean = coroutineScope {
+        if (!isCurrent()) return@coroutineScope false
+        val job = async(start = CoroutineStart.LAZY) { runSuspendCatching { check() }.getOrDefault(false) }
+        recheckJob = job
+        try {
+            job.await() && isCurrent()
+        } catch (cancellation: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (isCurrent()) throw cancellation
+            false
+        } finally {
+            if (recheckJob === job) recheckJob = null
+        }
+    }
+
     // 退出动画不延长页面捕获的有效期。
     LaunchedEffect(active) {
         if (!active) {
+            invalidatePage()
             coroutineScope.coroutineContext.cancelChildren()
         }
     }
@@ -1310,7 +1389,7 @@ private fun WebViewStep(
         current: WebView,
         capture: ZhengfangMobilePageCapture.Ready,
         isCurrent: () -> Boolean,
-    ): Boolean = run {
+    ): Boolean = recheckBrowserCapture(isCurrent) {
         if (capture.queriedModern) matchesZhengfangModernSnapshot(current, capture.contentTerm, capture.revision, isCurrent)
         else isCurrent() && readZhengfang(current, isCurrent) == capture
     }
@@ -1328,9 +1407,9 @@ private fun WebViewStep(
         capture: SchoolScheduleCapture,
         confirmedTerm: String,
         isCurrent: () -> Boolean,
-    ): Boolean = run {
+    ): Boolean = recheckBrowserCapture(isCurrent) {
         if (capture.queriedModern) {
-            val revision = capture.revision ?: return@run false
+            val revision = capture.revision ?: return@recheckBrowserCapture false
             matchesZhengfangModernSnapshot(current, confirmedTerm, revision, isCurrent)
         } else captureSchoolSchedule(
             current, capture.adapter, semesterConfirmed = true, confirmedTerm = confirmedTerm, sameNavigation = isCurrent,
@@ -1353,9 +1432,7 @@ private fun WebViewStep(
         if (!currentDocument(document) || capturingSchool || isLoading || viewModel.uiState.value.isLoading) return
         if (genericProvider == null && !uiState.smartWebImport) return
         val current = document.view
-        val sameNavigation = { currentDocument(document) }
-        capturingSchool = true
-        coroutineScope.launch {
+        launchBrowserCapture(current) { sameNavigation ->
             try {
                 val handledZhengfang = handleZhengfangWebExtract(
                     read = { readZhengfang(current, sameNavigation, queryModern = queryModern) },
@@ -1371,45 +1448,44 @@ private fun WebViewStep(
                     },
                     onLocalPreview = { previewZhengfang(current, it, sameNavigation) },
                 )
-                if (handledZhengfang) return@launch
+                if (handledZhengfang) return@launchBrowserCapture
                 val script = withContext(Dispatchers.IO) {
                     context.assets.open("school-catalog/generic-capture.js").bufferedReader().use { it.readText() }
                 }
-                if (!sameNavigation()) return@launch
+                if (!sameNavigation()) return@launchBrowserCapture
                 if (uiState.smartWebImport) {
                     val probeScript = WebViewEduFingerprintProbe.withTimetableCapture(script)
                     val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation))
-                    if (!ownsBrowser()) return@launch
-                    if (!sameNavigation() || captured == null || captured.localHtml.isBlank()) {
+                    if (!sameNavigation()) return@launchBrowserCapture
+                    if (captured == null || captured.localHtml.isBlank()) {
                         viewModel.updateResultText(noDataMessage)
-                        return@launch
+                        return@launchBrowserCapture
                     }
                     val check: suspend () -> Boolean = {
-                        sameNavigation() && WebViewEduFingerprintProbe.decode(
-                            evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation),
-                        ) == captured && sameNavigation()
+                        recheckBrowserCapture(sameNavigation) {
+                            WebViewEduFingerprintProbe.decode(
+                                evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation),
+                            ) == captured && sameNavigation()
+                        }
                     }
                     viewModel.parseSmartTimetable(captured, sameNavigation, check)
                 } else if (genericProvider != null) {
                     val html = parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation))
-                    if (!ownsBrowser()) return@launch
-                    if (!sameNavigation()) {
-                        viewModel.updateResultText("网页已切换，请打开个人课表后重新提取")
-                    } else if (html.isBlank()) {
+                    if (!sameNavigation()) return@launchBrowserCapture
+                    if (html.isBlank()) {
                         viewModel.updateResultText(noDataMessage)
                     } else {
                         viewModel.parseGenericTimetable(html, genericProvider, isCurrent = sameNavigation) {
-                            sameNavigation() &&
+                            recheckBrowserCapture(sameNavigation) {
                                 parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation)) == html
+                            }
                         }
                     }
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
-                if (ownsBrowser()) viewModel.updateResultText("课表提取失败，请稍后重试")
-            } finally {
-                capturingSchool = false
+                if (sameNavigation()) viewModel.updateResultText("课表提取失败，请稍后重试")
             }
         }
     }
@@ -1436,18 +1512,11 @@ private fun WebViewStep(
                 if (pendingZhengfangReview !== reviewRequest || !canReadDocument(reviewRequest.document)) return@confirm
                 val document = reviewRequest.document
                 pendingZhengfangReview = null
-                capturingSchool = true
-                coroutineScope.launch {
-                    try {
-                        if (!currentDocument(document)) return@launch
-                        val current = { currentDocument(document) }
-                        when (review) {
-                            is PendingZhengfangReview.Generic -> previewZhengfang(document.view, review.capture, current)
-                            is PendingZhengfangReview.School ->
-                                previewSchoolSchedule(document.view, review.capture, review.contentTerm, current)
-                        }
-                    } finally {
-                        capturingSchool = false
+                launchBrowserCapture(document.view) { current ->
+                    when (review) {
+                        is PendingZhengfangReview.Generic -> previewZhengfang(document.view, review.capture, current)
+                        is PendingZhengfangReview.School ->
+                            previewSchoolSchedule(document.view, review.capture, review.contentTerm, current)
                     }
                 }
             },
@@ -1560,48 +1629,42 @@ private fun WebViewStep(
                     if (!acceptExtraction(extraction)) return@read
                     val document = extraction.document
                     val currentWebView = document.view
-                    val stillOnPage = { currentDocument(document) }
-                    capturingSchool = true
-                    coroutineScope.launch {
-                        try {
-                            if (!stillOnPage()) return@launch
-                            val result = runSuspendCatching {
-                                viewModel.verifySchoolCapture(schoolAdapter)
-                                if (!stillOnPage()) return@runSuspendCatching null
-                                captureSchoolSchedule(
-                                    currentWebView, schoolAdapter, semesterConfirmed = true, confirmedTerm = confirmed,
-                                    queryModern = extraction.queryModern,
-                                    sameNavigation = stillOnPage,
-                                ).getOrThrow()
-                            }
-                            if (!stillOnPage()) return@launch
-                            result.fold(
-                                onSuccess = { capture ->
-                                    if (capture != null) {
-                                        if (capture.reviewKind != null) {
-                                            pendingZhengfangReview = ZhengfangReviewRequest(
-                                                document, PendingZhengfangReview.School(capture, confirmed),
-                                            )
-                                        } else previewSchoolSchedule(currentWebView, capture, confirmed, stillOnPage)
-                                    }
-                                },
-                                onFailure = { error ->
-                                    val catalogError = error as? SchoolCatalogImportException
-                                    val message = when (catalogError?.errorCode) {
-                                        "mobile_details_required" -> R.string.import_zhengfang_v9_mobile_details_required
-                                        "mobile_query_failed" -> R.string.import_zhengfang_v9_mobile_query_failed
-                                        "mobile_grid_mismatch" -> R.string.import_zhengfang_v9_mobile_grid_mismatch
-                                        else -> null
-                                    }
-                                    viewModel.updateResultText(
-                                        message?.let { context.getString(it) } ?: catalogError?.message
-                                            ?: "无法读取该校课表，请核对学期或改用文件导入",
-                                    )
-                                },
-                            )
-                        } finally {
-                            capturingSchool = false
+                    launchBrowserCapture(currentWebView) { stillOnPage ->
+                        if (!stillOnPage()) return@launchBrowserCapture
+                        val result = runSuspendCatching {
+                            viewModel.verifySchoolCapture(schoolAdapter)
+                            if (!stillOnPage()) return@runSuspendCatching null
+                            captureSchoolSchedule(
+                                currentWebView, schoolAdapter, semesterConfirmed = true, confirmedTerm = confirmed,
+                                queryModern = extraction.queryModern,
+                                sameNavigation = stillOnPage,
+                            ).getOrThrow()
                         }
+                        if (!stillOnPage()) return@launchBrowserCapture
+                        result.fold(
+                            onSuccess = { capture ->
+                                if (capture != null) {
+                                    if (capture.reviewKind != null) {
+                                        pendingZhengfangReview = ZhengfangReviewRequest(
+                                            document, PendingZhengfangReview.School(capture, confirmed),
+                                        )
+                                    } else previewSchoolSchedule(currentWebView, capture, confirmed, stillOnPage)
+                                }
+                            },
+                            onFailure = { error ->
+                                val catalogError = error as? SchoolCatalogImportException
+                                val message = when (catalogError?.errorCode) {
+                                    "mobile_details_required" -> R.string.import_zhengfang_v9_mobile_details_required
+                                    "mobile_query_failed" -> R.string.import_zhengfang_v9_mobile_query_failed
+                                    "mobile_grid_mismatch" -> R.string.import_zhengfang_v9_mobile_grid_mismatch
+                                    else -> null
+                                }
+                                viewModel.updateResultText(
+                                    message?.let { context.getString(it) } ?: catalogError?.message
+                                        ?: "无法读取该校课表，请核对学期或改用文件导入",
+                                )
+                            },
+                        )
                     }
                 }) {
                     Text(stringResource(
@@ -1721,7 +1784,7 @@ private fun WebViewStep(
                     )
                     TextButton(
                         enabled = active,
-                        onClick = { if (ownsBrowser()) onOpenQiangZhiDialog(qiangZhiBaseUrl) },
+                        onClick = { captureReadOrigin()?.let { onOpenQiangZhiDialog(qiangZhiBaseUrl, it) } },
                     ) { Text(stringResource(R.string.import_v2_qiangzhi_switch)) }
                 }
             }
@@ -1864,6 +1927,7 @@ private fun WebViewStep(
                             // 加载期间 view.url 可能仍是上一页。用已收到的主帧开始或重定向地址核对错误回执。
                             if (!hintSession.failNavigation(request.url.toString())) return false
                             pageLoadFailed = true
+                            invalidatePage()
                             clearPageHint()
                             clearConnectionIndicator()
                             viewModel.updateResultText("页面加载失败，请检查网络或网址后重试。")
@@ -1897,7 +1961,7 @@ private fun WebViewStep(
                                     if (committedAddress?.url != url) committedAddress = null
                                     if (finishedSecureAddress?.url != url) finishedSecureAddress = null
                                 }
-                                if (uiState.smartWebImport) invalidatePage()
+                                if (view != null && view.url == url) invalidatePage()
                                 if (view != null && view.url == url) requestHint(view, clear = true)
                             }
                         }

@@ -68,6 +68,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
@@ -258,6 +260,60 @@ class ImportViewModel @Inject constructor(
     private val batchAccess = importBatchAccess(application)
     private val _uiState = MutableStateFlow(ImportUiState().withReviewSourceDate())
     val uiState = _uiState.asStateFlow()
+
+    /** 只登记可取消的浏览器网络读取。持久提交和撤销从不进入此槽位。 */
+    private class BrowserImportRead(val origin: ImportBrowserReadOrigin) {
+        var loadingMessage: String? = null
+        val busy get() = loadingMessage != null
+        var job: Job? = null
+    }
+
+    private var browserImportRead: BrowserImportRead? = null
+
+    internal fun isBrowserImportReading(session: Any): Boolean =
+        browserImportRead?.let { it.origin.session === session && it.busy } == true
+
+    internal fun cancelBrowserImportRead(session: Any) {
+        val read = browserImportRead?.takeIf { it.origin.session === session } ?: return
+        browserImportRead = null
+        read.job?.cancel()
+        if (read.busy && _uiState.value.step == ImportStep.WebView) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    resultText = it.resultText.takeUnless { text -> text == read.loadingMessage }.orEmpty(),
+                )
+            }
+        }
+    }
+
+    private fun launchImportRead(
+        browserOrigin: ImportBrowserReadOrigin?,
+        run: suspend (isCurrent: () -> Boolean, markBusy: (String) -> Unit) -> Unit,
+    ) {
+        if (browserOrigin == null) {
+            viewModelScope.launch { run({ true }, { _ -> }) }
+            return
+        }
+        if (browserImportRead != null || _uiState.value.step != ImportStep.WebView || !browserOrigin.isCurrent()) return
+        val read = BrowserImportRead(browserOrigin)
+        browserImportRead = read
+        read.job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            fun current() = browserImportRead === read && _uiState.value.step == ImportStep.WebView &&
+                read.origin.isCurrent()
+            try {
+                if (current()) run(::current) { message -> read.loadingMessage = message }
+            } finally {
+                if (browserImportRead === read) {
+                    browserImportRead = null
+                    if (read.busy && _uiState.value.step == ImportStep.WebView && _uiState.value.isLoading) {
+                        _uiState.update { it.copy(isLoading = false) }
+                    }
+                }
+            }
+        }
+        read.job?.start()
+    }
 
     /** 起迪同步持有独立本地解析任务，页面离开时只撤销同一令牌的消费权。 */
     private class QidiImportRead(val owner: QidiExtractionOwner) {
@@ -1396,10 +1452,22 @@ class ImportViewModel @Inject constructor(
         baseUrl: String,
         studentId: String,
         password: String,
-        totalWeeks: Int
+        totalWeeks: Int,
+    ) = runQiangZhiApiImport(baseUrl, studentId, password, totalWeeks, browserOrigin = null)
+
+    internal fun runQiangZhiApiImport(
+        baseUrl: String,
+        studentId: String,
+        password: String,
+        totalWeeks: Int,
+        browserOrigin: ImportBrowserReadOrigin?,
     ) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, resultText = "正在连接强智教务系统...") }
+        if (_uiState.value.isLoading) return
+        launchImportRead(browserOrigin) { current, markBusy ->
+            if (!current() || _uiState.value.isLoading) return@launchImportRead
+            val loadingMessage = "正在连接强智教务系统..."
+            markBusy(loadingMessage)
+            _uiState.update { it.copy(isLoading = true, resultText = loadingMessage) }
             try {
                 var importSource = "API"
                 val parsedCourses = withContext(Dispatchers.IO) {
@@ -1414,6 +1482,7 @@ class ImportViewModel @Inject constructor(
                     try {
                         // 1. 尝试标准 API 导入
                         val token = qiangZhiApiEngine.authUser(normalizedBaseUrl, studentId, password)
+                        currentCoroutineContext().ensureActive()
                         val currentInfo = qiangZhiApiEngine.getCurrentTime(normalizedBaseUrl, token)
                         val xnxqh = currentInfo.optString("xnxqh")
                         if (xnxqh.isBlank()) {
@@ -1422,6 +1491,7 @@ class ImportViewModel @Inject constructor(
                         val targetWeeks = totalWeeks.coerceIn(1, 30)
                         val allCourses = mutableListOf<XiaoaiCourse>()
                         for (week in 1..targetWeeks) {
+                            currentCoroutineContext().ensureActive()
                             val weekArray = qiangZhiApiEngine.getCourseArray(
                                 baseUrl = normalizedBaseUrl,
                                 token = token,
@@ -1433,7 +1503,10 @@ class ImportViewModel @Inject constructor(
                         }
                         val merged = qiangZhiApiEngine.mergeCourses(allCourses)
                         convertXiaoaiCoursesToParsedCourses(merged)
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
                     } catch (apiError: Exception) {
+                        currentCoroutineContext().ensureActive()
                         // 2. API 失败时，尝试 Web 模拟登录兜底
                         val msg = apiError.message ?: ""
                         val shouldFallback = msg.contains("登录状态已过期") ||
@@ -1446,6 +1519,7 @@ class ImportViewModel @Inject constructor(
                         if (shouldFallback) {
                              // 仅在明确是 API 不可用或返回 HTML 时尝试 Web 导入
                              val cookie = qiangZhiApiEngine.loginWeb(normalizedBaseUrl, studentId, password)
+                             currentCoroutineContext().ensureActive()
                              val html = qiangZhiApiEngine.fetchHtmlTimetable(normalizedBaseUrl, cookie)
                              // parseHtmlWithJsoup 直接返回 List<ParsedCourse>，无需转换
                              importSource = "Web"
@@ -1454,15 +1528,18 @@ class ImportViewModel @Inject constructor(
                         throw apiError // 如果不是特定错误，或者 Web 导入也未执行，抛出原异常
                     }
                 }
+                if (!current()) return@launchImportRead
                 if (parsedCourses.isEmpty()) {
                     _uiState.update { it.copy(isLoading = false, resultText = "未找到课程数据") }
                 } else {
-                    showCourseReview(parsedCourses, "强智 $importSource 导入成功: ${parsedCourses.size} 个课程段")
+                    showCourseReview(
+                        parsedCourses, "强智 $importSource 导入成功: ${parsedCourses.size} 个课程段", isCurrent = { current() },
+                    )
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
-                _uiState.update { it.copy(isLoading = false, resultText = importOperationFailureText()) }
+                if (current()) _uiState.update { it.copy(isLoading = false, resultText = importOperationFailureText()) }
             }
         }
     }
