@@ -9,7 +9,6 @@ import com.dawncourse.core.domain.model.SanitizedSample
 import com.dawncourse.core.domain.repository.ParseReportRepository
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,7 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @Singleton
-class ParseReportRepositoryImpl @Inject constructor() : ParseReportRepository {
+class ParseReportRepositoryImpl : ParseReportRepository {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)

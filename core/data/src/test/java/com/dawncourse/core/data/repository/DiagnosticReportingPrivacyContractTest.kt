@@ -95,6 +95,16 @@ class DiagnosticReportingPrivacyContractTest {
         assertEquals(mapOf("failureType" to "unknown"), hints)
     }
 
+    @Test
+    fun retiredCloudRepositoriesHaveNoProductionBindings() {
+        val module = File("src/main/java/com/dawncourse/core/data/di/DataModule.kt").takeIf(File::isFile)
+            ?: File("core/data/src/main/java/com/dawncourse/core/data/di/DataModule.kt")
+        val code = module.readText()
+        for (binding in listOf("bindLlmParseRepository", "bindParseReportRepository")) {
+            assertFalse(code.contains(binding))
+        }
+    }
+
     private fun sourceFile(name: String): String {
         val candidates = listOf(
             File("src/main/java/com/dawncourse/core/data/repository/$name"),

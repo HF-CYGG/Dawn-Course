@@ -13,7 +13,6 @@ import com.google.gson.Gson
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,7 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 @Singleton
-class LlmParseRepositoryImpl @Inject constructor() : LlmParseRepository {
+class LlmParseRepositoryImpl : LlmParseRepository {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)

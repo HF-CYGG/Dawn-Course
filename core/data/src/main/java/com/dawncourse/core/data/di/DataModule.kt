@@ -10,8 +10,6 @@ import com.dawncourse.core.data.repository.ActiveTimetableActionGateImpl
 import com.dawncourse.core.data.repository.DiagnosticSampleRepositoryImpl
 import com.dawncourse.core.data.repository.CredentialsRepositoryImpl
 import com.dawncourse.core.data.repository.LocalBackupRepositoryImpl
-import com.dawncourse.core.data.repository.LlmParseRepositoryImpl
-import com.dawncourse.core.data.repository.ParseReportRepositoryImpl
 import com.dawncourse.core.data.repository.SyncStateRepositoryImpl
 import com.dawncourse.core.data.repository.TimetableSyncRepositoryImpl
 import com.dawncourse.core.data.repository.TimetableProfileRepositoryImpl
@@ -31,8 +29,6 @@ import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.repository.DiagnosticSampleRepository
 import com.dawncourse.core.domain.repository.CredentialsRepository
 import com.dawncourse.core.domain.repository.LocalBackupRepository
-import com.dawncourse.core.domain.repository.LlmParseRepository
-import com.dawncourse.core.domain.repository.ParseReportRepository
 import com.dawncourse.core.data.repository.SettingsRepositoryImpl
 import com.dawncourse.core.data.repository.StartupSnapshotRepositoryImpl
 import com.dawncourse.core.data.repository.StartupSnapshotRuntime
@@ -330,18 +326,6 @@ abstract class RepositoryModule {
      * 绑定 [LlmParseRepository] 接口到 [LlmParseRepositoryImpl] 实现
      * 负责 LLM 异步解析任务的提交与状态查询
      */
-    @Binds
-    @Singleton
-    abstract fun bindLlmParseRepository(
-        impl: LlmParseRepositoryImpl
-    ): LlmParseRepository
-
-    @Binds
-    @Singleton
-    abstract fun bindParseReportRepository(
-        impl: ParseReportRepositoryImpl
-    ): ParseReportRepository
-
     /**
      * 绑定 [CalendarExportRepository] 接口到 [CalendarExportRepositoryImpl] 实现
      * 负责将日历文件导出到指定 URI
