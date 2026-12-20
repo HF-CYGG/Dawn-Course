@@ -38,7 +38,7 @@ class SemesterMetadataSourceContractTest {
     @Test
     fun editorShowsNoSemesterStateAndDisablesSave() {
         assertTrue(editorScreen.contains("hasValidSemester"))
-        assertTrue(editorScreen.contains("请先在设置中选择当前学期"))
+        assertTrue(editorScreen.contains("R.string.course_editor_choose_semester_first"))
         assertTrue(editorScreen.contains("enabled = canSubmitCourseEditor"))
     }
 
@@ -50,8 +50,8 @@ class SemesterMetadataSourceContractTest {
             .substringBefore("color = MaterialTheme.colorScheme.error")
         val chineseMessage = "请先在设置中选择当前学期，才能保存课程"
         val resourceName = "course_editor_choose_semester_first"
-        assertTrue(warningText.contains("LocalConfiguration.current.locales[0]?.language == \"zh\""))
-        assertTrue(warningText.lineSequence().any { it.trim() == "\"$chineseMessage\"" })
+        assertFalse(warningText.contains("LocalConfiguration.current.locales[0]?.language == \"zh\""))
+        assertFalse(warningText.contains(chineseMessage))
         assertTrue(warningText.contains("stringResource(R.string.$resourceName)"))
 
         val defaultStrings = File("src/main/res/values/strings_course_editor_v2.xml").readText()

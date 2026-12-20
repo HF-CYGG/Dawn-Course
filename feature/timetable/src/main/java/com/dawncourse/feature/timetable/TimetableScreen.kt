@@ -1,5 +1,8 @@
 package com.dawncourse.feature.timetable
 
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
+import com.dawncourse.core.ui.components.DawnInlineBanner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -523,7 +526,18 @@ internal fun TimetableScreen(
                                     )
                                 }
 
-                                if (weekPages.isHoliday(week)) {
+                                if (noActiveSemester) {
+                                    Box(Modifier.fillMaxSize().then(readyModifier).padding(16.dp)) {
+                                        DawnInlineBanner(
+                                            kind = FeedbackKind.WARNING,
+                                            title = stringResource(R.string.course_status_no_semester_title),
+                                            detail = stringResource(R.string.course_status_no_semester_content),
+                                            actionLabel = stringResource(R.string.timetable_settings),
+                                            onAction = onSettingsClick,
+                                            modifier = Modifier.align(Alignment.TopCenter),
+                                        )
+                                    }
+                                } else if (weekPages.isHoliday(week)) {
                                     val daysUntilSemesterStart = if (week == 0) {
                                         semesterStartDate?.let { ChronoUnit.DAYS.between(todayDate, it).coerceAtLeast(0) }
                                     } else {

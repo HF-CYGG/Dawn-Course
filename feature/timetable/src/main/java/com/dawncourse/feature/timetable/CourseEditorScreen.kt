@@ -90,7 +90,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -329,11 +328,7 @@ fun CourseEditorScreen(
                 }
                 if (!hasValidSemester) {
                     Text(
-                        text = if (LocalConfiguration.current.locales[0]?.language == "zh") {
-                            "请先在设置中选择当前学期，才能保存课程"
-                        } else {
-                            stringResource(R.string.course_editor_choose_semester_first)
-                        },
+                        text = stringResource(R.string.course_editor_choose_semester_first),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium,
                     )

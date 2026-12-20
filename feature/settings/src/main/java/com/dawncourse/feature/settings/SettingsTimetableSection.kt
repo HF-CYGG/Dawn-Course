@@ -50,8 +50,7 @@ internal fun SettingsTimetableSection(
     PreferenceCategory(title = stringResource(R.string.settings_schedule_semester_group)) {
         SettingRow(
             title = stringResource(R.string.settings_current_semester),
-            description = currentSemester?.let { stringResource(R.string.settings_semester_week_summary, it.name, it.weekCount) }
-                ?: stringResource(R.string.settings_no_semester_hint),
+            description = currentSemester?.let { stringResource(R.string.settings_semester_week_summary, it.name, it.weekCount) },
             icon = { Icon(Icons.Default.DateRange, null) },
             onClick = onOpenSemester.takeIf { currentSemester != null },
             showArrow = currentSemester != null,

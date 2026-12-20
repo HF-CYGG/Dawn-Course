@@ -600,10 +600,7 @@ fun SettingsScreen(
     fun openSemesterDialog(ownsPage: () -> Boolean) {
         if (!ownsPage() || lifecycle.currentState != Lifecycle.State.RESUMED) return
         val semester = currentSemester
-        if (semester == null) {
-            Toast.makeText(context, R.string.settings_no_semester_hint, Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (semester == null) return
         val active = viewModel.activeTimetableContext.value
         if (active == null || active.semester != semester || viewModel.currentSemester.value != semester) return
         val request = Any()
@@ -803,26 +800,31 @@ fun SettingsScreen(
                                                 onOpenPage = { if (ownsPage()) navigateToPage(it) },
                                             )
                                         }
-                                        SettingsPage.Timetable -> SettingsTimetableSection(
-                                            settings = settings,
-                                            currentSemester = currentSemester,
-                                            viewModel = viewModel,
-                                            onOpenSemester = { openSemesterDialog(ownsPage) },
-                                            onOpenSectionTime = guard { navigateToPage(SettingsPage.SectionTimes) },
-                                            calendarTarget = activeCalendar?.takeIf { it.matchesActiveScope(activeTimetableContext, currentSemester) },
-                                            onOpenCalendar = { target ->
-                                                if (ownsPage()) navigateToCalendar(SettingsPage.SemesterCalendar, target)
-                                            },
-                                            onOpenTeachingDays = { target ->
-                                                if (ownsPage()) navigateToCalendar(SettingsPage.TeachingDayRules, target)
-                                            },
-                                            onOpenBatchUpdate = { openTimetableDialog { dialogState = SettingsDialogState.BatchUpdateDuration } },
-                                            hasWidgetInstances = hasWidgetInstances,
-                                            showWidgetManualAddHint = showWidgetManualAddHint,
-                                            onAddWidget = guard(onAddWidget),
-                                    onRefreshWidget = onRefreshWidget?.let { guard(it) },
-                                    onConfigureWidget = onConfigureWidget?.let { guard(it) },
-                                        )
+                                        SettingsPage.Timetable -> {
+                                            if (activeTimetableContext?.let { it.semester == null } == true) {
+                                                SettingsNoSemesterBanner(guard(onOpenProfileManager))
+                                            }
+                                            SettingsTimetableSection(
+                                                settings = settings,
+                                                currentSemester = currentSemester,
+                                                viewModel = viewModel,
+                                                onOpenSemester = { openSemesterDialog(ownsPage) },
+                                                onOpenSectionTime = guard { navigateToPage(SettingsPage.SectionTimes) },
+                                                calendarTarget = activeCalendar?.takeIf { it.matchesActiveScope(activeTimetableContext, currentSemester) },
+                                                onOpenCalendar = { target ->
+                                                    if (ownsPage()) navigateToCalendar(SettingsPage.SemesterCalendar, target)
+                                                },
+                                                onOpenTeachingDays = { target ->
+                                                    if (ownsPage()) navigateToCalendar(SettingsPage.TeachingDayRules, target)
+                                                },
+                                                onOpenBatchUpdate = { openTimetableDialog { dialogState = SettingsDialogState.BatchUpdateDuration } },
+                                                hasWidgetInstances = hasWidgetInstances,
+                                                showWidgetManualAddHint = showWidgetManualAddHint,
+                                                onAddWidget = guard(onAddWidget),
+                                                onRefreshWidget = onRefreshWidget?.let { guard(it) },
+                                                onConfigureWidget = onConfigureWidget?.let { guard(it) },
+                                            )
+                                        }
                                         SettingsPage.SectionTimes -> SectionTimesSettingsPage(
                                             settings = settings,
                                             onSaveTimes = { times -> if (ownsPage()) viewModel.setSectionTimes(times) },
