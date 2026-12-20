@@ -1,8 +1,7 @@
 package com.dawncourse.feature.timetable
 
-import com.dawncourse.core.ui.theme.dawnCardBorder
-import com.dawncourse.core.ui.theme.pressScale
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,13 +40,16 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.CourseOccurrence
+import com.dawncourse.core.ui.components.rememberDawnPressIndication
 import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.DawnDesignTokens
@@ -287,12 +289,12 @@ private fun TodayCourseCard(
         CourseColorUtils.resolveCardPalette(CourseColorUtils.parseColor(colorKey), isDark)
     }
     val interaction = remember { MutableInteractionSource() }
-    val cardColor = when {
-        isActive -> palette.container.copy(alpha = 0.55f).compositeOver(surfaces.cardBackground)
-        isEnded -> surfaces.cardMutedBackground
-        else -> surfaces.cardBackground
-    }
-    val secondaryText = scheme.onSurfaceVariant
+    val cardColor = if (isActive) scheme.surfaceContainerHigh else surfaces.cardBackground
+    val fadedText = scheme.onSurface.copy(alpha = 0.44f).compositeOver(cardColor)
+    val lighter = maxOf(fadedText.luminance(), cardColor.luminance())
+    val darker = minOf(fadedText.luminance(), cardColor.luminance())
+    val endedText = if ((lighter + 0.05f) / (darker + 0.05f) >= 4.5f) fadedText else scheme.onSurface
+    val secondaryText = if (isEnded) endedText else scheme.onSurfaceVariant
     val timeWidth = (58 * LocalDensity.current.fontScale.coerceIn(1f, 1.8f)).dp
     val start = occurrence.startAt
     val end = occurrence.endAt
@@ -310,14 +312,18 @@ private fun TodayCourseCard(
         .filter(String::isNotBlank).joinToString(" · ")
     val cardShape = RoundedCornerShape(DawnDesignTokens.RadiusCard)
     Surface(
-        onClick = { onClick(occurrence) },
-        modifier = modifier.fillMaxWidth().pressScale(interaction, pressedScale = 0.97f)
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clip(cardShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = rememberDawnPressIndication(inScrollableContainer = true),
+                role = Role.Button,
+                onClick = { onClick(occurrence) },
+            )
             .semantics { contentDescription = accessible },
-        interactionSource = interaction,
         shape = cardShape,
         color = cardColor,
-        contentColor = if (isEnded && !isActive) scheme.onSurfaceVariant else scheme.onSurface,
-        border = dawnCardBorder(if (isActive) palette.border else surfaces.cardBorder),
+        contentColor = if (isEnded) endedText else scheme.onSurface,
     ) {
         Box {
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -334,7 +340,7 @@ private fun TodayCourseCard(
                     )
                 }
                 Box(Modifier.width(2.5.dp).height(38.dp).background(
-                    palette.accent,
+                    if (isEnded) palette.accent.copy(alpha = 0.44f).compositeOver(cardColor) else palette.accent,
                     RoundedCornerShape(50),
                 ))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
