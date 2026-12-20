@@ -142,7 +142,7 @@ class CourseCalendarRepositoryImpl @Inject constructor(
 
     /** 非界面调用方仍可在指定学期上保存，复用恢复门禁。 */
     private suspend fun withCalendarTransaction(semesterId: Long, write: suspend () -> Unit): Result<Unit> = runSuspendCatching {
-        mutationGate.withMutation {
+        mutationGate.withProfileMutation {
             startupSnapshotRuntime.withScheduleMutation {
                 database.withTransaction {
                     requireNotNull(database.semesterDao().getSemesterById(semesterId)) { "目标学期不存在" }

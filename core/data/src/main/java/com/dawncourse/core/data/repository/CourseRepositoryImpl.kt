@@ -68,18 +68,20 @@ class CourseRepositoryImpl @Inject constructor(
      * 将领域模型转换为数据库实体并保存。
      */
     override suspend fun insertCourse(course: Course): Long {
-        return mutationGate.withMutation { courseDao.insertCourse(course.copy(locallyEdited = true).toEntity()) }
+        return mutationGate.withProfileMutation { courseDao.insertCourse(course.copy(locallyEdited = true).toEntity()) }
     }
 
     override suspend fun insertCourses(courses: List<Course>): List<Long> {
-        return mutationGate.withMutation { courseDao.insertCourses(courses.map { it.copy(locallyEdited = true).toEntity() }) }
+        return mutationGate.withProfileMutation {
+            courseDao.insertCourses(courses.map { it.copy(locallyEdited = true).toEntity() })
+        }
     }
 
     override suspend fun saveCoursesAtomically(
         courses: List<Course>,
         editingCourseId: Long
     ): CourseRepository.AtomicSaveResult = saveWithConstraintRejection {
-        mutationGate.withMutation {
+        mutationGate.withProfileMutation {
             val save = suspend { database.withTransaction { saveCoursesLocked(courses, editingCourseId).asAtomicResult() } }
             // 仅拆分可能重写日期规则里的原课程 ID，保留普通课程编辑的快照节奏。
             if (editingCourseId > 0L && courses.size > 1) startupSnapshotRuntime.withScheduleMutation(save) else save()
@@ -400,7 +402,7 @@ class CourseRepositoryImpl @Inject constructor(
      * 更新课程
      */
     override suspend fun updateCourse(course: Course) {
-        mutationGate.withMutation {
+        mutationGate.withProfileMutation {
             database.withTransaction {
                 val previous = courseDao.getCourseById(course.id)?.toDomain() ?: return@withTransaction
                 val semester = database.semesterDao().getSemesterById(previous.semesterId)?.toDomain()
@@ -427,7 +429,7 @@ class CourseRepositoryImpl @Inject constructor(
      * 根据 ID 删除课程
      */
     override suspend fun deleteCourseById(id: Long) {
-        mutationGate.withMutation {
+        mutationGate.withProfileMutation {
             startupSnapshotRuntime.withScheduleMutation {
                 database.withTransaction {
                     val stored = courseDao.getCourseById(id) ?: return@withTransaction
@@ -444,7 +446,7 @@ class CourseRepositoryImpl @Inject constructor(
      * 调用 DAO 层进行事务处理，确保原子性。
      */
     override suspend fun updateAllCoursesDuration(duration: Int) {
-        mutationGate.withMutation { courseDao.updateAllCoursesDuration(duration) }
+        mutationGate.withProfileMutation { courseDao.updateAllCoursesDuration(duration) }
     }
 
     override suspend fun getMaxWeekInSemester(semesterId: Long): Int {
@@ -452,7 +454,7 @@ class CourseRepositoryImpl @Inject constructor(
     }
 
     override suspend fun deleteCoursesBySemester(semesterId: Long) {
-        mutationGate.withMutation {
+        mutationGate.withProfileMutation {
             startupSnapshotRuntime.withScheduleMutation {
                 database.withTransaction {
                     val deletedIds = courseDao.getCoursesBySemesterOnce(semesterId).mapTo(hashSetOf()) { it.id }
@@ -464,7 +466,7 @@ class CourseRepositoryImpl @Inject constructor(
     }
 
     override suspend fun deleteAllCourses() {
-        mutationGate.withMutation {
+        mutationGate.withProfileMutation {
             startupSnapshotRuntime.withScheduleMutation {
                 database.withTransaction {
                     val deletedBySemester = courseDao.getAllCoursesOnce().groupBy({ it.semesterId }, { it.id })
