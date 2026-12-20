@@ -246,6 +246,52 @@ class CourseCalendarTest {
     }
 
     @Test
+    fun mixedSchedulesAndPartialOverridesResolveMidnightByEndpointAcrossTheSemester() {
+        val secondMonday = monday.plusWeeks(1)
+        val afterSemester = monday.plusWeeks(5)
+        val weekly = course.copy(weekType = Course.WEEK_TYPE_ALL)
+        val even = course.copy(id = 20, name = "概率论", weekType = Course.WEEK_TYPE_EVEN)
+        val policy = CourseCalendarPolicy(
+            defaultSectionTimes = listOf(SectionTime("8:00", "24:00")),
+            datedSectionTimes = listOf(
+                DatedSectionTimes(secondMonday, secondMonday, listOf(SectionTime("24:00", "24:00"))),
+            ),
+            occurrenceOverrides = listOf(
+                CourseOccurrenceOverride("even-start", even.id, secondMonday, startTime = LocalTime.of(8, 0)),
+                CourseOccurrenceOverride(
+                    "makeup", weekly.id, monday, afterSemester,
+                    additional = true, endTime = LocalTime.of(9, 30),
+                ),
+            ),
+        )
+
+        val result = resolve(semester, listOf(even, weekly), monday, afterSemester, zone, times, policy)
+        assertEquals(listOf(
+            CourseOccurrenceId(weekly.id, monday),
+            CourseOccurrenceId(weekly.id, secondMonday),
+            CourseOccurrenceId(even.id, secondMonday),
+            CourseOccurrenceId(weekly.id, monday.plusWeeks(2)),
+            CourseOccurrenceId(weekly.id, monday.plusWeeks(3)),
+            CourseOccurrenceId(even.id, monday.plusWeeks(3)),
+            CourseOccurrenceId(weekly.id, monday.plusWeeks(4)),
+            CourseOccurrenceId(weekly.id, monday, "extra-makeup"),
+        ), result.map { it.id })
+        assertEquals(listOf(1, 2, 2, 3, 4, 4, 5, 1), result.map { it.teachingWeek })
+
+        val (first, unconfigured, overridden) = result
+        assertEquals(monday.atTime(8, 0).atZone(zone).toInstant(), first.startAt)
+        assertEquals(monday.plusDays(1).atStartOfDay(zone).toInstant(), first.endAt)
+        assertEquals(CourseOccurrenceTimeStatus.NEEDS_CONFIGURATION, unconfigured.timeStatus)
+        assertEquals(null, unconfigured.startAt)
+        assertEquals(null, unconfigured.endAt)
+        assertEquals(secondMonday.atTime(8, 0).atZone(zone).toInstant(), overridden.startAt)
+        assertEquals(secondMonday.plusDays(1).atStartOfDay(zone).toInstant(), overridden.endAt)
+        assertEquals(afterSemester, result.last().actualDate)
+        assertEquals(afterSemester.atTime(8, 0).atZone(zone).toInstant(), result.last().startAt)
+        assertEquals(afterSemester.atTime(9, 30).atZone(zone).toInstant(), result.last().endAt)
+    }
+
+    @Test
     fun iCalStartsOnActualOddWeekAndRepeatedExportKeepsUid() {
         val oddCourse = course.copy(startWeek = 2)
         val useCase = GenerateIcsUseCase()

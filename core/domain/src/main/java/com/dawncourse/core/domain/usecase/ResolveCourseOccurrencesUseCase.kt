@@ -49,6 +49,18 @@ class ResolveCourseOccurrencesUseCase @Inject constructor() {
         val movedDates = policy.teachingDayOverrides.filter { it.moveOriginal }
             .mapNotNull { it.teachingDate }.toSet()
 
+        // 同一原文可来自不同作息。只复用解析结果，实际日期与时区仍逐课次解释。
+        val parsedTimes = HashMap<String, LocalTime?>()
+        val parseTime: (String?) -> LocalTime? = { value ->
+            if (value == null) {
+                null
+            } else {
+                val cached = parsedTimes[value]
+                if (cached != null || value in parsedTimes) cached
+                else parseSectionTime(value).also { parsedTimes[value] = it }
+            }
+        }
+
         val occurrences = buildList {
             var actualDate = firstDate
             while (!actualDate.isAfter(lastDate)) {
@@ -62,8 +74,9 @@ class ResolveCourseOccurrencesUseCase @Inject constructor() {
                         coursesByDay[teachingDate.dayOfWeek.value].orEmpty()
                             .filter { it.occursInWeek(teachingWeek) }
                             .forEach { course ->
-                                if (CourseOccurrenceId(course.id, teachingDate, variant) !in overrides) {
-                                    add(occurrence(course, date, teachingDate, teachingWeek, variant, null, effectiveZone, sectionTimes, policy))
+                                val id = CourseOccurrenceId(course.id, teachingDate, variant)
+                                if (id !in overrides) {
+                                    add(occurrence(course, id, date, teachingWeek, null, effectiveZone, sectionTimes, policy, parseTime))
                                 }
                             }
                     }
@@ -83,7 +96,8 @@ class ResolveCourseOccurrencesUseCase @Inject constructor() {
                 // 移走的副本仍依赖产生它的整日规则，源规则消失时保留调整记录供撤销。
                 if (sourceVariant != null && copiedTeachingDates[sourceVariant] != original) return@forEach
                 val variant = if (adjustment.additional) "extra-${adjustment.id}" else sourceVariant
-                add(occurrence(course, adjustment.actualDate, original, week, variant, adjustment, effectiveZone, sectionTimes, policy))
+                val id = CourseOccurrenceId(course.id, original, variant)
+                add(occurrence(course, id, adjustment.actualDate, week, adjustment, effectiveZone, sectionTimes, policy, parseTime))
             }
         }
         return occurrences.sortedWith(compareBy({ it.actualDate }, { it.startAt }, { it.course.startSection }, { it.id.stableKey }))
@@ -91,23 +105,23 @@ class ResolveCourseOccurrencesUseCase @Inject constructor() {
 
     private fun occurrence(
         course: Course,
+        id: CourseOccurrenceId,
         actualDate: LocalDate,
-        teachingDate: LocalDate,
         week: Int,
-        variant: String?,
         adjustment: CourseOccurrenceOverride?,
         zoneId: ZoneId,
         fallbackTimes: List<SectionTime>,
         policy: CourseCalendarPolicy,
+        parseTime: (String?) -> LocalTime?,
     ): CourseOccurrence {
         val times = policy.datedSectionTimes.firstOrNull { actualDate in it.firstDate..it.lastDate }?.sectionTimes
             ?: policy.defaultSectionTimes ?: fallbackTimes
-        val (start, end) = course.resolveTime(actualDate, zoneId, times, adjustment?.startTime, adjustment?.endTime)
+        val (start, end) = course.resolveTime(actualDate, zoneId, times, adjustment?.startTime, adjustment?.endTime, parseTime)
         return CourseOccurrence(
-            id = CourseOccurrenceId(course.id, teachingDate, variant),
+            id = id,
             course = course,
             actualDate = actualDate,
-            teachingDate = teachingDate,
+            teachingDate = id.originalDate,
             teachingWeek = week,
             location = adjustment?.location ?: course.location,
             startAt = start,
@@ -149,7 +163,7 @@ private fun Semester.teachingStartDate(zoneId: ZoneId): LocalDate =
 
 /** 判断课程基表是否涵盖某个原教学日，与停课、整日映射和实际开课日期无关。 */
 fun Semester.hasTeachingOccurrence(course: Course, date: LocalDate, zoneId: ZoneId): Boolean {
-    val start = Instant.ofEpochMilli(startDate).atZone(zoneId).toLocalDate()
+    val start = teachingStartDate(zoneId)
     val teachingWeeks = teachingWeekLimit(weekCount, course.endWeek)
     return course.semesterId == id && course.matchesTeachingDate(date, teachingWeek(start, date), teachingWeeks)
 }
@@ -177,13 +191,22 @@ internal fun Course.resolveTime(
     times: List<SectionTime>,
     startOverride: LocalTime? = null,
     endOverride: LocalTime? = null,
+): Pair<Instant?, Instant?> = resolveTime(date, zoneId, times, startOverride, endOverride, ::parseSectionTime)
+
+private inline fun Course.resolveTime(
+    date: LocalDate,
+    zoneId: ZoneId,
+    times: List<SectionTime>,
+    startOverride: LocalTime?,
+    endOverride: LocalTime?,
+    parseTime: (String?) -> LocalTime?,
 ): Pair<Instant?, Instant?> {
     val endSection = (startSection.toLong() + duration - 1L).takeIf { it in 1..Int.MAX_VALUE }?.toInt()
-    val start = startOverride ?: parseSectionTime(times.getOrNull(startSection - 1)?.startTime)
+    val start = startOverride ?: parseTime(times.getOrNull(startSection - 1)?.startTime)
     val configuredEnd = endSection?.let { times.getOrNull(it - 1)?.endTime }
     // 历史作息只在结束端接受 24:00，解析为实际日期的次日午夜。
     val endsAtNextMidnight = endOverride == null && configuredEnd == "24:00"
-    val end = endOverride ?: if (endsAtNextMidnight) LocalTime.MIDNIGHT else parseSectionTime(configuredEnd)
+    val end = endOverride ?: if (endsAtNextMidnight) LocalTime.MIDNIGHT else parseTime(configuredEnd)
     if (start == null || end == null || (start == end && !endsAtNextMidnight)) return null to null
     val startAt = date.atTime(start).atZone(zoneId).toInstant()
     val endDate = if (endsAtNextMidnight || end < start) date.plusDays(1) else date
