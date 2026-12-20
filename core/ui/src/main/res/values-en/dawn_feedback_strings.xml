@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dawn_feedback_dismiss_toast">Dismiss message</string>
+    <string name="dawn_feedback_focus_shortcut">Focus message actions</string>
+    <string name="dawn_feedback_info">Information</string>
+    <string name="dawn_feedback_success">Success</string>
+    <string name="dawn_feedback_warning">Warning</string>
+    <string name="dawn_feedback_error">Error</string>
+</resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dawn_feedback_dismiss_toast">关闭提示</string>
+    <string name="dawn_feedback_focus_shortcut">聚焦提示操作</string>
+    <string name="dawn_feedback_info">提示</string>
+    <string name="dawn_feedback_success">成功</string>
+    <string name="dawn_feedback_warning">警告</string>
+    <string name="dawn_feedback_error">错误</string>
+</resources>
