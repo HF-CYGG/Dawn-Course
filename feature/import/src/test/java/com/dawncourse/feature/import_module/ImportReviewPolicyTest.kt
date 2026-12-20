@@ -1,15 +1,16 @@
 package com.dawncourse.feature.import_module
 
+import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.DatedSectionTimes
-import com.dawncourse.core.domain.model.ImportCourseChange
 import com.dawncourse.core.domain.model.ImportApplyMode
 import com.dawncourse.core.domain.model.ImportChangePreview
 import com.dawncourse.core.domain.model.ImportCommitRequest
-import com.dawncourse.core.domain.model.NewSemesterSpec
+import com.dawncourse.core.domain.model.ImportCourseChange
 import com.dawncourse.core.domain.model.ImportDestination
+import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.TeachingDayOverride
@@ -147,6 +148,43 @@ class ImportReviewPolicyTest {
         assertEquals(listOf("星期"), rows[2].missing)
         val sameWeek = inspectImportCourses(listOf(candidate.copy(name = "同节不同课程")), calendar, 12).statuses
         assertTrue(sameWeek.single().conflict)
+    }
+
+    @Test
+    fun draftPreviewRecognizesRoomAliasesAndKeepsRealConflicts() {
+        val candidate = ParsedCourse("合成课程", "甲", "J3-413", 2, 1, 2, 1, 10, 0)
+        val original = candidate.toDomainCourse().copy(id = 4, semesterId = semester.id, location = "本部 J3-413")
+        val input = listOf(candidate, candidate.copy(location = "南校区 J3-413"), candidate.copy(teacher = "乙"))
+        val projection = inspectImportCourses(input, calendar(listOf(original)), 12)
+
+        assertEquals(listOf(true, false, false), projection.statuses.map { it.duplicate })
+        assertEquals(listOf(false, true, true), projection.statuses.map { it.conflict })
+        assertEquals(setOf(1, 2), projection.lessons.mapNotNull { it.candidateIndex }.toSet())
+
+        val withoutStored = inspectImportCourses(listOf(candidate, candidate.copy(location = original.location)), calendar(emptyList()), 12)
+        assertEquals(listOf(false, true), withoutStored.statuses.map { it.duplicate })
+        assertEquals(setOf(0), withoutStored.lessons.mapNotNull { it.candidateIndex }.toSet())
+    }
+
+    @Test
+    fun customNameProtectionLeavesTheAlternateSpellingAsAnIndependentDraft() {
+        val candidate = ParsedCourse("合成课程", "甲", "J1-402A 机房", 2, 1, 2, 1, 10, 0)
+        val original = candidate.toDomainCourse().copy(
+            id = 4, semesterId = semester.id, location = "本部 J1-402A 机房", color = "#112233",
+        )
+        val other = original.copy(id = 5, location = "J1-402A机房", color = "#445566")
+        val target = calendar(listOf(original, other))
+        val settings = AppSettings(courseShortNames = mapOf(original.id to "自定义简称", other.id to " "))
+
+        assertTrue(inspectImportCourses(listOf(candidate), target, 12).statuses.single().duplicate)
+
+        val result = inspectImportCourses(
+            listOf(candidate), target.copy(protectedCourseIds = settings.courseIdsWithShortNames()), 12,
+        )
+        assertFalse(result.statuses.single().duplicate)
+        assertTrue(result.statuses.single().conflict)
+        assertEquals(setOf(original.id, other.id), result.lessons.filter { it.candidateIndex == null }
+            .map { it.occurrence.id.courseId }.toSet())
     }
 
     @Test

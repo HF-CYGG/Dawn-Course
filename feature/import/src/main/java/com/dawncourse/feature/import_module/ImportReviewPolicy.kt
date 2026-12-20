@@ -3,23 +3,25 @@ package com.dawncourse.feature.import_module
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrence
-import com.dawncourse.core.domain.model.ImportCourseChange
 import com.dawncourse.core.domain.model.ImportApplyMode
 import com.dawncourse.core.domain.model.ImportChangePreview
+import com.dawncourse.core.domain.model.ImportCourseChange
 import com.dawncourse.core.domain.model.ImportDestination
 import com.dawncourse.core.domain.model.MAX_SECTIONS
 import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.collapseRoomAliases
+import com.dawncourse.core.domain.model.matchImportEquivalents
 import com.dawncourse.core.domain.usecase.DetectConflictUseCase
 import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
 import com.dawncourse.feature.import_module.model.ParsedCourse
 import com.dawncourse.feature.import_module.model.toDomainCourse
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.DayOfWeek
 import java.time.temporal.TemporalAdjusters
 
 /**
@@ -117,6 +119,8 @@ internal data class ImportReviewCalendar(
     val policy: CourseCalendarPolicy,
     val sectionTimes: List<SectionTime>,
     val zoneId: ZoneId,
+    /** 随目标课表传入已设置简称的课程 ID。 */
+    val protectedCourseIds: Set<Long> = emptySet(),
 )
 
 internal data class ImportReviewLesson(val candidateIndex: Int?, val occurrence: CourseOccurrence)
@@ -139,7 +143,16 @@ internal fun inspectImportCourses(
     }
     val missing = courses.map { it.importProblems(semester.weekCount, sections) }
     val known = existing.mapTo(mutableSetOf(), Course::importScheduleKey)
-    val duplicate = courses.map { !known.add(it.importScheduleKey()) }
+    // 草稿只用有效且原值不同的候选确认别名，保持候选顺序和索引。
+    val valid = courses.filterIndexed { index, _ -> missing[index].isEmpty() }.distinctBy(Course::importScheduleKey)
+    val projected = valid.collapseRoomAliases()
+    val projectedIds = projected.mapTo(hashSetOf(), Course::id)
+    val protectedIds = policy.occurrenceOverrides.mapTo(calendar.protectedCourseIds.toHashSet()) { it.courseId }
+    val reusedCandidates = existing.matchImportEquivalents(projected, protectedIds).reusedCandidates
+    val duplicate = courses.mapIndexed { index, course ->
+        !known.add(course.importScheduleKey()) || (missing[index].isEmpty() &&
+            (course.id !in projectedIds || course in reusedCandidates))
+    }
     val newCourses = courses.filterIndexed { index, _ -> missing[index].isEmpty() && !duplicate[index] }
 
     val first = Instant.ofEpochMilli(semester.startDate).atZone(zoneId).toLocalDate()
@@ -151,7 +164,10 @@ internal fun inspectImportCourses(
     val dateRanges = listOf(first..last) + outsideDates.map { it..it }
     val resolver = ResolveCourseOccurrencesUseCase()
     val slots = dateRanges.flatMap { dates ->
-        resolver(semester, existing + newCourses, dates.start, dates.endInclusive, zoneId, sectionTimes, policy)
+        resolver(
+            semester, existing + newCourses, dates.start, dates.endInclusive, zoneId, sectionTimes, policy,
+            protectedCourseIds = calendar.protectedCourseIds,
+        )
     }
     val byDate = slots.groupBy { it.actualDate }
     val candidateSlots = slots.filter { it.course.id < 0 }.groupBy { it.course.id }

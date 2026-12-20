@@ -144,6 +144,7 @@ import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
@@ -2295,8 +2296,11 @@ private fun RefinedReviewScreen(
     val sections = uiState.reviewSectionCount()
     val zone = ZoneId.systemDefault()
     val calendar = if (uiState.destination is ImportDestination.OverwriteSemester) {
+        val protectedCourseIds = LocalAppSettings.current.courseIdsWithShortNames()
         uiState.targetSemester?.let {
-            ImportReviewCalendar(it, uiState.targetCourses, uiState.targetPolicy, uiState.targetSectionTimes, zone)
+            ImportReviewCalendar(
+                it, uiState.targetCourses, uiState.targetPolicy, uiState.targetSectionTimes, zone, protectedCourseIds,
+            )
         }
     } else {
         val draft = Semester(
