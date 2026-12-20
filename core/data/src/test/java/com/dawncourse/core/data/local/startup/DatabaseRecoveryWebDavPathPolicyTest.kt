@@ -1,5 +1,22 @@
 package com.dawncourse.core.data.local.startup
 
+import okio.buffer
+import okio.Timeout
+import okio.Source
+import okhttp3.ResponseBody
+import okhttp3.EventListener
+import okhttp3.Dns
+import okhttp3.Call
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
+import javax.net.SocketFactory
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import java.net.InetAddress
+import java.io.IOException
 import okhttp3.Request
 import org.junit.Assert.assertNotSame
 import java.util.concurrent.atomic.AtomicReference
@@ -136,6 +153,105 @@ class DatabaseRecoveryWebDavPathPolicyTest {
     }
 
     @Test
+    fun losingWifiDuringSnapshotPreparationPreventsCurrentPutAndPermitsNextAttempt() = runBlocking {
+        val fixture = FakeWebDav()
+        val loseWifi = AtomicReference<(() -> Unit)?>(null)
+        val stopWatching = { loseWifi.set(null) }
+        val repository = fixture.repository { profiles ->
+            loseWifi.get()?.invoke()
+            profiles
+        }
+        val result = repository.uploadAutomaticBackupOnWifi(
+            SocketFactory.getDefault(), RejectingDns,
+            watchLoss = { onLost ->
+                loseWifi.set(onLost)
+                stopWatching
+            },
+            canStart = { true },
+        )
+
+        assertEquals(SyncErrorCode.NETWORK_ERROR, result.code)
+        assertEquals(listOf("GET", "MKCOL"), fixture.requests.map { it.method })
+        assertEquals(0, fixture.currentWrites)
+        assertNull(loseWifi.get())
+
+        assertTrue(repository.uploadAutomaticBackupOnWifi(
+            SocketFactory.getDefault(), RejectingDns,
+            watchLoss = { { } },
+            canStart = { true },
+        ).success)
+        assertEquals(1, fixture.currentWrites)
+    }
+
+    @Test
+    fun wifiLossAndWorkerCancellationBothCancelCallAndCloseBodyDuringRead() = runBlocking {
+        for (wifiLoss in listOf(true, false)) {
+            val fixture = FakeWebDav()
+            val reading = CompletableDeferred<Unit>()
+            val cancelled = CountDownLatch(1)
+            val closed = CompletableDeferred<Unit>()
+            val loseWifi = CompletableDeferred<() -> Unit>()
+            val monitoringStopped = AtomicBoolean(false)
+            val stopWatching = { monitoringStopped.set(true) }
+            val body = object : ResponseBody() {
+                private val input = object : Source {
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        reading.complete(Unit)
+                        if (!cancelled.await(5, TimeUnit.SECONDS)) throw IOException("Call 未及时取消")
+                        throw IOException("合成读取取消")
+                    }
+
+                    override fun timeout() = Timeout.NONE
+
+                    override fun close() {
+                        closed.complete(Unit)
+                    }
+                }.buffer()
+
+                override fun contentType() = null
+                override fun contentLength() = -1L
+                override fun source() = input
+            }
+            val repository = fixture.repository(configureClient = {
+                eventListener(object : EventListener() {
+                    override fun canceled(call: Call) {
+                        cancelled.countDown()
+                    }
+                })
+                addInterceptor { chain ->
+                    Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                        .code(200).message("Synthetic").body(body).build()
+                }
+            })
+            val upload = async {
+                repository.uploadAutomaticBackupOnWifi(
+                    SocketFactory.getDefault(), RejectingDns,
+                    watchLoss = { onLost ->
+                        loseWifi.complete(onLost)
+                        stopWatching
+                    },
+                    canStart = { true },
+                )
+            }
+
+            withTimeout(5_000) {
+                reading.await()
+                if (wifiLoss) {
+                    loseWifi.await().invoke()
+                    assertEquals(SyncErrorCode.NETWORK_ERROR, upload.await().code)
+                } else {
+                    upload.cancelAndJoin()
+                    assertTrue(upload.isCancelled)
+                }
+                closed.await()
+            }
+            assertEquals(0L, cancelled.count)
+            assertTrue(monitoringStopped.get())
+            assertNull(fixture.state.value.knownWebDavRevision)
+        }
+    }
+
+    @Test
     fun archiveBodyMustMatchItsIdBeforePreviewAndAgainBeforeRestore() = runBlocking {
         val fixture = FakeWebDav()
         val repository = fixture.repository()
@@ -261,5 +377,9 @@ class DatabaseRecoveryWebDavPathPolicyTest {
         }
     }
 
+    /** 合成响应应由拦截器直接返回，提前发现意外的网络访问。 */
+    private object RejectingDns : Dns {
+        override fun lookup(hostname: String): List<InetAddress> = error("合成拦截器无需解析 DNS")
+    }
     private data class RemoteFile(val body: String, val etag: String)
 }
