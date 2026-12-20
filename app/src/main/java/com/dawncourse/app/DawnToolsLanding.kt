@@ -1,5 +1,6 @@
 package com.dawncourse.app
 
+import androidx.compose.material.icons.rounded.Sync
 import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.components.dawnGlyphColors
 import com.dawncourse.core.ui.components.DawnListRow
@@ -56,6 +57,7 @@ internal fun DawnToolsLanding(
     onTransfer: () -> Unit,
     onCollaboration: () -> Unit,
     onAlarm: () -> Unit,
+    onEduSync: () -> Unit,
     onManageTimetable: () -> Unit,
 ) {
     DawnTopBarScaffold(stringResource(R.string.next_stage_tools), onBack) {
@@ -123,8 +125,18 @@ internal fun DawnToolsLanding(
                     icon = Icons.Rounded.Alarm,
                     iconTone = DawnGlyphTone.Amber,
                     glyphSize = 38.dp,
+                    showDivider = true,
                     showArrow = true,
                     onClick = onAlarm,
+                )
+                DawnListRow(
+                    title = stringResource(R.string.next_stage_tools_edu_center),
+                    subtitle = stringResource(R.string.next_stage_tools_edu_detail),
+                    icon = Icons.Rounded.Sync,
+                    iconTone = DawnGlyphTone.Secondary,
+                    glyphSize = 38.dp,
+                    showArrow = true,
+                    onClick = onEduSync,
                 )
             }
             Text(

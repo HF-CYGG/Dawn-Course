@@ -12,6 +12,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.await
 import androidx.work.workDataOf
+import com.dawncourse.core.domain.edusync.EduSyncRepository
+import com.dawncourse.core.domain.edusync.EduSyncState
 import com.dawncourse.core.domain.model.PendingScheduleChange
 import com.dawncourse.core.domain.model.ScheduleScope
 import com.dawncourse.core.domain.repository.OperationalDataGate
@@ -104,6 +106,7 @@ class CommittedScheduleWorker @AssistedInject constructor(
     private val snapshots: Lazy<ScheduleSnapshotRepository>,
     private val settings: Lazy<SettingsRepository>,
     private val profiles: Lazy<TimetableProfileRepository>,
+    private val eduSync: Lazy<EduSyncRepository>,
 ) : CoroutineWorker(context, config) {
 
     override suspend fun doWork(): Result = serial.withLock {
@@ -113,6 +116,7 @@ class CommittedScheduleWorker @AssistedInject constructor(
                 val semester = inputData.getLong(ScheduleEffectsWork.INPUT_SEMESTER, 0)
                 semester.takeIf { it > 0 }?.let { ScheduleScope(uuid, it) }
             }
+            val eduRunId = inputData.getString(EduSyncAppEffects.INPUT_RUN_ID)?.takeIf(EduSyncNoticeLink::isRunId)
             val appSettings = settings.get().settings.first()
             val zone = ZoneId.systemDefault()
             val controller = SmartAlarmController(applicationContext, snapshots.get())
@@ -142,13 +146,39 @@ class CommittedScheduleWorker @AssistedInject constructor(
                     controller.renewHorizon(zone, appSettings.sectionTimes).getOrThrow()
                 },
             )
-            if (results.all { it }) Result.success() else Result.retry()
+            if (!results.all { it }) return@withLock Result.retry()
+            val pendingNotices = eduSync.get().pendingNotificationRunIds(NOTICE_BATCH).getOrThrow()
+            var receivedAllNotices = true
+            val completed = (listOfNotNull(eduRunId) + pendingNotices).distinct().map { id ->
+                attempt("edu sync completion") {
+                    if (!completeEduSync(id)) receivedAllNotices = false
+                }
+            }
+            if (completed.any { !it } || (receivedAllNotices && pendingNotices.size == NOTICE_BATCH)) {
+                Result.retry()
+            } else {
+                Result.success()
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             Log.w(TAG, "提交效果准备失败 type=${failure.javaClass.simpleName}")
             Result.retry()
         }
+    }
+
+    /** 持久确认前重新复核教务世代；每个真实通知沿用原 runId。 */
+    private suspend fun completeEduSync(runId: String): Boolean {
+        val repository = eduSync.get()
+        if (repository.readRun(runId)?.state != EduSyncState.NOTIFYING) return true
+        val current = repository.verifyEffectLease(runId).getOrElse { failure ->
+            if (failure is CancellationException) throw failure
+            if (repository.readRun(runId)?.state != EduSyncState.NOTIFYING) return true
+            throw failure
+        }
+        if (!EduSyncNoticeLink.publish(applicationContext, current)) return false
+        repository.acknowledgeEffects(runId).getOrThrow()
+        return true
     }
 
     private suspend fun consume(
@@ -173,6 +203,7 @@ class CommittedScheduleWorker @AssistedInject constructor(
 
     private companion object {
         const val TAG = "DawnScheduleEffects"
+        const val NOTICE_BATCH = 32
         val serial = Mutex()
     }
 }

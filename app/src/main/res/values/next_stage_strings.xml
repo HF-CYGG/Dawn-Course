@@ -29,4 +29,8 @@
         <item quantity="other">%1$d 人</item>
     </plurals>
     <string name="next_stage_collaboration">多人比对与排班</string>
+    <string name="next_stage_edu_sync">教务课表同步</string>
+    <string name="next_stage_edu_changes">教务课程变更</string>
+    <string name="next_stage_edu_changed_count">已更新 %1$d 项课程记录</string>
+    <string name="next_stage_edu_run_missing">当前课表中没有此变更记录。</string>
 </resources>

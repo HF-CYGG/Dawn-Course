@@ -486,6 +486,7 @@ dependencies {
     implementation(project(":feature:alarm"))
     implementation(project(":feature:transfer"))
     implementation(project(":feature:availability"))
+    implementation(project(":feature:edusync"))
     implementation(project(":feature:import"))
     implementation(project(":feature:widget"))
     implementation(project(":feature:settings"))

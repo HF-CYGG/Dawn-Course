@@ -30,4 +30,8 @@
         <item quantity="other">%1$d peers</item>
     </plurals>
     <string name="next_stage_collaboration">Compare availability and plan shifts</string>
+    <string name="next_stage_edu_sync">Academic timetable sync</string>
+    <string name="next_stage_edu_changes">Academic timetable changes</string>
+    <string name="next_stage_edu_changed_count">%1$d course records updated</string>
+    <string name="next_stage_edu_run_missing">This change record is unavailable in the current timetable.</string>
 </resources>

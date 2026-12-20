@@ -1,5 +1,9 @@
 package com.dawncourse.app
 
+import com.dawncourse.core.domain.model.SyncProviderType
+import com.dawncourse.core.domain.edusync.EduSyncRepository
+import com.dawncourse.app.schedule.EduSyncNoticeLink
+import com.dawncourse.app.schedule.EduSyncAppEffects
 import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
 import android.annotation.SuppressLint
 import androidx.compose.runtime.State
@@ -171,6 +175,14 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var scheduleSnapshots: Lazy<ScheduleSnapshotRepository>
 
+    @Inject
+    lateinit var eduSync: Lazy<EduSyncRepository>
+
+    @Inject
+    lateinit var eduEffects: Lazy<EduSyncAppEffects>
+
+    private var pendingEduNotice by mutableStateOf<String?>(null)
+
     private val sharedTimetableRequests by lazy { ViewModelProvider(this)[SharedTimetableRequests::class.java] }
     private var timetableActions: TimetableViewModel? = null
 
@@ -197,6 +209,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         WidgetCourseLink.read(intent)?.let { pendingWidgetCourse = it }
+        EduSyncNoticeLink.read(intent)?.let { pendingEduNotice = it }
         enqueueSharedTimetable(intent)
     }
 
@@ -239,7 +252,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        if (savedInstanceState == null) pendingWidgetCourse = WidgetCourseLink.read(intent)
+        if (savedInstanceState == null) {
+            pendingWidgetCourse = WidgetCourseLink.read(intent)
+            pendingEduNotice = EduSyncNoticeLink.read(intent)
+        }
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         startupSnapshotRuntime.start()
@@ -781,7 +797,7 @@ class MainActivity : ComponentActivity() {
                                         navController.navigate("course_editor?courseId=$courseId")
                                     },
                                     onNavigateToQidiSync = {
-                                        navController.navigate("zf_sync")
+                                        navController.navigate("zf_sync?provider=QIDI")
                                     },
                                     onNavigateToZfSync = {
                                         navController.navigate("zf_sync")
@@ -802,8 +818,11 @@ class MainActivity : ComponentActivity() {
                                 timetable = { currentTimetableContext },
                                 fallbackSectionTimes = { activeSectionTimes },
                                 scheduleSnapshots = { scheduleSnapshots.get() },
+                                eduSync = { eduSync.get() },
+                                eduEffects = { eduEffects.get() },
                                 sharedTimetableRequests = sharedTimetableRequests,
                                 session = toolsSession,
+                                boundProvider = { timetableActions?.boundProvider?.collectAsStateWithLifecycle()?.value },
                             )
                             // 导入页面
                             livePage("import") {
@@ -926,11 +945,20 @@ class MainActivity : ComponentActivity() {
                             
 
                             // 正方自动同步页面（复用同一实现）
-                            livePage("zf_sync") {
+                            livePage(
+                                "zf_sync?provider={provider}",
+                                arguments = listOf(navArgument("provider") {
+                                    type = NavType.StringType
+                                    defaultValue = SyncProviderType.ZF.name
+                                }),
+                            ) { entry ->
+                                val provider = if (entry.arguments?.getString("provider") == SyncProviderType.QIDI.name)
+                                    SyncProviderType.QIDI else SyncProviderType.ZF
                                 QidiAutoSyncScreen(
+                                    qqGroup = officialQqGroup,
                                     onBackClick = { navController.popBackStack() },
                                     onFinish = { navController.popBackStack() },
-                                    provider = com.dawncourse.core.domain.model.SyncProviderType.ZF
+                                    provider = provider,
                                 )
                             }
                             
@@ -1035,6 +1063,11 @@ class MainActivity : ComponentActivity() {
                             if (current?.destination?.route != "$destination/{requestId}" ||
                                 current.arguments?.getLong("requestId") != id
                             ) navController.navigate("$destination/$id")
+                        }
+                        LaunchedEffect(pendingEduNotice) {
+                            val runId = pendingEduNotice ?: return@LaunchedEffect
+                            navController.navigate("edu_notification/$runId") { launchSingleTop = true }
+                            pendingEduNotice = null
                         }
                         widgetCourse?.let { occurrence ->
                             CourseDetailSheet(

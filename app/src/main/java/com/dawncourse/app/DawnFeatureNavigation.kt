@@ -1,5 +1,28 @@
 package com.dawncourse.app
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import com.dawncourse.feature.timetable.CourseDetailSheet
+import com.dawncourse.feature.settings.EduAccountBindingSheet
+import com.dawncourse.feature.edusync.EduSyncRoute
+import com.dawncourse.core.domain.util.runSuspendCatching
+import com.dawncourse.core.domain.model.SyncProviderType
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.edusync.EduSyncTarget
+import com.dawncourse.core.domain.edusync.EduSyncState
+import com.dawncourse.core.domain.edusync.EduSyncRun
+import com.dawncourse.core.domain.edusync.EduSyncRepository
+import com.dawncourse.app.schedule.EduSyncNoticeLink
+import com.dawncourse.app.schedule.EduSyncAppEffects
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import com.dawncourse.feature.alarm.SmartAlarmRoute
 import com.dawncourse.feature.alarm.SmartAlarmController
 import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
@@ -57,6 +80,29 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.coroutines.launch
 
+/** 动画已交付，或原组合已销毁后重新进入，才允许原课程条目自行退出。 */
+internal fun isEduCourseCloseReady(delivered: Boolean, closing: Boolean, reentered: Boolean): Boolean =
+    delivered || (closing && reentered)
+
+/** 只观察活动学期的现有教务绑定，切换作用域时先清空上一条流的结果。 */
+@Composable
+internal fun observeActiveEduSyncTarget(
+    scope: ScheduleScope?,
+    provider: SyncProviderType?,
+    repository: () -> EduSyncRepository,
+): EduSyncTarget? = key(scope, provider) {
+    val targetFlow = remember {
+        if (scope != null && provider != null && (provider == SyncProviderType.ZF || provider == SyncProviderType.QIDI)) {
+            repository().observeActiveTarget(scope, provider).catch { failure ->
+                if (failure is CancellationException || failure !is Exception) throw failure
+                emit(null)
+            }
+        } else flowOf(null)
+    }
+    val target by targetFlow.collectAsStateWithLifecycle(initialValue = null)
+    target?.takeIf { it.scope == scope }
+}
+
 internal class DawnToolsSession {
     var members by mutableStateOf<List<AvailabilityMember>>(emptyList())
     var shared by mutableStateOf<AvailabilityProfile?>(null)
@@ -71,6 +117,9 @@ private enum class DawnToolDestination(val route: String) {
     Collaboration("collaborate_hub"),
     AvailabilitySend("availability_send"),
     AvailabilityReceive("availability_receive"),
+    EduSyncCenter("edu_sync_center?fromSyncBackup={fromSyncBackup}"),
+    EduNotification("edu_notification/{runId}"),
+    EduCourse("edu_course/{profile}/{semester}/{course}"),
 }
 
 /** 同时接受导航模板与实际路径。共享课表与互传预览只接受已注册的参数形状。 */
@@ -104,8 +153,11 @@ internal fun NavGraphBuilder.registerNextStageDestinations(
     timetable: () -> ActiveTimetableContext?,
     fallbackSectionTimes: () -> List<SectionTime>,
     scheduleSnapshots: () -> ScheduleSnapshotRepository,
+    eduSync: () -> EduSyncRepository,
+    eduEffects: () -> EduSyncAppEffects,
     sharedTimetableRequests: SharedTimetableRequests,
     session: DawnToolsSession,
+    boundProvider: @Composable () -> SyncProviderType?,
     transferTransportHosts: TransferTransportHosts = TransferTransportHosts(
         lan = { DawnLanTransport(it) },
         bluetooth = { DawnBleTransport(it) },
@@ -147,6 +199,7 @@ internal fun NavGraphBuilder.registerNextStageDestinations(
             onTransfer = { navController.navigate("transfer_hub") },
             onCollaboration = { navController.navigate("collaborate_hub") },
             onAlarm = { navController.navigate("smart_alarm") },
+            onEduSync = { navController.navigate("edu_sync_center") },
             onManageTimetable = { navController.navigate("profile_manager") },
         )
     }
@@ -323,5 +376,187 @@ internal fun NavGraphBuilder.registerNextStageDestinations(
                 acceptAvailability(packageId, model)
             },
         )
+    }
+    toolDestination(
+        DawnToolDestination.EduSyncCenter,
+        arguments = listOf(navArgument("fromSyncBackup") { type = NavType.BoolType; defaultValue = false }),
+    ) { entry ->
+        val provider = boundProvider()
+        val activeTimetable = timetable()
+        val activeScope = activeTimetable?.scopeOrNull()
+        val activeProfile = activeTimetable?.profile?.uuid
+        val activeProfileId = activeTimetable?.profile?.id
+        val target = observeActiveEduSyncTarget(activeScope, provider, eduSync)
+        val work = androidx.compose.runtime.rememberCoroutineScope()
+        var showBinding by remember(activeProfileId, activeProfile, activeScope) { mutableStateOf(false) }
+        val bindingFocus = remember(activeProfileId, activeProfile, activeScope) { FocusRequester() }
+        val ownsRoute = { navController.currentBackStackEntry?.id == entry.id }
+        val legacy: () -> Unit = {
+            if (ownsRoute()) {
+                if (provider == SyncProviderType.QIDI || provider == SyncProviderType.ZF) {
+                    navController.navigate("zf_sync?provider=${provider.name}")
+                } else {
+                    navController.navigate("import")
+                }
+            }
+        }
+        key(activeProfile, activeScope, provider, target) {
+            EduSyncRoute(
+                // 可见导入页自带预览与确认。它未签发 EduSyncJobs 所需的远端学期凭据。
+                target = target,
+                provider = provider,
+                hasAuthorizedForegroundEntry = false,
+                onBack = { if (ownsRoute()) navController.popBackStack() },
+                onOpenSourceHelp = { if (ownsRoute()) navController.navigate("import") },
+                onOpenLegacyForeground = legacy,
+                onOpenAuthorization = { run ->
+                    work.launch {
+                        runSuspendCatching { eduSync().reportStage(run.id, EduSyncState.CANCELED).getOrThrow() }
+                            .onSuccess { legacy() }
+                    }
+                },
+                onCourseDetails = { scope, courseId ->
+                    if (ownsRoute() && scope == timetable()?.scopeOrNull()) navController.navigate(
+                        "edu_course/${android.net.Uri.encode(scope.profileUuid)}/${scope.semesterId}/$courseId",
+                    )
+                },
+                onNotificationDetails = { run ->
+                    if (ownsRoute() && run.lease.target.scope == timetable()?.scopeOrNull() &&
+                        run.invalidation == null && run.committedRevision != null
+                    ) {
+                        navController.navigate("edu_notification/${run.id}")
+                    }
+                },
+                onCommitted = { run ->
+                    work.launch { runSuspendCatching { eduEffects().onCommitted(run) } }
+                },
+                onOpenBinding = if (provider == null || provider == SyncProviderType.ZF || provider == SyncProviderType.QIDI) {
+                    {
+                        val current = timetable()
+                        if (ownsRoute() && current != null && current.profile.id == activeProfileId &&
+                            current.profile.uuid == activeProfile &&
+                            current.scopeOrNull() == activeScope
+                        ) showBinding = true
+                    }
+                } else null,
+                bindingFocusRequester = bindingFocus,
+            )
+        }
+        // 凭据写入可能先更新提供者，再送达成功回执。抽屉随实际档案和学期存续。
+        if (showBinding && ownsRoute()) key(activeProfileId, activeProfile, activeScope) {
+            EduAccountBindingSheet(
+                onDismiss = { showBinding = false },
+                returnFocusRequester = bindingFocus,
+            )
+        }
+    }
+
+    toolDestination(
+        DawnToolDestination.EduNotification,
+        arguments = listOf(navArgument("runId") { type = NavType.StringType }),
+    ) { entry ->
+        val id = entry.arguments?.getString("runId")?.takeIf(EduSyncNoticeLink::isRunId)
+        var run by remember(id) { mutableStateOf<EduSyncRun?>(null) }
+        LaunchedEffect(id) {
+            run = id?.let {
+                runSuspendCatching {
+                    withContext(Dispatchers.IO) {
+                        val completed = eduSync().readRun(it) ?: return@withContext null
+                        if (completed.invalidation != null) return@withContext null
+                        val revision = completed.committedRevision ?: return@withContext null
+                        val zone = ZoneId.systemDefault()
+                        val date = LocalDate.now(zone)
+                        val snapshot = scheduleSnapshots().readSnapshot(
+                            completed.lease.target.scope, date, date, zone, fallbackSectionTimes(),
+                        ).getOrThrow()
+                        completed.takeIf { revision.generation == snapshot.revision.generation }
+                    }
+                }.getOrNull()
+            }
+        }
+        val current = run
+        ScopedToolMessage(
+            stringResource(R.string.next_stage_edu_changes),
+            if (current == null) stringResource(R.string.next_stage_edu_run_missing)
+            else stringResource(R.string.next_stage_edu_changed_count, current.appliedCount),
+            onBack = { navController.popBackStack() },
+        )
+    }
+    toolDestination(
+        DawnToolDestination.EduCourse,
+        arguments = listOf(navArgument("profile") { type = NavType.StringType },
+            navArgument("semester") { type = NavType.LongType }, navArgument("course") { type = NavType.LongType }),
+    ) { entry ->
+        val topEntry by navController.currentBackStackEntryAsState()
+        val closeKey = "eduCourseCloseRequested"
+        val closingKey = "eduCourseClosing"
+        val entryState = remember(entry.id) { entry.savedStateHandle }
+        val closeDelivered by remember(entryState) { entryState.getStateFlow(closeKey, false) }.collectAsState()
+        // 只有新组合继承已接受的关闭才跳过抽屉。原组合仍等待退出动画完成。
+        val reenteredClosing = remember(entry.id) { entryState.get<Boolean>(closingKey) == true }
+        val closing by remember(entryState) { entryState.getStateFlow(closingKey, false) }.collectAsState()
+        val closeReady = isEduCourseCloseReady(closeDelivered, closing, reenteredClosing)
+        val closeIfTop: (Boolean) -> Unit = { ready ->
+            if (ready && navController.currentBackStackEntry?.id == entry.id) {
+                navController.popBackStack()
+            }
+        }
+        val requestClose: () -> Unit = {
+            // 抽屉完成隐藏时可能已被分享页覆盖，关闭请求随原条目保留。
+            entryState[closeKey] = true
+            closeIfTop(true)
+        }
+        LaunchedEffect(entry.id, topEntry?.id, closeReady) {
+            closeIfTop(closeReady)
+        }
+        if (closeReady) return@toolDestination
+
+        val scope = timetable()?.scopeOrNull()?.takeIf {
+            it.profileUuid == entry.arguments?.getString("profile") && it.semesterId == entry.arguments?.getLong("semester")
+        }
+        val courseId = entry.arguments?.getLong("course")
+        var course by remember(scope, courseId) { mutableStateOf<com.dawncourse.core.domain.model.Course?>(null) }
+        var loaded by remember(scope, courseId) { mutableStateOf(false) }
+        LaunchedEffect(scope, courseId) {
+            if (scope != null && courseId != null) {
+                course = runSuspendCatching {
+                    withContext(Dispatchers.IO) {
+                        val zone = ZoneId.systemDefault()
+                        val date = LocalDate.now(zone)
+                        scheduleSnapshots().readSnapshot(scope, date, date, zone, fallbackSectionTimes())
+                            .getOrThrow().courses.firstOrNull { it.id == courseId }
+                    }
+                }.getOrNull()
+            } else {
+                course = null
+            }
+            loaded = true
+        }
+        val found = course
+        when {
+            found != null -> {
+                CourseDetailSheet(
+                    found,
+                    onDismissRequest = requestClose,
+                    onEditClick = {},
+                    onRescheduleClick = {},
+                    onUndoRescheduleClick = {},
+                    onDeleteClick = {},
+                    readOnly = true,
+                    onCloseIntentChanged = { entryState[closingKey] = it },
+                )
+            }
+            !loaded -> {
+                // 首帧异步读取课程期间保持空壳，避免闪现“课程不可用”错误提示。
+                Spacer(Modifier.fillMaxSize())
+            }
+            else -> {
+                ScopedToolMessage(
+                    stringResource(R.string.next_stage_edu_sync),
+                    stringResource(R.string.widget_course_unavailable),
+                    onBack = requestClose,
+                )
+            }
+        }
     }
 }
