@@ -2,13 +2,11 @@ package com.dawncourse.core.ui.components
 
 import android.view.View
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,12 +15,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -44,7 +45,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,12 +59,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -70,13 +77,18 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeProviderCompat
+import com.dawncourse.core.ui.feedback.DawnModalWindow
+import com.dawncourse.core.ui.feedback.RequestDawnFeedbackInitialFocus
 import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnFeedbackTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.LocalDawnSettingsSheetSurface
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
@@ -84,7 +96,6 @@ import com.dawncourse.core.ui.theme.rememberListInsets
 import com.dawncourse.core.ui.theme.tabularNumbers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /** 多字段设置表单。普通内容由表单滚动，LazyColumn 或内嵌批量表单需自行滚动。 */
 @Composable
@@ -267,7 +278,7 @@ private fun DawnSettingsSheet(
         LocalDawnDialogExit provides null,
     ) {
         val palette = rememberDawnSettingsSurfacePalette()
-        Dialog(
+        DawnModalWindow(
             onDismissRequest = {
                 if (!saving && !isClosing() && !backAction.handleBack()) dismiss()
             },
@@ -280,6 +291,14 @@ private fun DawnSettingsSheet(
         ) {
             val focus = LocalFocusManager.current
             val view = LocalView.current
+            val window = (view.parent as? DialogWindowProvider)?.window
+            // 关闭系统默认暗窗，改按抽屉偏移自绘规范 20%/48% 遮罩。
+            SideEffect { window?.setDimAmount(0f) }
+            val reduced = LocalReducedMotion.current
+            val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            val scrimAlpha = if (dark) DawnFeedbackTokens.DarkScrimAlpha else DawnFeedbackTokens.LightScrimAlpha
+            val scrimMetrics = remember { FormSheetScrimMetrics() }
+            val reducedScrimOpacity = remember { Animatable(0f) }
             DisposableEffect(view, focus, isClosing) {
                 val delegate = ViewCompat.getAccessibilityDelegate(view)
                 if (delegate != null) {
@@ -299,85 +318,137 @@ private fun DawnSettingsSheet(
             LaunchedEffect(closing) {
                 if (closing) focus.clearFocus(force = true)
             }
+            LaunchedEffect(reduced, dismissRequested) {
+                if (reduced) {
+                    reducedScrimOpacity.animateTo(
+                        if (dismissRequested) 0f else 1f,
+                        tween(DawnMotionTokens.DURATION_REDUCED_MS),
+                    )
+                } else {
+                    reducedScrimOpacity.snapTo(1f)
+                }
+            }
             val latestBackdropDismiss by rememberUpdatedState(dismiss)
-            val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val density = LocalDensity.current
+            val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
             LaunchedEffect(keyboardVisible, dismissRequested) {
                 if (keyboardVisible && !isClosing() && sheetState.hasExpandedState) sheetState.expand()
             }
+            val scrimTap = if (!isSaving && !closing) {
+                Modifier.pointerInput(Unit) {
+                    detectTapGestures { latestBackdropDismiss() }
+                }
+            } else {
+                Modifier
+            }
             val semantics = if (closing) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
-            BoxWithConstraints(
-                Modifier.fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .imePadding()
-                    .clipToBounds()
-                    .then(semantics)
-                    .onPreviewKeyEvent { isClosing() }
-                    .focusProperties { onEnter = { if (isClosing()) cancelFocusChange() } }
-                    .focusGroup(),
-            ) {
-                // 键盘占位由本窗口统一消费，短视口把余量优先留给内容。
-                val peek = maxHeight * 0.5625f
-                val hostHeight = maxHeight
-                val expandedHeight = if (keyboardVisible || maxHeight < 420.dp) maxHeight else maxHeight * 0.90f
-                val handleHeight = 28.dp.coerceAtMost(peek)
-                BottomSheetScaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    scaffoldState = scaffoldState,
-                    sheetPeekHeight = peek,
-                    sheetMaxWidth = 600.dp,
-                    sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    sheetContainerColor = palette.page,
-                    sheetContentColor = palette.onSurface,
-                    sheetTonalElevation = 0.dp,
-                    sheetSwipeEnabled = !isSaving && !dismissRequested,
-                    sheetDragHandle = {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(handleHeight),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier.width(36.dp).height(4.dp).background(
-                                    palette.onSurface.copy(alpha = 0.24f),
-                                    RoundedCornerShape(4.dp),
-                                ),
-                            )
+            Box(Modifier.fillMaxSize().then(semantics)) {
+                Box(
+                    Modifier.matchParentSize()
+                        .graphicsLayer {
+                            alpha = if (reduced) {
+                                reducedScrimOpacity.value
+                            } else {
+                                val offset = runCatching { sheetState.requireOffset() }.getOrNull()
+                                val hostPx = scrimMetrics.hostHeightPx
+                                val peekPx = scrimMetrics.peekPx
+                                if (offset == null || hostPx <= 0f || peekPx <= 0f) {
+                                    0f
+                                } else {
+                                    ((hostPx - offset) / peekPx).coerceIn(0f, 1f)
+                                }
+                            }
                         }
-                    },
-                    sheetContent = {
-                        // 外框保留原生的展开锚点，正文只量实际露出的区域，固定操作栏始终在屏内。
-                        Box(
-                            Modifier.fillMaxWidth().height(expandedHeight - handleHeight)
-                                .layout { measurable, constraints ->
-                                    val availableHeight = hostHeight.roundToPx()
-                                    val offset = runCatching { sheetState.requireOffset() }
-                                        .getOrDefault((hostHeight - peek).toPx())
-                                    val visibleHeight = (availableHeight - offset.roundToInt() - handleHeight.roundToPx())
-                                        .coerceIn(0, constraints.maxHeight)
-                                    val child = measurable.measure(constraints.copy(minHeight = 0, maxHeight = visibleHeight))
-                                    layout(child.width, constraints.maxHeight) { child.placeRelative(0, 0) }
-                                },
-                        ) {
-                            DawnSheetBody(
-                                title, subtitle, error, search, actions, !isSaving && !closing, scrollContent,
-                                dismiss,
-                                modifier.pointerInput(isClosing) {
-                                    awaitPointerEventScope {
-                                        while (true) {
-                                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                                            if (isClosing()) event.changes.forEach { it.consume() }
-                                        }
-                                    }
-                                },
-                                content,
-                            )
-                        }
-                    },
-                    containerColor = Color.Transparent,
+                        .background(Color.Black.copy(alpha = scrimAlpha))
+                        .then(scrimTap),
+                )
+                BoxWithConstraints(
+                    Modifier.fillMaxSize()
+                        // 仅保留顶部和水平安全区，底部导航栏与 IME 内边距下移到抽屉内容内以消除底边悬空。
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                        )
+                        .clipToBounds()
+                        .onPreviewKeyEvent { isClosing() }
+                        .focusProperties { onEnter = { if (isClosing()) cancelFocusChange() } }
+                        .focusGroup(),
                 ) {
-                    if (!isSaving && !closing) {
-                        Box(Modifier.fillMaxSize().pointerInput(Unit) {
-                            detectTapGestures { latestBackdropDismiss() }
-                        })
+                    val peek = maxHeight * 0.5625f
+                    val expandedHeight = if (keyboardVisible || maxHeight < 420.dp) maxHeight else maxHeight * 0.90f
+                    val handleHeight = 28.dp.coerceAtMost(peek)
+                    val hostHeightPx = with(density) { maxHeight.toPx() }
+                    val peekPx = with(density) { peek.toPx() }
+                    val expandedPx = with(density) { expandedHeight.toPx() }
+                    // 通过 SideEffect 更新绘制层度量，避免在组合阶段直接写入 State。
+                    SideEffect {
+                        scrimMetrics.hostHeightPx = hostHeightPx
+                        scrimMetrics.peekPx = peekPx
+                    }
+                    val settledPartiallyExpanded by remember(sheetState) {
+                        derivedStateOf { sheetState.currentValue == SheetValue.PartiallyExpanded }
+                    }
+                    val peekBottomClearance = if (settledPartiallyExpanded && actions != null) {
+                        (expandedHeight - peek).coerceAtLeast(0.dp)
+                    } else {
+                        0.dp
+                    }
+                    val actionsTranslationY: () -> Float = {
+                        val offset = runCatching { sheetState.requireOffset() }.getOrNull()
+                        if (offset == null) {
+                            0f
+                        } else {
+                            val visibleSheet = hostHeightPx - offset
+                            (visibleSheet - expandedPx).coerceIn(-(expandedPx - peekPx).coerceAtLeast(0f), 0f)
+                        }
+                    }
+                    BottomSheetScaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        scaffoldState = scaffoldState,
+                        sheetPeekHeight = peek,
+                        sheetMaxWidth = 600.dp,
+                        sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                        sheetContainerColor = palette.page,
+                        sheetContentColor = palette.onSurface,
+                        sheetTonalElevation = 0.dp,
+                        sheetShadowElevation = 0.dp,
+                        sheetSwipeEnabled = !isSaving && !dismissRequested,
+                        sheetDragHandle = {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(handleHeight),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    Modifier.width(36.dp).height(4.dp).background(
+                                        palette.onSurface.copy(alpha = 0.24f),
+                                        RoundedCornerShape(4.dp),
+                                    ),
+                                )
+                            }
+                        },
+                        sheetContent = {
+                            // 内容容器固定为展开态高度，拖拽全程零重测；底栏通过绘制层位移实时贴底。
+                            Box(Modifier.fillMaxWidth().height((expandedHeight - handleHeight).coerceAtLeast(0.dp))) {
+                                DawnSheetBody(
+                                    title, subtitle, error, search, actions, !isSaving && !closing, scrollContent,
+                                    dismiss,
+                                    modifier.pointerInput(isClosing) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                if (isClosing()) event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    },
+                                    peekBottomClearance = peekBottomClearance,
+                                    actionsTranslationY = actionsTranslationY,
+                                    sheetBackground = palette.page,
+                                    content = content,
+                                )
+                            }
+                        },
+                        containerColor = Color.Transparent,
+                    ) {
+                        Box(Modifier.fillMaxSize().then(scrimTap))
                     }
                 }
             }
@@ -397,10 +468,15 @@ private fun DawnSheetBody(
     scrollContent: Boolean,
     onClose: () -> Unit,
     modifier: Modifier,
+    peekBottomClearance: Dp = 0.dp,
+    actionsTranslationY: () -> Float = { 0f },
+    sheetBackground: Color = rememberDawnSettingsSurfacePalette().page,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val insets = rememberListInsets()
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    val titleFocus = remember { FocusRequester() }
+    RequestDawnFeedbackInitialFocus(titleFocus, ready = actionsEnabled)
+    BoxWithConstraints(modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
         val regionLimit = maxHeight * 0.48f
         Column(Modifier.fillMaxSize()) {
             Column(
@@ -411,7 +487,13 @@ private fun DawnSheetBody(
                         .verticalScroll(rememberScrollState()).padding(horizontal = insets),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    DawnSheetHeader(title, subtitle, onClose = onClose, closeEnabled = actionsEnabled)
+                    DawnSheetHeader(
+                        title,
+                        subtitle,
+                        onClose = onClose,
+                        modifier = Modifier.focusRequester(titleFocus).focusable(enabled = actionsEnabled),
+                        closeEnabled = actionsEnabled,
+                    )
                     search?.invoke()
                 }
                 if (!scrollContent) {
@@ -423,7 +505,7 @@ private fun DawnSheetBody(
                 val body = Modifier.weight(1f).fillMaxWidth()
                 Column(
                     (if (scrollContent) body.verticalScroll(rememberScrollState()) else body)
-                        .padding(horizontal = insets, vertical = 12.dp),
+                        .padding(start = insets, end = insets, top = 12.dp, bottom = 12.dp + peekBottomClearance),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (scrollContent) DawnSheetError(error)
@@ -431,18 +513,30 @@ private fun DawnSheetBody(
                 }
             }
             if (actions != null) {
-                HorizontalDivider(
-                    thickness = DawnDesignTokens.ListHairline,
-                    color = rememberDawnSettingsSurfacePalette().divider,
-                )
                 Column(
-                    Modifier.fillMaxWidth().heightIn(max = regionLimit)
-                        .verticalScroll(rememberScrollState()).padding(horizontal = insets, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) { actions(actionsEnabled) }
+                    Modifier.fillMaxWidth()
+                        .graphicsLayer { translationY = actionsTranslationY() }
+                        .background(sheetBackground),
+                ) {
+                    HorizontalDivider(
+                        thickness = DawnDesignTokens.ListHairline,
+                        color = rememberDawnSettingsSurfacePalette().divider,
+                    )
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = regionLimit)
+                            .verticalScroll(rememberScrollState()).padding(horizontal = insets, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) { actions(actionsEnabled) }
+                }
             }
         }
     }
+}
+
+/** 供全屏遮罩绘制层读取抽屉高度与半展开行程，避免尺寸更新引发重组。 */
+private class FormSheetScrimMetrics {
+    var hostHeightPx by mutableFloatStateOf(0f)
+    var peekPx by mutableFloatStateOf(0f)
 }
 
 /** 错误在表单顶部公布；收起后清除旧文案，避免重复播报。 */
@@ -452,19 +546,16 @@ private fun DawnSheetError(message: String?) {
     if (reducedMotion && message == null) return
     AnimatedContent(
         targetState = message,
-        transitionSpec = {
-            (fadeIn(if (reducedMotion) snap() else tween(160)) togetherWith
-                fadeOut(if (reducedMotion) snap() else tween(120))).using(null)
-        },
+        transitionSpec = { DawnMotionTokens.cardMicroFadeTransform(reducedMotion) },
         label = "DawnSheetError",
     ) { currentMessage ->
-        if (currentMessage != null) DawnSheetErrorMessage(currentMessage)
+        if (currentMessage != null) DawnSheetErrorMessage(currentMessage, announce = currentMessage == message)
     }
 }
 
 /** 高亮错误内容并把公告限定在错误文本。 */
 @Composable
-private fun DawnSheetErrorMessage(message: String) {
+private fun DawnSheetErrorMessage(message: String, announce: Boolean) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
@@ -473,7 +564,9 @@ private fun DawnSheetErrorMessage(message: String) {
     ) {
         Text(
             text = message,
-            modifier = Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier.padding(12.dp).semantics {
+                if (announce) liveRegion = LiveRegionMode.Polite else hideFromAccessibility()
+            },
             style = MaterialTheme.typography.bodyMedium,
         )
     }
