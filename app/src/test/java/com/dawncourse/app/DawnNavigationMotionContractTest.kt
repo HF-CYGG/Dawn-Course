@@ -27,6 +27,8 @@ class DawnNavigationMotionContractTest {
             "profile_import?targetProfileId=12",
             "shared_timetable/{requestId}",
             "shared_timetable/12",
+            "transfer_preview/{requestId}",
+            "transfer_preview/12",
             "course_editor",
             "course_editor?courseId={courseId}&slotDay={slotDay}&slotWeek={slotWeek}&slotSection={slotSection}",
             "course_editor?slotDay=1&slotWeek=2&slotSection=3",
@@ -67,6 +69,9 @@ class DawnNavigationMotionContractTest {
             "shared_timetable", "shared_timetable/", "shared_timetable/abc", "shared_timetable/-1",
             "shared_timetable/0", "shared_timetable/12/extra", "shared_timetable/{unregistered}",
             "shared_timetable/9223372036854775808",
+            "transfer_preview", "transfer_preview/", "transfer_preview/abc", "transfer_preview/-1",
+            "transfer_preview/0", "transfer_preview/12/extra", "transfer_preview/{unregistered}",
+            "transfer_preview/9223372036854775808",
         )
 
         for (route in destinations) {
