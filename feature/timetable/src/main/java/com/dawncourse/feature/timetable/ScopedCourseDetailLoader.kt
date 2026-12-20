@@ -26,6 +26,7 @@ class ScopedCourseDetailLoader @Inject constructor(
         if (profiles.observeSemesters(profileId).first().none { it.id == semesterId }) return null
         return calendar.readOccurrences(
             semesterId, actualDate, actualDate, ZoneId.systemDefault(), settings.settings.first().sectionTimes,
+            protectedCourseIds = setOf(courseId),
         ).getOrThrow().firstOrNull {
             it.id.courseId == courseId && it.id.originalDate == originalDate && it.id.variant == variant
         }

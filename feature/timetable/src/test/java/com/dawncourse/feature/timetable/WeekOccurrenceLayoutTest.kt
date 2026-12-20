@@ -1,5 +1,6 @@
 package com.dawncourse.feature.timetable
 
+import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
@@ -12,6 +13,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,6 +26,134 @@ class WeekOccurrenceLayoutTest {
     private val semester = Semester(5, 7, "秋季", monday.atStartOfDay(zone).toInstant().toEpochMilli(), 16)
     private val resolve = ResolveCourseOccurrencesUseCase()
     private val times = listOf(SectionTime("08:00", "09:00"), SectionTime("09:10", "10:00"), SectionTime("14:00", "16:00"))
+
+    @Test
+    fun weekTwelveCollapsesRoomAliasesButKeepsRealConflictsInSeparateLanes() = runBlocking {
+        val lab = course(21, 1, 1).copy(teacher = "甲", location = "本部 J1-402A 机房", color = "#112233")
+        val room = course(23, 1, 2).copy(teacher = "乙", location = "本部 J3-413")
+        val sources = listOf(
+            lab.copy(id = 22, location = "J1-402A机房", color = "#445566"), lab,
+            room, room.copy(id = 24, location = "J3-413"),
+            room.copy(id = 25, location = "南校区 J3-413"), room.copy(id = 26, location = "J3-414"),
+            room.copy(id = 27, location = "J3-413", teacher = "丙"),
+            room.copy(id = 28, location = "J3-413", semesterId = semester.id + 1),
+        )
+        val day = monday.plusWeeks(11)
+        val policy = CourseCalendarPolicy()
+        val live = projectTimetable(resolve, semester, "profile", sources, policy, times, zone) as TimetableUiState.Success
+        val grid = layoutWeekOccurrences(listOf(day), live.occurrences, emptyList(), policy, times, zone, 3, 60f)
+
+        assertEquals(sources, live.courses)
+        assertEquals(setOf(21L, 23L, 25L, 26L, 27L), grid.items.map { it.course.id }.toSet())
+        val labCard = grid.items.single { it.course.id == lab.id }
+        assertEquals(lab, labCard.course)
+        assertEquals(1, labCard.laneCount)
+        assertTrue(grid.items.filter { it.course.id != lab.id }.all { it.laneCount == 4 })
+    }
+
+    @Test
+    fun weekTwelveCollapsesExactColoredCopiesAndConfirmedLegacyTeacher() {
+        val exact = course(21, 1, 1).copy(teacher = "乙", location = "北校区 A101", color = "#112233")
+        val plain = course(23, 1, 2).copy(teacher = "甲", location = "本部 J3-413")
+        val day = monday.plusWeeks(11)
+        val policy = CourseCalendarPolicy()
+        for (marker in listOf("考核方式:考试", "教学班组成:一班", "课程学时组成:32")) {
+            val enriched = plain.copy(id = 24, teacher = "甲 教学班:01 $marker", location = "J3-413")
+            val sources = listOf(exact.copy(id = 22, color = "#445566"), exact, enriched, plain)
+            val occurrences = resolve(semester, sources, day, day, zone, times, policy)
+            val grid = layoutWeekOccurrences(listOf(day), occurrences, emptyList(), policy, times, zone, 3, 60f)
+
+            assertEquals(listOf(exact, plain), grid.items.map { it.course })
+            assertTrue(grid.items.all { it.laneCount == 1 })
+        }
+    }
+
+    @Test
+    fun plainTeacherCannotBridgeDifferentExplicitTeachingClasses() {
+        val plain = course(21, 1, 1).copy(teacher = "甲", location = "本部 J3-413")
+        val firstClass = plain.copy(id = 22, teacher = "甲 教学班:01 考核方式:考试", location = "J3-413")
+        val secondClass = firstClass.copy(id = 23, teacher = "甲 教学班:02 考核方式:考试")
+        val otherTeacher = firstClass.copy(id = 24, teacher = "乙 教学班:01 考核方式:考试")
+        val unconfirmed = firstClass.copy(id = 25, teacher = "甲 教学班:01")
+        val day = monday.plusWeeks(11)
+
+        assertEquals(
+            setOf(21L, 22L, 23L, 24L),
+            resolve(semester, listOf(plain, firstClass, secondClass, otherTeacher), day, day, zone, times)
+                .map { it.id.courseId }.toSet(),
+        )
+        assertEquals(
+            setOf(21L, 25L),
+            resolve(semester, listOf(plain, unconfirmed), day, day, zone, times).map { it.id.courseId }.toSet(),
+        )
+    }
+
+    @Test
+    fun liveProjectionKeepsTheAliasWithACustomName() = runBlocking {
+        val original = course(21, 1, 1).copy(teacher = "甲", location = "本部 J3-413")
+        val alias = original.copy(id = 22, location = "J3-413")
+        val settings = AppSettings(courseShortNames = mapOf(original.id to " ", alias.id to "自定义简称"))
+        val live = projectTimetable(
+            resolve, semester, "profile", listOf(original, alias), CourseCalendarPolicy(), times, zone,
+            protectedCourseIds = settings.courseIdsWithShortNames(),
+        ) as TimetableUiState.Success
+
+        val weekTwelve = live.occurrences.filter { it.teachingWeek == 12 }
+        assertEquals(setOf(original.id, alias.id), weekTwelve.map { it.course.id }.toSet())
+        assertEquals(listOf("自定义简称"), weekTwelve.mapNotNull {
+            settings.courseShortNames[it.course.id]?.takeIf(String::isNotBlank)
+        })
+    }
+
+    @Test
+    fun aliasWithIncompleteTeacherOrDifferentWeeksRemainsIndependentlyVisible() {
+        val original = course(21, 1, 1).copy(teacher = "甲", location = "本部 J3-413")
+        val alias = original.copy(id = 22, location = "J3-413")
+        val day = monday.plusWeeks(11)
+        val alternatives = listOf(alias.copy(teacher = ""), alias.copy(startWeek = 12), alias.copy(dayOfWeek = 2))
+        for (different in alternatives) {
+            val resolved = resolve(semester, listOf(original, different), day, day.plusDays(1), zone, times)
+            assertEquals(setOf(original.id, different.id), resolved.map { it.course.id }.toSet())
+        }
+    }
+
+    @Test
+    fun aliasWithAnAdjustmentKeepsBothStoredIdentitiesAndTheMovedOccurrence() {
+        val first = course(21, 1, 1).copy(teacher = "甲", location = "本部 J3-413")
+        val other = first.copy(id = 22, location = "J3-413")
+        val day = monday.plusWeeks(11)
+        val next = day.plusDays(1)
+        val policy = CourseCalendarPolicy(occurrenceOverrides = listOf(
+            CourseOccurrenceOverride("move", other.id, day, next, location = "另一教室"),
+        ))
+
+        val resolved = resolve(semester, listOf(first, other), day, next, zone, times, policy)
+        assertEquals(listOf(first.id to day, other.id to next), resolved.map { it.course.id to it.actualDate })
+        assertEquals(day, resolved.last().id.originalDate)
+        assertEquals("另一教室", resolved.last().location)
+    }
+
+    @Test
+    fun fixedSemesterZoneKeepsImportedMondayAndLastSundayOnUtcDevice() = runBlocking {
+        val policy = CourseCalendarPolicy(timeZoneId = "Asia/Shanghai")
+        val utc = ZoneId.of("UTC")
+        val lastSunday = monday.plusWeeks(16).minusDays(1)
+        val sundayCourse = course(42, 7, 1).copy(startWeek = 16, endWeek = 16)
+        val live = projectTimetable(resolve, semester, "profile", listOf(sundayCourse), policy, times, utc)
+            as TimetableUiState.Success
+        assertEquals(zone, live.zone)
+        assertEquals(monday, live.semesterStartDate)
+        val occurrence = live.occurrences.single()
+        assertEquals(lastSunday, occurrence.actualDate)
+        assertEquals(16, occurrence.teachingWeek)
+        assertEquals(lastSunday.atTime(8, 0).atZone(zone).toInstant(), occurrence.startAt)
+        val week = lastSunday.minusDays(6)
+        val grid = layoutWeekOccurrences(
+            List(7) { week.plusDays(it.toLong()) }, live.occurrences, emptyList(), policy, times, live.zone, 3, 60f,
+        )
+        assertEquals(lastSunday, grid.items.single().occurrence?.actualDate)
+        assertTrue(grid.currentTimePosition(lastSunday.atTime(8, 30).atZone(zone).toInstant(), live.zone) != null)
+    }
 
     @Test
     fun onlyCourseInWeekSeventeenIsResolvedAndPlacedAsCurrent() {

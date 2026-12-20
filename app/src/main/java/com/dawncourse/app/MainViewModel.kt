@@ -385,12 +385,13 @@ class MainViewModel @Inject constructor(
                     state.settings.sectionTimes,
                     zone,
                     mutationRevision,
+                    protectedCourseIds = state.settings.courseIdsWithShortNames(),
                 )
                 val projection = projectionCache.project(input) {
                     DawnStartupTrace.asyncSection(DawnStartupTrace.LIVE_PROJECTION) {
                         projectTimetable(
                             resolveOccurrences, input.semester, input.profileUuid, input.courses,
-                            input.calendar, input.sectionTimes, input.zone,
+                            input.calendar, input.sectionTimes, input.zone, input.protectedCourseIds,
                         )
                     }
                 }
@@ -512,6 +513,7 @@ internal data class TimetableProjectionInput(
     val sectionTimes: List<SectionTime>,
     val zone: ZoneId,
     val mutationRevision: Long,
+    val protectedCourseIds: Set<Long> = emptySet(),
 )
 
 /** 单个 mapLatest 收集者顺序读写。取消、失败或部分聚合都不能写入复用项。 */

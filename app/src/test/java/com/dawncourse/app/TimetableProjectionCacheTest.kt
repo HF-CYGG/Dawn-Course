@@ -36,6 +36,7 @@ class TimetableProjectionCacheTest {
             input.copy(sectionTimes = listOf(SectionTime("08:00", "09:00"))),
             input.copy(calendar = CourseCalendarPolicy(defaultSectionTimes = emptyList())),
             input.copy(mutationRevision = 1),
+            input.copy(protectedCourseIds = setOf(42L)),
         )
 
         for (changed in variants) {

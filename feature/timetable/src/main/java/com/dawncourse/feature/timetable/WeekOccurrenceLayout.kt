@@ -48,9 +48,10 @@ suspend fun projectTimetable(
     policy: CourseCalendarPolicy,
     sectionTimes: List<SectionTime>,
     zone: ZoneId,
+    protectedCourseIds: Set<Long> = emptySet(),
 ): TimetableUiState = recoverTimetableUiFlow(flow {
     val occurrences = if (semester == null) emptyList() else {
-        resolveSemesterOccurrences(resolve, semester, courses, zone, sectionTimes, policy)
+        resolveSemesterOccurrences(resolve, semester, courses, zone, sectionTimes, policy, protectedCourseIds)
     }
     emit(TimetableUiState.Success(
         courses = courses,
@@ -73,16 +74,17 @@ internal fun resolveSemesterOccurrences(
     zone: ZoneId,
     sectionTimes: List<SectionTime>,
     policy: CourseCalendarPolicy,
+    protectedCourseIds: Set<Long> = emptySet(),
 ): List<CourseOccurrence> {
     val first = Instant.ofEpochMilli(semester.startDate).atZone(zone).toLocalDate()
     val last = first.plusWeeks(semester.effectiveTeachingWeekCount(courses).toLong()).minusDays(1)
     // 稀疏的跨学期调整单独按日查询，避免将某个很远的日期扩成连续查询。
-    val inSemester = resolve(semester, courses, first, last, zone, sectionTimes, policy)
+    val inSemester = resolve(semester, courses, first, last, zone, sectionTimes, policy, protectedCourseIds)
     val outside = (policy.occurrenceOverrides.asSequence().map { it.actualDate } +
         policy.teachingDayOverrides.asSequence().map { it.firstDate })
         .filterNot { it in first..last }.toSet()
     if (outside.isEmpty()) return inSemester // 解析器已按日期、时间、节次和 stableKey 排序。
-    return (inSemester + outside.flatMap { date -> resolve(semester, courses, date, date, zone, sectionTimes, policy) })
+    return (inSemester + outside.flatMap { date -> resolve(semester, courses, date, date, zone, sectionTimes, policy, protectedCourseIds) })
         .sortedWith(compareBy({ it.actualDate }, { it.startAt }, { it.course.startSection }))
 }
 
