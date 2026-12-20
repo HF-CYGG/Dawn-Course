@@ -4,6 +4,7 @@
  */
 package com.dawncourse.feature.import_module
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,5 +68,19 @@ class CloudParseUiPolicyTest {
         assertEquals(ParsePipelineStage.CLOUD_FAILED, state.parsePipelineStage)
         assertEquals("", state.llmConsentPreview)
         assertTrue(state.resultText.contains("没有可供云端解析的可见课表"))
+    }
+
+    @Test
+    fun syntheticExamplesUseOnlyFixedFields() {
+        val table = syntheticImportExample(ImportExampleFormat.TABLE)
+        assertTrue(table.startsWith("<table>"))
+        assertTrue(table.contains("<td>示例课程甲</td>"))
+        assertFalse(table.contains("https://"))
+        assertFalse(table.contains("<script"))
+        val course = JSONObject(syntheticImportExample(ImportExampleFormat.JSON))
+            .getJSONArray("courses").getJSONObject(0)
+        assertEquals("示例课程甲", course.getString("name"))
+        assertEquals(setOf("name", "teacher", "location", "dayOfWeek", "startSection", "duration", "startWeek", "endWeek"),
+            course.keys().asSequence().toSet())
     }
 }

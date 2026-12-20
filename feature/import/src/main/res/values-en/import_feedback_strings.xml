@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_feedback_copied">Diagnostic summary copied</string>
+    <string name="import_feedback_copy_failed">Could not copy the diagnostic summary</string>
+</resources>
