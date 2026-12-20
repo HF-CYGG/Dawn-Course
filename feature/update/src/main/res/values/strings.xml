@@ -54,4 +54,8 @@
     <string name="update_sheet_pill_verifying">正在校验安装包…</string>
     <string name="update_sheet_pill_ready">%1$s 已就绪</string>
     <string name="update_sheet_pill_install">安装</string>
+    <string name="update_sheet_retry_check">重试检查</string>
+    <string name="update_sheet_retry_download">重试下载</string>
+    <string name="update_sheet_try_later">稍后再试</string>
+    <string name="update_sheet_browser_download">在浏览器中下载</string>
 </resources>

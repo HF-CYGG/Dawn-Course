@@ -50,7 +50,10 @@ import kotlinx.coroutines.launch
 fun UpdateErrorDialog(
     message: String,
     onDismiss: () -> Unit,
-    fallbackDownloadPageUrl: String? = null
+    fallbackDownloadPageUrl: String? = null,
+    onRetry: (() -> Unit)? = null,
+    isDownloadError: Boolean = false,
+    onCloseAction: ((UpdateSheetCloseAction) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
@@ -59,9 +62,12 @@ fun UpdateErrorDialog(
     val scheme = MaterialTheme.colorScheme
     val surfaces = rememberDawnSurfacePalette()
     val title = stringResource(R.string.update_error_title)
+    val retryLabel = stringResource(if (isDownloadError) R.string.update_sheet_retry_download else R.string.update_sheet_retry_check)
+    val closeDismiss = updateSheetCloseCallback(UpdateSheetCloseAction.Dismiss, onCloseAction, onDismiss)
+    val closeRetry = onRetry?.let { updateSheetCloseCallback(UpdateSheetCloseAction.Retry, onCloseAction, it) }
 
     DawnActionDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { closeDismiss() },
         header = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -74,7 +80,7 @@ fun UpdateErrorDialog(
                     modifier = Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = { closeDismiss() }) {
                     Icon(Icons.Rounded.Close, stringResource(R.string.update_error_close))
                 }
             }
@@ -98,7 +104,14 @@ fun UpdateErrorDialog(
                     Text(stringResource(R.string.update_error_copy), modifier = Modifier.padding(start = 4.dp))
                 }
             }
-            if (safeDownloadUrl == null) {
+            val retryAction: @Composable (Modifier) -> Unit = { modifier ->
+                Button(onClick = { closeRetry?.invoke() }, modifier = modifier, enabled = enabled) {
+                    Text(retryLabel)
+                }
+            }
+            if (closeRetry != null && safeDownloadUrl == null) {
+                UpdateActionPair(secondary = copyAction, primary = retryAction)
+            } else if (safeDownloadUrl == null) {
                 UpdateActionPair(secondary = null, primary = copyAction)
             } else {
                 UpdateActionPair(secondary = copyAction) { modifier ->
@@ -115,8 +128,16 @@ fun UpdateErrorDialog(
                         },
                     ) {
                         Icon(Icons.Rounded.OpenInBrowser, null, modifier = Modifier.size(18.dp))
-                        Text(stringResource(R.string.update_error_browser_download), modifier = Modifier.padding(start = 4.dp))
+                        Text(stringResource(R.string.update_sheet_browser_download), modifier = Modifier.padding(start = 4.dp))
                     }
+                }
+            }
+            if (safeDownloadUrl != null && closeRetry != null) {
+                TextButton(onClick = { closeRetry() }, enabled = enabled) { Text(retryLabel) }
+            }
+            if (closeRetry != null) {
+                TextButton(onClick = { closeDismiss() }, enabled = enabled) {
+                    Text(stringResource(R.string.update_sheet_try_later))
                 }
             }
         },

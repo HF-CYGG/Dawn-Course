@@ -1,5 +1,6 @@
 package com.dawncourse.feature.update
 
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dawncourse.core.domain.repository.SettingsRepository
@@ -65,8 +66,19 @@ sealed class UpdateUiState {
     data class Error(
         val message: String,
         val fallbackDownloadPageUrl: String? = null,
+        val retry: UpdateErrorRetry? = null,
         val failedUpdate: UpdateInfo? = null,
+        val presentationId: Long = 0L,
     ) : UpdateUiState()
+}
+
+/** 更新诊断允许发起的原业务操作。 */
+sealed interface UpdateErrorRetry {
+    /** 重新执行手动检查。 */
+    data object Check : UpdateErrorRetry
+
+    /** 在原下载和校验管线中重新处理同一版本。 */
+    data class Download(val updateInfo: UpdateInfo) : UpdateErrorRetry
 }
 
 /** 外部安装流程阶段；由 attempt ID 保证过期回调不能推进新流程。 */
@@ -148,7 +160,7 @@ internal fun installAuthorizationLost(current: UpdateUiState, expected: UpdateUi
     if (current !is UpdateUiState.ReadyToInstall &&
         (current !is UpdateUiState.InstallHandoff || current.phase != InstallHandoffPhase.AWAITING_PERMISSION)
     ) return null
-    return UpdateUiState.Error(UPDATE_AUTHORIZATION_CHANGED_MESSAGE)
+    return UpdateUiState.Error(UPDATE_AUTHORIZATION_CHANGED_MESSAGE, retry = UpdateErrorRetry.Check)
 }
 
 /** 由应用宿主映射为临时反馈的更新事件。 */
@@ -166,7 +178,7 @@ sealed interface UpdateEvent {
  */
 internal fun updateFailureState(isManual: Boolean): UpdateUiState =
     if (isManual) {
-        UpdateUiState.Error(UPDATE_CHECK_FAILURE_MESSAGE)
+        UpdateUiState.Error(UPDATE_CHECK_FAILURE_MESSAGE, retry = UpdateErrorRetry.Check)
     } else {
         UpdateUiState.Idle
     }
@@ -240,6 +252,10 @@ internal fun dismissUpdateAfterClose(current: UpdateUiState, expected: UpdateUiS
     }
 }
 
+/** 只接受当前错误实例的重试，重复出现的同类诊断属于不同窗口。 */
+internal fun currentErrorRetry(current: UpdateUiState, expected: UpdateUiState.Error): UpdateErrorRetry? =
+    expected.retry.takeIf { current === expected }
+
 /** 前后台切换只影响相同版本的下载、校验或就绪展示。 */
 internal fun updateDownloadVisibility(
     state: UpdateUiState,
@@ -290,10 +306,17 @@ class UpdateViewModel @Inject constructor(
     /** 单调递增的外部安装交接 ID；只在 ViewModel 主线程访问。 */
     private var nextInstallAttemptId = 1L
     private var nextDownloadSessionId = 1L
+    private var nextErrorPresentationId = 1L
 
     // UI 状态流
     private val _uiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
+
+    private fun publishCheckOrDownloadOutcome(state: UpdateUiState) {
+        _uiState.value = if (state is UpdateUiState.Error) {
+            state.copy(presentationId = nextErrorPresentationId++)
+        } else state
+    }
 
     // 一次性事件流
     private val _eventFlow = MutableSharedFlow<UpdateEvent>()
@@ -307,17 +330,23 @@ class UpdateViewModel @Inject constructor(
     fun checkUpdate(isManual: Boolean = false, currentVersionCode: Long): Boolean {
         if (isIgnoringVersion) return false
         val current = _uiState.value
-        if (current != UpdateUiState.Idle && !(isManual && current is UpdateUiState.VersionInfo)) return false
+        val canCheck = when (current) {
+            UpdateUiState.Idle -> true
+            is UpdateUiState.VersionInfo -> isManual
+            is UpdateUiState.Error -> isManual && current.retry == UpdateErrorRetry.Check
+            else -> false
+        }
+        if (!canCheck) return false
         _uiState.value = UpdateUiState.Checking
         viewModelScope.launch {
             val result = runSuspendCatching {
                 repository.checkUpdate(currentVersionCode = currentVersionCode)
             }.getOrElse {
-                _uiState.value = updateFailureState(isManual)
+                publishCheckOrDownloadOutcome(updateFailureState(isManual))
                 return@launch
             }
             val settings = runSuspendCatching { settingsRepository.settings.first() }.getOrElse {
-                _uiState.value = updateFailureState(isManual)
+                publishCheckOrDownloadOutcome(updateFailureState(isManual))
                 return@launch
             }
             val ignoredVersion = settings.ignoredUpdateVersion
@@ -344,7 +373,7 @@ class UpdateViewModel @Inject constructor(
                 }
             }.onFailure {
                 // Repository 失败仅显示固定提示，不将异常细节传入 UI。
-                _uiState.value = updateFailureState(isManual)
+                publishCheckOrDownloadOutcome(updateFailureState(isManual))
             }
         }
         return true
@@ -414,12 +443,14 @@ class UpdateViewModel @Inject constructor(
                 }.onFailure { failure ->
                     if (downloadPhase === phase && owner?.isActive == true) {
                         val packageException = failure as? UpdatePackageException
-                        _uiState.value = UpdateUiState.Error(
+                        publishCheckOrDownloadOutcome(UpdateUiState.Error(
                             message = packageException?.userMessage ?: "安装包下载失败，请稍后重试",
                             fallbackDownloadPageUrl = (packageException?.fallbackDownloadPageUrl
                                 ?: updateInfo.downloadPageUrl)?.takeIf(::isValidUpdateDownloadUrl),
+                            retry = updateInfo.toApkDownloadRequest(Build.SUPPORTED_ABIS.orEmpty().toList())
+                                ?.let { UpdateErrorRetry.Download(updateInfo) },
                             failedUpdate = updateInfo,
-                        )
+                        ))
                     }
                 }
             } finally {
@@ -439,6 +470,15 @@ class UpdateViewModel @Inject constructor(
         return true
     }
 
+    /** 仅当前错误可以重试，避免旧抽屉回调覆盖新状态。 */
+    fun retryError(error: UpdateUiState.Error, currentVersionCode: Long): Boolean {
+        return when (val retry = currentErrorRetry(_uiState.value, error)) {
+            UpdateErrorRetry.Check -> checkUpdate(true, currentVersionCode)
+            is UpdateErrorRetry.Download -> startDownload(retry.updateInfo)
+            null -> false
+        }
+    }
+
     /** 由宿主在文件校验和前台恢复后读取现有清单授权。协程取消继续向上传播。 */
     suspend fun hasCurrentInstallAuthorization(updatePackage: DownloadedUpdatePackage): Boolean =
         repository.isInstallAuthorized(updatePackage)
@@ -446,7 +486,7 @@ class UpdateViewModel @Inject constructor(
     /** 撤下过期安装入口，等待用户主动重查。旧交接的结果不改变当前界面。 */
     fun requireInstallRecheck(expected: UpdateUiState) {
         val error = installAuthorizationLost(_uiState.value, expected) ?: return
-        _uiState.value = error
+        publishCheckOrDownloadOutcome(error)
     }
 
     /** 在启动外部授权页或安装器前原子消费 Ready 状态，避免重组或旋转重复启动。 */

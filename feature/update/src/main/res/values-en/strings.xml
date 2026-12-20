@@ -54,4 +54,8 @@
     <string name="update_sheet_pill_verifying">Verifying package…</string>
     <string name="update_sheet_pill_ready">%1$s is ready</string>
     <string name="update_sheet_pill_install">Install</string>
+    <string name="update_sheet_retry_check">Retry check</string>
+    <string name="update_sheet_retry_download">Retry download</string>
+    <string name="update_sheet_try_later">Try again later</string>
+    <string name="update_sheet_browser_download">Download in browser</string>
 </resources>

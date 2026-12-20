@@ -70,12 +70,12 @@ class UpdateInstallStateMachineTest {
     @Test
     fun `清单失效只能清退同一前台安装或待授权交接并要求重查`() {
         val ready = UpdateUiState.ReadyToInstall(updateInfo, updatePackage)
-        assertEquals(UPDATE_AUTHORIZATION_CHANGED_MESSAGE, installAuthorizationLost(ready, ready)?.message)
+        assertEquals(UpdateErrorRetry.Check, installAuthorizationLost(ready, ready)?.retry)
         assertNull(installAuthorizationLost(ready.copy(), ready))
 
         val awaiting = requireNotNull(beginInstallHandoff(ready, updatePackage, 7L, InstallHandoffPhase.AWAITING_PERMISSION))
         val error = requireNotNull(installAuthorizationLost(awaiting, awaiting))
-        assertEquals(UPDATE_AUTHORIZATION_CHANGED_MESSAGE, error.message)
+        assertEquals(UpdateErrorRetry.Check, error.retry)
         assertNull(error.fallbackDownloadPageUrl)
         assertNull(installAuthorizationLost(awaiting.copy(attemptId = 8L), awaiting))
         val launched = requireNotNull(markInstallerPromptLaunched(awaiting, 7L))
@@ -127,6 +127,12 @@ class UpdateInstallStateMachineTest {
         assertEquals(available.copy(isSheetVisible = false), dismissUpdateAfterClose(available, available))
         assertNull(dismissUpdateAfterClose(original, available))
         assertNull(dismissUpdateAfterClose(available.copy(), available))
+
+        val error = UpdateUiState.Error("网络失败", retry = UpdateErrorRetry.Check, presentationId = 1L)
+        val nextError = error.copy(presentationId = 2L)
+        assertEquals(UpdateErrorRetry.Check, currentErrorRetry(error, error))
+        assertNull(currentErrorRetry(nextError, error))
+        assertNull(dismissUpdateAfterClose(nextError, error))
     }
 
     @Test

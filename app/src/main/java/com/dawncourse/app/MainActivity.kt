@@ -1170,10 +1170,20 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 is UpdateUiState.Error -> {
+                                    fun retryError() = updateViewModel.retryError(state, currentVersionCode)
                                     UpdateErrorDialog(
                                         message = state.message,
                                         onDismiss = { updateViewModel.dismissDialog(state) },
-                                        fallbackDownloadPageUrl = state.fallbackDownloadPageUrl
+                                        fallbackDownloadPageUrl = state.fallbackDownloadPageUrl,
+                                        onRetry = if (state.retry != null) ({ retryError() }) else null,
+                                        isDownloadError = state.failedUpdate != null,
+                                        onCloseAction = { action ->
+                                            when (action) {
+                                                UpdateSheetCloseAction.Dismiss -> updateViewModel.dismissDialog(state)
+                                                UpdateSheetCloseAction.Retry -> retryError()
+                                                else -> false
+                                            }
+                                        },
                                     )
                                 }
                                 else -> {}
