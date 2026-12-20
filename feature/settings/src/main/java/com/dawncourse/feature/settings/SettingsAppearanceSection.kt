@@ -201,14 +201,7 @@ internal fun SettingsAppearanceSection(
                         icon = { Icon(Icons.Default.Tune, null) },
                         onClick = onOpenCardAppearance,
                         showArrow = true,
-                        showDivider = true,
-                    )
-                    SwitchSetting(
-                        title = stringResource(R.string.settings_show_course_icons),
-                        description = stringResource(R.string.settings_show_course_icons_desc),
-                        icon = { Icon(Icons.Default.Image, null) },
-                        checked = settings.showCourseIcons,
-                        onCheckedChange = viewModel::setShowCourseIcons,
+                        showDivider = false,
                     )
                 }
                 PreferenceCategory(title = stringResource(R.string.settings_grid_group)) {

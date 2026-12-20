@@ -140,14 +140,7 @@ fun TimetableSettingsScreen(
                     valueRange = 0.1f..1f,
                     valueText = "${(settings.cardAlpha * 100).toInt()}%",
                     description = "降低不透明度可透出背景壁纸",
-                    showDivider = true
-                )
-
-                SwitchSetting(
-                    title = "显示课程图标",
-                    icon = { Icon(Icons.Default.EmojiEmotions, null) },
-                    checked = settings.showCourseIcons,
-                    onCheckedChange = { viewModel.setShowCourseIcons(it) }
+                    showDivider = false
                 )
             }
 
