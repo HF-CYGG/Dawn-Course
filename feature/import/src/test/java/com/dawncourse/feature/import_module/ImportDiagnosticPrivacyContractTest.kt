@@ -97,6 +97,52 @@ class ImportDiagnosticPrivacyContractTest {
 
     /** 读取当前模块源码；兼容从仓库根或模块目录启动测试。 */
     @Test
+    fun qidiDisplaysPublicFailureAndRetriesThroughTheLiveExtractionScope() {
+        val source = sourceFile("QidiAutoSyncScreen.kt")
+        val sheet = source.substringAfter("syncNotice?.takeIf {").substringBefore("if (showEndpointDialog)")
+        assertTrue(sheet.contains("val reason = qidiErrorReasonLabel(notice.reason, providerName, providerLabel)"))
+        assertTrue(sheet.contains("summary = \"\$reason\\n\$stepLine\""))
+        assertTrue(sheet.contains("R.string.import_support_qq"))
+        assertTrue(sheet.contains("ImportSupportDialog(qqGroup"))
+        val retryGate = source.substringAfter("fun canRetryExtraction(").substringBefore("fun startExtractFlow(")
+        assertTrue(retryGate.contains("ownsExtractionDocument(document)"))
+        assertTrue(source.contains("ownsDocument(document.browser, document.epoch, document.url)"))
+        assertTrue(source.contains("document.year == targetYear && document.term == targetTerm"))
+        assertTrue(source.contains("ManualExtraction(SyncStep.Compare)"))
+        assertTrue(source.contains("TermOptionsFallback(SyncStep.SelectTerm)"))
+        assertTrue(retryGate.contains("syncStep == entry.step"))
+        assertTrue(retryGate.contains("!live.isLoading"))
+        val retry = sheet.substringAfter("onRetry =")
+        val recheck = retry.indexOf("ownsNotice() && canRetryExtraction(retryDocument, retryEntry)")
+        assertTrue(recheck in 0 until retry.indexOf("ManualExtraction -> startExtractFlow(retryDocument)"))
+        assertTrue(recheck in 0 until retry.indexOf("TermOptionsFallback -> startTermOptionsFallback(retryDocument)"))
+        assertFalse(retry.contains("confirmLlmConsent"))
+        assertFalse(retry.contains("triggerParseFailureFlow"))
+        val fallback = source.substringAfter("fun startTermOptionsFallback(").substringBefore("triggerParseFailureFlow =")
+        assertTrue(fallback.indexOf("!canRetryExtraction(expected, entry)") in 0 until
+            fallback.indexOf("captureCurrentPageHtml()"))
+        assertTrue(fallback.contains("expected == null && termReadFallbackTriggered"))
+        assertTrue(fallback.contains("owner = extraction.owner"))
+    }
+
+    @Test
+    fun qidiFeedbackAndPageShareTheSamePersistedUndoTarget() {
+        val source = sourceFile("QidiAutoSyncScreen.kt")
+        val publication = source.substringAfter("DisposableEffect(completedBatch?.batchId").substringBefore("BackHandler(")
+        assertTrue(publication.startsWith(", provider, feedback)"))
+        assertTrue(publication.contains("publishedSuccessBatchId != batchId"))
+        assertTrue(publication.contains("actionKey = batchId.takeIf { canUndo }"))
+        assertTrue(publication.contains("undoAppliedSync(batchId)"))
+        assertTrue(publication.contains("viewModel.latestSyncBatchId.first { it != batchId }"))
+        assertTrue(source.contains("onAction = if (canUndo) ({ undoAppliedSync(completedBatch.batchId) })"))
+        val handler = source.substringAfter("fun undoAppliedSync(").substringBefore("fun applyOptionSnapshot(")
+        assertTrue(handler.indexOf("viewModel.latestSyncBatchId.value != expectedBatchId") in 0 until
+            handler.indexOf("viewModel.undoSyncChanges(expectedBatchId)"))
+        assertTrue(source.contains("undoLatest(importCommitRepository, batchId)"))
+        assertTrue(publication.contains("handle?.dismiss()"))
+    }
+
+    @Test
     fun qidiParsingAndPreviewAreScopedToTheSameExtraction() {
         val source = sourceFile("QidiAutoSyncScreen.kt")
         val model = sourceFile("ImportViewModel.kt")

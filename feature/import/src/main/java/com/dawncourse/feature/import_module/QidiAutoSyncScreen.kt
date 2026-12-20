@@ -5,6 +5,8 @@
 )
 package com.dawncourse.feature.import_module
 
+import kotlinx.coroutines.withTimeoutOrNull
+import com.dawncourse.core.ui.feedback.DawnFeedbackAction
 import android.annotation.SuppressLint
 import android.content.res.Resources
 import android.net.Uri
@@ -70,7 +72,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -98,6 +99,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -117,6 +119,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.activity.compose.BackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -139,14 +142,17 @@ import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.core.ui.components.AnimatedDropdownMenu
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.DawnInlineBanner
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
+import com.dawncourse.core.ui.feedback.DawnErrorDetailSheet
+import com.dawncourse.core.ui.feedback.DawnFeedbackWindowSlot
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
+import kotlinx.coroutines.CoroutineStart
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalReducedMotion
-import com.dawncourse.core.ui.components.DawnInlineBanner
-import com.dawncourse.core.ui.feedback.DawnErrorDetailSheet
-import com.dawncourse.core.ui.feedback.DawnFeedbackAction
-import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
@@ -159,8 +165,6 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -272,9 +276,12 @@ fun QidiAutoSyncScreen(
     viewModel: QidiSyncViewModel = hiltViewModel(),
     importViewModel: ImportViewModel = hiltViewModel(),
     qqGroup: String? = null,
-) {
-    // WebView 的加载回调在后台仍用这份状态判断云端解析是否进行中。
+){
+    // WebView 加载回调根据本地解析状态判断是否仍由提取流程管理进度。
     val importUiState by importViewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val resources by rememberUpdatedState(LocalResources.current)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val surfaces = rememberDawnSurfacePalette()
     val reducedMotion = LocalReducedMotion.current
     val providerName = when (provider) {
@@ -289,8 +296,6 @@ fun QidiAutoSyncScreen(
     var webView: WebView? by remember { mutableStateOf(null) }
     var pageEpoch by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val resources by rememberUpdatedState(LocalResources.current)
     fun ownsDocument(view: WebView, epoch: Int, url: String?): Boolean =
         url != null && webView === view && pageEpoch == epoch && view.tag != null && view.url == url
 
@@ -306,6 +311,7 @@ fun QidiAutoSyncScreen(
         if (!current()) throw CancellationException("网页文档已失效")
         return result
     }
+
     var credsForAutoFill by remember { mutableStateOf<com.dawncourse.core.domain.model.SyncCredentials?>(null) }
     var needManualLogin by remember { mutableStateOf(false) }
     var addressBar by remember { mutableStateOf("") }
@@ -361,18 +367,21 @@ fun QidiAutoSyncScreen(
     var availableTerms by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var selectedYear by remember { mutableStateOf("") }
     var selectedTerm by remember { mutableStateOf("") }
-    var showNoDiffDialog by remember { mutableStateOf(false) }
     // 未设置当前学期提示弹窗开关
     var showNoSemesterDialog by remember { mutableStateOf(false) }
     var showNeedInitialImportDialog by remember { mutableStateOf(false) }
     var activeExtraction by remember(viewModel, provider) { mutableStateOf<QidiExtraction?>(null) }
     var syncPreview by remember { mutableStateOf<QidiScopedPreview?>(null) }
+    var appliedSync by remember(viewModel, provider) { mutableStateOf<ImportChangeResult.Committed?>(null) }
+    var publishedSuccessBatchId by remember(viewModel, provider) { mutableStateOf<String?>(null) }
     var termApplication by remember { mutableStateOf<Any?>(null) }
-    var appliedSync by remember { mutableStateOf<ImportChangeResult.Committed?>(null) }
     var pendingParsedCourses by remember { mutableStateOf<List<ParsedCourse>>(emptyList()) }
     var syncNotice by remember { mutableStateOf<QidiSyncNotice?>(null) }
     var showImportSupport by remember { mutableStateOf(false) }
     var undoFeedbackRes by remember { mutableStateOf<Int?>(null) }
+    var undoInFlight by remember(viewModel, provider) { mutableStateOf(false) }
+    var syncWriteFailed by remember(viewModel, provider) { mutableStateOf(false) }
+    val feedback = LocalDawnFeedback.current
     val latestBatchId by viewModel.latestSyncBatchId.collectAsStateWithLifecycle()
     val autoUpdateSupported = provider == SyncProviderType.ZF
     var pageStatePollingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -413,7 +422,6 @@ fun QidiAutoSyncScreen(
     }
 
     fun invalidateDocument() {
-        showImportSupport = false
         activeExtraction?.let { finishExtraction(it) }
         termApplication = null
         showNoSemesterDialog = false
@@ -431,7 +439,7 @@ fun QidiAutoSyncScreen(
         onDispose { activeExtraction?.let { finishExtraction(it) } }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        invalidateDocument()
+        activeExtraction?.let { finishExtraction(it) }
     }
     fun appendLog(type: SyncLogType, message: (Resources) -> String) {
         logItems.add(SyncLog(logItems.size, LocalTime.now().format(timeFormatter), message, type))
@@ -455,6 +463,44 @@ fun QidiAutoSyncScreen(
             currentStep, reason, retryDocument,
             retryEntry = retryEntry.takeIf { retryDocument != null },
         )
+    }
+
+    fun reportNoChanges() {
+        feedback?.showToast(resources.getString(R.string.qidi_no_changes_body))
+    }
+
+    fun undoAppliedSync(expectedBatchId: String) {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            undoInFlight || loading || appliedSync?.batchId != expectedBatchId ||
+            viewModel.latestSyncBatchId.value != expectedBatchId
+        ) return
+        undoInFlight = true
+        scope.launch {
+            try {
+                val action = runQidiUiAction(setBusy = { loading = it }) {
+                    viewModel.undoSyncChanges(expectedBatchId)
+                }.getOrNull()
+                if (appliedSync?.batchId != expectedBatchId) return@launch
+                when (action) {
+                    is ImportChangeResult.Committed -> {
+                        appliedSync = null
+                        currentStep = "已撤销同步"
+                        subTitle = currentStep
+                        feedback?.showToast(resources.getString(R.string.import_feedback_qidi_undone), FeedbackKind.SUCCESS)
+                    }
+                    ImportChangeResult.NoChanges -> {
+                        undoFeedbackRes = R.string.qidi_undo_unavailable
+                        feedback?.showToast(resources.getString(R.string.qidi_undo_unavailable), FeedbackKind.WARNING)
+                    }
+                    else -> {
+                        undoFeedbackRes = R.string.qidi_undo_failed
+                        feedback?.showToast(resources.getString(R.string.qidi_undo_failed), FeedbackKind.ERROR)
+                    }
+                }
+            } finally {
+                undoInFlight = false
+            }
+        }
     }
 
     fun applyOptionSnapshot(raw: String) {
@@ -823,13 +869,12 @@ fun QidiAutoSyncScreen(
                 
                 if (wrong || yzm) {
                     needManualLogin = true
+                    hasLoginError = wrong
                     val yzmSrcMatch = Regex("\"yzmSrc\":\"(.*?)\"").find(txt)
                     val yzmSrc = yzmSrcMatch?.groups?.get(1)?.value?.replace("\\/", "/").orEmpty()
                     if (yzm && yzmSrc.isNotBlank()) {
                         captchaUrl = yzmSrc
                     }
-
-                    hasLoginError = wrong
                     subTitle = resources.getString(R.string.qidi_progress_manual_login)
                     if (showProgressDialog) {
                         currentStep = "需要验证码或手动登录"
@@ -947,7 +992,7 @@ fun QidiAutoSyncScreen(
         if (!ownsExtraction(extraction)) return
         setExtractionProgress(extraction, false)
         syncStep = SyncStep.Done
-        if (preview.changes.isEmpty()) showNoDiffDialog = true else syncPreview = QidiScopedPreview(extraction, preview)
+        if (preview.changes.isEmpty()) reportNoChanges() else syncPreview = QidiScopedPreview(extraction, preview)
     }
 
     fun canRetryExtraction(document: QidiRetryDocument, entry: QidiRetryEntry): Boolean {
@@ -972,6 +1017,7 @@ fun QidiAutoSyncScreen(
         selectableOptionsFetchJob?.cancel()
         pageStatePollingJob?.cancel()
         syncNotice = null
+        syncWriteFailed = false
         setExtractionProgress(extraction, true)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val wv = document.browser
@@ -1103,7 +1149,7 @@ fun QidiAutoSyncScreen(
                         currentStep = "无法读取页面内容"
                         subTitle = "页面内容读取失败，请稍后重试"
                         addLog(R.string.qidi_error_page_content, SyncLogType.ERROR)
-                        reportError("页面内容读取失败，无法触发解析失败流程", document, entry)
+                        reportError("页面内容读取失败，无法触发解析失败流程")
                         return@launch
                     }
                     if (!ownsExtraction(extraction)) return@launch
@@ -1127,7 +1173,7 @@ fun QidiAutoSyncScreen(
                     currentStep = "解析失败流程异常"
                     subTitle = "无法完成解析失败处理"
                     addLog(R.string.qidi_progress_parse_flow_failed, SyncLogType.ERROR)
-                    reportError("解析失败流程异常", document, entry)
+                    reportError("解析失败流程异常")
                 } finally {
                     if (syncPreview?.extraction !== extraction) finishExtraction(extraction, cancelJob = false)
                 }
@@ -1181,13 +1227,48 @@ fun QidiAutoSyncScreen(
         }
     }
 
+    val completedBatch = appliedSync
+    val completedMessage = completedBatch?.let { stringResource(R.string.qidi_changes_applied, it.changedCourseCount) }
+    val undoLabel = stringResource(R.string.qidi_undo)
+    DisposableEffect(completedBatch?.batchId, provider, feedback) {
+        val batchId = completedBatch?.batchId
+        val canUndo = batchId != null && viewModel.latestSyncBatchId.value == batchId
+        val handle = if (feedback != null && batchId != null && completedMessage != null && publishedSuccessBatchId != batchId) {
+            publishedSuccessBatchId = batchId
+            feedback.showToast(
+                message = completedMessage,
+                kind = FeedbackKind.SUCCESS,
+                actionLabel = undoLabel.takeIf { canUndo },
+                onAction = if (canUndo) ({ undoAppliedSync(batchId) }) else null,
+                actionKey = batchId.takeIf { canUndo },
+            )
+        } else null
+        // 最近批次可能因原事务失败恢复，旧提示动作只失效一次，页内资格继续跟随真实指针。
+        val revokeAction = if (handle != null && canUndo) scope.launch {
+            viewModel.latestSyncBatchId.first { it != batchId }
+            handle.dismiss()
+        } else null
+        onDispose {
+            revokeAction?.cancel()
+            handle?.dismiss()
+        }
+    }
+    BackHandler(enabled = undoInFlight) {}
+
     Scaffold(
         containerColor = surfaces.pageBackground,
         topBar = {
             TopAppBar(
                 title = { Text(pageTitle.ifBlank { stringResource(R.string.qidi_screen_title, providerLabel) }) },
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
+                    IconButton(
+                        enabled = !undoInFlight,
+                        onClick = {
+                            appliedSync = null
+                            activeExtraction?.let { finishExtraction(it) }
+                            onBackClick()
+                        },
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.qidi_back))
                     }
                 },
@@ -1302,6 +1383,7 @@ fun QidiAutoSyncScreen(
                 onConfirm = confirm@{ selected ->
                     if (syncPreview !== scopedPreview || !ownsExtraction(extraction) || loading) return@confirm
                     syncPreview = null
+                    syncWriteFailed = false
                     setExtractionProgress(extraction, true)
                     val job = scope.launch(start = CoroutineStart.LAZY) {
                         try {
@@ -1315,8 +1397,9 @@ fun QidiAutoSyncScreen(
                                     undoFeedbackRes = null
                                     appliedSync = result
                                 }
-                                ImportChangeResult.NoChanges -> showNoDiffDialog = true
+                                ImportChangeResult.NoChanges -> reportNoChanges()
                                 else -> {
+                                    syncWriteFailed = true
                                     currentStep = "同步未完成"
                                     subTitle = "写入失败，请重新获取并检查差异"
                                     addLog(R.string.qidi_log_sync_write_failed, SyncLogType.ERROR)
@@ -1331,108 +1414,31 @@ fun QidiAutoSyncScreen(
                 },
             )
         }
-        appliedSync?.let { result ->
-            val canUndo = latestBatchId == result.batchId
-            DawnActionDialog(
-                onDismissRequest = { if (!loading) onFinish() },
-                title = stringResource(R.string.qidi_progress_sync_complete),
-                isSaving = loading,
-                actions = { enabled ->
-                    TextButton(enabled = enabled && canUndo, onClick = {
-                        if (loading || appliedSync?.batchId != result.batchId ||
-                            viewModel.latestSyncBatchId.value != result.batchId ||
-                            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                        ) return@TextButton
-                        loading = true
-                        scope.launch {
-                            val action = runQidiUiAction(setBusy = { loading = it }) {
-                                viewModel.undoSyncChanges(result.batchId)
-                            }.getOrNull()
-                            if (appliedSync?.batchId != result.batchId) return@launch
-                            when (action) {
-                                is ImportChangeResult.Committed -> {
-                                    appliedSync = null
-                                    currentStep = "已撤销同步"
-                                    subTitle = currentStep
-                                }
-                                ImportChangeResult.NoChanges -> undoFeedbackRes = R.string.qidi_undo_unavailable
-                                else -> undoFeedbackRes = R.string.qidi_undo_failed
-                            }
-                        }
-                    }) { Text(stringResource(R.string.qidi_undo)) }
-                    Button(onClick = onFinish, enabled = enabled) { Text(stringResource(R.string.qidi_done)) }
-                },
-            ) {
-                val feedback = undoFeedbackRes ?: R.string.qidi_undo_unavailable.takeUnless { canUndo || loading }
-                val message = if (feedback != null) stringResource(feedback)
-                else stringResource(R.string.qidi_changes_applied, result.changedCourseCount)
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-                if (loading) QidiProgressIndicator(reducedMotion)
-            }
-        }
-        if (showNoDiffDialog) {
-            DawnActionDialog(
-                onDismissRequest = { showNoDiffDialog = false },
-                title = stringResource(R.string.qidi_progress_no_changes),
-                actions = { enabled ->
-                    Button(onClick = { showNoDiffDialog = false }, enabled = enabled) {
-                        Text(stringResource(R.string.qidi_acknowledge))
-                    }
-                },
-            ) {
-                Text(
-                    stringResource(R.string.qidi_no_changes_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
         if (showNoSemesterDialog) {
-            DawnActionDialog(
+            DawnConfirmDialog(
                 onDismissRequest = { showNoSemesterDialog = false },
                 title = stringResource(R.string.qidi_no_semester_title),
-                actions = { enabled ->
-                    TextButton(onClick = { showNoSemesterDialog = false }, enabled = enabled) {
-                        Text(stringResource(R.string.qidi_later))
-                    }
-                    Button(
-                        enabled = enabled,
-                        onClick = {
-                            showNoSemesterDialog = false
-                            onBackClick()
-                        },
-                    ) { Text(stringResource(R.string.qidi_open_settings)) }
+                message = stringResource(R.string.qidi_no_semester_body, pendingParsedCourses.size),
+                cancelText = stringResource(R.string.qidi_later),
+                confirmText = stringResource(R.string.qidi_open_settings),
+                onConfirm = {
+                    showNoSemesterDialog = false
+                    onBackClick()
                 },
-            ) {
-                Text(
-                    stringResource(R.string.qidi_no_semester_body, pendingParsedCourses.size),
-                    style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
-                )
-            }
+            )
         }
         if (showNeedInitialImportDialog) {
-            DawnActionDialog(
+            DawnConfirmDialog(
                 onDismissRequest = { showNeedInitialImportDialog = false },
                 title = stringResource(R.string.qidi_progress_initial_import),
-                actions = { enabled ->
-                    TextButton(onClick = { showNeedInitialImportDialog = false }, enabled = enabled) {
-                        Text(stringResource(R.string.qidi_later))
-                    }
-                    Button(
-                        enabled = enabled,
-                        onClick = {
-                            showNeedInitialImportDialog = false
-                            onBackClick()
-                        },
-                    ) { Text(stringResource(R.string.qidi_open_import)) }
+                message = stringResource(R.string.qidi_initial_import_body),
+                cancelText = stringResource(R.string.qidi_later),
+                confirmText = stringResource(R.string.qidi_open_import),
+                onConfirm = {
+                    showNeedInitialImportDialog = false
+                    onBackClick()
                 },
-            ) {
-                Text(stringResource(R.string.qidi_initial_import_body), style = MaterialTheme.typography.bodyMedium)
-            }
+            )
         }
         if (showLogHistory && !showProgressDialog) {
             ModalBottomSheet(
@@ -1444,6 +1450,7 @@ fun QidiAutoSyncScreen(
                 ),
                 containerColor = surfaces.cardBackground,
             ) {
+                DawnFeedbackWindowSlot()
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
@@ -1477,6 +1484,7 @@ fun QidiAutoSyncScreen(
                 ),
                 containerColor = surfaces.cardBackground,
             ) {
+                DawnFeedbackWindowSlot()
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
@@ -1654,6 +1662,34 @@ fun QidiAutoSyncScreen(
                     onEditAddress = { endpointInput = addressBar; showEndpointDialog = true },
                     onViewLogs = { showLogHistory = true },
                 )
+                if (syncWriteFailed) {
+                    DawnInlineBanner(
+                        kind = FeedbackKind.ERROR,
+                        title = stringResource(R.string.qidi_log_sync_write_failed),
+                    )
+                }
+                if (completedBatch != null && completedMessage != null) {
+                    val canUndo = !loading && !undoInFlight && latestBatchId == completedBatch.batchId
+                    val undoError = undoFeedbackRes?.let { stringResource(it) }
+                        ?: stringResource(R.string.qidi_undo_unavailable).takeIf { latestBatchId != completedBatch.batchId }
+                    Column {
+                        DawnInlineBanner(
+                            kind = if (undoError == null) FeedbackKind.SUCCESS else FeedbackKind.WARNING,
+                            title = completedMessage,
+                            detail = undoError,
+                            actionLabel = undoLabel.takeIf { canUndo },
+                            onAction = if (canUndo) ({ undoAppliedSync(completedBatch.batchId) }) else null,
+                        )
+                        TextButton(
+                            onClick = {
+                                appliedSync = null
+                                onFinish()
+                            },
+                            enabled = !loading && !undoInFlight,
+                            modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp),
+                        ) { Text(stringResource(R.string.qidi_done)) }
+                    }
+                }
 
                 Column {
                     Text(
@@ -1850,7 +1886,6 @@ fun QidiAutoSyncScreen(
                                 if (fallbackFlowActive) {
                                     return@launch
                                 }
-
                                 
                                 needManualLogin = wrong || yzm
                                 hasLoginError = wrong
@@ -1925,7 +1960,7 @@ fun QidiAutoSyncScreen(
                                     }
                                 }
                                 if (needManualLogin) {
-                                subTitle = resources.getString(R.string.qidi_progress_manual_login)
+                                    subTitle = resources.getString(R.string.qidi_progress_manual_login)
                                     if (showProgressDialog) {
                                         currentStep = "需要验证码或手动登录"
                                         addLog(R.string.qidi_log_sign_in_issue, SyncLogType.WARNING)
@@ -2664,7 +2699,7 @@ private fun WebViewBox(
     onPageStarted: (String) -> Unit = {},
     onPageTitle: (String) -> Unit,
     onPageFinished: (WebView, String) -> Unit = {_, _ -> },
-    onPageError: () -> Unit = {}
+    onPageError: () -> Unit = {},
 ) {
     var webViewGeneration by remember { mutableIntStateOf(0) }
     key(webViewGeneration) {
@@ -2808,9 +2843,8 @@ class QidiSyncViewModel @Inject constructor(
     private val semesterRepository: SemesterRepository,
     private val syncSourceBindingRepository: com.dawncourse.core.domain.repository.SyncSourceBindingRepository,
 ) : androidx.lifecycle.ViewModel() {
-    private val batchAccess = importBatchAccess(application)
-    internal val latestSyncBatchId = batchAccess.latestBatchId
-
+    /** 最近的持久批次变化时，页面和轻提示同步撤销过期入口。 */
+    internal val latestSyncBatchId = importBatchAccess(application).latestBatchId
     /** 首次使用时捕获固定写入目标，切换课表后不改写新 Profile。 */
     private var capturedTarget: QidiSyncTarget? = null
 
@@ -2905,12 +2939,12 @@ class QidiSyncViewModel @Inject constructor(
         selected: Set<Int>,
         owner: QidiExtractionOwner,
     ): ImportChangeResult =
-        batchAccess.commitChanges(importCommitRepository, preview, selected) { owner.isActive }.also { result ->
+        importBatchAccess(application).commitChanges(importCommitRepository, preview, selected) { owner.isActive }.also { result ->
             if (result is ImportChangeResult.Committed) broadcastImportChange(application)
         }
 
     suspend fun undoSyncChanges(batchId: String): ImportChangeResult =
-        batchAccess.undoLatest(importCommitRepository, batchId).also { result ->
+        importBatchAccess(application).undoLatest(importCommitRepository, batchId).also { result ->
             if (result is ImportChangeResult.Committed) broadcastImportChange(application)
         }
 
