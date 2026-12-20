@@ -1,5 +1,6 @@
 package com.dawncourse.feature.settings
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,6 +23,8 @@ import com.dawncourse.core.ui.components.DawnDatePickerDialog
 import com.dawncourse.core.ui.components.DawnFormSheet
 import com.dawncourse.core.ui.components.DawnSheetBackHandler
 import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.tabularNumbers
 import java.time.LocalDate
 import kotlinx.coroutines.launch
@@ -46,6 +49,20 @@ private data class CalendarTimesDraft(val times: List<SectionTime>, val range: D
 private data class CalendarSchedule(val defaults: List<SectionTime>?, val ranges: List<DatedSectionTimes>)
 
 private enum class CalendarDateField { First, Last }
+
+private sealed interface CalendarEditorStep {
+    data object Range : CalendarEditorStep
+    data object Scheme : CalendarEditorStep
+    data class Time(val step: SectionTimesStep) : CalendarEditorStep
+    data class Date(val field: CalendarDateField) : CalendarEditorStep
+}
+
+private fun CalendarEditorStep.depth(): Int = when (this) {
+    CalendarEditorStep.Range -> 0
+    CalendarEditorStep.Scheme -> 1
+    is CalendarEditorStep.Time -> 2
+    is CalendarEditorStep.Date -> 3
+}
 
 /** 默认与指定区间在一次确认后提交，由壳固定学期与事务期间的返回保护。 */
 @OptIn(ExperimentalLayoutApi::class)
@@ -235,6 +252,15 @@ private fun CalendarTimesEditor(
         CalendarDateField.Last -> rememberScheduleDatePickerState(last)
         null -> null
     }
+    var lastPicker by remember { mutableStateOf<DatePickerState?>(null) }
+    // 退场动画期间保留上一帧日历状态，避免步骤返回时日历区闪空。
+    SideEffect { if (picker != null) lastPicker = picker }
+    val editorStep = when {
+        activeDate != null -> CalendarEditorStep.Date(activeDate)
+        activeTime != null -> CalendarEditorStep.Time(activeTime)
+        showsScheme -> CalendarEditorStep.Scheme
+        else -> CalendarEditorStep.Range
+    }
     val displayTimes = remember(schemeTimes, fallbackCount) {
         displayedSectionTimes(schemeTimes, schemeTimes.size.takeIf { it > 0 } ?: fallbackCount)
     }
@@ -307,33 +333,47 @@ private fun CalendarTimesEditor(
                 true
             }
         }
-        when {
-            picker != null -> DawnDatePickerContent(picker)
-            activeTime != null -> SectionTimesStepContent(activeTime, displayTimes, onCancel = cancelTime) {
-                schemeTimes = it
-                timeStep = null
-            }
-            showsScheme -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SectionTimeRows(displayTimes) { timeStep = it }
-            }
-            dates != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ScheduleDateInput(dates.first, startLabel, { range = dates.copy(first = it.take(10)) }) {
-                    focus.clearFocus()
-                    dateField = CalendarDateField.First
+        val reducedMotion = LocalReducedMotion.current
+        AnimatedContent(
+            targetState = editorStep,
+            transitionSpec = {
+                DawnMotionTokens.cardStepTransform(
+                    forward = targetState.depth() >= initialState.depth(),
+                    reducedMotion = reducedMotion,
+                )
+            },
+            label = "CalendarEditorStep",
+        ) { currentStep ->
+            when (currentStep) {
+                is CalendarEditorStep.Date -> (picker ?: lastPicker)?.let { DawnDatePickerContent(it) }
+                is CalendarEditorStep.Time -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTimesStepContent(currentStep.step, displayTimes, onCancel = cancelTime) {
+                        schemeTimes = it
+                        timeStep = null
+                    }
                 }
-                ScheduleDateInput(dates.last, endLabel, { range = dates.copy(last = it.take(10)) }) {
-                    focus.clearFocus()
-                    dateField = CalendarDateField.Last
+                CalendarEditorStep.Scheme -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTimeRows(displayTimes) { timeStep = it }
                 }
-                FilledTonalButton(onClick = {
-                    focus.clearFocus()
-                    schemeTimes = times
-                    showsScheme = true
-                }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(
-                        if (times.isEmpty()) stringResource(R.string.profile_v2_calendar_configure_times)
-                        else stringResource(R.string.profile_v2_calendar_edit_times, times.size),
-                    )
+                CalendarEditorStep.Range -> if (dates != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScheduleDateInput(dates.first, startLabel, { range = dates.copy(first = it.take(10)) }) {
+                        focus.clearFocus()
+                        dateField = CalendarDateField.First
+                    }
+                    ScheduleDateInput(dates.last, endLabel, { range = dates.copy(last = it.take(10)) }) {
+                        focus.clearFocus()
+                        dateField = CalendarDateField.Last
+                    }
+                    FilledTonalButton(onClick = {
+                        focus.clearFocus()
+                        schemeTimes = times
+                        showsScheme = true
+                    }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(
+                            if (times.isEmpty()) stringResource(R.string.profile_v2_calendar_configure_times)
+                            else stringResource(R.string.profile_v2_calendar_edit_times, times.size),
+                        )
+                    }
                 }
             }
         }
