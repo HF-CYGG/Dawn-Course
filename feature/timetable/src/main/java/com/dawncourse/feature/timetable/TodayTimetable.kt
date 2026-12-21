@@ -63,7 +63,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** 空格快捷添加所见的真实日期及它在学期中的教学周。 */
+/** 恢复旧版快捷新增编辑器使用的实际日期、教学周及节次。 */
 data class TimetableQuickAdd(val date: LocalDate, val week: Int, val section: Int)
 
 /** 今日列表的状态分组，组内保留实际课次投影的顺序。 */

@@ -16,8 +16,14 @@ class SemesterMetadataSourceContractTest {
     private val rescheduleSheet = source("CourseRescheduleSheet.kt")
 
     @Test
-    fun timetableUsesUiStateTotalWeeks() {
-        assertTrue(timetableScreen.contains("uiState.totalWeeks"))
+    fun timetableWeekPagesUseSuccessfulUiStateTotalWeeks() {
+        assertTrue(timetableScreen.contains("val readyState = uiState as? TimetableUiState.Success"))
+        assertTrue(timetableScreen.contains("val totalWeeks = readyState?.totalWeeks ?: 20"))
+        val weekPagesCall = timetableScreen
+            .substringAfter("val weekPages = remember(", "")
+            .substringBefore("\n    }")
+            .substringAfter("timetableWeekPages(", "")
+        assertTrue(weekPagesCall.lineSequence().any { it.trim() == "configuredWeeks = totalWeeks," })
         assertFalse(timetableScreen.contains("settings.totalWeeks"))
     }
 

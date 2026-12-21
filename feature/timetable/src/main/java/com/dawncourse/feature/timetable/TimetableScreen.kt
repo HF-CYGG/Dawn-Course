@@ -76,6 +76,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private val CurrentTimeFormat = DateTimeFormatter.ofPattern("HH:mm")
 
+/** 单次补课使用实际日期和显示节次。 */
+private data class TimetableMakeupSlot(val date: LocalDate, val section: Int)
+
 /** 每次菜单选择都有独立请求，开始跳转后即使页面复挂也只消费一次。 */
 private class TimetableWeekRequest(private var week: Int?) : Serializable {
     fun takeWeek(): Int? = week.also { week = null }
@@ -103,7 +106,6 @@ fun TimetableRoute(
     onCourseClick: (Long) -> Unit,
     onNavigateToQidiSync: () -> Unit,
     onNavigateToZfSync: () -> Unit,
-    onQuickAdd: ((TimetableQuickAdd) -> Unit)? = null,
     onOpenSyncCenter: (() -> Unit)? = null,
     onOpenCollaboration: (() -> Unit)? = null,
     onShareClick: (() -> Unit)? = null,
@@ -137,7 +139,6 @@ fun TimetableRoute(
         onCourseClick = onCourseClick,
         onUndoReschedule = viewModel::undoReschedule,
         onConfirmDelete = { scope, courses -> viewModel.deleteCoursesWithUndo(courses, scope) },
-        onQuickAdd = onQuickAdd,
         onFollowCourse = viewModel::followCourse,
         onApplyOccurrenceAdjustment = viewModel::applyCourseAdjustment,
         onUndoOccurrenceAdjustment = viewModel::undoCourseAdjustment,
@@ -239,7 +240,6 @@ internal fun TimetableScreen(
     onOpenCollaboration: (() -> Unit)? = null,
     onUndoReschedule: (CourseAdjustmentScope, Course, (String?) -> Unit) -> Unit,
     onConfirmDelete: (CourseAdjustmentScope, List<Course>) -> Unit,
-    onQuickAdd: ((TimetableQuickAdd) -> Unit)? = null,
     onFollowCourse: ((CourseOccurrence) -> Unit)? = null,
     onApplyOccurrenceAdjustment: ((CourseAdjustmentScope, CourseAdjustmentRequest, (String?) -> Unit) -> Unit)? = null,
     onUndoOccurrenceAdjustment: ((CourseAdjustmentScope, CourseOccurrenceOverride, (String?) -> Unit) -> Unit)? = null,
@@ -255,7 +255,7 @@ internal fun TimetableScreen(
     // 选中的课程，用于显示详情弹窗
     var selectedCourse by remember(adjustmentScope) { mutableStateOf<Course?>(null) }
     var selectedOccurrence by remember(adjustmentScope) { mutableStateOf<CourseOccurrence?>(null) }
-    var makeupSlot by remember(adjustmentScope) { mutableStateOf<TimetableQuickAdd?>(null) }
+    var makeupSlot by remember(adjustmentScope) { mutableStateOf<TimetableMakeupSlot?>(null) }
     var showAdjustmentRecords by remember(adjustmentScope) { mutableStateOf(false) }
     var showToday by rememberSaveable { mutableStateOf(false) }
     var requestedWeek by rememberSaveable { mutableStateOf<TimetableWeekRequest?>(null) }
@@ -608,10 +608,6 @@ internal fun TimetableScreen(
                                             }
                                         }
                                     } else null
-                                    val allowMakeup = adjustmentScope != null && onApplyOccurrenceAdjustment != null
-                                    fun teachingWeek(date: LocalDate): Int? = semesterStartDate?.let {
-                                        Math.floorDiv(ChronoUnit.DAYS.between(it, date), 7L).toInt() + 1
-                                    }
                                     val scrollState = rememberScrollState()
                                     Column(
                                         modifier = Modifier.fillMaxSize().then(readyModifier).timetableEdgeSwipe(
@@ -654,9 +650,17 @@ internal fun TimetableScreen(
 
                                             // 右侧课程网格
                                             if (uiState is TimetableUiState.Success) {
-                                                val resources = LocalResources.current
                                                 val calendar = uiState.calendar
-                                                val teachingWeeks = uiState.totalWeeks
+                                                // 补课必须能复用当前课表中的课程，并且只能从教学例外日空格打开。
+                                                val canScheduleMakeup = adjustmentScope != null &&
+                                                    onApplyOccurrenceAdjustment != null && uiState.courses.isNotEmpty()
+                                                val makeupDates = remember(weekDates, calendar, canScheduleMakeup) {
+                                                    if (canScheduleMakeup && weekDates != null) {
+                                                        weekDates.filter(calendar::isTeachingDayException).toSet()
+                                                    } else {
+                                                        emptySet()
+                                                    }
+                                                }
                                                 TimetableGrid(
                                                     courses = courses,
                                                     currentWeek = week,
@@ -681,26 +685,9 @@ internal fun TimetableScreen(
                                                     weekLayout = weekLayout,
                                                     timeMarker = timeMarker,
                                                     onOccurrenceClick = selectOccurrence,
-                                                    onEmptySlotClick = if (allowMakeup || onQuickAdd != null) { date, section ->
-                                                        val dateWeek = teachingWeek(date)
-                                                        val isException = calendar.isTeachingDayException(date)
-                                                        if (allowMakeup && isException) {
-                                                            makeupSlot = TimetableQuickAdd(date, dateWeek ?: 0, section)
-                                                        } else if (!isException && dateWeek != null && dateWeek in 1..teachingWeeks
-                                                        ) {
-                                                            onQuickAdd?.invoke(TimetableQuickAdd(date, dateWeek, section))
-                                                        }
-                                                    } else null,
-                                                    emptySlotLabel = { date, section ->
-                                                        val dateWeek = teachingWeek(date)
-                                                        val label = when {
-                                                            calendar.isTeachingDayException(date) ->
-                                                                if (allowMakeup) R.string.timetable_schedule_makeup_slot else null
-                                                            onQuickAdd != null && dateWeek != null && dateWeek in 1..teachingWeeks ->
-                                                                R.string.timetable_add_course_slot
-                                                            else -> null
-                                                        }
-                                                        label?.let { resources.getString(it, date.monthValue, date.dayOfMonth, section) }
+                                                    makeupDates = makeupDates,
+                                                    onMakeupSlotClick = { date, section ->
+                                                        makeupSlot = TimetableMakeupSlot(date, section)
                                                     },
                                                 )
                                             } else {

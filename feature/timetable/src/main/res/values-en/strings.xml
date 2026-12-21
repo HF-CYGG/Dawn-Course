@@ -33,7 +33,6 @@
     <string name="timetable_current">Current</string>
     <string name="timetable_current_time">Current time %1$s</string>
     <string name="timetable_break">Break</string>
-    <string name="timetable_add_course_slot">Add course on %1$d/%2$d, period %3$d</string>
     <string name="timetable_schedule_makeup_slot">Schedule a makeup class on %1$d/%2$d, period %3$d</string>
     <string name="timetable_adjust_occurrence">Adjust this class</string>
     <string name="timetable_reschedule_course">Reschedule selected weeks</string>

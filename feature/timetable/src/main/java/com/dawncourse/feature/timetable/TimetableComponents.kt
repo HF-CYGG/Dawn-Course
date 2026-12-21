@@ -897,6 +897,8 @@ internal fun TimeColumnIndicator(
  * @param currentWeek 当前周次
  * @param modifier 修饰符
  * @param onCourseClick 课程点击回调
+ * @param makeupDates 可安排单次补课的教学例外日
+ * @param onMakeupSlotClick 教学例外日未占用节次的补课回调
  * @param wallpaperForeground 当前壁纸合成后的前景色，未加载时为 [Color.Unspecified]
  */
 @Composable
@@ -908,9 +910,9 @@ internal fun TimetableGrid(
     onCourseClick: (Course) -> Unit,
     weekDates: List<LocalDate>? = null,
     onOccurrenceClick: ((CourseOccurrence) -> Unit)? = null,
-    onEmptySlotClick: ((LocalDate, Int) -> Unit)? = null,
     weekLayout: WeekOccurrenceLayout? = null,
-    emptySlotLabel: ((LocalDate, Int) -> String?)? = null,
+    makeupDates: Set<LocalDate> = emptySet(),
+    onMakeupSlotClick: ((LocalDate, Int) -> Unit)? = null,
     timeMarker: State<WeekTimeMarker?>? = null,
     overlapPageActive: Boolean = interactive,
     onOverlapSheetChange: ((owner: Any, open: Boolean) -> Unit)? = null,
@@ -990,7 +992,7 @@ internal fun TimetableGrid(
                 }
             }
     ) {
-        if (interactive && weekDates != null && onEmptySlotClick != null) {
+        if (interactive && weekDates != null && makeupDates.isNotEmpty() && onMakeupSlotClick != null) {
             // 卡片位置由周布局决定，分钟信号不参与空格占用缓存。
             val occupiedSlots = remember(rows, layoutItems, weekDates.size) {
                 Array(rows.size) { BooleanArray(weekDates.size) }.also { occupied ->
@@ -1013,18 +1015,26 @@ internal fun TimetableGrid(
                     val rowHeight = (row.bottom - row.top).dp
                     Row(Modifier.fillMaxWidth().height(rowHeight)) {
                         weekDates.forEachIndexed { day, date ->
-                            val label = if (occupiedSlots[index][day]) null else emptySlotLabel?.invoke(date, section)
                             val slot = Modifier.weight(1f).height(rowHeight)
-                            Spacer(if (label != null) slot.clickable(onClickLabel = label) {
-                                onEmptySlotClick(date, section)
-                            } else slot)
+                            if (date in makeupDates && !occupiedSlots[index][day]) {
+                                val label = stringResource(
+                                    R.string.timetable_schedule_makeup_slot,
+                                    date.monthValue, date.dayOfMonth, section,
+                                )
+                                Spacer(slot.clickable(onClickLabel = label) {
+                                    onMakeupSlotClick(date, section)
+                                })
+                            } else {
+                                Spacer(slot)
+                            }
                         }
                     }
                     if (row.gapAfter > 0f) Spacer(Modifier.height(row.gapAfter.dp))
                 }
             }
         }
-        if (layoutItems.isEmpty() && onEmptySlotClick == null) {
+        // 正常教学周即使无课也保留网格版式，假期提示由实况课表的假期页负责。
+        if (layoutItems.isEmpty() && weekDates == null) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)

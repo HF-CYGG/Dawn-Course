@@ -989,11 +989,6 @@ class MainActivity : ComponentActivity() {
                                     onNavigateToZfSync = {
                                         navController.navigate("zf_sync")
                                     },
-                                    onQuickAdd = { slot ->
-                                        navController.navigate(
-                                            "course_editor?slotDay=${slot.date.toEpochDay()}&slotWeek=${slot.week}&slotSection=${slot.section}",
-                                        )
-                                    }
                                 )
                             }
                             
@@ -1204,6 +1199,7 @@ class MainActivity : ComponentActivity() {
                             
                             // 课程编辑页面，支持添加新课程和编辑已有课程
                             // 使用可选参数 courseId，如果不传则默认为新建模式
+                            // 保留路由及节次参数以恢复旧版导航栈中的课程编辑器。
                             livePage(
                                 route = "course_editor?courseId={courseId}&slotDay={slotDay}&slotWeek={slotWeek}&slotSection={slotSection}",
                                 arguments = listOf(navArgument("courseId") {
