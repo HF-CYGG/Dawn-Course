@@ -29,8 +29,8 @@ android {
         applicationId = "com.dawncourse.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 141
-        versionName = "2.0.0.00_beta_1"
+        versionCode = 142
+        versionName = "2.0.0.00_beta.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

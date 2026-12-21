@@ -78,6 +78,7 @@ class UpdateDisplayTextTest {
     fun shortensOnlyDawnBetaVersions() {
         assertEquals("2.0 Beta 2", formatUpdateShortVersion("2.0.0.01_beta_2"))
         assertEquals("2.0 Beta 1", formatUpdateShortVersion("v2.0.0.00_beta_1"))
+        assertEquals("2.0 Beta 2", formatUpdateShortVersion("2.0.0.00_beta.2"))
         assertEquals("2.1.3+15", formatUpdateShortVersion("2.1.3+15"))
         assertEquals("2.2.0-rc.1", formatUpdateShortVersion("2.2.0-rc.1"))
     }

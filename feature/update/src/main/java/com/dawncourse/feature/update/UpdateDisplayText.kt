@@ -1,7 +1,7 @@
 package com.dawncourse.feature.update
 
 private val dawnBetaVersion = Regex(
-    """^v?(\d+\.\d+)\.0\.(\d{2})_beta_(\d+)$""",
+    """^v?(\d+\.\d+)\.0\.(\d{2})_beta[_.](\d+)$""",
     RegexOption.IGNORE_CASE,
 )
 
