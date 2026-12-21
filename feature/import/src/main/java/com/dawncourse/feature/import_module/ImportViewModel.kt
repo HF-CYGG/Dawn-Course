@@ -19,11 +19,10 @@ import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
-import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
-import com.dawncourse.core.domain.repository.ImportCommitRepository
 import com.dawncourse.core.domain.repository.DiagnosticSampleRepository
+import com.dawncourse.core.domain.repository.ImportCommitRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.SchoolCatalogRepository
@@ -57,7 +56,6 @@ import com.dawncourse.feature.import_module.model.parseLocalCourseFile
 import com.dawncourse.feature.import_module.model.parseWakeUpExport
 import com.dawncourse.feature.import_module.model.readImportBytes
 import com.dawncourse.feature.import_module.model.wakeUpShareKey
-import com.dawncourse.feature.import_module.model.SectionRange
 import com.dawncourse.feature.import_module.model.XiaoaiCourse
 import com.dawncourse.feature.import_module.model.convertXiaoaiCoursesToParsedCourses
 import com.dawncourse.feature.import_module.model.dedupeParsedCourses
@@ -68,9 +66,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -81,7 +79,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.LocalTime
@@ -98,7 +95,6 @@ enum class ImportStep {
  * 导入页面的 UI 状态
  *
  * @property step 当前所处的步骤
- * @property htmlContent 解析的 HTML 原始内容
  * @property webUrl 当前 WebView 加载的 URL
  * @property parsedCourses 已解析出的课程列表 (临时数据)
  * @property semesterStartDate 新建学期的本地日首 Unix 毫秒时间戳，无设置时沿用导入预览的兜底日期。
@@ -116,15 +112,9 @@ enum class ImportStep {
  * @property sectionTimes 生成的或用户修改的具体作息时间表
  * @property resultText 解析结果或错误提示文本
  * @property isLoading 是否正在进行耗时操作 (加载网页、执行解析)
- * @property llmConsentPreview 将上传内容的预览文本
- * @property llmConsentLength 将上传内容的总长度
- * @property llmConsentChecked 用户是否勾选“已知情并同意”
- * @property llmConsentSourceUrl 本次上传对应的网页来源
- * @property llmConsentSchoolName 用户填写的学校名称（用于归类队列）
  */
 data class ImportUiState(
     val step: ImportStep = ImportStep.Input,
-    val htmlContent: String = "",
     val webUrl: String = "",
     val parsedCourses: List<ParsedCourse> = emptyList(),
     val schoolCatalog: SchoolCatalogSnapshot? = null,
@@ -167,7 +157,6 @@ data class ImportUiState(
 
     val resultText: String = "",
     val isLoading: Boolean = false,
-
     /** 页面进入时捕获的默认 Profile，解析期间切换课表不会改变该值。 */
     val capturedProfileId: Long? = null,
     /** 当前提交落点；课程写入时由 ImportCommitRepository 再次强制校验。 */
@@ -359,11 +348,11 @@ class ImportViewModel @Inject constructor(
 
     private var pendingWakeUpShareKey: String? = null
     private var pendingHtmlFile: LocalTimetableHtml? = null
-    // 本地解析的所有权只跨这次挂起调用，退出后的回执不能释放别的导入任务。
-    private var visibleWebParseOwner: Any? = null
     private var targetReadJob: Job? = null
     private var catalogReadJob: Job? = null
-    
+    // 本地解析的所有权只跨这次挂起调用，退出后的回执不能释放别的导入任务。
+    private var visibleWebParseOwner: Any? = null
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             runSuspendCatching { diagnosticSampleRepository.cleanupExpired() }
@@ -406,6 +395,7 @@ class ImportViewModel @Inject constructor(
             it.withReviewSourceDate().copy(
                 step = step,
                 webSchoolAdapter = null,
+
                 genericWebProvider = null,
                 smartWebImport = false,
                 parsedCourses = emptyList(),
@@ -420,7 +410,6 @@ class ImportViewModel @Inject constructor(
                 htmlFileProvider = null,
                 htmlFileProviderLocked = false,
                 htmlFileSchoolLabel = null,
-                htmlContent = "",
                 resultText = "",
                 isLoading = false,
 
@@ -871,10 +860,6 @@ class ImportViewModel @Inject constructor(
         }
     }
 
-    fun updateHtmlContent(value: String) {
-        _uiState.update { it.copy(htmlContent = value) }
-    }
-
     fun updateResultText(value: String) {
         _uiState.update { it.copy(resultText = value) }
     }
@@ -924,6 +909,13 @@ class ImportViewModel @Inject constructor(
         }
     }
     
+    /** 解析器和运行时只读取随包文件。 */
+    private fun bundledImportScript(path: String): String =
+        application.assets.open(path).use { it.readImportBytes().toString(Charsets.UTF_8) }
+
+    /**
+     * 更新作息时间节点设置 (上下午、晚上开始时间)
+     */
     fun updateTimeNodeSettings(
         amStart: LocalTime,
         pmStart: LocalTime,
@@ -986,10 +978,6 @@ class ImportViewModel @Inject constructor(
             state.copy(parsedCourses = newCourses, resultText = "已删除 1 个课程")
         }
     }
-
-    /** 解析器和运行时只读取随包文件。 */
-    private fun bundledImportScript(path: String): String =
-        application.assets.open(path).use { it.readImportBytes().toString(Charsets.UTF_8) }
 
     /**
      * 解析 WebView 返回的 JSON/HTML 结果
@@ -1265,68 +1253,6 @@ class ImportViewModel @Inject constructor(
         return true
     }
 
-    /**
-     * 从 WebView 提取 HTML 并使用指定脚本解析 (旧版手动测试入口)
-     */
-    fun parseHtmlFromWebView(html: String, script: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, resultText = "") }
-            try {
-                val parsed = withContext(Dispatchers.IO) {
-                    val scriptHostSource = bundledImportScript("runtime/${ScriptEngine.SCRIPT_HOST_NAME}")
-                    // 1. 运行 JS 脚本提取数据
-                    val execution = scriptEngine.parseHtml(
-                        script = script,
-                        html = html,
-                        harnessSource = scriptHostSource
-                    )
-                    val jsonResult = execution.raw
-                    val duplicateRatioHigh =
-                        execution.errorCode == ScriptEngine.ERROR_DUPLICATE_RATIO_HIGH
-
-                    // 2. 解析 JSON 结果
-                    val xiaoaiResult = parseXiaoaiProviderResult(jsonResult)
-
-                    // 3. 转换为领域模型
-                    val parsedFromXiaoai = convertXiaoaiCoursesToParsedCourses(xiaoaiResult.courses)
-                    val result = if (parsedFromXiaoai.isNotEmpty()) {
-                        parsedFromXiaoai
-                    } else {
-                        parseParsedCoursesFromRaw(jsonResult)
-                    }
-                    // 契约判出「重复率过高」时按业务键二次去重，避免手动测试入口也把 2× 重复当结果展示
-                    if (duplicateRatioHigh) dedupeParsedCourses(result) else result
-                }
-                
-                if (parsed.isEmpty()) {
-                    _uiState.update { it.copy(isLoading = false, resultText = "解析完成，但未发现课程。请确认页面是否正确。") }
-                } else {
-                    val lastUrl = _uiState.value.webUrl
-                    if (lastUrl.isNotBlank()) {
-                        settingsRepository.setLastImportUrl(lastUrl)
-                    }
-                    showCourseReview(parsed, "成功解析 ${parsed.size} 个课程段")
-                }
-            } catch (_: ScriptEngine.ScriptExecutionException) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        resultText = "解析失败：解析器运行异常。\n请重试；若仍失败，建议更换导入方式。"
-                    )
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        resultText = "解析失败：解析过程发生异常。\n请重试。"
-                    )
-                }
-            }
-        }
-    }
-
     /** 已有作息直接进入预览。没有作息时，网页旧有模板仅作为可修改的建议。 */
     private suspend fun showCourseReview(
         courses: List<ParsedCourse>,
@@ -1474,11 +1400,6 @@ class ImportViewModel @Inject constructor(
             newProfileName = state.newProfileName.trim(),
             initialSectionTimes = state.sectionTimes.toList().takeUnless { destination is ImportDestination.OverwriteSemester },
         )
-    }
-
-    // 保留旧版入口以供手动文本测试
-    fun runImport(script: String) {
-        parseHtmlFromWebView(_uiState.value.htmlContent, script)
     }
 
     /**

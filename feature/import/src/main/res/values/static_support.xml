@@ -11,4 +11,5 @@
     <string name="import_support_example_share">分享样例</string>
     <string name="import_support_share_failed">无法打开分享面板</string>
     <string name="import_support_pilot_unavailable">当前版本未内置该试点专用解析器。</string>
+    <string name="qidi_local_parse_timeout">本地解析超时，请重试</string>
 </resources>

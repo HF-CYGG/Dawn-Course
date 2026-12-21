@@ -175,5 +175,4 @@
     <string name="qidi_error_term_options">未能正确读取学年学期选项</string>
     <string name="qidi_error_page_content">页面内容读取失败，无法触发解析失败流程</string>
     <string name="qidi_error_page_state">页面状态解析失败</string>
-    <string name="qidi_local_parse_timeout">本地解析超时，请重试</string>
 </resources>

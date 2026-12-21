@@ -7,8 +7,8 @@ import com.dawncourse.core.data.local.dao.SyncSourceBindingDao
 import com.dawncourse.core.data.local.dao.TimetableProfileDao
 import com.dawncourse.core.data.repository.CourseRepositoryImpl
 import com.dawncourse.core.data.repository.ActiveTimetableActionGateImpl
-import com.dawncourse.core.data.repository.DiagnosticSampleRepositoryImpl
 import com.dawncourse.core.data.repository.CredentialsRepositoryImpl
+import com.dawncourse.core.data.repository.DiagnosticSampleRepositoryImpl
 import com.dawncourse.core.data.repository.OperationalCredentialsRepository
 import com.dawncourse.core.data.repository.ProfileCredentialStore
 import com.dawncourse.core.data.repository.LocalBackupRepositoryImpl
@@ -20,6 +20,7 @@ import com.dawncourse.core.data.repository.CourseCalendarRepositoryImpl
 import com.dawncourse.core.data.repository.ScheduleSnapshotRepositoryImpl
 import com.dawncourse.core.data.repository.SharedScheduleImportRepositoryImpl
 import com.dawncourse.core.data.repository.EduSyncRepositoryImpl
+import com.dawncourse.core.domain.edusync.EduSyncRepository
 import com.dawncourse.core.data.repository.SyncSourceBindingRepositoryImpl
 import com.dawncourse.core.data.repository.WebDavCredentialsRepositoryImpl
 import com.dawncourse.core.data.repository.WebDavSyncRepositoryImpl
@@ -28,8 +29,8 @@ import com.dawncourse.core.domain.repository.CalendarExportRepository
 import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
 import com.dawncourse.core.data.repository.CalendarExportRepositoryImpl
 import com.dawncourse.core.domain.repository.CourseRepository
-import com.dawncourse.core.domain.repository.DiagnosticSampleRepository
 import com.dawncourse.core.domain.repository.CredentialsRepository
+import com.dawncourse.core.domain.repository.DiagnosticSampleRepository
 import com.dawncourse.core.domain.repository.LocalBackupRepository
 import com.dawncourse.core.data.repository.SettingsRepositoryImpl
 import com.dawncourse.core.data.repository.StartupSnapshotRepositoryImpl
@@ -47,7 +48,6 @@ import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.ScheduleOutboxRepository
 import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
 import com.dawncourse.core.domain.repository.SharedScheduleImportRepository
-import com.dawncourse.core.domain.edusync.EduSyncRepository
 import com.dawncourse.core.domain.repository.SyncSourceBindingRepository
 import com.dawncourse.core.domain.repository.WebDavCredentialsRepository
 import com.dawncourse.core.domain.repository.WebDavSyncRepository
@@ -234,12 +234,6 @@ abstract class RepositoryModule {
     ): ImportCommitRepository
 
     @Binds
-    abstract fun bindSharedScheduleImportRepository(impl: SharedScheduleImportRepositoryImpl): SharedScheduleImportRepository
-
-    @Binds
-    abstract fun bindEduSyncRepository(impl: EduSyncRepositoryImpl): EduSyncRepository
-
-    @Binds
     abstract fun bindCourseCalendarRepository(impl: CourseCalendarRepositoryImpl): CourseCalendarRepository
 
     @Binds
@@ -247,6 +241,12 @@ abstract class RepositoryModule {
 
     @Binds
     abstract fun bindScheduleOutboxRepository(impl: ScheduleSnapshotRepositoryImpl): ScheduleOutboxRepository
+
+    @Binds
+    abstract fun bindSharedScheduleImportRepository(impl: SharedScheduleImportRepositoryImpl): SharedScheduleImportRepository
+
+    @Binds
+    abstract fun bindEduSyncRepository(impl: EduSyncRepositoryImpl): EduSyncRepository
 
     /** 将来源绑定门禁暴露给导入 Feature，避免反向依赖 core:data。 */
     @Binds
@@ -307,10 +307,7 @@ abstract class RepositoryModule {
         impl: WidgetUpdateRepositoryImpl
     ): WidgetUpdateRepository
 
-    /**
-     * 绑定 [ScriptSyncRepository] 接口到 [ScriptSyncRepositoryImpl] 实现
-     * 负责云端脚本的拉取与缓存
-     */
+    /** 教务脚本只读取 APK 资产。 */
     @Binds
     @Singleton
     abstract fun bindScriptSyncRepository(
@@ -329,10 +326,6 @@ abstract class RepositoryModule {
         impl: com.dawncourse.core.data.repository.EduFingerprintRepositoryImpl
     ): com.dawncourse.core.domain.repository.EduFingerprintRepository
 
-    /**
-     * 绑定 [LlmParseRepository] 接口到 [LlmParseRepositoryImpl] 实现
-     * 负责 LLM 异步解析任务的提交与状态查询
-     */
     /**
      * 绑定 [CalendarExportRepository] 接口到 [CalendarExportRepositoryImpl] 实现
      * 负责将日历文件导出到指定 URI

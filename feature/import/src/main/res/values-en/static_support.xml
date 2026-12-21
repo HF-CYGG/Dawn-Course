@@ -11,4 +11,5 @@
     <string name="import_support_example_share">Share example</string>
     <string name="import_support_share_failed">Could not open the share sheet</string>
     <string name="import_support_pilot_unavailable">This version does not include the parser for this pilot.</string>
+    <string name="qidi_local_parse_timeout">Local parsing timed out. Try again.</string>
 </resources>
