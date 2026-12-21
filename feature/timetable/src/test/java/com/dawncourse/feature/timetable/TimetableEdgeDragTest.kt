@@ -8,16 +8,35 @@ import org.junit.Test
 /** 以真实手势判断器验证边界位移、方向和取消条件。 */
 class TimetableEdgeDragTest {
     @Test
-    fun downwardSwipeCountsOnlyMovementAfterTheWeekReachesTheTop() {
-        val drag = edgeDrag(TimetableSwipeDirection.Down)
+    fun downwardSwipeStartingInMiddleCannotSwitchAfterReachingTop() {
+        val drag = TimetableEdgeDrag(TimetableSwipeDirection.Down, 8f, 96f, startedAtEdge = false)
         drag.move(deltaX = 0f, deltaY = 180f, atEdge = false)
+        drag.move(deltaX = 0f, deltaY = 160f, atEdge = true)
         assertEquals(0f, drag.offset, 0f)
         assertEquals(0f, drag.pullFraction, 0f)
-        drag.move(deltaX = 0f, deltaY = 63f, atEdge = true)
-        assertEquals(55f, drag.offset, 0f)
-        assertEquals(55f / 56f, drag.pullFraction, 0f)
         assertFalse(drag.canSwitch)
 
+        val nextTouch = TimetableEdgeDrag(TimetableSwipeDirection.Down, 8f, 96f, startedAtEdge = true)
+        nextTouch.move(deltaX = 0f, deltaY = 95f, atEdge = true)
+        assertFalse(nextTouch.canSwitch)
+        nextTouch.move(deltaX = 0f, deltaY = 1f, atEdge = true)
+        assertEquals(1f, nextTouch.pullFraction, 0f)
+        assertTrue(nextTouch.canSwitch)
+    }
+
+    @Test
+    fun switchDistanceUsesDirectionAndTouchSlopMinimum() {
+        assertEquals(96f, timetableSwitchDistance(TimetableSwipeDirection.Down, 96f, 64f, 8f), 0f)
+        assertEquals(120f, timetableSwitchDistance(TimetableSwipeDirection.Down, 96f, 64f, 60f), 0f)
+        assertEquals(64f, timetableSwitchDistance(TimetableSwipeDirection.Up, 96f, 64f, 8f), 0f)
+    }
+
+    @Test
+    fun downwardSwipeReachesThresholdAtTop() {
+        val drag = edgeDrag(TimetableSwipeDirection.Down)
+        drag.move(deltaX = 0f, deltaY = 63f, atEdge = true)
+        assertEquals(55f, drag.offset, 0f)
+        assertFalse(drag.canSwitch)
         drag.move(deltaX = 0f, deltaY = 1f, atEdge = true)
         assertEquals(1f, drag.pullFraction, 0f)
         assertTrue(drag.canSwitch)

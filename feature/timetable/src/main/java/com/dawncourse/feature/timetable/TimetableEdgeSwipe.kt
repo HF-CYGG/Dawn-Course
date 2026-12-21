@@ -51,6 +51,7 @@ internal class TimetableEdgeDrag(
     private val direction: TimetableSwipeDirection,
     private val touchSlop: Float,
     private val switchDistance: Float,
+    private val startedAtEdge: Boolean = true,
 ) {
     private var horizontalTravel = 0f
     private var directedTravel = 0f
@@ -70,6 +71,8 @@ internal class TimetableEdgeDrag(
 
     fun move(deltaX: Float, deltaY: Float, atEdge: Boolean) {
         if (isCancelled) return
+        // 周视图中途抵顶的整次触摸归滚动，必须抬手后重新开始。
+        if (direction == TimetableSwipeDirection.Down && !startedAtEdge) return
         val directedDelta = deltaY * direction.sign
         horizontalTravel += deltaX
         directedTravel += directedDelta
@@ -80,6 +83,9 @@ internal class TimetableEdgeDrag(
         edgeTravel = if (atEdge) (edgeTravel + directedDelta).coerceAtLeast(0f) else 0f
     }
 }
+
+internal fun timetableSwitchDistance(direction: TimetableSwipeDirection, minimumDownDistance: Float, minimumUpDistance: Float, touchSlop: Float): Float =
+    maxOf(if (direction == TimetableSwipeDirection.Down) minimumDownDistance else minimumUpDistance, touchSlop * 2)
 
 /** 在子滚动之前读取边界，只接管已确认的边界拖动，在合格的抬手事件上切换。 */
 @Composable
@@ -100,7 +106,7 @@ internal fun Modifier.timetableEdgeSwipe(
     // 策略或布局更换动效实例时终止本轮。指针抬起前的累计位移只属于旧实例。
     return pointerInput(direction, touchSequence, motion) {
         val touchSlop = viewConfiguration.touchSlop
-        val switchDistance = maxOf(64.dp.toPx(), touchSlop * 2)
+        val switchDistance = timetableSwitchDistance(direction, 96.dp.toPx(), 64.dp.toPx(), touchSlop)
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
             if (!touchSequence.allows(down.id) || !currentCanSwipe.value() ||
@@ -109,7 +115,8 @@ internal fun Modifier.timetableEdgeSwipe(
 
             // 固定区域按首次落点判定，拖入相邻区域时沿用同一次手势的边界规则。
             val ignoresScrollEdge = currentIgnoresScrollEdgeFrom.value(down.position.y)
-            val drag = TimetableEdgeDrag(direction, touchSlop, switchDistance)
+            val startedAtEdge = ignoresScrollEdge || currentAtEdge.value()
+            val drag = TimetableEdgeDrag(direction, touchSlop, switchDistance, startedAtEdge)
             var finished = false
             fun finish(switch: Boolean) {
                 if (finished) return
