@@ -80,6 +80,21 @@ class WidgetSchemeCRemoteViewsTest {
     }
 
     @Test
+    fun standardHeightCardPlacesDayToggleNearTop() = runBlocking {
+        val context = scaledContext()
+        val size = DpSize(190.dp, 168.dp)
+        val remoteViews = LayoutProbeWidget().compose(context, size = size)
+        withContext(Dispatchers.Main) {
+            val host = FrameLayout(context)
+            host.addView(remoteViews.apply(context, host))
+            host.layoutAt(size)
+            val toggle = host.assertActionTarget(context.getString(R.string.widget_scheme_show_tomorrow))
+            assertTrue("标准卡切换热区距离顶边过远 $toggle", toggle.top <= host.px(5f))
+            host.assertVisibleCourse(minWidth = 60)
+        }
+    }
+
+    @Test
     fun remoteViewsClickPersistsBothDirectionsForItsOwnInstance() = runBlocking {
         val context = scaledContext()
         val size = DpSize(190.dp, 168.dp)

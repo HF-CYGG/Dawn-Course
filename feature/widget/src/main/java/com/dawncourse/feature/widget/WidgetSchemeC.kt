@@ -343,10 +343,15 @@ private fun WidgetCoursePanel(
         page.updateText,
     ).joinToString(" · ")
     val verticalPad = if (compactVertical) 8.dp else panelVerticalPadding
-    // 短卡把顶栏外边距让给胶囊热区，保留首课可用高度。
-    val topPad = if (compactVertical && hasDayToggle) 0.dp else verticalPad
+    // 短卡把顶栏外边距让给胶囊热区；标准高卡上移顶栏，并用下方间距保持课程区起点。
+    val topPad = when {
+        compactVertical && hasDayToggle -> 0.dp
+        !large && !compactVertical -> 4.dp
+        else -> verticalPad
+    }
     val bottomPad = if (compactVertical && hasDayToggle) 4.dp else verticalPad
     val headerGap = when {
+        !large && !compactVertical -> 16.dp
         !compactVertical -> 8.dp
         hasDayToggle -> 0.dp
         else -> 4.dp
