@@ -1,16 +1,49 @@
 package com.dawncourse.app
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.ui.unit.LayoutDirection
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.ui.theme.DawnPageTransitionType.MODAL_RISE
 import com.dawncourse.core.ui.theme.DawnPageTransitionType.SPATIAL_PUSH
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 覆盖导航模板、实际模态路径及未知路由的安全回退。 */
+/** 覆盖实际导航边的动效、模态路由及未知路由的回退。 */
 class DawnNavigationMotionContractTest {
+    @Test
+    fun settingsRootReturnRevealsTimetableInPlace() {
+        for (reducedMotion in listOf(false, true)) {
+            assertEquals(
+                EnterTransition.None,
+                resolvePagePopEnterTransition("settings", "timetable", reducedMotion, LayoutDirection.Ltr),
+            )
+        }
+    }
+
+    @Test
+    fun adjacentReturnsKeepTheirDestinationEntrance() {
+        val edges = listOf(
+            "settings" to "profile_manager",
+            "profile_manager" to "settings",
+            "profile_manager" to "timetable",
+            "course_editor?courseId={courseId}" to "timetable",
+            "timetable" to "settings",
+            "settings?section=appearance" to "timetable",
+        )
+
+        for ((fromRoute, toRoute) in edges) {
+            assertNotEquals(
+                "$fromRoute → $toRoute",
+                EnterTransition.None,
+                resolvePagePopEnterTransition(fromRoute, toRoute, reducedMotion = false, direction = LayoutDirection.Ltr),
+            )
+        }
+    }
+
     @Test
     fun successiveReturnsUseTheVeilOfEachAnimatedOutgoingPage() {
         val importType = resolvePageTransitionType("profile_import?targetProfileId=12")

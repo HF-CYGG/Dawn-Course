@@ -108,19 +108,12 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
                             fadeIn(syncDrawerSpec(), initialAlpha = 0.48f)
                 }
                 // 快速连退或取消手势时仍取动画实际离开的页，不读取已弹出的栈历史。
-                val type = resolvePageTransitionType(initialState.destination.route)
-                val geometry = when (type) {
-                    DawnPageTransitionType.SPATIAL_PUSH -> DawnMotionTokens.pagePushPopEnter(reducedMotion, direction)
-                    DawnPageTransitionType.MODAL_RISE -> DawnMotionTokens.pageModalPopEnter(reducedMotion)
-                }
-                if (reducedMotion) geometry else {
-                    val veil = livePageVeil(type, popping = true)
-                    geometry + unveilIn(
-                        animationSpec = tween(veil.durationMillis, easing = DawnMotionTokens.EaseOutStrong),
-                        initialColor = Color.Black.copy(alpha = veil.alpha),
-                        matchParentSize = false,
-                    )
-                }
+                resolvePagePopEnterTransition(
+                    initialState.destination.route,
+                    targetState.destination.route,
+                    reducedMotion,
+                    direction,
+                )
             },
             popExitTransition = popExit@{
                 if (isSyncBackupEduEdge(targetState, initialState)) {
@@ -135,6 +128,32 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
             builder = builder,
         )
     }
+}
+
+/** 按实际返回边选择底页入场，其他页面的几何与遮罩沿用离场页的动效类型。 */
+@OptIn(ExperimentalAnimationApi::class)
+internal fun resolvePagePopEnterTransition(
+    fromRoute: String?,
+    toRoute: String?,
+    reducedMotion: Boolean,
+    direction: LayoutDirection,
+): EnterTransition {
+    // 仅从设置根页回主课表时让壁纸和网格原位呈现，由设置页的退场逐步露出。
+    if (fromRoute == "settings" && toRoute == "timetable") return EnterTransition.None
+
+    val type = resolvePageTransitionType(fromRoute)
+    val geometry = when (type) {
+        DawnPageTransitionType.SPATIAL_PUSH -> DawnMotionTokens.pagePushPopEnter(reducedMotion, direction)
+        DawnPageTransitionType.MODAL_RISE -> DawnMotionTokens.pageModalPopEnter(reducedMotion)
+    }
+    if (reducedMotion) return geometry
+
+    val veil = livePageVeil(type, popping = true)
+    return geometry + unveilIn(
+        animationSpec = tween(veil.durationMillis, easing = DawnMotionTokens.EaseOutStrong),
+        initialColor = Color.Black.copy(alpha = veil.alpha),
+        matchParentSize = false,
+    )
 }
 
 /** 只有同步主页发起并实际与教务页相邻的导航边使用同步动效。 */
