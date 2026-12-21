@@ -32,6 +32,7 @@
     <string name="update_error_copied">Copied to clipboard</string>
     <string name="update_error_browser_download">Download in browser</string>
     <string name="update_error_browser_unavailable">No browser available</string>
+    <!-- 贴底更新抽屉与实时胶囊 -->
     <string name="update_sheet_package_size">%1$.1f MB</string>
     <string name="update_sheet_now">Update now</string>
     <string name="update_sheet_now_size">Update now · %1$s</string>
@@ -54,15 +55,15 @@
     <string name="update_sheet_pill_verifying">Verifying package…</string>
     <string name="update_sheet_pill_ready">%1$s is ready</string>
     <string name="update_sheet_pill_install">Install</string>
+    <string name="update_sheet_check_error">Could not connect to the update source</string>
+    <string name="update_sheet_download_error">Could not download the update</string>
     <string name="update_sheet_retry_check">Retry check</string>
     <string name="update_sheet_retry_download">Retry download</string>
     <string name="update_sheet_try_later">Try again later</string>
-    <string name="update_sheet_browser_download">Download in browser</string>
     <string name="update_sheet_diagnostics">Technical details</string>
     <string name="update_sheet_diag_expanded">Expanded</string>
     <string name="update_sheet_diag_collapsed">Collapsed</string>
     <string name="update_sheet_copy_log">Copy full log</string>
     <string name="update_sheet_copy_failed">Could not copy the diagnostic log</string>
-    <string name="update_sheet_check_error">Could not connect to the update source</string>
-    <string name="update_sheet_download_error">Could not download the update</string>
+    <string name="update_sheet_browser_download">Download in browser</string>
 </resources>

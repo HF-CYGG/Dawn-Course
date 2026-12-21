@@ -69,7 +69,7 @@ class UpdateInstallStateMachineTest {
 
     @Test
     fun `清单失效只能清退同一前台安装或待授权交接并要求重查`() {
-        val ready = UpdateUiState.ReadyToInstall(updateInfo, updatePackage)
+        val ready = UpdateUiState.ReadyToInstall(updateInfo, updatePackage, sessionId = 8L)
         assertEquals(UpdateErrorRetry.Check, installAuthorizationLost(ready, ready)?.retry)
         assertNull(installAuthorizationLost(ready.copy(), ready))
 
