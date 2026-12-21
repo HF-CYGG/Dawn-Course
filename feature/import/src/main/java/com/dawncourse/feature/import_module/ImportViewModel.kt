@@ -363,7 +363,6 @@ class ImportViewModel @Inject constructor(
     private var visibleWebParseOwner: Any? = null
     private var targetReadJob: Job? = null
     private var catalogReadJob: Job? = null
-    private val clientVersion by lazy { buildClientVersion() }
     
     init {
         viewModelScope.launch(Dispatchers.IO) {

@@ -3,6 +3,7 @@ package com.dawncourse.core.domain.repository
 import com.dawncourse.core.domain.model.SyncCredentials
 import com.dawncourse.core.domain.model.SyncProviderType
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * 凭据仓库（安全存储）
