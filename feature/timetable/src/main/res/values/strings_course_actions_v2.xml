@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="course_v2_short_name_optional">简称（可选）</string>
+    <string name="course_v2_editor_load_failed">无法读取课程或简称，请重试。</string>
+    <string name="course_v2_editor_retry_load">重试加载</string>
+    <string name="course_v2_retry_short_name">重试保存简称</string>
+    <string name="course_v2_short_name_partial_save">课程已保存，简称未保存。可重试保存简称，或返回课表。</string>
+    <string name="course_v2_adjust_course">调课</string>
+    <string name="course_v2_adjust_range_occurrence">单课次</string>
+    <string name="course_v2_adjust_range_weeks">部分周次</string>
+    <string name="course_v2_adjust_record_date">%1$s 的课次调整</string>
+    <string name="course_v2_undo_week_adjustment">撤销已保存的周次调课</string>
+    <string name="course_v2_conflicts_changed">冲突课程已变化，请核对最新提示后重新保存。</string>
     <string name="course_v2_short_badge">简称 · %1$s</string>
     <string name="course_v2_rescheduled">已调课</string>
     <string name="course_v2_date_value">%1$s · %2$s</string>
@@ -74,6 +85,11 @@
     <string name="course_v2_clock_help">结束早于开始表示次日下课。</string>
     <string name="course_v2_room_inherit">教室（留空沿用原教室）</string>
     <string name="course_v2_room_clear">教室（留空清除该课次教室）</string>
+    <string name="course_v2_date_placeholder">例如 2026-12-14</string>
+    <string name="course_v2_start_placeholder">例如 08:00</string>
+    <string name="course_v2_end_placeholder">例如 09:45</string>
+    <string name="course_v2_room_inherit_placeholder">留空沿用原教室</string>
+    <string name="course_v2_room_clear_placeholder">留空清除教室</string>
     <string name="course_v2_pick_date">打开上课日期选择器</string>
     <string name="course_v2_pick_start">打开开始时间选择器</string>
     <string name="course_v2_pick_end">打开结束时间选择器</string>
@@ -109,20 +125,4 @@
     <string name="course_v2_all_weeks">全周</string>
     <string name="course_v2_reschedule_scope_changed">活动课表已变化，请返回后重试。</string>
     <string name="course_v2_ends_next_day">次日下课</string>
-    <string name="course_v2_editor_load_failed">无法读取课程或简称，请重试。</string>
-    <string name="course_v2_editor_retry_load">重试加载</string>
-    <string name="course_v2_short_name_optional">简称（可选）</string>
-    <string name="course_v2_retry_short_name">重试保存简称</string>
-    <string name="course_v2_short_name_partial_save">课程已保存，简称未保存。可重试保存简称，或返回课表。</string>
-    <string name="course_v2_conflicts_changed">冲突课程已变化，请核对最新提示后重新保存。</string>
-    <string name="course_v2_adjust_course">调课</string>
-    <string name="course_v2_adjust_range_occurrence">单课次</string>
-    <string name="course_v2_adjust_range_weeks">部分周次</string>
-    <string name="course_v2_adjust_record_date">%1$s 的课次调整</string>
-    <string name="course_v2_undo_week_adjustment">撤销已保存的周次调课</string>
-    <string name="course_v2_date_placeholder">例如 2026-12-14</string>
-    <string name="course_v2_start_placeholder">例如 08:00</string>
-    <string name="course_v2_end_placeholder">例如 09:45</string>
-    <string name="course_v2_room_inherit_placeholder">留空沿用原教室</string>
-    <string name="course_v2_room_clear_placeholder">留空清除教室</string>
 </resources>

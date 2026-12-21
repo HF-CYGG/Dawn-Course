@@ -1,15 +1,5 @@
 package com.dawncourse.feature.timetable
 
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.res.stringResource
-import com.dawncourse.core.ui.components.DawnInlineBanner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import com.dawncourse.core.ui.feedback.DawnToastHandle
-import com.dawncourse.core.ui.feedback.FeedbackKind
-import com.dawncourse.core.ui.feedback.LocalDawnFeedback
-import kotlinx.coroutines.launch
 import android.os.Trace
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,10 +13,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -39,6 +29,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.draw.clipToBounds
@@ -48,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -55,11 +47,19 @@ import androidx.compose.ui.unit.dp
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.SyncProviderType
+import com.dawncourse.core.ui.components.DawnInlineBanner
+import com.dawncourse.core.ui.feedback.DawnToastHandle
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.pager.HorizontalPager
@@ -133,11 +133,11 @@ fun TimetableRoute(
             }
         },
         onSettingsClick = onSettingsClick,
+        onOpenCollaboration = onOpenCollaboration,
         onCourseClick = onCourseClick,
         onUndoReschedule = viewModel::undoReschedule,
         onConfirmDelete = { scope, courses -> viewModel.deleteCoursesWithUndo(courses, scope) },
         onQuickAdd = onQuickAdd,
-        onOpenCollaboration = onOpenCollaboration,
         onFollowCourse = viewModel::followCourse,
         onApplyOccurrenceAdjustment = viewModel::applyCourseAdjustment,
         onUndoOccurrenceAdjustment = viewModel::undoCourseAdjustment,
@@ -163,11 +163,13 @@ private fun TimetableFeedbackEffect(viewModel: TimetableViewModel) {
                     when (event) {
                         is TimetableFeedbackEvent.Notice -> {
                             val kind = when (event.notice) {
-                                TimetableNotice.FOLLOWED, TimetableNotice.SYNC_COMPLETED, TimetableNotice.UNDO_COMPLETED -> FeedbackKind.SUCCESS
+                                TimetableNotice.FOLLOWED, TimetableNotice.SYNC_COMPLETED,
+                                TimetableNotice.UNDO_COMPLETED -> FeedbackKind.SUCCESS
                                 TimetableNotice.OPERATION_FAILED, TimetableNotice.SYNC_FAILED,
                                 TimetableNotice.UNDO_REJECTED, TimetableNotice.FOLLOW_FAILED -> FeedbackKind.ERROR
                                 TimetableNotice.SCOPE_CHANGED, TimetableNotice.DELETE_TARGET_CHANGED,
-                                TimetableNotice.SYNC_WAKEUP_UNAVAILABLE, TimetableNotice.SYNC_ACCOUNT_MISSING -> FeedbackKind.WARNING
+                                TimetableNotice.SYNC_WAKEUP_UNAVAILABLE,
+                                TimetableNotice.SYNC_ACCOUNT_MISSING -> FeedbackKind.WARNING
                                 TimetableNotice.SYNC_WEBDAV_SETTINGS -> FeedbackKind.INFO
                             }
                             feedback.showToast(resources.getString(event.notice.messageRes), kind)
@@ -234,13 +236,13 @@ internal fun TimetableScreen(
     onSyncClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onCourseClick: (Long) -> Unit,
+    onOpenCollaboration: (() -> Unit)? = null,
     onUndoReschedule: (CourseAdjustmentScope, Course, (String?) -> Unit) -> Unit,
     onConfirmDelete: (CourseAdjustmentScope, List<Course>) -> Unit,
     onQuickAdd: ((TimetableQuickAdd) -> Unit)? = null,
     onFollowCourse: ((CourseOccurrence) -> Unit)? = null,
     onApplyOccurrenceAdjustment: ((CourseAdjustmentScope, CourseAdjustmentRequest, (String?) -> Unit) -> Unit)? = null,
     onUndoOccurrenceAdjustment: ((CourseAdjustmentScope, CourseOccurrenceOverride, (String?) -> Unit) -> Unit)? = null,
-    onOpenCollaboration: (() -> Unit)? = null,
     onShareClick: (() -> Unit)? = null,
     onReceiveClick: (() -> Unit)? = null,
     onDesktopReceiveAvailability: ((Boolean?) -> Unit)? = null,
@@ -287,7 +289,6 @@ internal fun TimetableScreen(
     
     // 标记是否已自动滚动到当前周 (使用 rememberSaveable 在配置变更/导航返回时保持状态，冷启动时重置)
     var hasScrolledToCurrentWeek by rememberSaveable { mutableStateOf(false) }
-    
     
     val settings = LocalAppSettings.current
     // 壁纸亮度判断结果（true 表示亮图，false 表示暗图）
@@ -393,7 +394,8 @@ internal fun TimetableScreen(
         }
         // 局部弹窗打开时停用课表手势和打开今日列表的无障碍动作。
         val canSwipeBetweenViews = !wide && readyState != null && !noActiveSemester && selectedCourse == null &&
-            makeupSlot == null && !showAdjustmentRecords && coursesToDelete == null
+            makeupSlot == null && !showAdjustmentRecords &&
+            coursesToDelete == null
         val openToday: (() -> Unit)? = if (canSwipeBetweenViews && !todayListVisible) {
             { switchPage(true) }
         } else null

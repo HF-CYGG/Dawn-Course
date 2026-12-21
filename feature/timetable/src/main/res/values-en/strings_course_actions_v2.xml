@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="course_v2_short_name_optional">Short name (optional)</string>
+    <string name="course_v2_editor_load_failed">Could not load the course or its short name. Try again.</string>
+    <string name="course_v2_editor_retry_load">Retry loading</string>
+    <string name="course_v2_retry_short_name">Retry short name</string>
+    <string name="course_v2_short_name_partial_save">The course was saved. The short name is still pending. You can retry or return to the timetable.</string>
+    <string name="course_v2_adjust_course">Adjust course</string>
+    <string name="course_v2_adjust_range_occurrence">One class</string>
+    <string name="course_v2_adjust_range_weeks">Selected weeks</string>
+    <string name="course_v2_adjust_record_date">Class adjustment for %1$s</string>
+    <string name="course_v2_undo_week_adjustment">Undo saved week adjustment</string>
+    <string name="course_v2_conflicts_changed">The conflicting courses changed. Review the latest information before saving again.</string>
     <string name="course_v2_short_badge">Short name · %1$s</string>
     <string name="course_v2_rescheduled">Rescheduled</string>
     <string name="course_v2_date_value">%1$s · %2$s</string>
@@ -74,6 +85,11 @@
     <string name="course_v2_clock_help">An end time earlier than the start time falls on the next day.</string>
     <string name="course_v2_room_inherit">Room (blank keeps the original)</string>
     <string name="course_v2_room_clear">Room (blank clears this room)</string>
+    <string name="course_v2_date_placeholder">e.g. 2026-12-14</string>
+    <string name="course_v2_start_placeholder">e.g. 08:00</string>
+    <string name="course_v2_end_placeholder">e.g. 09:45</string>
+    <string name="course_v2_room_inherit_placeholder">Leave blank to keep original</string>
+    <string name="course_v2_room_clear_placeholder">Leave blank to clear room</string>
     <string name="course_v2_pick_date">Open class date picker</string>
     <string name="course_v2_pick_start">Open start time picker</string>
     <string name="course_v2_pick_end">Open end time picker</string>
@@ -109,20 +125,4 @@
     <string name="course_v2_all_weeks">Every week</string>
     <string name="course_v2_reschedule_scope_changed">The active timetable changed. Go back and try again.</string>
     <string name="course_v2_ends_next_day">Ends the next day</string>
-    <string name="course_v2_editor_load_failed">Could not load the course or its short name. Try again.</string>
-    <string name="course_v2_editor_retry_load">Retry loading</string>
-    <string name="course_v2_short_name_optional">Short name (optional)</string>
-    <string name="course_v2_retry_short_name">Retry short name</string>
-    <string name="course_v2_short_name_partial_save">The course was saved. The short name is still pending. You can retry or return to the timetable.</string>
-    <string name="course_v2_conflicts_changed">The conflicting courses changed. Review the latest information before saving again.</string>
-    <string name="course_v2_adjust_course">Adjust course</string>
-    <string name="course_v2_adjust_range_occurrence">One class</string>
-    <string name="course_v2_adjust_range_weeks">Selected weeks</string>
-    <string name="course_v2_adjust_record_date">Class adjustment for %1$s</string>
-    <string name="course_v2_undo_week_adjustment">Undo saved week adjustment</string>
-    <string name="course_v2_date_placeholder">e.g. 2026-12-14</string>
-    <string name="course_v2_start_placeholder">e.g. 08:00</string>
-    <string name="course_v2_end_placeholder">e.g. 09:45</string>
-    <string name="course_v2_room_inherit_placeholder">Leave blank to keep original</string>
-    <string name="course_v2_room_clear_placeholder">Leave blank to clear room</string>
 </resources>

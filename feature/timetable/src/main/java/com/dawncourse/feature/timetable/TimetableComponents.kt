@@ -1,9 +1,5 @@
 package com.dawncourse.feature.timetable
 
-import androidx.compose.material.icons.filled.Groups
-import com.dawncourse.core.ui.components.AnimatedDropdownMenu
-import com.dawncourse.core.ui.components.DawnListRow
-import com.dawncourse.core.ui.feedback.DawnSnapSheet
 import android.os.Trace
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,10 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateDpAsState
@@ -43,6 +35,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.rounded.BeachAccess
@@ -66,6 +59,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -104,6 +100,7 @@ import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.DividerType
 import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.ui.components.AnimatedDropdownMenu
 import com.dawncourse.core.ui.components.AnimatedDropdownMenuWithVisibleDraw
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.LocalReducedMotion
@@ -112,6 +109,8 @@ import com.dawncourse.core.ui.theme.tabularNumbers
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.components.TimetableCourseCard
+import com.dawncourse.core.ui.components.DawnListRow
+import com.dawncourse.core.ui.feedback.DawnSnapSheet
 import kotlin.math.roundToInt
 import java.time.DayOfWeek
 import java.time.LocalDate

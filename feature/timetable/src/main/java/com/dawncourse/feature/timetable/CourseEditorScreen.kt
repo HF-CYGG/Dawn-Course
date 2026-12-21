@@ -1,37 +1,16 @@
 package com.dawncourse.feature.timetable
 
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import com.dawncourse.core.ui.components.dawnModalDismissGesture
-import com.dawncourse.core.ui.feedback.FeedbackKind
-import com.dawncourse.core.ui.feedback.LocalDawnFeedback
-import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.SideEffect
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.foundation.horizontalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.material3.CircularProgressIndicator
+
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -40,6 +19,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -56,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -67,8 +49,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -83,9 +68,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -93,7 +80,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -102,28 +92,41 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.dawncourse.core.domain.model.Course
-import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.components.DawnSectionCard
 import com.dawncourse.core.ui.components.DawnWeekMatrixSelector
+import com.dawncourse.core.ui.components.dawnModalDismissGesture
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
 import com.dawncourse.core.ui.theme.tabularNumbers
 import com.dawncourse.core.ui.util.CourseColorUtils
@@ -200,12 +203,11 @@ fun CourseEditorScreen(
     shortNameRetryRequired: Boolean = false,
     onRetryShortName: () -> Unit = {},
 ) {
-    var shortName by rememberSaveable(course?.id, initialShortName) { mutableStateOf(initialShortName) }
-    BackHandler(enabled = saving) {}
-
     var name by remember(course) { mutableStateOf(course?.name ?: "") }
     var location by remember(course) { mutableStateOf(course?.location ?: "") }
     var teacher by remember(course) { mutableStateOf(course?.teacher ?: "") }
+    var shortName by rememberSaveable(course?.id, initialShortName) { mutableStateOf(initialShortName) }
+    BackHandler(enabled = saving) {}
 
     val settings = LocalAppSettings.current
     val defaultDuration = settings.defaultCourseDuration
@@ -239,23 +241,22 @@ fun CourseEditorScreen(
 
     val focusManager = LocalFocusManager.current
     val surfaces = rememberDawnSurfacePalette()
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val hasNonEmptyWeeks = timeSlots.isNotEmpty() && timeSlots.all { it.selectedWeeks.isNotEmpty() }
-
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val windowInfo = LocalWindowInfo.current
     val hostView = LocalView.current
     val keyboard = LocalSoftwareKeyboardController.current
     if (conflictPrompt != null) {
-        DawnActionDialog(
+        DawnConfirmDialog(
             onDismissRequest = onConflictDismissed,
             title = stringResource(R.string.course_editor_time_conflict),
-            actions = { enabled ->
-                TextButton(onClick = onConflictDismissed, enabled = enabled) { Text(stringResource(R.string.course_editor_return_to_edit)) }
-                Button(onClick = onConflictAccepted, enabled = enabled) { Text(stringResource(R.string.course_editor_save_anyway)) }
-            },
-        ) {
-            Text(conflictPrompt, style = MaterialTheme.typography.bodyMedium.tabularNumbers())
-        }
+            message = conflictPrompt,
+            onConfirm = onConflictAccepted,
+            confirmText = stringResource(R.string.course_editor_save_anyway),
+            cancelText = stringResource(R.string.course_editor_return_to_edit),
+            // 保存移交给 ViewModel 后，配置切换期间仍可完成。
+            closeOnAction = false,
+        )
     }
 
     Scaffold(
@@ -315,9 +316,15 @@ fun CourseEditorScreen(
                                 }
                             }
                             if (coursesToSave.isEmpty()) return@Button
-                    onSaveClick(coursesToSave, shortName.takeIf { course != null })
+                            onSaveClick(coursesToSave, shortName.takeIf { course != null })
                         },
-                        enabled = canSubmitCourseEditor(name, hasValidSemester, saving, shortNameRetryRequired, hasNonEmptyWeeks),
+                        enabled = canSubmitCourseEditor(
+                            name,
+                            hasValidSemester,
+                            saving,
+                            shortNameRetryRequired,
+                            hasNonEmptyWeeks = hasNonEmptyWeeks,
+                        ),
                         modifier = Modifier.padding(end = 8.dp)
                     ) {
                         if (saving) {
@@ -367,9 +374,6 @@ fun CourseEditorScreen(
 
                 BasicInfoSection(
                     name = name,
-                    shortName = shortName.takeIf { course != null },
-                    onShortNameChange = { shortName = it },
-                    shortNameEnabled = !saving,
                     onNameChange = { newName ->
                         name = newName
                         if (!isColorLocked) {
@@ -380,6 +384,9 @@ fun CourseEditorScreen(
                     onLocationChange = { location = it },
                     teacher = teacher,
                     onTeacherChange = { teacher = it },
+                    shortName = shortName.takeIf { course != null },
+                    onShortNameChange = { shortName = it },
+                    shortNameEnabled = !saving,
                     onDone = { focusManager.clearFocus() },
                 )
                 ColorSection(
@@ -858,6 +865,7 @@ private fun CourseColorSelectionMark(selected: Boolean, color: Color) {
     }
 }
 
+/** 保持调课入口的参数和原时间、冲突标记契约。 */
 @Composable
 fun TimeGridSelector(
     selectedDay: Int,

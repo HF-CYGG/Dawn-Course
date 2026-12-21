@@ -86,7 +86,10 @@ internal fun resolveSemesterOccurrences(
         policy.teachingDayOverrides.asSequence().map { it.firstDate })
         .filterNot { it in first..last }.toSet()
     if (outside.isEmpty()) return inSemester // 解析器已按日期、时间、节次和 stableKey 排序。
-    return (inSemester + outside.flatMap { date -> resolve(semester, courses, date, date, effectiveZone, sectionTimes, policy, protectedCourseIds) })
+    val externalOccurrences = outside.flatMap { date ->
+        resolve(semester, courses, date, date, effectiveZone, sectionTimes, policy, protectedCourseIds)
+    }
+    return (inSemester + externalOccurrences)
         .sortedWith(compareBy({ it.actualDate }, { it.startAt }, { it.course.startSection }))
 }
 

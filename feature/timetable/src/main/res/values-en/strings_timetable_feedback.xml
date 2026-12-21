@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="timetable_feedback_operation_failed">Something went wrong. Try again later.</string>
     <string name="timetable_feedback_scope_changed">The active timetable changed. Refresh and try again.</string>
     <string name="timetable_feedback_delete_target_changed">The courses selected for deletion changed. Refresh and try again.</string>
     <string name="timetable_feedback_undo_rejected">Could not undo this deletion. Refresh the timetable to see the current courses.</string>
     <string name="timetable_feedback_undo_completed">Deletion undone</string>
-    <string name="timetable_feedback_overlapping_courses">Courses in this time slot</string>
-    <string name="timetable_feedback_operation_failed">Something went wrong. Try again later.</string>
     <string name="timetable_feedback_followed">Following this class</string>
     <string name="timetable_feedback_follow_failed">Could not follow this class. Check that it is in progress and notifications are allowed.</string>
     <string name="timetable_feedback_sync_completed">Timetable updated</string>
@@ -13,6 +12,7 @@
     <string name="timetable_feedback_sync_wakeup_unavailable">WakeUp code sync has ended. Link your Zhengfang account to sync.</string>
     <string name="timetable_feedback_sync_webdav_settings">Use Settings to sync with WebDAV.</string>
     <string name="timetable_feedback_sync_account_missing">To enable sync, link your Zhengfang account in Settings under Data &amp; Sync.</string>
+    <string name="timetable_feedback_overlapping_courses">Courses in this time slot</string>
     <plurals name="timetable_feedback_deleted">
         <item quantity="one">Deleted %1$d course time slot</item>
         <item quantity="other">Deleted %1$d course time slots</item>

@@ -1,8 +1,5 @@
 package com.dawncourse.core.ui.theme
 
-import androidx.compose.ui.Alignment
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.expandVertically
 import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
@@ -22,10 +19,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -40,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
@@ -75,6 +75,12 @@ val LocalReducedMotion = staticCompositionLocalOf { false }
  * 汇总跨模块复用的缓动曲线、时长阶梯与弹簧参数，避免各界面散落硬编码动画值。
  */
 object DawnMotionTokens {
+    /** 同步与备份层级推进和贴底抽屉共用的末端缓动。 */
+    val EaseSyncDrawer = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+    /** 同步与备份的子页和抽屉过渡时长。 */
+    const val DURATION_SYNC_DRAWER_MS = 320
+
     /** 强减速曲线：适用于控件反馈、下拉菜单与元素入场，起手利落无拖沓 */
     val EaseOutStrong = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
@@ -96,7 +102,7 @@ object DawnMotionTokens {
     /** 菜单退场时长：退场略快于入场以保持利落感（毫秒） */
     const val DURATION_MENU_EXIT_MS = 150
 
-    /** 页内二级页面与步骤切换时长（毫秒） */
+    /** 专属页面及手势补间时长（毫秒）。 */
     const val DURATION_PAGE_MS = 320
 
     /** 面板展开与容器变换时长（毫秒） */
@@ -117,6 +123,30 @@ object DawnMotionTokens {
         stiffness = 460f,
     )
 
+    /** 层级页推入和返回时长。 */
+    const val DURATION_PAGE_SNAPPY_MS = 280
+
+    /** 模态任务的进入时长。 */
+    const val DURATION_MODAL_ENTER_MS = 300
+
+    /** 模态任务的返回时长。 */
+    const val DURATION_MODAL_EXIT_MS = 260
+
+    /** 层级底页水平位移占页面宽度的比例。 */
+    const val PAGE_BG_PARALLAX_FRACTION = 0.20f
+
+    /** 层级底页退让后保留的缩放比例。 */
+    const val PAGE_BG_SCALE = 0.95f
+
+    /** 层级底页由导航容器绘制的黑色遮罩透明度。 */
+    const val PAGE_BG_SCRIM_ALPHA = 0.28f
+
+    /** 模态底页退让后保留的缩放比例。 */
+    const val PAGE_MODAL_BG_SCALE = 0.94f
+
+    /** 模态底页由导航容器绘制的黑色遮罩透明度。 */
+    const val PAGE_MODAL_BG_SCRIM_ALPHA = 0.34f
+
     /** 卡片步骤和标签替换的总时长。 */
     const val DURATION_CARD_STEP_MS = 200
 
@@ -125,6 +155,9 @@ object DawnMotionTokens {
 
     /** 卡片新内容在旧内容离场后的起始时刻。 */
     const val DELAY_CARD_ENTER_MS = 90
+
+    /** 卡片内容位移占内容宽度的上限。 */
+    private const val CARD_STEP_OFFSET_FRACTION = 0.11f
 
     /** 默认临界阻尼弹簧：无多余回弹，适合常规位置与尺寸补间 */
     fun <T> snappySpring(): FiniteAnimationSpec<T> = spring(
@@ -150,93 +183,6 @@ object DawnMotionTokens {
         stiffness = 631.65f,
     )
 
-    /** 轻量确认框进场只对内容层缩放。 */
-    internal fun <T> dialogEnterSpring(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 522.35f,
-    )
-
-    /** 水平方向页内切换规格：前进右侧滑入、返回左侧滑回；减弱动画时退化为短淡入淡出 */
-    fun horizontalStepTransform(
-        forward: Boolean,
-        reducedMotion: Boolean,
-    ): ContentTransform {
-        if (reducedMotion) {
-            return fadeIn(tween(DURATION_REDUCED_MS)) togetherWith fadeOut(tween(DURATION_REDUCED_MS))
-        }
-        val enterOffset: (Int) -> Int = { fullWidth -> if (forward) fullWidth / 5 else -fullWidth / 5 }
-        val exitOffset: (Int) -> Int = { fullWidth -> if (forward) -fullWidth / 8 else fullWidth / 8 }
-        val slideSpec: FiniteAnimationSpec<IntOffset> = tween(
-            durationMillis = DURATION_PAGE_MS,
-            easing = EaseDrawer,
-        )
-        return (
-            slideInHorizontally(animationSpec = slideSpec, initialOffsetX = enterOffset) +
-                fadeIn(animationSpec = tween(durationMillis = 220, delayMillis = 50, easing = EaseOutStrong))
-            ) togetherWith (
-            slideOutHorizontally(animationSpec = slideSpec, targetOffsetX = exitOffset) +
-                fadeOut(animationSpec = tween(durationMillis = 130, easing = EaseOutStrong))
-            )
-    }
-
-    /** 标签切换在卡片内原位错峰换入，尺寸动画由调用方选择单一来源。 */
-    fun cardTabTransform(reducedMotion: Boolean): ContentTransform = ContentTransform(
-        targetContentEnter = if (reducedMotion) reducedEnter() else cardContentEnter(),
-        initialContentExit = if (reducedMotion) reducedExit() else cardContentExit(),
-        sizeTransform = null,
-    )
-
-    /** 当容器没有其他高度动画时，使用此规格跟随内容尺寸。 */
-    /** 无 [com.dawncourse.core.ui.components.DawnUnfold] 的可见性容器默认使用统一高度弹簧。 */
-    fun cardExpandEnter(
-        reducedMotion: Boolean,
-        animationSpec: FiniteAnimationSpec<IntSize>? = null,
-    ): EnterTransition =
-        if (reducedMotion) reducedEnter()
-        else expandVertically(animationSpec ?: unfoldSpring(), expandFrom = Alignment.Top)
-
-    /** 结构折叠和展开沿用同一高度弹簧。 */
-    fun cardExpandExit(
-        reducedMotion: Boolean,
-        animationSpec: FiniteAnimationSpec<IntSize>? = null,
-    ): ExitTransition =
-        if (reducedMotion) reducedExit()
-        else shrinkVertically(animationSpec ?: unfoldSpring(), shrinkTowards = Alignment.Top)
-
-    fun cardSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
-        if (reducedMotion) snap() else unfoldSpring()
-
-    /** 颜色从当前状态收敛到新目标，减少动效时立即更新。 */
-    fun quickColorTween(reducedMotion: Boolean): FiniteAnimationSpec<Color> =
-        if (reducedMotion) snap() else pageTween(DURATION_QUICK_MS)
-
-    /** 单选指示图形的轻弹，仅影响局部图形。 */
-    fun radioBounceTransform(reducedMotion: Boolean): ContentTransform =
-        if (reducedMotion) ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null) else {
-            ContentTransform(
-                targetContentEnter = scaleIn(playfulSpring(), initialScale = 0.65f) + fadeIn(pageTween(150)),
-                initialContentExit = scaleOut(pageTween(110), targetScale = 0.78f) + fadeOut(pageTween(100)),
-                sizeTransform = null,
-            )
-        }
-
-    /** 微状态的透明度反馈使用短缓动，减少动效时直接更新。 */
-    fun cardMicroFadeTransform(reducedMotion: Boolean): ContentTransform = ContentTransform(
-        targetContentEnter = if (reducedMotion) EnterTransition.None else fadeIn(quickFloatTween(false)),
-        initialContentExit = if (reducedMotion) ExitTransition.None else fadeOut(pageTween(120)),
-        sizeTransform = null,
-    )
-
-    /** 和颜色同步使用的浮点状态补间。 */
-    fun quickFloatTween(reducedMotion: Boolean): FiniteAnimationSpec<Float> =
-        if (reducedMotion) snap() else pageTween(DURATION_QUICK_MS)
-
-    /** 同步与备份层级推进和贴底抽屉共用的末端缓动。 */
-    val EaseSyncDrawer = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-
-    /** 同步与备份的子页和抽屉过渡时长。 */
-    const val DURATION_SYNC_DRAWER_MS = 320
-
     /** 课表抽屉只在内页过渡时补间正文与动作栏的合计尺寸。 */
     fun courseSheetSizeSpec(reduced: Boolean): FiniteAnimationSpec<IntSize> =
         if (reduced) snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 560f)
@@ -244,6 +190,12 @@ object DawnMotionTokens {
     /** 课表抽屉未达关闭阈值时，从实际拖拽位置回到屏幕底边。 */
     internal fun courseSheetReboundSpec(): FiniteAnimationSpec<Float> =
         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f)
+
+    /** 轻量确认框进场只对内容层缩放。 */
+    internal fun <T> dialogEnterSpring(): FiniteAnimationSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 522.35f,
+    )
 
     /** 同步设置中开关与轻量分段控件共用的微弹弹簧。 */
     fun <T> syncControlSpring(): FiniteAnimationSpec<T> = spring(
@@ -254,48 +206,6 @@ object DawnMotionTokens {
     /** 浮于页面或抽屉上的主交互使用带回弹的按压弹簧。 */
     internal fun elasticPressSpring(): FiniteAnimationSpec<Float> =
         spring(dampingRatio = 0.593f, stiffness = 311f)
-
-    /** 卡片内容位移占内容宽度的上限。 */
-    private const val CARD_STEP_OFFSET_FRACTION = 0.11f
-
-    /** 卡片步骤仅移动内部内容。RTL 调用方将 [forward] 映射为物理方向。 */
-    fun cardStepTransform(forward: Boolean, reducedMotion: Boolean): ContentTransform {
-        if (reducedMotion) return cardTabTransform(true)
-        val direction = if (forward) 1 else -1
-        return ContentTransform(
-            targetContentEnter = cardContentEnter() + slideInHorizontally(cardContentEnterSpec()) {
-                (it * CARD_STEP_OFFSET_FRACTION).toInt() * direction
-            },
-            initialContentExit = cardContentExit() + slideOutHorizontally(pageTween(DURATION_CARD_EXIT_MS)) {
-                -(it * CARD_STEP_OFFSET_FRACTION).toInt() * direction
-            },
-            sizeTransform = null,
-        )
-    }
-
-    /** 层级页推入和返回时长。 */
-    const val DURATION_PAGE_SNAPPY_MS = 280
-
-    /** 模态任务的进入时长。 */
-    const val DURATION_MODAL_ENTER_MS = 300
-
-    /** 模态任务的返回时长。 */
-    const val DURATION_MODAL_EXIT_MS = 260
-
-    /** 层级底页水平位移占页面宽度的比例。 */
-    const val PAGE_BG_PARALLAX_FRACTION = 0.20f
-
-    /** 层级底页退让后保留的缩放比例。 */
-    const val PAGE_BG_SCALE = 0.95f
-
-    /** 层级底页由导航容器绘制的黑色遮罩透明度。 */
-    const val PAGE_BG_SCRIM_ALPHA = 0.28f
-
-    /** 模态底页退让后保留的缩放比例。 */
-    const val PAGE_MODAL_BG_SCALE = 0.94f
-
-    /** 模态底页由导航容器绘制的黑色遮罩透明度。 */
-    const val PAGE_MODAL_BG_SCRIM_ALPHA = 0.34f
 
     /** 普通层级页保持全不透明，从逻辑末端进入。 */
     fun pagePushEnter(reducedMotion: Boolean, layoutDirection: LayoutDirection): EnterTransition =
@@ -341,6 +251,96 @@ object DawnMotionTokens {
     fun pageModalPopExit(reducedMotion: Boolean): ExitTransition =
         if (reducedMotion) reducedExit() else slideOutVertically(pageTween(DURATION_MODAL_EXIT_MS)) { it }
 
+    /** 水平方向页内切换规格：前进右侧滑入、返回左侧滑回；减弱动画时退化为短淡入淡出 */
+    fun horizontalStepTransform(
+        forward: Boolean,
+        reducedMotion: Boolean,
+    ): ContentTransform {
+        if (reducedMotion) {
+            return fadeIn(tween(DURATION_REDUCED_MS)) togetherWith fadeOut(tween(DURATION_REDUCED_MS))
+        }
+        val enterOffset: (Int) -> Int = { fullWidth -> if (forward) fullWidth / 5 else -fullWidth / 5 }
+        val exitOffset: (Int) -> Int = { fullWidth -> if (forward) -fullWidth / 8 else fullWidth / 8 }
+        val slideSpec: FiniteAnimationSpec<IntOffset> = tween(
+            durationMillis = DURATION_PAGE_MS,
+            easing = EaseDrawer,
+        )
+        return (
+            slideInHorizontally(animationSpec = slideSpec, initialOffsetX = enterOffset) +
+                fadeIn(animationSpec = tween(durationMillis = 220, delayMillis = 50, easing = EaseOutStrong))
+            ) togetherWith (
+            slideOutHorizontally(animationSpec = slideSpec, targetOffsetX = exitOffset) +
+                fadeOut(animationSpec = tween(durationMillis = 130, easing = EaseOutStrong))
+            )
+    }
+
+    /** 卡片步骤仅移动内部内容。RTL 调用方将 [forward] 映射为物理方向。 */
+    fun cardStepTransform(forward: Boolean, reducedMotion: Boolean): ContentTransform {
+        if (reducedMotion) return cardTabTransform(true)
+        val direction = if (forward) 1 else -1
+        return ContentTransform(
+            targetContentEnter = cardContentEnter() + slideInHorizontally(cardContentEnterSpec()) {
+                (it * CARD_STEP_OFFSET_FRACTION).toInt() * direction
+            },
+            initialContentExit = cardContentExit() + slideOutHorizontally(pageTween(DURATION_CARD_EXIT_MS)) {
+                -(it * CARD_STEP_OFFSET_FRACTION).toInt() * direction
+            },
+            sizeTransform = null,
+        )
+    }
+
+    /** 标签切换在卡片内原位错峰换入，尺寸动画由调用方选择单一来源。 */
+    fun cardTabTransform(reducedMotion: Boolean): ContentTransform = ContentTransform(
+        targetContentEnter = if (reducedMotion) reducedEnter() else cardContentEnter(),
+        initialContentExit = if (reducedMotion) reducedExit() else cardContentExit(),
+        sizeTransform = null,
+    )
+
+    /** 无 [com.dawncourse.core.ui.components.DawnUnfold] 的可见性容器默认使用统一高度弹簧。 */
+    fun cardExpandEnter(
+        reducedMotion: Boolean,
+        animationSpec: FiniteAnimationSpec<IntSize>? = null,
+    ): EnterTransition =
+        if (reducedMotion) reducedEnter()
+        else expandVertically(animationSpec ?: unfoldSpring(), expandFrom = Alignment.Top)
+
+    /** 结构折叠和展开沿用同一高度弹簧。 */
+    fun cardExpandExit(
+        reducedMotion: Boolean,
+        animationSpec: FiniteAnimationSpec<IntSize>? = null,
+    ): ExitTransition =
+        if (reducedMotion) reducedExit()
+        else shrinkVertically(animationSpec ?: unfoldSpring(), shrinkTowards = Alignment.Top)
+
+    /** 当容器没有其他高度动画时，使用此规格跟随内容尺寸。 */
+    fun cardSizeSpec(reducedMotion: Boolean): FiniteAnimationSpec<IntSize> =
+        if (reducedMotion) snap() else unfoldSpring()
+
+    /** 单选指示图形的轻弹，仅影响局部图形。 */
+    fun radioBounceTransform(reducedMotion: Boolean): ContentTransform =
+        if (reducedMotion) ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null) else {
+            ContentTransform(
+                targetContentEnter = scaleIn(playfulSpring(), initialScale = 0.65f) + fadeIn(pageTween(150)),
+                initialContentExit = scaleOut(pageTween(110), targetScale = 0.78f) + fadeOut(pageTween(100)),
+                sizeTransform = null,
+            )
+        }
+
+    /** 微状态的透明度反馈使用短缓动，减少动效时直接更新。 */
+    fun cardMicroFadeTransform(reducedMotion: Boolean): ContentTransform = ContentTransform(
+        targetContentEnter = if (reducedMotion) EnterTransition.None else fadeIn(quickFloatTween(false)),
+        initialContentExit = if (reducedMotion) ExitTransition.None else fadeOut(pageTween(120)),
+        sizeTransform = null,
+    )
+
+    /** 颜色从当前状态收敛到新目标，减少动效时立即更新。 */
+    fun quickColorTween(reducedMotion: Boolean): FiniteAnimationSpec<Color> =
+        if (reducedMotion) snap() else pageTween(DURATION_QUICK_MS)
+
+    /** 和颜色同步使用的浮点状态补间。 */
+    fun quickFloatTween(reducedMotion: Boolean): FiniteAnimationSpec<Float> =
+        if (reducedMotion) snap() else pageTween(DURATION_QUICK_MS)
+
     private val LayoutDirection.endDirection: Int
         get() = if (this == LayoutDirection.Ltr) 1 else -1
 
@@ -352,6 +352,20 @@ object DawnMotionTokens {
 
     private fun cardContentEnter(): EnterTransition = fadeIn(cardContentEnterSpec())
     private fun cardContentExit(): ExitTransition = fadeOut(pageTween(DURATION_CARD_EXIT_MS))
+}
+
+/** 更新中的小图标仅补间绘制层角度；减弱动态效果时保留静态图标。 */
+@Composable
+fun Modifier.dawnUpdateSpin(): Modifier {
+    if (LocalReducedMotion.current) return this
+    val spin = rememberInfiniteTransition(label = "updateStatusSpin")
+    val degrees by spin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(850, easing = LinearEasing)),
+        label = "updateStatusDegrees",
+    )
+    return graphicsLayer { rotationZ = degrees }
 }
 
 /**
@@ -409,20 +423,6 @@ fun Modifier.pressScale(
     interactionSource, enabled, pressedScale,
     tween(DawnMotionTokens.DURATION_PRESS_MS, easing = DawnMotionTokens.EaseOutStrong),
 )
-
-/** 更新中的小图标仅补间绘制层角度；减弱动态效果时保留静态图标。 */
-@Composable
-fun Modifier.dawnUpdateSpin(): Modifier {
-    if (LocalReducedMotion.current) return this
-    val spin = rememberInfiniteTransition(label = "updateStatusSpin")
-    val degrees by spin.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(850, easing = LinearEasing)),
-        label = "updateStatusDegrees",
-    )
-    return graphicsLayer { rotationZ = degrees }
-}
 
 /** 浮层主交互沿用同一交互源和取消机制，只切换视觉弹簧。 */
 fun Modifier.dawnElasticPressScale(
