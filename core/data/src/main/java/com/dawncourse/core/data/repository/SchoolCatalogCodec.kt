@@ -70,7 +70,11 @@ internal class SchoolCatalogCodec(pem: String) {
 
     /** 静态发布使用清单绑定的 v2 全量目录，调用前必须核验对象长度和摘要。 */
     fun decodeStaticDirectory(bytes: ByteArray): SchoolCatalogSnapshot =
-        parseDirectory(readCatalogObject(bytes), SchoolCatalogSource.SIGNED_CACHE, 2, allowDisplayOnly = true)
+        decodeStaticDirectory(readCatalogObject(bytes))
+
+    /** 接受已由调用方严格读取的静态目录 JSON。 */
+    fun decodeStaticDirectory(root: JsonObject): SchoolCatalogSnapshot =
+        parseDirectory(root, SchoolCatalogSource.SIGNED_CACHE, 2, allowDisplayOnly = true)
             .also { require(it.baseRevision == null) }.snapshot
 
     private fun parseDirectory(

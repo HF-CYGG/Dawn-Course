@@ -18,6 +18,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -107,6 +108,7 @@ import com.dawncourse.feature.import_module.model.ParsedCourse
 import com.dawncourse.feature.import_module.model.TimetableHtmlProvider
 import com.dawncourse.feature.import_module.model.findTimetableTerms
 import com.dawncourse.feature.import_module.catalog.SchoolCapturePolicy
+import com.dawncourse.feature.import_module.catalog.schoolCaptureError
 import com.dawncourse.feature.import_module.catalog.SchoolNavigation
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
 import com.dawncourse.feature.import_module.catalog.SchoolScheduleCapture
@@ -870,6 +872,13 @@ private fun SelectionStep(
     val enabled = active && !uiState.isLoading
     val canSelect = { ownsStep() && !viewModel.uiState.value.isLoading }
 
+    LaunchedEffect(active, uiState.reopenSchoolDirectory) {
+        if (active && uiState.reopenSchoolDirectory && ownsStep()) {
+            pendingSheet = SelectionSheetTarget.Directory
+            viewModel.consumeSchoolDirectoryReopen()
+        }
+    }
+
     // 两个原生 ModalBottomSheet 互切时延后挂载新弹层，避免同帧强拆旧窗口产生闪烁。
     LaunchedEffect(active, showDirectory, showGenericWeb, pendingSheet, reducedMotion) {
         if (!active) {
@@ -940,7 +949,7 @@ private fun SelectionStep(
             onOpen = { id ->
                 pendingSheet = null
                 showDirectory = false
-                if (canSelect()) viewModel.openSchool(id)
+                if (canSelect()) viewModel.openSchool(id, isCurrent = canSelect)
             },
             onFile = { id ->
                 pendingSheet = null
@@ -1247,7 +1256,7 @@ private fun WebViewStep(
     var exiting by remember { mutableStateOf(false) }
     fun ownsBrowser(): Boolean {
         val live = viewModel.uiState.value
-        return !disposed && !exiting && latestOwnsStep() && live.webSchoolAdapter?.id == schoolAdapter?.id &&
+        return !disposed && !exiting && latestOwnsStep() && live.webSchoolAdapter == schoolAdapter &&
             live.genericWebProvider == genericProvider && live.smartWebImport == smart
     }
     DisposableEffect(Unit) { onDispose { disposed = true } }
@@ -1565,6 +1574,7 @@ private fun WebViewStep(
             matchesZhengfangModernSnapshot(current, confirmedTerm, revision, isCurrent)
         } else captureSchoolSchedule(
             current, capture.adapter, semesterConfirmed = true, confirmedTerm = confirmedTerm, sameNavigation = isCurrent,
+            staticParser = capture.staticParser,
         ).getOrNull()?.let(capture::matchesVisibleResult) == true
     }
 
@@ -1730,6 +1740,7 @@ private fun WebViewStep(
     LaunchedEffect(active) {
         if (!active) {
             browserScope.coroutineContext.cancelChildren()
+            if (schoolAdapter?.requiredStaticParser != null) webView?.stopLoading()
             showBrowserModeMenu = false
         }
     }
@@ -2061,12 +2072,13 @@ private fun WebViewStep(
                     val currentWebView = extraction.document.view
                     launchBrowserCapture(currentWebView) { stillOnPage ->
                         val result = runSuspendCatching {
-                            viewModel.verifySchoolCapture(schoolAdapter)
+                            val parser = viewModel.verifySchoolCapture(schoolAdapter, stillOnPage)
                             if (!stillOnPage()) return@runSuspendCatching null
                             captureSchoolSchedule(
                                 currentWebView, schoolAdapter, semesterConfirmed = true, confirmedTerm = confirmed,
                                 queryModern = extraction.queryModern,
                                 sameNavigation = stillOnPage,
+                                staticParser = parser,
                             ).getOrThrow()
                         }
                         if (!stillOnPage()) return@launchBrowserCapture
@@ -2608,6 +2620,7 @@ private fun WebViewStep(
                             val url = request?.url?.toString().orEmpty()
                             if (request?.isForMainFrame == true && blockZhengfangEntryRedirect(view, url)) return true
                             if (url == "about:blank") {
+                                if (schoolAdapter?.requiredStaticParser != null) return true
                                 if (view === webView && request?.isForMainFrame == true) {
                                     invalidatePage()
                                     awaitHintNavigation(url)
@@ -2630,6 +2643,7 @@ private fun WebViewStep(
                             val targetUrl = url.orEmpty()
                             if (blockZhengfangEntryRedirect(view, targetUrl)) return true
                             if (targetUrl == "about:blank") {
+                                if (schoolAdapter?.requiredStaticParser != null) return true
                                 if (view === webView) {
                                     invalidatePage()
                                     awaitHintNavigation(targetUrl)
@@ -2643,6 +2657,19 @@ private fun WebViewStep(
                                 clearConnectionIndicator()
                             }
                             return blocked
+                        }
+
+                        override fun shouldInterceptRequest(
+                            view: WebView?, request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            if (schoolAdapter?.requiredStaticParser != null && request?.isForMainFrame == true &&
+                                SchoolCapturePolicy.navigation(schoolAdapter, request.url.toString()) == SchoolNavigation.BLOCK
+                            ) {
+                                return WebResourceResponse(
+                                    "text/plain", "UTF-8", 403, "Forbidden", emptyMap(), "".byteInputStream(),
+                                )
+                            }
+                            return super.shouldInterceptRequest(view, request)
                         }
 
                         override fun onReceivedError(
@@ -2713,6 +2740,16 @@ private fun WebViewStep(
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             super.onPageStarted(view, url, favicon)
                             if (!ownsBrowser() || view !== webView) return
+                            if (schoolAdapter?.requiredStaticParser != null && !isAllowedNavigation(url.orEmpty())) {
+                                view?.stopLoading()
+                                invalidatePage()
+                                pageLoading = false
+                                pageLoadFailed = true
+                                clearPageHint()
+                                clearConnectionIndicator()
+                                viewModel.updateResultText(schoolCaptureError("entry_mismatch").message.orEmpty())
+                                return
+                            }
                             if (!legacyMobileAttempt && !hintSession.hasFailed) clearLegacyMobileNavigation()
                             showModePostRejection = false
                             modeReload = modeReload?.copy(started = true)

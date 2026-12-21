@@ -18,6 +18,7 @@ import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.core.domain.model.SchoolCatalogParserRef
 import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
 import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
@@ -36,6 +37,7 @@ import com.dawncourse.feature.import_module.engine.smartFallbackProviders
 import com.dawncourse.feature.import_module.engine.ParserSelectionPolicy
 import com.dawncourse.feature.import_module.engine.ScriptEngine
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
+import com.dawncourse.feature.import_module.catalog.SchoolAdapterAuthorizationLost
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogParser
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogPreview
 import com.dawncourse.feature.import_module.catalog.SchoolScheduleCapture
@@ -121,7 +123,9 @@ data class ImportUiState(
     val recentSchoolIds: List<String> = emptyList(),
     val schoolDirectoryUnavailable: Boolean = false,
     val schoolDirectoryLoading: Boolean = false,
-    /** 导航参数绑定到选中快照。刷新目录和站外登录均不会替换解析身份。 */
+    /** 远程入口失效后，使用原有选校弹层重新选定入口。 */
+    val reopenSchoolDirectory: Boolean = false,
+    /** 导航参数绑定到选中快照，刷新撤回时按此判断当前会话归属。 */
     val webSchoolAdapter: SchoolCatalogAdapter? = null,
     val genericWebProvider: TimetableHtmlProvider? = null,
     val smartWebImport: Boolean = false,
@@ -350,6 +354,7 @@ class ImportViewModel @Inject constructor(
     private var pendingHtmlFile: LocalTimetableHtml? = null
     private var targetReadJob: Job? = null
     private var catalogReadJob: Job? = null
+    private var schoolOpenJob: Job? = null
     // 本地解析的所有权只跨这次挂起调用，退出后的回执不能释放别的导入任务。
     private var visibleWebParseOwner: Any? = null
 
@@ -395,6 +400,7 @@ class ImportViewModel @Inject constructor(
             it.withReviewSourceDate().copy(
                 step = step,
                 webSchoolAdapter = null,
+                reopenSchoolDirectory = false,
 
                 genericWebProvider = null,
                 smartWebImport = false,
@@ -432,32 +438,41 @@ class ImportViewModel @Inject constructor(
                 }
             }
             val catalog = schoolCatalogRepository.getCatalog(refresh)
-            _uiState.update { state ->
-                state.copy(
-                    schoolCatalog = catalog.getOrNull() ?: state.schoolCatalog,
-                    recentSchoolIds = recentSchoolIds(),
-                    schoolDirectoryUnavailable = catalog.isFailure,
-                    schoolDirectoryLoading = false,
-                )
-            }
+            val recent = recentSchoolIds()
+            _uiState.update { it.withRefreshedSchoolDirectory(catalog, recent) }
         }
+    }
+
+    internal fun consumeSchoolDirectoryReopen() {
+        _uiState.update { it.copy(reopenSchoolDirectory = false) }
     }
 
     /** 进入导入时刷新公开目录。 */
     internal fun refreshImportSources() = loadSchoolDirectory(refresh = true)
 
     /** 只长期保存最近使用的目录 ID；登录仍由用户在现有 WebView 内完成。 */
-    fun openSchool(id: String) {
+    fun openSchool(id: String, isCurrent: () -> Boolean = { true }) {
         val state = _uiState.value
         if (state.isLoading || state.step != ImportStep.Input) return
         val catalog = state.schoolCatalog ?: return
         val adapter = catalog.adapters.firstOrNull { it.id == id } ?: return
         if (!canOpenSchoolAdapter(adapter, catalog)) return
         val loginUrl = adapter.loginUrl ?: return
-        val recent = updateRecentSchool(adapter.schoolId)
-        setStep(ImportStep.WebView)
-        _uiState.update {
-            it.copy(webUrl = loginUrl, webSchoolAdapter = adapter, recentSchoolIds = recent)
+        schoolOpenJob?.cancel()
+        schoolOpenJob = viewModelScope.launch {
+            val latest = schoolCatalogRepository.getCatalog().getOrNull()
+            val live = _uiState.value
+            if (!isCurrent() || live.step != ImportStep.Input || live.isLoading) return@launch
+            if (latest == null || latest.adapters.firstOrNull { it.id == id } != adapter || !canOpenSchoolAdapter(adapter, latest)) {
+                _uiState.update { it.copy(schoolCatalog = latest ?: it.schoolCatalog) }
+                updateResultText(schoolCaptureError("entry_mismatch").message.orEmpty())
+                return@launch
+            }
+            val recent = updateRecentSchool(adapter.schoolId)
+            setStep(ImportStep.WebView)
+            _uiState.update {
+                it.copy(webUrl = loginUrl, webSchoolAdapter = adapter, recentSchoolIds = recent)
+            }
         }
     }
 
@@ -475,12 +490,26 @@ class ImportViewModel @Inject constructor(
         _uiState.update { it.copy(webUrl = "", genericWebProvider = provider, smartWebImport = smart) }
     }
 
-    internal suspend fun verifySchoolCapture(adapter: SchoolCatalogAdapter) {
+    internal suspend fun verifySchoolCapture(adapter: SchoolCatalogAdapter, isCurrent: () -> Boolean): SchoolCatalogParserRef? {
         val state = _uiState.value
-        if (state.step != ImportStep.WebView || state.webSchoolAdapter != adapter || state.isLoading) {
+        if (state.step != ImportStep.WebView || state.webSchoolAdapter != adapter || state.isLoading || !isCurrent()) {
             throw schoolCaptureError("entry_mismatch")
         }
-        schoolCatalogParser.verifyCurrentAdapter(adapter)
+        return withSchoolAuthorization(adapter, isCurrent) { schoolCatalogParser.bindCurrentParser(adapter) }
+    }
+
+    private suspend fun <T> withSchoolAuthorization(
+        adapter: SchoolCatalogAdapter,
+        isCurrent: () -> Boolean,
+        check: suspend () -> T,
+    ): T = try {
+        check()
+    } catch (revoked: SchoolAdapterAuthorizationLost) {
+        withContext(Dispatchers.Main.immediate) {
+            val ownsSession = isCurrent()
+            _uiState.update { it.closeRevokedSchoolSession(adapter, revoked.latest, ownsSession) }
+        }
+        throw revoked
     }
 
     private fun updateRecentSchool(id: String): List<String> {
@@ -755,7 +784,7 @@ class ImportViewModel @Inject constructor(
     suspend fun parseSelectedSchool(
         capture: SchoolScheduleCapture,
         confirmedTerm: String,
-        isCurrent: () -> Boolean = { true },
+        isCurrent: () -> Boolean,
         sameCapture: suspend () -> Boolean = { true },
     ) {
         val state = _uiState.value
@@ -765,7 +794,11 @@ class ImportViewModel @Inject constructor(
         if (capture.academicTerm?.let { it != term } == true) return
         parseVisibleWebTimetable(isCurrent, sameCapture, "正在本地解析学校课表") { stillCurrent ->
             val schoolName = state.schoolCatalog?.schools?.firstOrNull { it.id == adapter.schoolId }?.name
-            val preview = schoolCatalogParser.parse(adapter, capture).getOrThrow()
+            val preview = withSchoolAuthorization(adapter, isCurrent) {
+                schoolCatalogParser.parse(adapter, capture) {
+                    withContext(Dispatchers.Main.immediate) { isCurrent() && _uiState.value.webSchoolAdapter == adapter }
+                }.getOrThrow()
+            }
             val source = listOfNotNull(schoolName, adapter.campus, adapter.name).joinToString(" · ")
             val parserLabel = application.getString(R.string.school_parser_generic)
             showCourseReview(
@@ -773,7 +806,11 @@ class ImportViewModel @Inject constructor(
                 suggestTimes = false, sourceAcademicTerm = term, schoolPreview = preview,
                 allowReplace = capture.kind != SchoolScheduleCapture.Kind.ZHENGFANG_V9,
                 isCurrent = {
-                    stillCurrent() && runSuspendCatching { schoolCatalogParser.verifyCurrentAdapter(adapter) }.isSuccess
+                    stillCurrent() && runSuspendCatching {
+                        withSchoolAuthorization(adapter, isCurrent) {
+                            schoolCatalogParser.verifyCurrentPreview(adapter, preview.staticParser)
+                        }
+                    }.isSuccess && isCurrent() && _uiState.value.webSchoolAdapter == adapter
                 },
             )
         }

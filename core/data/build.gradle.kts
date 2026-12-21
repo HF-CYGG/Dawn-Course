@@ -23,7 +23,7 @@ android {
         buildConfigField("String", "SCRIPT_VERIFY_PUBLIC_KEY", "\"$scriptVerifyPublicKey\"")
 
         // 静态分发只把公开的 SPKI 公钥和匿名镜像地址写入 APK。
-        for (name in listOf("STATIC_ANDROID_MANIFEST_PUBLIC_KEY", "STATIC_ANDROID_MIRROR_ROOTS")) {
+        for (name in listOf("STATIC_ANDROID_MANIFEST_PUBLIC_KEY", "STATIC_ANDROID_MIRROR_ROOTS", "STATIC_ADAPTERS_PUBLIC_KEY")) {
             val value = providers.gradleProperty(name).orElse(providers.environmentVariable(name))
                 .orElse("").get()
                 .replace("\\", "\\\\")

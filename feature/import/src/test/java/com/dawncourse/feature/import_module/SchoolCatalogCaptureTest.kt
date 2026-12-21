@@ -1,15 +1,21 @@
 package com.dawncourse.feature.import_module
 
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.core.domain.model.SchoolCatalogCaptureKind
 import com.dawncourse.core.domain.model.SchoolCatalogMode
+import com.dawncourse.core.domain.model.SchoolCatalogParserRef
+import com.dawncourse.core.domain.model.SchoolCatalogStaticParser
 import com.dawncourse.core.domain.model.SchoolCatalogStatus
 import com.dawncourse.feature.import_module.catalog.SchoolCapturePolicy
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
 import com.dawncourse.feature.import_module.catalog.SchoolNavigation
+import com.dawncourse.feature.import_module.catalog.parseSchoolCapture
 import com.dawncourse.feature.import_module.catalog.readCatalogCourses
 import com.dawncourse.feature.import_module.catalog.readCatalogScriptCourses
+import com.dawncourse.feature.import_module.catalog.readStaticParserCourses
 import com.dawncourse.feature.import_module.catalog.validatedPreview
 import com.dawncourse.feature.import_module.engine.ScriptEngine
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,6 +76,88 @@ class SchoolCatalogCaptureTest {
                 adapter(), url, url, response.put("contentTerm", value).toString(), "2026-2027-1",
             ))
         }
+    }
+
+    @Test
+    fun `选择新学校的主帧网格回执只执行绑定的签名解析器`() = runBlocking {
+        val ref = SchoolCatalogParserRef(15, "a".repeat(64), SchoolCatalogCaptureKind.QIANGZHI_GRID_JSON)
+        val school = adapter().copy(provider = "QIANGZHI", requiredStaticParser = ref)
+        val url = "$ORIGIN/classes"
+        val term = "2026-2027-1"
+        val input = """{"data":[{"row":1,"col":2,"text":"合成课"}]}"""
+        val receipt = JSONObject().put("target", url).put("mainFrame", true).put("contentTerm", term)
+            .put("kind", "qiangzhi_grid_json").put("input", input)
+        val capture = decodeSchoolScheduleCapture(school, url, url, receipt.toString(), term, staticParser = ref).getOrThrow()
+        val result = ScriptEngine.ScriptExecutionResult(
+            raw = """[{"name":"合成课","day":2,"weeks":[1],"sections":[1]}]""",
+            ok = true, schemaValid = true, resultCount = 1, errorCode = "", errorMessage = "",
+            entryUsed = "scheduleHtmlParser", contractVersion = ScriptEngine.SUPPORTED_CONTRACT_VERSION,
+        )
+        val preview = parseSchoolCapture(
+            capture,
+            findParser = { requested ->
+                assertEquals(ref, requested)
+                SchoolCatalogStaticParser(ref, "function scheduleHtmlParser(input) {}")
+            },
+            runParser = {
+                assertEquals(input, capture.input)
+                readStaticParserCourses(result)
+            },
+            runLocal = { error("远程新入口不得回退到随包解析") },
+        )
+        assertEquals(ref, preview.staticParser)
+        assertEquals("合成课", preview.courses.single().name)
+        assertEquals(2, preview.courses.single().dayOfWeek)
+
+        val missing = runCatching {
+            parseSchoolCapture(capture, { null }, { error("没有可执行对象") }, { error("不允许使用随包解析") })
+        }
+        assertError("script_untrusted", missing)
+        val mismatched = runCatching {
+            parseSchoolCapture(capture, { SchoolCatalogStaticParser(ref.copy(revision = 16), "脚本") },
+                { error("不得执行另一修订") }, { error("不允许使用随包解析") })
+        }
+        assertError("script_untrusted", mismatched)
+        assertError("script_untrusted", decodeSchoolScheduleCapture(
+            school, url, url, receipt.put("kind", "html").toString(), term, staticParser = ref,
+        ))
+        assertThrows(IllegalArgumentException::class.java) {
+            readStaticParserCourses(result.copy(entryUsed = "scheduleHtmlProvider"))
+        }
+        Unit
+    }
+
+    @Test
+    fun `新增签名学校禁止站外导航且随包入口继续允许 HTTPS 单点登录`() {
+        val bundled = adapter()
+        val required = SchoolCatalogParserRef(15, "a".repeat(64), SchoolCatalogCaptureKind.QIANGZHI_GRID_JSON)
+        val remote = bundled.copy(provider = "QIANGZHI", requiredStaticParser = required)
+        assertEquals(SchoolNavigation.CAPTURE_ALLOWED, SchoolCapturePolicy.navigation(remote, "$ORIGIN/classes"))
+        assertEquals(SchoolNavigation.LOGIN_ONLY, SchoolCapturePolicy.navigation(remote, "$ORIGIN/login"))
+        assertEquals(SchoolNavigation.LOGIN_ONLY, SchoolCapturePolicy.navigation(remote, "$ORIGIN/classes", false))
+        for (foreign in listOf("https://sso.example.edu/auth", "$ORIGIN:444/classes", "about:blank")) {
+            assertEquals(SchoolNavigation.BLOCK, SchoolCapturePolicy.navigation(remote, foreign))
+            assertEquals(SchoolNavigation.BLOCK, SchoolCapturePolicy.navigation(remote, foreign, false))
+        }
+        assertEquals(SchoolNavigation.LOGIN_ONLY, SchoolCapturePolicy.navigation(bundled, "https://sso.example.edu/auth"))
+    }
+
+    @Test
+    fun `随包学校的网格缺包仍走原生入口且旧 HTML 不查签名脚本`() = runBlocking {
+        val ref = SchoolCatalogParserRef(15, "a".repeat(64), SchoolCatalogCaptureKind.QIANGZHI_GRID_JSON)
+        val school = adapter().copy(provider = "QIANGZHI")
+        val url = "$ORIGIN/classes"
+        val term = "2026-2027-1"
+        val receipt = JSONObject().put("target", url).put("mainFrame", true).put("contentTerm", term)
+            .put("kind", "qiangzhi_grid_json").put("input", """{"data":[{"row":1,"col":2,"text":"合成课"}]}""")
+        val capture = decodeSchoolScheduleCapture(school, url, url, receipt.toString(), term, staticParser = ref).getOrThrow()
+        val native = readCatalogCourses("""[{"name":"随包课","day":1,"weeks":[1],"sections":[1]}]""")
+        assertEquals(native, parseSchoolCapture(capture, { null }, { error("无对象") }, { native }).courses)
+
+        val legacy = decodeSchoolScheduleCapture(
+            school, url, url, receipt.put("kind", "html").put("input", "<table></table>").toString(), term, staticParser = ref,
+        ).getOrThrow()
+        assertEquals(native, parseSchoolCapture(legacy, { error("HTML 不查对象") }, { error("HTML 不执行远程") }, { native }).courses)
     }
 
     @Test

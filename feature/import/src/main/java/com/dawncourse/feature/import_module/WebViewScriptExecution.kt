@@ -7,6 +7,8 @@ import com.dawncourse.core.domain.model.MAX_COURSES
 import com.dawncourse.core.domain.model.MAX_SECTIONS
 import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.core.domain.model.SchoolCatalogCaptureKind
+import com.dawncourse.core.domain.model.SchoolCatalogParserRef
 import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.feature.import_module.catalog.SchoolScheduleCapture
 import com.dawncourse.feature.import_module.catalog.ZhengfangReviewKind
@@ -405,6 +407,7 @@ internal suspend fun captureSchoolSchedule(
     confirmedTerm: String,
     queryModern: Boolean = false,
     sameNavigation: () -> Boolean = { true },
+    staticParser: SchoolCatalogParserRef? = null,
 ): Result<SchoolScheduleCapture> = withContext(Dispatchers.Main.immediate) {
     val startUrl = webView.url.orEmpty()
     val target = SchoolCatalogUrls.captureTarget(adapter, startUrl)
@@ -426,7 +429,9 @@ internal suspend fun captureSchoolSchedule(
             },
         )
         if (!current()) return@withContext Result.failure(schoolCaptureError("entry_mismatch"))
-        return@withContext decodeSchoolScheduleCapture(adapter, startUrl, startUrl, result.orEmpty(), confirmedTerm, queriedModern)
+        return@withContext decodeSchoolScheduleCapture(
+            adapter, startUrl, startUrl, result.orEmpty(), confirmedTerm, queriedModern, staticParser,
+        )
     }
     val extractor = try {
         webView.context.assets.open("school-catalog/capture.js").bufferedReader().use { it.readText() }
@@ -437,7 +442,7 @@ internal suspend fun captureSchoolSchedule(
     val result = evaluateWebViewScript(webView, call, isCurrent = ::current)
     if (!current()) return@withContext Result.failure(schoolCaptureError("entry_mismatch"))
     if (result.isBlank()) return@withContext Result.failure(schoolCaptureError("capture_failed"))
-    decodeSchoolScheduleCapture(adapter, startUrl, webView.url.orEmpty(), result, confirmedTerm)
+    decodeSchoolScheduleCapture(adapter, startUrl, webView.url.orEmpty(), result, confirmedTerm, staticParser = staticParser)
 }
 
 /** Android 轮询一次性回执。导航代数变化时立即作废，包括重载同一 URL。 */
@@ -492,6 +497,7 @@ internal fun decodeSchoolScheduleCapture(
     result: String,
     confirmedTerm: String,
     queriedModern: Boolean = false,
+    staticParser: SchoolCatalogParserRef? = null,
 ): Result<SchoolScheduleCapture> = runCatching {
     val target = SchoolCatalogUrls.captureTarget(adapter, startUrl)
         ?: throw schoolCaptureError("entry_mismatch")
@@ -527,6 +533,7 @@ internal fun decodeSchoolScheduleCapture(
             adapter, target, ready.input, SchoolScheduleCapture.Kind.ZHENGFANG_V9, ready.contentTerm, ready.revision,
             reviewKind = ready.reviewKind,
             queriedModern = ready.queriedModern,
+            staticParser = staticParser?.takeIf { it.captureKind == SchoolCatalogCaptureKind.ZHENGFANG_V9 },
         )
     }
     if (envelope.optString("target") != target || envelope.opt("mainFrame") != true) {
@@ -552,6 +559,10 @@ internal fun decodeSchoolScheduleCapture(
     if (PilotCapturePolicy.requiresRecipe(adapter) != (kind == SchoolScheduleCapture.Kind.PILOT_JSON)) {
         throw schoolCaptureError("entry_mismatch")
     }
+    val parser = staticParser?.takeIf {
+        kind == SchoolScheduleCapture.Kind.QIANGZHI_GRID_JSON && it.captureKind == SchoolCatalogCaptureKind.QIANGZHI_GRID_JSON
+    }
+    if (adapter.requiredStaticParser?.let { it != parser } == true) throw schoolCaptureError("script_untrusted")
     val input = envelope.opt("input") as? String ?: throw schoolCaptureError("unrecognized_page")
     if (input.isBlank()) throw schoolCaptureError("no_courses")
     if (input.length > MAX_CAPTURE_CHARS) throw schoolCaptureError("capture_too_large")
@@ -559,7 +570,7 @@ internal fun decodeSchoolScheduleCapture(
         val projected = runCatching { JSONObject(input) }.getOrElse { throw schoolCaptureError("unrecognized_page") }
         if (projected.opt("term") != contentTerm) throw schoolCaptureError("semester_mismatch")
     }
-    SchoolScheduleCapture(adapter, target, input, kind, contentTerm)
+    SchoolScheduleCapture(adapter, target, input, kind, contentTerm, staticParser = parser)
 }
 
 private const val MAX_CAPTURE_CHARS = 250_000

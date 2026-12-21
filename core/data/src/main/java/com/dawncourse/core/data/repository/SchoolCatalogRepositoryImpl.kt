@@ -1,14 +1,24 @@
 package com.dawncourse.core.data.repository
 
+import android.content.Context
+import android.system.Os
+import android.system.OsConstants
+import com.dawncourse.core.data.BuildConfig
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.core.domain.model.SchoolCatalogCaptureKind
+import com.dawncourse.core.domain.model.SchoolCatalogParserRef
 import com.dawncourse.core.domain.model.SchoolCatalogRecipeKind
 import com.dawncourse.core.domain.model.SchoolCatalogRefreshIssue
 import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
+import com.dawncourse.core.domain.model.SchoolCatalogStaticParser
 import com.dawncourse.core.domain.repository.SchoolCatalogRepository
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,21 +40,80 @@ private const val LEGACY_FEED = "directory.json"
 private const val UPSTREAM_FEED = "upstream-v1.json"
 private val MAX_RECIPE_VALIDITY = Duration.ofDays(7)
 
-/** 学校目录优先提供 APK 入口，签名静态快照只能补充非活跃展示项。 */
+/** 目录优先使用 APK 入口，独立签名的脚本目录可额外授权经核验的新入口。 */
 @Singleton
 class SchoolCatalogRepositoryImpl @Inject constructor(
     private val releases: StaticAndroidReleaseRepository,
+    @param:ApplicationContext private val context: Context,
 ) : SchoolCatalogRepository {
+    private val scriptReader by lazy {
+        val scriptKey = BuildConfig.STATIC_ADAPTERS_PUBLIC_KEY.trim()
+            .takeUnless { it == BuildConfig.STATIC_ANDROID_MANIFEST_PUBLIC_KEY.trim() }.orEmpty()
+        val roots = staticMirrorRoots(BuildConfig.STATIC_ANDROID_MIRROR_ROOTS)
+        StaticAdapterScriptReader(
+            codec = StaticAdapterManifestCodec(scriptKey),
+            roots = roots,
+            proofStore = StaticAndroidReleaseStore(context.noBackupFilesDir.resolve("static-adapters-v1.proof"), ::syncAdapterDirectory),
+            directoryStore = StaticAndroidReleaseStore(context.noBackupFilesDir.resolve("static-adapters-v1.bundle"), ::syncAdapterDirectory),
+            refreshGuard = StaticAdapterRefreshGuard(
+                context.noBackupFilesDir.resolve("static-adapters-v1.refresh"), roots.size, ::syncAdapterDirectory,
+            ),
+            parserCache = context.cacheDir.resolve("static-adapter-parsers-v1"),
+            fetch = StaticAndroidTransport()::get,
+        )
+    }
+
     override suspend fun getCatalog(refresh: Boolean): Result<SchoolCatalogSnapshot> = withContext(Dispatchers.IO) {
         try {
-            val state = releases.read(refresh)
-            val visible = projectStaticDirectory(releases.bundledDirectory, state.release?.directory, releases.previewDirectory)
-            Result.success(visible.copy(refreshIssue = state.issue))
+            coroutineScope {
+                val scripts = async {
+                    staticAttempt { scriptReader.read(refresh) }
+                        .getOrElse { StaticAdapterRead(null, SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE) }
+                }
+                val state = releases.read(refresh)
+                val bundled = releases.bundledDirectory
+                val base = projectStaticDirectory(bundled, state.release?.directory, releases.previewDirectory)
+                val adapters = scripts.await()
+                val visible = projectStaticAdapterDirectory(base, bundled, adapters.release)
+                Result.success(visible.copy(refreshIssue = adapters.issue ?: state.issue))
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             Result.failure(IllegalStateException("学校目录不可用"))
         }
+    }
+
+    override suspend fun readStaticParser(
+        adapter: SchoolCatalogAdapter,
+        reference: SchoolCatalogParserRef,
+    ): SchoolCatalogStaticParser? = withContext(Dispatchers.IO) {
+        staticAttempt { scriptReader.readParser(adapter, releases.bundledDirectory, reference) }.getOrNull()
+    }
+
+    override suspend fun staticParserReference(
+        adapter: SchoolCatalogAdapter,
+        kind: SchoolCatalogCaptureKind,
+    ): SchoolCatalogParserRef? = withContext(Dispatchers.IO) {
+        staticAttempt {
+            scriptReader.read().release?.authorizedEntry(adapter, releases.bundledDirectory, kind)?.reference
+        }.getOrNull()
+    }
+}
+
+/** 脚本授权变更需要持久化原子替换后的目录项，打开的描述符仅用于目录同步。 */
+private fun syncAdapterDirectory(directory: File) {
+    val flags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+        OsConstants.O_RDONLY or OsConstants.O_CLOEXEC
+    } else {
+        OsConstants.O_RDONLY
+    }
+    val descriptor = Os.open(directory.absolutePath, flags, 0)
+    try {
+        if (!OsConstants.S_ISDIR(Os.fstat(descriptor).st_mode)) throw IOException("脚本授权缓存的父路径不是目录")
+        Os.fsync(descriptor)
+    } finally {
+        Os.close(descriptor)
     }
 }
 

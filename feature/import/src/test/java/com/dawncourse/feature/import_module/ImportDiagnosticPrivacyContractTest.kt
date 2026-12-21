@@ -53,7 +53,7 @@ class ImportDiagnosticPrivacyContractTest {
         assertTrue(confirmation.contains("R.string.import_zhengfang_v9_mobile_review_body"))
         assertTrue(confirmation.contains("if (mobileReview) R.string.import_zhengfang_v9_mobile_review_action"))
         val schoolRead = screen.substringAfter("val extraction = requestedExtraction").substringBefore("if (active && showGenericFallback)")
-        val verifyAdapter = schoolRead.indexOf("viewModel.verifySchoolCapture(schoolAdapter)")
+        val verifyAdapter = schoolRead.indexOf("viewModel.verifySchoolCapture(schoolAdapter, stillOnPage)")
         assertTrue(verifyAdapter >= 0 && schoolRead.indexOf("captureSchoolSchedule(") > verifyAdapter)
         assertTrue(schoolRead.contains("extraction.document, PendingZhengfangReview.School(capture, confirmed)"))
         assertTrue(screen.contains("viewModel.parseSelectedSchool(capture, confirmedTerm, isCurrent)"))

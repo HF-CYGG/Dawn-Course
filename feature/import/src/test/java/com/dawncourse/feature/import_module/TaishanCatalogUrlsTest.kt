@@ -1,12 +1,18 @@
 package com.dawncourse.feature.import_module
 
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.core.domain.model.SchoolCatalogCaptureKind
 import com.dawncourse.core.domain.model.SchoolCatalogMode
+import com.dawncourse.core.domain.model.SchoolCatalogParserRef
+import com.dawncourse.core.domain.model.SchoolCatalogStaticParser
 import com.dawncourse.core.domain.model.SchoolCatalogStatus
 import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
 import com.dawncourse.feature.import_module.catalog.SchoolScheduleCapture
 import com.dawncourse.feature.import_module.catalog.ZhengfangReviewKind
+import com.dawncourse.feature.import_module.catalog.parseSchoolCapture
+import com.dawncourse.feature.import_module.catalog.readCatalogCourses
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -79,6 +85,35 @@ class TaishanCatalogUrlsTest {
             assertTrue(strict.requiresVisibleRecheck)
             assertFalse(desktop.matchesVisibleResult(strict))
         }
+    }
+
+    @Test
+    fun `泰山签名附件使用已复核的 KB 列表并保留随包回退`() = runBlocking {
+        val adapter = bundledAdapter()
+        val url = "https://jw.tskjxy.edu.cn/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html"
+        val term = "2026-2027-1"
+        val ref = SchoolCatalogParserRef(17, "b".repeat(64), SchoolCatalogCaptureKind.ZHENGFANG_V9)
+        val receipt = desktopReceipt(url, term)
+        val capture = decodeSchoolScheduleCapture(adapter, url, url, receipt.toString(), term, staticParser = ref).getOrThrow()
+        assertTrue(capture.requiresVisibleRecheck)
+        assertEquals(ZhengfangReviewKind.DESKTOP, capture.reviewKind)
+        val courses = readCatalogCourses("""[{"name":"泰山合成课","day":3,"weeks":[1],"sections":[1]}]""")
+        val remote = parseSchoolCapture(
+            capture,
+            findParser = {
+                assertEquals(ref, it)
+                SchoolCatalogStaticParser(ref, "function scheduleHtmlParser(input) {}")
+            },
+            runParser = {
+                assertEquals("示例课", JSONObject(capture.input).getJSONArray("kbList").getJSONObject(0).getString("kcmc"))
+                courses
+            },
+            runLocal = { error("应先尝试当前已绑定的附件") },
+        )
+        assertEquals(ref, remote.staticParser)
+        val fallback = parseSchoolCapture(capture, { null }, { error("撤下后不可执行") }, { courses })
+        assertEquals(courses, fallback.courses)
+        assertNull(fallback.staticParser)
     }
 
     @Test

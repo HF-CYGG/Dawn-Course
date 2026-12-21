@@ -88,7 +88,7 @@ internal class StaticAndroidReleaseReader(
             val attempt = staticAttempt {
                 if (previous != null) requireForwardApkFloor(previous.manifest, manifest)
                 val orderedRoots = (mirrors.map { it.root } + roots).distinct()
-                val objects = manifest.resources.map { descriptor -> fetchObject(descriptor, orderedRoots) }
+                val objects = manifest.resources.map { descriptor -> fetchStaticObject(descriptor, orderedRoots, fetch) }
                 val decoded = decodeStaticResources(manifest, objects)
                 require(decoded.isCurrent(clock.instant()))
                 verifyRelease(decoded)
@@ -105,19 +105,6 @@ internal class StaticAndroidReleaseReader(
             if (attempt.exceptionOrNull() is IOException) issue = SchoolCatalogRefreshIssue.NETWORK
         }
         return issue
-    }
-
-    private suspend fun fetchObject(descriptor: StaticAndroidObject, roots: List<HttpUrl>): ByteArray {
-        var lastFailure: Exception? = null
-        for (root in roots) {
-            val attempt = staticAttempt {
-                val url = requireNotNull(root.resolve(descriptor.path))
-                fetch(url, descriptor.size).also(descriptor::verify)
-            }
-            attempt.getOrNull()?.let { return it }
-            lastFailure = attempt.exceptionOrNull() as? Exception
-        }
-        throw lastFailure ?: IOException("静态对象不可用")
     }
 
     private data class Candidate(val root: HttpUrl, val envelope: ByteArray, val manifest: StaticAndroidManifest)
@@ -144,10 +131,28 @@ private fun requireForwardResources(previous: StaticAndroidRelease, next: Static
 }
 
 /** 失败的镜像可以跳过，协程取消总会传递到调用者。 */
-private inline fun <T> staticAttempt(block: () -> T): Result<T> = try {
+internal inline fun <T> staticAttempt(block: () -> T): Result<T> = try {
     Result.success(block())
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (failure: Exception) {
     Result.failure(failure)
+}
+
+/** 只按签名给出的内容地址请求对象，损坏的镜像可由其他镜像补齐。 */
+internal suspend fun fetchStaticObject(
+    descriptor: StaticAndroidObject,
+    roots: List<HttpUrl>,
+    fetch: suspend (HttpUrl, Int) -> ByteArray,
+): ByteArray {
+    var lastFailure: Exception? = null
+    for (root in roots) {
+        val attempt = staticAttempt {
+            val url = requireNotNull(root.resolve(descriptor.path))
+            fetch(url, descriptor.size).also(descriptor::verify)
+        }
+        attempt.getOrNull()?.let { return it }
+        lastFailure = attempt.exceptionOrNull() as? Exception
+    }
+    throw lastFailure ?: IOException("静态对象不可用")
 }

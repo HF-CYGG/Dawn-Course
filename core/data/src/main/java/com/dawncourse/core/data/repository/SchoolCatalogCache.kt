@@ -146,7 +146,7 @@ internal fun SchoolCatalogSnapshot.withInactiveCugFixtures() = copy(adapters = a
 internal fun SchoolCatalogAdapter.displayOnly(status: SchoolCatalogStatus) = copy(
     status = status, loginUrl = null, loginOrigins = emptyList(), captureOrigins = emptyList(),
     capturePathPrefixes = emptyList(), scriptPin = null, scriptSchoolId = null, captureRecipe = null,
-    parserCheckedOn = null, parserScope = null, supports = emptyList(),
+    parserCheckedOn = null, parserScope = null, supports = emptyList(), requiredStaticParser = null,
 )
 
 /** 损坏时保留可信前缀和包内文件入口，所有 Web 入口等待新的签名全量。 */

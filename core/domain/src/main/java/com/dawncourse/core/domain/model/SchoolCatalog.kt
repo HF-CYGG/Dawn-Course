@@ -14,6 +14,26 @@ enum class SchoolCatalogRefreshIssue { NETWORK, INVALID_SIGNATURE, INVALID_UPDAT
 /** 受信目录绑定的不可变学校脚本版本和正文摘要。 */
 data class SchoolCatalogScriptPin(val scriptKey: String, val releaseId: String, val sha256: String)
 
+/** APK 产出的课表正文投影，供静态签名解析器消费。 */
+enum class SchoolCatalogCaptureKind(val wire: String, val provider: String) {
+    /** 强智服务返回的网格正文，学期已与同一响应核对。 */
+    QIANGZHI_GRID_JSON("qiangzhi_grid_json", "QIANGZHI"),
+    /** 泰山正方个人课表回执，保留学期与页面复核。 */
+    ZHENGFANG_V9("zhengfang_v9", "ZF"),
+}
+
+/**
+ * 静态签名清单中的解析器引用，独立于旧脚本发布 pin。
+ *
+ * @property revision 签名清单修订，用于阻止跨快照使用。
+ * @property sha256 完整脚本对象的摘要。
+ * @property captureKind APK 必须提供的课表输入种类。
+ */
+data class SchoolCatalogParserRef(val revision: Long, val sha256: String, val captureKind: SchoolCatalogCaptureKind)
+
+/** 已核验身份、摘要和运行版本的本地解析脚本。 */
+data class SchoolCatalogStaticParser(val reference: SchoolCatalogParserRef, val source: String)
+
 /** APK 支持的课表请求契约。Wire 名称独立于枚举常量。 */
 enum class SchoolCatalogRecipeKind(val wire: String) {
     CUG_UNDERGRAD("cug-undergrad"),
@@ -62,6 +82,8 @@ data class SchoolCatalogAdapter(
     val sourceMaintainer: String? = null,
     /** 完全相同产物的其他受认可出处，仅用于展示。 */
     val sourceRepositories: List<String> = emptyList(),
+    /** 仅签名静态目录启用的新入口携带此引用，失效时整个入口停止导入。 */
+    val requiredStaticParser: SchoolCatalogParserRef? = null,
 )
 
 /** 最新可用目录。过期、离线及更新异常通过状态呈现，调用方可继续显示已有条目。 */

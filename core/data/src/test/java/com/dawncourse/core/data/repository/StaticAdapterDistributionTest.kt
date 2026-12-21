@@ -1,0 +1,460 @@
+package com.dawncourse.core.data.repository
+
+import com.dawncourse.core.domain.model.SchoolCatalogCaptureKind
+import com.dawncourse.core.domain.model.SchoolCatalogRefreshIssue
+import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
+import com.dawncourse.core.domain.model.SchoolCatalogSource
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.Signature
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.Base64
+
+class StaticAdapterDistributionTest {
+    @get:Rule val files = TemporaryFolder()
+
+    @Test
+    fun `新校只在当前同校同校区同修订下取得网格解析器`() = runBlocking {
+        val release = publication(11)
+        val reader = reader { url, _ -> release.response(url) }
+        val committed = requireNotNull(reader.read(refresh = true).release)
+        val catalog = projectStaticAdapterDirectory(emptyCatalog, emptyCatalog, committed)
+        val adapter = catalog.adapters.single()
+        val ref = requireNotNull(adapter.requiredStaticParser)
+        assertEquals(SchoolCatalogCaptureKind.QIANGZHI_GRID_JSON, ref.captureKind)
+        assertEquals(source, reader.readParser(adapter, emptyCatalog, ref)?.source)
+        assertNull(reader.readParser(adapter.copy(campus = "另一校区"), emptyCatalog, ref))
+        assertNull(reader.readParser(adapter.copy(schoolId = "another-school"), emptyCatalog, ref))
+        assertNull(reader.readParser(adapter, emptyCatalog, ref.copy(revision = 10)))
+
+        val offline = reader { _, _ -> throw IOException("测试设备离线") }
+        assertNotNull(offline.read().release)
+        assertEquals(source, offline.readParser(adapter, emptyCatalog, ref)?.source)
+        assertNull(reader(clock = Clock.fixed(issued.plusSeconds(3600), ZoneOffset.UTC)) { _, _ ->
+            throw IOException("测试设备离线")
+        }.read().release)
+    }
+
+    @Test
+    fun `随包附件必须匹配身份和边界且不能为已有学校增开入口`() = runBlocking {
+        val row = adapter(host = "local.example.edu").apply {
+            addProperty("provider", "qiangzhi")
+            addProperty("campus", "甲校区")
+            add("loginOrigins", strings("https://local.example.edu", "https://sso.example.edu"))
+            add("captureOrigins", strings("https://local.example.edu", "https://schedule.example.edu"))
+            add("capturePathPrefixes", strings("/classes", "/timetable"))
+        }
+        val local = staticDirectoryCodec.decodeBundled(directory(1, row, null).bytes())
+        val matching = row.deepCopy().apply {
+            addProperty("provider", "QIANGZHI")
+            add("loginOrigins", strings("https://sso.example.edu", "https://local.example.edu"))
+            add("captureOrigins", strings("https://schedule.example.edu", "https://local.example.edu"))
+            add("capturePathPrefixes", strings("/timetable", "/classes"))
+        }
+        val remote = publication(12, row = matching)
+        val reader = reader { url, _ -> remote.response(url) }
+        val committed = requireNotNull(reader.read(refresh = true).release)
+        val projected = projectStaticAdapterDirectory(local, local, committed)
+        assertEquals(local.adapters, projected.adapters)
+        val bundled = projected.adapters.single()
+        val kind = SchoolCatalogCaptureKind.QIANGZHI_GRID_JSON
+        val ref = requireNotNull(committed.authorizedEntry(bundled, local, kind)).reference
+        assertEquals(source, reader.readParser(bundled, local, ref)?.source)
+        assertNull(reader.readParser(bundled.copy(loginUrl = "https://other.example.edu/login"), local, ref))
+
+        val conflicts: List<JsonObject.() -> Unit> = listOf(
+            { addProperty("studentType", "graduate") },
+            { addProperty("campus", "乙校区") },
+            { addProperty("schoolId", "another-school") },
+            { addProperty("loginUrl", "https://local.example.edu/other") },
+            { add("loginOrigins", strings("https://local.example.edu", "https://other-sso.example.edu")) },
+            { add("captureOrigins", strings("https://local.example.edu", "https://other.example.edu")) },
+            { add("capturePathPrefixes", strings("/classes/", "/timetable")) },
+        )
+        for ((index, mutate) in conflicts.withIndex()) {
+            val altered = publication(12, row = matching.deepCopy().apply(mutate))
+            val changed = requireNotNull(reader("changed-$index") { url, _ -> altered.response(url) }.read(refresh = true).release)
+            assertNull(changed.authorizedEntry(bundled, local, kind))
+            assertEquals(local.adapters, projectStaticAdapterDirectory(local, local, changed).adapters)
+        }
+
+        val secondEntry = publication(12, row = adapter().apply { addProperty("id", "fixture-other-campus") })
+        val second = requireNotNull(reader("same-school") { url, _ -> secondEntry.response(url) }.read(refresh = true).release)
+        assertEquals(local.adapters, projectStaticAdapterDirectory(local, local, second).adapters)
+        val newSchool = projectStaticAdapterDirectory(emptyCatalog, emptyCatalog, second).adapters.single()
+        assertNull(second.authorizedEntry(newSchool, local, kind))
+
+        val broad = publication(12, row = adapter().apply {
+            add("capturePathPrefixes", strings("/"))
+        })
+        val wide = requireNotNull(reader("wide") { url, _ -> broad.response(url) }.read(refresh = true).release)
+        assertTrue(projectStaticAdapterDirectory(emptyCatalog, emptyCatalog, wide).adapters.isEmpty())
+    }
+
+    @Test
+    fun `更高签名目录不可读时立即停止旧授权且冷启和旧镜像均无法回退`() = runBlocking {
+        val first = publication(21)
+        val withdrawal = publication(22, row = null)
+        var mirror = first
+        var missingDirectory = false
+        fun startDevice() = reader { url, _ ->
+            if (missingDirectory && url.pathSegments.last() != STATIC_ADAPTERS_MANIFEST) throw IOException("对象尚未同步")
+            mirror.response(url)
+        }
+        val device = startDevice()
+        val start = requireNotNull(device.read(refresh = true).release)
+        val adapter = projectStaticAdapterDirectory(emptyCatalog, emptyCatalog, start).adapters.single()
+        val ref = requireNotNull(adapter.requiredStaticParser)
+        assertNotNull(device.readParser(adapter, emptyCatalog, ref))
+
+        mirror = withdrawal
+        missingDirectory = true
+        assertNull(device.read(refresh = true).release)
+        assertNull(device.readParser(adapter, emptyCatalog, ref))
+        assertNull(startDevice().read().release)
+
+        missingDirectory = false
+        mirror = first
+        assertNull(startDevice().read(refresh = true).release)
+        mirror = withdrawal
+        val committed = requireNotNull(startDevice().read(refresh = true).release)
+        assertEquals(22L, committed.manifest.window.revision)
+        assertTrue(committed.entries.isEmpty())
+        assertNull(startDevice().readParser(adapter, emptyCatalog, ref))
+    }
+
+    @Test
+    fun `更高签名凭据提交失败仍由刷新证据阻止重启回退`() = runBlocking {
+        val first = publication(41)
+        val withdrawal = publication(42, row = null)
+        var mirror = first
+        assertEquals(41L, reader { url, _ -> mirror.response(url) }.read(refresh = true).release?.manifest?.window?.revision)
+
+        mirror = withdrawal
+        val failing = reader(failProof = true) { url, _ -> mirror.response(url) }
+        val blocked = failing.read(refresh = true)
+        assertEquals(SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE, blocked.issue)
+        assertNull(blocked.release)
+        assertEquals(41L, proofStore("main").read(codec::decode, { emptyList() }) { manifest, _ -> manifest.window.revision })
+        mirror = first
+        val rebooted = reader { url, _ -> mirror.response(url) }
+        assertNull(rebooted.read().release)
+        assertNull(rebooted.read(refresh = true).release)
+        mirror = withdrawal
+        val recovered = requireNotNull(rebooted.read(refresh = true).release)
+        assertEquals(42L, recovered.manifest.window.revision)
+        assertTrue(recovered.entries.isEmpty())
+    }
+
+    @Test
+    fun `刷新标记无法写入时停止网络且刷新中断后旧镜像无法解锁`() = runBlocking {
+        var calls = 0
+        val unwritable = reader("unwritable-guard") { _, _ ->
+            calls++
+            throw IOException("不应请求")
+        }
+        assertNull(unwritable.read().release)
+        assertTrue(files.root.resolve("unwritable-guard.refresh").mkdir())
+        assertNull(unwritable.read(refresh = true).release)
+        assertEquals(0, calls)
+
+        val first = publication(51)
+        assertNotNull(reader { url, _ -> first.response(url) }.read(refresh = true).release)
+        val interruption = reader { _, _ -> throw CancellationException("合成进程中断") }
+        val refresh = launch { interruption.read(refresh = true) }
+        refresh.join()
+        assertTrue(refresh.isCancelled)
+        val restarted = reader { url, _ -> first.response(url) }
+        assertNull(restarted.read().release)
+        assertNull(restarted.read(refresh = true).release)
+        val newer = publication(52)
+        assertNotNull(reader { url, _ -> newer.response(url) }.read(refresh = true).release)
+    }
+
+    @Test
+    fun `刷新标记目录先同步再联网且清除前先同步新凭据目录`() = runBlocking {
+        val release = publication(56)
+        val events = mutableListOf<String>()
+        val guard = StaticAdapterRefreshGuard(files.root.resolve("main.refresh"), 1) {}
+        val device = reader(syncParent = { file, parent ->
+            assertEquals(files.root.canonicalFile, parent.canonicalFile)
+            when (file) {
+                "guard" -> events += "guard:${guard.read()?.envelopes?.size ?: "clear"}"
+                "proof" -> {
+                    assertEquals(1, guard.read()?.envelopes?.size)
+                    assertEquals(56L, proofStore("main").read(codec::decode, { emptyList() }) { manifest, _ -> manifest.window.revision })
+                    events += "proof"
+                }
+                "directory" -> {
+                    assertTrue(files.root.resolve("main.bundle").isFile)
+                    events += "directory"
+                }
+            }
+        }) { url, _ ->
+            events += if (url.pathSegments.last() == STATIC_ADAPTERS_MANIFEST) "manifest" else "object"
+            release.response(url)
+        }
+        assertNotNull(device.read(refresh = true).release)
+        assertEquals(listOf("guard:0", "manifest", "guard:1", "proof", "guard:clear", "object", "directory"), events)
+    }
+
+    @Test
+    fun `目录同步失败停止刷新且凭据同步失败保留待处理证据`() = runBlocking {
+        val first = publication(57)
+        val newer = publication(58, row = null)
+        assertNotNull(reader { url, _ -> first.response(url) }.read(refresh = true).release)
+
+        var calls = 0
+        val guardFailure = reader(syncParent = { file, _ ->
+            if (file == "guard") throw IOException("合成标记目录同步失败")
+        }) { url, _ ->
+            calls++
+            newer.response(url)
+        }
+        assertNotNull(guardFailure.read().release)
+        val blocked = guardFailure.read(refresh = true)
+        assertEquals(SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE, blocked.issue)
+        assertNull(blocked.release)
+        assertEquals(0, calls)
+
+        val proofFailure = reader(syncParent = { file, _ ->
+            if (file == "proof") throw IOException("合成凭据目录同步失败")
+        }) { url, _ -> newer.response(url) }
+        val uncommitted = proofFailure.read(refresh = true)
+        assertEquals(SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE, uncommitted.issue)
+        assertNull(uncommitted.release)
+        assertEquals(1, StaticAdapterRefreshGuard(files.root.resolve("main.refresh"), 1) {}.read()?.envelopes?.size)
+
+        val restarted = reader { url, _ -> first.response(url) }
+        assertNull(restarted.read().release)
+        assertNull(restarted.read(refresh = true).release)
+    }
+
+    @Test
+    fun `同一更高修订的签名分歧跨重启保留且仅更高发布解除`() = runBlocking {
+        val first = publication(61)
+        val next = publication(62)
+        val conflict = publication(62, row = null)
+        val recovery = publication(63, row = null)
+        val mirrors = listOf(root, root.newBuilder().host("other-mirror.example").build())
+        var primary = first
+        var secondary = first
+        fun device() = reader(roots = mirrors) { url, _ ->
+            (if (url.host == root.host) primary else secondary).response(url)
+        }
+        val reader = device()
+        assertNotNull(reader.read(refresh = true).release)
+        primary = next
+        secondary = conflict
+        assertNull(reader.read(refresh = true).release)
+        assertNull(device().read().release)
+        primary = first
+        secondary = first
+        assertNull(device().read(refresh = true).release)
+        primary = next
+        secondary = next
+        assertNull(device().read(refresh = true).release)
+        primary = recovery
+        secondary = recovery
+        val recovered = requireNotNull(device().read(refresh = true).release)
+        assertEquals(63L, recovered.manifest.window.revision)
+        assertTrue(recovered.entries.isEmpty())
+    }
+
+    @Test
+    fun `脚本对象拒绝换校换适配器换捕获形态协议升级和无效源文本`() = runBlocking {
+        val changes: List<JsonObject.() -> Unit> = listOf(
+            { addProperty("schoolId", "another-school") },
+            { addProperty("adapterId", "another-campus") },
+            { addProperty("captureKind", "zhengfang_v9") },
+            { addProperty("provider", "ZF") },
+            { addProperty("parserApiVersion", 2) },
+            { addProperty("runnerContractVersion", 2) },
+            { addProperty("source", "\uFEFF$source") },
+            { addProperty("source", "$source\u0000") },
+        )
+        for ((index, change) in changes.withIndex()) {
+            val release = publication(31, parser = parserObject().apply(change))
+            val device = reader("bad-parser-$index") { url, _ -> release.response(url) }
+            val committed = requireNotNull(device.read(refresh = true).release)
+            val adapter = projectStaticAdapterDirectory(emptyCatalog, emptyCatalog, committed).adapters.single()
+            assertNull(device.readParser(adapter, emptyCatalog, requireNotNull(adapter.requiredStaticParser)))
+        }
+        val legacy = publication(31, row = adapter().apply { add("captureRecipe", JsonObject()) })
+        assertNull(reader("bad-directory") { url, _ -> legacy.response(url) }.read(refresh = true).release)
+
+        val unrelatedSigner = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val wrongTrust = StaticAdapterManifestCodec(Base64.getEncoder().encodeToString(unrelatedSigner.public.encoded))
+        val signed = publication(31)
+        assertNull(reader("wrong-key", codec = wrongTrust) { url, _ -> signed.response(url) }.read(refresh = true).release)
+    }
+
+    /** 用生产读取器验证适配仓发布 CLI 生成的原始清单、目录和强智脚本对象。 */
+    @Test
+    fun `读取适配仓 CLI demo 的脚本签名产物`() = runBlocking {
+        val directory = System.getenv("DAWN_STATIC_ADAPTERS_FIXTURE_DIR")
+        val publicKeyFile = System.getenv("DAWN_STATIC_ADAPTERS_FIXTURE_PUBLIC_KEY_FILE")
+        assumeTrue(directory != null || publicKeyFile != null)
+        val output = File(requireNotNull(directory))
+        val spki = File(requireNotNull(publicKeyFile)).readText().trim()
+        val codec = StaticAdapterManifestCodec(spki)
+        val manifest = codec.decode(output.resolve(STATIC_ADAPTERS_MANIFEST).readBytes())
+        val device = reader("publisher-demo", codec, Clock.fixed(manifest.window.issuedAt, ZoneOffset.UTC)) { url, limit ->
+            val path = url.encodedPath.removePrefix(root.encodedPath)
+            output.resolve(path).inputStream().use { it.readCatalogBytes(limit) }
+        }
+        val release = requireNotNull(device.read(refresh = true).release)
+        assertEquals(manifest.window.revision, release.directory.revision)
+        val catalog = projectStaticAdapterDirectory(emptyCatalog, emptyCatalog, release)
+        val adapter = catalog.adapters.single()
+        assertEquals("demo-web", adapter.id)
+        assertEquals("demo-school", adapter.schoolId)
+        val ref = requireNotNull(adapter.requiredStaticParser)
+        assertEquals(SchoolCatalogCaptureKind.QIANGZHI_GRID_JSON, ref.captureKind)
+        assertNotNull(device.readParser(adapter, emptyCatalog, ref))
+    }
+
+    private fun reader(
+        label: String = "main",
+        codec: StaticAdapterManifestCodec = Companion.codec,
+        clock: Clock = Clock.fixed(issued, ZoneOffset.UTC),
+        roots: List<HttpUrl> = listOf(root),
+        failProof: Boolean = false,
+        syncParent: (String, File) -> Unit = { _, _ -> },
+        fetch: suspend (HttpUrl, Int) -> ByteArray,
+    ): StaticAdapterScriptReader {
+        val proof = StaticAndroidReleaseStore(files.root.resolve("$label.proof")) { syncParent("proof", it) }
+        val directory = StaticAndroidReleaseStore(files.root.resolve("$label.bundle")) { syncParent("directory", it) }
+        val guard = StaticAdapterRefreshGuard(files.root.resolve("$label.refresh"), roots.size) { syncParent("guard", it) }
+        return StaticAdapterScriptReader(
+            codec, roots, proof, directory, guard, files.root.resolve("$label-parsers"), fetch, clock,
+            writeProof = { envelope ->
+                if (failProof) throw IOException("合成写入失败")
+                proof.write(envelope, emptyList())
+            },
+        )
+    }
+
+    private fun proofStore(label: String) = StaticAndroidReleaseStore(files.root.resolve("$label.proof"))
+
+    private fun publication(revision: Int, row: JsonObject? = adapter(), parser: JsonObject = parserObject()): Publication {
+        val script = parser.bytes()
+        val scriptDescriptor = descriptor(script).apply {
+            addProperty("adapterId", row?.staticString("id") ?: "fixture-web")
+            addProperty("captureKind", "qiangzhi_grid_json")
+        }
+        val directory = directory(revision, row, scriptDescriptor.takeIf { row != null }).bytes()
+        val directoryDescriptor = descriptor(directory)
+        val root = JsonObject().apply {
+            addProperty("schemaVersion", 1)
+            addProperty("channel", "school-adapters")
+            addProperty("revision", revision)
+            addProperty("issuedAt", issued.epochSecond)
+            addProperty("expiresAt", issued.plusSeconds(3600).epochSecond)
+            add("resources", JsonObject().apply { add("directory", directoryDescriptor) })
+        }
+        val payload = root.bytes()
+        val signature = Signature.getInstance("SHA256withRSA").run {
+            initSign(keys.private)
+            update(payload)
+            sign()
+        }
+        val encoder = Base64.getEncoder()
+        val envelope = JsonObject().apply {
+            addProperty("payload", encoder.encodeToString(payload))
+            addProperty("signature", encoder.encodeToString(signature))
+        }.bytes()
+        return Publication(mapOf(
+            STATIC_ADAPTERS_MANIFEST to envelope,
+            directoryDescriptor.staticString("path") to directory,
+            scriptDescriptor.staticString("path") to script,
+        ))
+    }
+
+    private data class Publication(val files: Map<String, ByteArray>) {
+        fun response(url: HttpUrl): ByteArray = files[url.encodedPath.removePrefix(root.encodedPath)] ?: throw IOException()
+    }
+
+    private companion object {
+        val keys = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val codec = StaticAdapterManifestCodec(Base64.getEncoder().encodeToString(keys.public.encoded))
+        val root = requireNotNull(parseStaticAndroidUrl("https://mirror.example/candidate-static/"))
+        val issued = Instant.parse("2030-01-01T00:00:00Z")
+        val emptyCatalog = SchoolCatalogSnapshot(
+            2, 1, emptyList(), emptyList(), SchoolCatalogSource.BUNDLED,
+        )
+        const val source = "function scheduleHtmlParser(input) { return JSON.parse(input).data.map(cell => " +
+            "({name: cell.text, day: cell.col, weeks: [1], sections: [cell.row]})); }"
+
+        fun adapter(host: String = "fixture.example.edu") = JsonObject().apply {
+            addProperty("id", "fixture-web")
+            addProperty("schoolId", "fixture-school")
+            addProperty("name", "合成入口")
+            addProperty("studentType", "undergraduate")
+            addProperty("mode", "web")
+            addProperty("status", "trial")
+            addProperty("provider", "QIANGZHI")
+            addProperty("loginUrl", "https://$host/login")
+            add("loginOrigins", strings("https://$host"))
+            add("captureOrigins", strings("https://$host"))
+            add("capturePathPrefixes", strings("/classes"))
+            addProperty("evidenceUrl", "https://$host/help")
+            addProperty("entryCheckedOn", "2029-12-31")
+        }
+
+        fun directory(revision: Int, adapter: JsonObject?, parserObject: JsonObject?) = JsonObject().apply {
+            addProperty("version", 2)
+            addProperty("revision", revision)
+            add("schools", JsonArray().apply {
+                if (adapter != null) add(JsonObject().apply {
+                    addProperty("id", adapter.staticString("schoolId"))
+                    addProperty("name", "合成学校")
+                    add("aliases", JsonArray())
+                })
+            })
+            add("adapters", JsonArray().apply { if (adapter != null) add(adapter) })
+            if (parserObject != null || adapter == null) {
+                add("parserObjects", JsonArray().apply { if (parserObject != null) add(parserObject) })
+            }
+        }
+
+        fun parserObject() = JsonObject().apply {
+            addProperty("schemaVersion", 1)
+            addProperty("adapterId", "fixture-web")
+            addProperty("schoolId", "fixture-school")
+            addProperty("provider", "QIANGZHI")
+            addProperty("captureKind", "qiangzhi_grid_json")
+            addProperty("parserApiVersion", 1)
+            addProperty("runnerContractVersion", 1)
+            addProperty("source", source)
+        }
+
+        fun descriptor(bytes: ByteArray) = JsonObject().apply {
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            addProperty("path", "objects/$digest.json")
+            addProperty("size", bytes.size)
+            addProperty("sha256", digest)
+        }
+
+        fun JsonObject.bytes() = toString().toByteArray(Charsets.UTF_8)
+        fun strings(vararg values: String) = JsonArray().apply { values.forEach { add(it) } }
+    }
+}

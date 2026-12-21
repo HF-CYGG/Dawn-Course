@@ -5,10 +5,15 @@ import com.dawncourse.core.domain.model.MAX_COURSES
 import com.dawncourse.core.domain.model.MAX_SECTIONS
 import com.dawncourse.core.domain.model.MAX_WEEKS
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.core.domain.model.SchoolCatalogCaptureKind
+import com.dawncourse.core.domain.model.SchoolCatalogParserRef
+import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
+import com.dawncourse.core.domain.model.SchoolCatalogStaticParser
 import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.repository.SchoolCatalogRepository
 import com.dawncourse.core.domain.repository.SchoolAdapterRuleRepository
+import com.dawncourse.feature.import_module.authorizesSchoolAdapter
 import com.dawncourse.feature.import_module.engine.ParserSelectionPolicy
 import com.dawncourse.feature.import_module.engine.QiangZhiApiEngine
 import com.dawncourse.feature.import_module.engine.ScriptEngine
@@ -27,15 +32,20 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import javax.inject.Inject
 
+/** 已成功读取当前目录，原有远程会话授权已撤回、过期或替换。 */
+internal class SchoolAdapterAuthorizationLost(val latest: SchoolCatalogSnapshot) : RuntimeException()
+
 /** 课程和有证据的附加设置一同进入现有预览草稿。 */
 internal data class SchoolCatalogPreview(
     val courses: List<ParsedCourse>,
     val sectionTimes: List<SectionTime> = emptyList(),
     val semesterStartDate: LocalDate? = null,
     val totalWeeks: Int? = null,
+    /** 远程解析结果进入预览之前仍须复核此对象和修订。 */
+    val staticParser: SchoolCatalogParserRef? = null,
 )
 
-/** 所选学校的捕获只执行随包解析器。 */
+/** 所选学校的捕获在本地解析，符合同一目录授权时可执行静态签名脚本。 */
 class SchoolCatalogParser @Inject constructor(
     @ApplicationContext private val context: Context,
     private val catalogRepository: SchoolCatalogRepository,
@@ -46,9 +56,11 @@ class SchoolCatalogParser @Inject constructor(
     internal suspend fun parse(
         adapter: SchoolCatalogAdapter,
         capture: SchoolScheduleCapture,
+        isCurrent: suspend () -> Boolean,
     ): Result<SchoolCatalogPreview> = withContext(Dispatchers.IO) {
         try {
             verifyCurrentAdapter(adapter, capture)
+            if (!isCurrent()) throw schoolCaptureError("entry_mismatch")
             if (capture.kind == SchoolScheduleCapture.Kind.ZHENGFANG_V9 && !adapter.allowsTaishanZhengfangCapture()) {
                 throw schoolCaptureError("entry_mismatch")
             }
@@ -56,22 +68,29 @@ class SchoolCatalogParser @Inject constructor(
             if (PilotCapturePolicy.requiresRecipe(adapter) || capture.kind == SchoolScheduleCapture.Kind.PILOT_JSON) {
                 throw schoolCaptureError("script_untrusted")
             }
-            val courses = if (capture.kind == SchoolScheduleCapture.Kind.QIANGZHI_GRID_JSON) {
-                qiangZhi.parseJson(capture.input)
-            } else if (adapter.catalogProvider() == "QIANGZHI" && capture.input.contains("class=\"kbcontent\"")
-            ) {
-                qiangZhi.parseHtmlWithJsoup(capture.input).ifEmpty { parseBuiltIn(adapter, capture) }
-            } else {
-                parseBuiltIn(adapter, capture)
-            }
+            val parsed = parseSchoolCapture(
+                capture = capture,
+                findParser = { reference -> catalogRepository.readStaticParser(adapter, reference) },
+                runParser = { parser -> parseStatic(adapter, capture, parser, isCurrent) },
+                runLocal = {
+                    if (!isCurrent()) throw schoolCaptureError("entry_mismatch")
+                    parseLocal(adapter, capture)
+                },
+            )
             verifyCurrentAdapter(adapter, capture)
-            val reviewCourses = applyTeacherLocationRule(courses, rules.shouldSwapTeacherAndLocation(adapter.id))
+            val reviewCourses = applyTeacherLocationRule(parsed.courses, rules.shouldSwapTeacherAndLocation(adapter.id))
             validatedPreview(reviewCourses)
-            Result.success(SchoolCatalogPreview(reviewCourses.distinct()))
+            verifyCurrentPreview(adapter, parsed.staticParser)
+            Result.success(parsed.copy(courses = reviewCourses.distinct()))
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (revoked: SchoolAdapterAuthorizationLost) {
+            Result.failure(revoked)
         } catch (error: SchoolCatalogImportException) {
-            Result.failure(error)
+            val latest = if (error.errorCode == "script_untrusted" && adapter.requiredStaticParser != null) {
+                catalogRepository.getCatalog().getOrNull()
+            } else null
+            Result.failure(latest?.remoteAuthorizationLoss(adapter) ?: error)
         } catch (_: Exception) {
             Result.failure(schoolCaptureError("no_courses"))
         }
@@ -80,8 +99,34 @@ class SchoolCatalogParser @Inject constructor(
     /** 采集前和脚本执行前后使用同一个有效目录，过期、撤回或变更后拒绝继续。 */
     internal suspend fun verifyCurrentAdapter(adapter: SchoolCatalogAdapter) {
         val snapshot = catalogRepository.getCatalog().getOrNull() ?: throw schoolCaptureError("entry_mismatch")
+        snapshot.remoteAuthorizationLoss(adapter)?.let { throw it }
         if (snapshot.adapters.firstOrNull { it.id == adapter.id } != adapter) throw schoolCaptureError("entry_mismatch")
         if (PilotCapturePolicy.requiresRecipe(adapter)) throw schoolCaptureError("script_untrusted")
+    }
+
+    /** 采集前绑定当前修订，脚本对象在读取到对应课表正文后才请求。 */
+    internal suspend fun bindCurrentParser(adapter: SchoolCatalogAdapter): SchoolCatalogParserRef? {
+        verifyCurrentAdapter(adapter)
+        val kind = when {
+            adapter.allowsTaishanZhengfangCapture() -> SchoolCatalogCaptureKind.ZHENGFANG_V9
+            adapter.catalogProvider() == "QIANGZHI" -> SchoolCatalogCaptureKind.QIANGZHI_GRID_JSON
+            else -> return null
+        }
+        val reference = catalogRepository.staticParserReference(adapter, kind)
+        if (adapter.requiredStaticParser?.let { it != reference } == true) failStaticAuthorization(adapter)
+        return reference
+    }
+
+    /** 预览中的脚本结果必须仍由当前目录授权，随包结果仅复核入口。 */
+    internal suspend fun verifyCurrentPreview(adapter: SchoolCatalogAdapter, reference: SchoolCatalogParserRef?) {
+        verifyCurrentAdapter(adapter)
+        if (reference != null && !catalogRepository.isStaticParserCurrent(adapter, reference)) failStaticAuthorization(adapter)
+    }
+
+    private suspend fun failStaticAuthorization(adapter: SchoolCatalogAdapter): Nothing {
+        // 引用读取与目录读取之间可能提交了撤回。重新区分已确认失权与脚本暂不可读。
+        if (adapter.requiredStaticParser != null) verifyCurrentAdapter(adapter)
+        throw schoolCaptureError("script_untrusted")
     }
 
     private suspend fun verifyCurrentAdapter(adapter: SchoolCatalogAdapter, capture: SchoolScheduleCapture) {
@@ -89,6 +134,29 @@ class SchoolCatalogParser @Inject constructor(
             throw schoolCaptureError("entry_mismatch")
         }
         verifyCurrentAdapter(adapter)
+    }
+
+    private suspend fun parseLocal(adapter: SchoolCatalogAdapter, capture: SchoolScheduleCapture): List<ParsedCourse> = when {
+        capture.kind == SchoolScheduleCapture.Kind.QIANGZHI_GRID_JSON -> qiangZhi.parseJson(capture.input)
+        adapter.catalogProvider() == "QIANGZHI" && capture.input.contains("class=\"kbcontent\"") ->
+            qiangZhi.parseHtmlWithJsoup(capture.input).ifEmpty { parseBuiltIn(adapter, capture) }
+        else -> parseBuiltIn(adapter, capture)
+    }
+
+    private suspend fun parseStatic(
+        adapter: SchoolCatalogAdapter,
+        capture: SchoolScheduleCapture,
+        parser: SchoolCatalogStaticParser,
+        isCurrent: suspend () -> Boolean,
+    ): List<ParsedCourse>? {
+        if (!catalogRepository.isStaticParserCurrent(adapter, parser.reference) || !isCurrent()) return null
+        val result = scriptEngine.parseHtml(
+            script = guardStaticParserEntry(parser.source),
+            html = capture.input,
+            harnessSource = readAsset("runtime/${ScriptEngine.SCRIPT_HOST_NAME}") + STATIC_PARSER_HOST_LOCK,
+        )
+        if (!catalogRepository.isStaticParserCurrent(adapter, parser.reference)) return null
+        return readStaticParserCourses(result)
     }
 
     private suspend fun parseBuiltIn(adapter: SchoolCatalogAdapter, capture: SchoolScheduleCapture): List<ParsedCourse> {
@@ -111,6 +179,60 @@ class SchoolCatalogParser @Inject constructor(
     }
 
     private fun readAsset(path: String): String = context.assets.open(path).bufferedReader().use { it.readText() }
+}
+
+/** 只有已成功读取的目录能够确认会话失权，正文和脚本对象错误沿用可重试路径。 */
+internal fun SchoolCatalogSnapshot.remoteAuthorizationLoss(adapter: SchoolCatalogAdapter): SchoolAdapterAuthorizationLost? =
+    if (adapter.requiredStaticParser != null && !authorizesSchoolAdapter(adapter)) SchoolAdapterAuthorizationLost(this) else null
+
+// SAFETY: 固定宿主先于签名脚本加载，避免脚本替换入口分派或结果校验函数。
+private const val STATIC_PARSER_HOST_LOCK = "\n;Object.defineProperty(globalThis, '__dawnHost', " +
+    "{value: Object.freeze(globalThis.__dawnHost), writable: false, configurable: false});"
+
+/** 只有 APK 定义的两种 JSON 回执可以查包，新入口无法改走随包解析。 */
+internal suspend fun parseSchoolCapture(
+    capture: SchoolScheduleCapture,
+    findParser: suspend (SchoolCatalogParserRef) -> SchoolCatalogStaticParser?,
+    runParser: suspend (SchoolCatalogStaticParser) -> List<ParsedCourse>?,
+    runLocal: suspend () -> List<ParsedCourse>,
+): SchoolCatalogPreview {
+    val kind = when (capture.kind) {
+        SchoolScheduleCapture.Kind.QIANGZHI_GRID_JSON -> SchoolCatalogCaptureKind.QIANGZHI_GRID_JSON
+        SchoolScheduleCapture.Kind.ZHENGFANG_V9 -> SchoolCatalogCaptureKind.ZHENGFANG_V9
+        else -> null
+    }?.takeIf { it.provider == capture.adapter.catalogProvider() && capture.academicTerm != null }
+    val required = capture.adapter.requiredStaticParser
+    val bound = capture.staticParser?.takeIf { it.captureKind == kind }
+    if (required != null && bound != required) throw schoolCaptureError("script_untrusted")
+    if (bound != null) {
+        val parser = findParser(bound)?.takeIf { it.reference == bound }
+        if (parser != null) {
+            val courses = try {
+                runParser(parser)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (!courses.isNullOrEmpty()) return SchoolCatalogPreview(courses, staticParser = parser.reference)
+        }
+    }
+    if (required != null) throw schoolCaptureError("script_untrusted")
+    return SchoolCatalogPreview(runLocal())
+}
+
+/** 在同一个 QuickJS 上下文中阻止宿主采用旧复合入口或备用入口。 */
+internal fun guardStaticParserEntry(source: String): String = source + "\n" + """
+    ;if (typeof scheduleHtmlParser !== 'function' || typeof scheduleHtmlProvider !== 'undefined' ||
+        typeof scheduleTimer !== 'undefined' || typeof parse !== 'undefined' || typeof run !== 'undefined' ||
+        typeof extractTermOptions !== 'undefined' || typeof navigateToSchedule !== 'undefined' ||
+        typeof detectPageState !== 'undefined') throw new Error('Unsupported school parser entry');
+""".trimIndent()
+
+/** 仅接受由固定解析入口产生且满足已有课表输出约束的结果。 */
+internal fun readStaticParserCourses(result: ScriptEngine.ScriptExecutionResult): List<ParsedCourse> {
+    require(result.entryUsed == "scheduleHtmlParser" && result.contractVersion == ScriptEngine.SUPPORTED_CONTRACT_VERSION)
+    return readCatalogScriptCourses(result)
 }
 
 /** 附加设置仅使用有效、完整并覆盖课段范围的建议。空值保持现有预览规则。 */

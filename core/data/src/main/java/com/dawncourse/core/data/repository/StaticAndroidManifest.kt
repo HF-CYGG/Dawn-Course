@@ -60,18 +60,18 @@ internal data class StaticAndroidManifest(
     val apkFloor: StaticAndroidApkFloor?,
 ) {
     fun isCurrent(now: Instant): Boolean =
-        issuedAt <= now.plusSeconds(ALLOWED_CLOCK_SKEW_SECONDS) && expiresAt > now
+        isStaticIssued(issuedAt, now) && expiresAt > now
 }
 
-/** 只核验候选通道，公钥需为构建提供的标准 Base64 X.509 SPKI。 */
-internal class StaticAndroidManifestCodec(spki: String) {
+/** 核验标准 Base64 信封中的原始载荷；调用方分别配置各通道的信任锚。 */
+internal class StaticManifestSignature(spki: String) {
     private val key = runCatching {
         KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(decodeStaticBase64(spki)))
     }.getOrNull()
 
     val enabled: Boolean get() = key != null
 
-    fun decode(envelope: ByteArray): StaticAndroidManifest {
+    fun verify(envelope: ByteArray): ByteArray {
         val trustKey = requireNotNull(key)
         val wrapper = readCatalogObject(envelope, STATIC_MANIFEST_LIMIT)
         require(wrapper.keySet() == setOf("payload", "signature"))
@@ -82,15 +82,23 @@ internal class StaticAndroidManifestCodec(spki: String) {
             update(payload)
             verify(signature)
         }
-        require(verified)
+        if (!verified) throw InvalidCatalogSignature()
+        return payload
+    }
+}
+
+/** 核验候选通道的清单及 APK 下限。 */
+internal class StaticAndroidManifestCodec(spki: String) {
+    private val signature = StaticManifestSignature(spki)
+    val enabled: Boolean get() = signature.enabled
+
+    fun decode(envelope: ByteArray): StaticAndroidManifest {
+        val payload = signature.verify(envelope)
         val root = readCatalogObject(payload, STATIC_MANIFEST_LIMIT, integerFields = manifestIntegerFields)
         require(root.keySet() - setOf("update", "apkFloor") ==
             setOf("schemaVersion", "channel", "revision", "issuedAt", "expiresAt", "resources"))
         require(root.staticInteger("schemaVersion") == 1L && root.staticString("channel") == "candidate")
-        val revision = root.staticInteger("revision").also { require(it in 1..MAX_SAFE_REVISION) }
-        val issued = root.staticInteger("issuedAt")
-        val expires = root.staticInteger("expiresAt")
-        require(issued in 1..MAX_SAFE_REVISION && expires in (issued + 1)..(issued + MAX_VALIDITY_SECONDS))
+        val (revision, issuedAt, expiresAt) = root.staticManifestWindow()
 
         val resources = root.getAsJsonObject("resources")
         val resourceNames = listOf("directory", "fingerprints", "rules")
@@ -109,21 +117,37 @@ internal class StaticAndroidManifestCodec(spki: String) {
         require(floor == null || updateFloor == null || floor == updateFloor)
         return StaticAndroidManifest(
             revision = revision,
-            issuedAt = Instant.ofEpochSecond(issued),
-            expiresAt = Instant.ofEpochSecond(expires),
+            issuedAt = issuedAt,
+            expiresAt = expiresAt,
             payload = payload,
-            resources = resourceNames.map { name -> resources.getAsJsonObject(name).resource() },
+            resources = resourceNames.map { name -> resources.getAsJsonObject(name).staticObject() },
             updateJson = update?.toString(),
             apkFloor = updateFloor ?: floor,
         )
     }
+}
 
-    private fun JsonObject.resource(): StaticAndroidObject {
-        require(keySet() == setOf("path", "size", "sha256"))
-        val size = staticInteger("size").also { require(it in 1..STATIC_RESOURCE_LIMIT.toLong()) }
-        val sha256 = staticString("sha256").also { require(staticSha256.matches(it)) }
-        return StaticAndroidObject(size.toInt(), sha256).also { require(staticString("path") == it.path) }
-    }
+/** 两条独立签名通道共用的修订和时间上下界。 */
+internal data class StaticManifestWindow(val revision: Long, val issuedAt: Instant, val expiresAt: Instant) {
+    fun isCurrent(now: Instant): Boolean = isStaticIssued(issuedAt, now) && expiresAt > now
+}
+
+internal fun isStaticIssued(issuedAt: Instant, now: Instant): Boolean =
+    issuedAt <= now.plusSeconds(ALLOWED_CLOCK_SKEW_SECONDS)
+
+internal fun JsonObject.staticManifestWindow(): StaticManifestWindow {
+    val revision = staticInteger("revision").also { require(it in 1..MAX_SAFE_REVISION) }
+    val issued = staticInteger("issuedAt")
+    val expires = staticInteger("expiresAt")
+    require(issued in 1..MAX_SAFE_REVISION && expires in (issued + 1)..(issued + MAX_VALIDITY_SECONDS))
+    return StaticManifestWindow(revision, Instant.ofEpochSecond(issued), Instant.ofEpochSecond(expires))
+}
+
+internal fun JsonObject.staticObject(): StaticAndroidObject {
+    require(keySet() == setOf("path", "size", "sha256"))
+    val size = staticInteger("size").also { require(it in 1..STATIC_RESOURCE_LIMIT.toLong()) }
+    val sha256 = staticString("sha256").also { require(staticSha256.matches(it)) }
+    return StaticAndroidObject(size.toInt(), sha256).also { require(staticString("path") == it.path) }
 }
 
 private val staticSha256 = Regex("[0-9a-f]{64}")

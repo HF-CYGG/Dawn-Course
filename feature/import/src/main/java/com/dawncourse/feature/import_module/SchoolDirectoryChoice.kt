@@ -19,6 +19,46 @@ internal fun canOpenSchoolAdapter(adapter: SchoolCatalogAdapter, version: Int): 
 internal fun canOpenSchoolAdapter(adapter: SchoolCatalogAdapter, snapshot: SchoolCatalogSnapshot): Boolean =
     canOpenSchoolAdapter(adapter, snapshot.version) && !PilotCapturePolicy.requiresRecipe(adapter)
 
+/** 以最新目录中的完整适配身份判定签名入口是否仍可用。 */
+internal fun SchoolCatalogSnapshot.authorizesSchoolAdapter(adapter: SchoolCatalogAdapter): Boolean =
+    adapters.firstOrNull { it.id == adapter.id } == adapter && canOpenSchoolAdapter(adapter, this)
+
+/** 刷新后的撤回或替换只结束当前依赖静态脚本的网页会话。 */
+internal fun ImportUiState.withRefreshedSchoolDirectory(
+    catalog: Result<SchoolCatalogSnapshot>,
+    recentIds: List<String>,
+): ImportUiState {
+    val latest = catalog.getOrNull()
+    val refresh = copy(
+        schoolCatalog = latest ?: schoolCatalog,
+        recentSchoolIds = recentIds,
+        schoolDirectoryUnavailable = catalog.isFailure,
+        schoolDirectoryLoading = false,
+    )
+    val adapter = webSchoolAdapter ?: return refresh
+    return refresh.closeRevokedSchoolSession(adapter, latest, ownsSession = true)
+}
+
+/** 复用选校动作，旧浏览器的迟到回执不能关闭后来打开的会话。 */
+internal fun ImportUiState.closeRevokedSchoolSession(
+    adapter: SchoolCatalogAdapter,
+    latest: SchoolCatalogSnapshot?,
+    ownsSession: Boolean,
+): ImportUiState {
+    if (!ownsSession || step != ImportStep.WebView || webSchoolAdapter != adapter || adapter.requiredStaticParser == null ||
+        latest?.authorizesSchoolAdapter(adapter) == true
+    ) return this
+    return copy(
+        step = ImportStep.Input,
+        webUrl = "",
+        webSchoolAdapter = null,
+        schoolCatalog = latest,
+        reopenSchoolDirectory = true,
+        isLoading = false,
+        resultText = "学校入口已变更，请重新选择学校",
+    )
+}
+
 /** 目录文件选项固定到当前应用已有的离线提供方。 */
 internal fun canImportSchoolFile(adapter: SchoolCatalogAdapter): Boolean =
     adapter.mode == SchoolCatalogMode.FILE &&

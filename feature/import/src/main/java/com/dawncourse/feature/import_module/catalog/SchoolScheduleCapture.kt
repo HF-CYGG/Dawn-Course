@@ -1,12 +1,13 @@
 package com.dawncourse.feature.import_module.catalog
 
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
+import com.dawncourse.core.domain.model.SchoolCatalogParserRef
 import com.dawncourse.core.domain.model.SchoolCatalogMode
 import com.dawncourse.core.domain.model.SchoolCatalogStatus
 import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.core.domain.model.ScriptSchoolContext
 
-/** 第三方 SSO 可以继续用户发起的 HTTPS 登录导航，捕获权限仍只来自目录。 */
+/** 随包入口可继续 HTTPS SSO，签名新增入口只允许精确来源。 */
 enum class SchoolNavigation { BLOCK, LOGIN_ONLY, CAPTURE_ALLOWED }
 
 /** 页面采集与解析错误只暴露稳定短码，消息不含 URL、课表正文和签名材料。 */
@@ -32,6 +33,8 @@ class SchoolScheduleCapture internal constructor(
     internal val reviewKind: ZhengfangReviewKind? = null,
     /** 新版查询回执只复核页面版本，不再执行采集请求。 */
     internal val queriedModern: Boolean = false,
+    /** 采集开始时绑定的静态签名脚本，用于拒绝中途换包。 */
+    internal val staticParser: SchoolCatalogParserRef? = null,
 ) {
     internal enum class Kind { HTML, QIANGZHI_GRID_JSON, PILOT_JSON, ZHENGFANG_V9 }
 
@@ -41,17 +44,21 @@ class SchoolScheduleCapture internal constructor(
     internal fun matchesVisibleResult(other: SchoolScheduleCapture): Boolean =
         adapter == other.adapter && target == other.target && kind == other.kind &&
             academicTerm == other.academicTerm && input == other.input && revision == other.revision &&
-            reviewKind == other.reviewKind && queriedModern == other.queriedModern
+            reviewKind == other.reviewKind && queriedModern == other.queriedModern && staticParser == other.staticParser
 }
 
-/** WebView 以此区分导航和采集，使用 HTTPS 的站外 SSO 只允许导航。 */
+/** WebView 据此区分导航权限和采集权限。 */
 object SchoolCapturePolicy {
     fun navigation(adapter: SchoolCatalogAdapter, url: String, isMainFrame: Boolean = true): SchoolNavigation {
-        if (adapter.mode != SchoolCatalogMode.WEB || adapter.status == SchoolCatalogStatus.UNAVAILABLE ||
-            SchoolCatalogUrls.httpsOrigin(url) == null
-        ) return SchoolNavigation.BLOCK
+        val origin = SchoolCatalogUrls.httpsOrigin(url) ?: return SchoolNavigation.BLOCK
+        if (adapter.mode != SchoolCatalogMode.WEB || adapter.status == SchoolCatalogStatus.UNAVAILABLE) {
+            return SchoolNavigation.BLOCK
+        }
+        if (adapter.requiredStaticParser != null && (origin !in adapter.loginOrigins || origin !in adapter.captureOrigins)) {
+            return SchoolNavigation.BLOCK
+        }
         val recipeAllows = !PilotCapturePolicy.requiresRecipe(adapter) ||
-            PilotCapturePolicy.isSupported(adapter) && SchoolCatalogUrls.httpsOrigin(url) == adapter.captureRecipe?.origin
+            PilotCapturePolicy.isSupported(adapter) && origin == adapter.captureRecipe?.origin
         return if (isMainFrame && recipeAllows && SchoolCatalogUrls.captureTarget(adapter, url) != null) {
             SchoolNavigation.CAPTURE_ALLOWED
         } else {
