@@ -1,4 +1,6 @@
 <resources>
+    <string name="transfer_share_timetable_title">分享课表</string>
+    <string name="transfer_receive_timetable_title">接收课表</string>
     <string name="transfer_title">课表共享</string>
     <string name="transfer_receive">接收同学课表</string>
     <string name="transfer_open_file">打开 .dawnshare 文件</string>

@@ -3,6 +3,8 @@
     <string name="timetable_switch_week">Switch week</string>
     <string name="timetable_auto_update">Auto update</string>
     <string name="timetable_import_courses">Import courses</string>
+    <string name="timetable_share_current">Share current timetable</string>
+    <string name="timetable_receive_schedule">Receive timetable</string>
     <string name="timetable_add_course">Add course</string>
     <string name="timetable_settings">Settings</string>
     <string name="timetable_today_courses">Today’s courses</string>

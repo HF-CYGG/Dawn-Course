@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -105,6 +106,9 @@ fun TimetableRoute(
     onQuickAdd: ((TimetableQuickAdd) -> Unit)? = null,
     onOpenSyncCenter: (() -> Unit)? = null,
     onOpenCollaboration: (() -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
+    onReceiveClick: (() -> Unit)? = null,
+    onDesktopReceiveAvailability: ((Boolean?) -> Unit)? = null,
 ) {
     val now = clock.collectAsStateWithLifecycle()
     val boundProvider by viewModel.boundProvider.collectAsStateWithLifecycle()
@@ -115,6 +119,9 @@ fun TimetableRoute(
         now = now,
         onAddClick = onAddClick,
         onImportClick = onImportClick,
+        onShareClick = onShareClick,
+        onReceiveClick = onReceiveClick,
+        onDesktopReceiveAvailability = onDesktopReceiveAvailability,
         onSyncClick = onOpenSyncCenter ?: {
             when (boundProvider) {
                 SyncProviderType.QIDI -> onNavigateToQidiSync()
@@ -234,6 +241,9 @@ internal fun TimetableScreen(
     onApplyOccurrenceAdjustment: ((CourseAdjustmentScope, CourseAdjustmentRequest, (String?) -> Unit) -> Unit)? = null,
     onUndoOccurrenceAdjustment: ((CourseAdjustmentScope, CourseOccurrenceOverride, (String?) -> Unit) -> Unit)? = null,
     onOpenCollaboration: (() -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
+    onReceiveClick: (() -> Unit)? = null,
+    onDesktopReceiveAvailability: ((Boolean?) -> Unit)? = null,
 ) {
     val readyState = uiState as? TimetableUiState.Success
     val noActiveSemester = readyState != null && readyState.semester == null
@@ -252,6 +262,28 @@ internal fun TimetableScreen(
     // 待删除的目标课程（用于区分“仅删除本时段”）
     var targetCourseForDelete by remember(adjustmentScope) { mutableStateOf<Course?>(null) }
     val currentAdjustmentScope by rememberUpdatedState(adjustmentScope)
+    var overlapSheetOwner by remember { mutableStateOf<Any?>(null) }
+    var desktopReceiveReporterActive by remember { mutableStateOf(false) }
+
+    fun reportDesktopReceiveAvailability() {
+        if (!desktopReceiveReporterActive) return
+        onDesktopReceiveAvailability?.invoke(
+            selectedCourse == null && makeupSlot == null && !showAdjustmentRecords &&
+                coursesToDelete == null && overlapSheetOwner == null,
+        )
+    }
+
+    if (onDesktopReceiveAvailability != null) {
+        val reportAvailability by rememberUpdatedState(onDesktopReceiveAvailability)
+        DisposableEffect(Unit) {
+            desktopReceiveReporterActive = true
+            onDispose {
+                desktopReceiveReporterActive = false
+                reportAvailability(null)
+            }
+        }
+        SideEffect { reportDesktopReceiveAvailability() }
+    }
     
     // 标记是否已自动滚动到当前周 (使用 rememberSaveable 在配置变更/导航返回时保持状态，冷启动时重置)
     var hasScrolledToCurrentWeek by rememberSaveable { mutableStateOf(false) }
@@ -395,6 +427,8 @@ internal fun TimetableScreen(
                     onSettingsClick = onSettingsClick,
                     onAddClick = onAddClick,
                     onImportClick = onImportClick,
+                    onShareClick = onShareClick,
+                    onReceiveClick = onReceiveClick,
                     onSyncClick = onSyncClick,
                     onOpenCollaboration = onOpenCollaboration,
                     onOpenTodayAccessibility = openToday,
@@ -625,6 +659,16 @@ internal fun TimetableScreen(
                                                     courses = courses,
                                                     currentWeek = week,
                                                     interactive = weekActive,
+                                                    overlapPageActive = weekActive && isSettledPage(),
+                                                    onOverlapSheetChange = if (onDesktopReceiveAvailability != null) {
+                                                        { owner, open ->
+                                                            // 退场页只能撤销自己的登记，不能解除当前抽屉的忙碌状态。
+                                                            if (open || overlapSheetOwner === owner) {
+                                                                overlapSheetOwner = owner.takeIf { open }
+                                                                reportDesktopReceiveAvailability()
+                                                            }
+                                                        }
+                                                    } else null,
                                                     modifier = Modifier.weight(1f),
                                                     onCourseClick = { course ->
                                                         selectedOccurrence = null

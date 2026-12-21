@@ -59,6 +59,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,12 +120,18 @@ private enum class SourcePicker { PROFILE, SEMESTER }
 private data class TransportChoice(
     @param:StringRes val label: Int,
     val content: @Composable (TransferTransportSession) -> Unit,
+    val startReceivingOnSelection: Boolean = false,
 )
 
 /** 以对象身份区分同一通道前后的两次会话。 */
 private class ActiveTransport(val choice: TransportChoice, val outgoing: TransferPayload?)
 
-/** 普通页统一使用互传顶栏，通道接管整页并处理自身的返回层级。 */
+/**
+ * 普通页统一使用互传顶栏，通道接管整页并处理自身的返回层级。
+ *
+ * @param entryPoint 页面最初展示的操作，所有入口共用收件预览。
+ * @param initialReceiveTransport 仅用于已验证、进程内一次性的调试系统收件会话。
+ */
 @Composable
 fun TransferRoute(
     title: String,
@@ -141,6 +148,8 @@ fun TransferRoute(
     fallbackSectionTimes: List<SectionTime> = source?.fallbackSectionTimes.orEmpty(),
     onManageTimetable: (() -> Unit)? = null,
     transportHosts: TransferTransportHosts = TransferTransportHosts(),
+    entryPoint: TransferEntryPoint = TransferEntryPoint.HUB,
+    initialReceiveTransport: (@Composable (TransferTransportSession) -> Unit)? = null,
     header: @Composable () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsState()
@@ -154,11 +163,18 @@ fun TransferRoute(
     var type by remember(availability) {
         mutableStateOf(if (availability != null) DawnShareType.AVAILABILITY else DawnShareType.TIMETABLE)
     }
-    var chosenProfileId by remember(initialProfileId) { mutableStateOf(initialProfileId) }
-    var chosenSemesterId by remember(initialProfileId) { mutableStateOf<Long?>(null) }
+    val defaultProfileId = initialProfileId.takeIf { entryPoint == TransferEntryPoint.SEND }
+    var chosenProfileId by rememberSaveable(initialProfileId, entryPoint) {
+        mutableStateOf(initialProfileId.takeIf { entryPoint == TransferEntryPoint.HUB })
+    }
+    var chosenSemesterId by rememberSaveable(initialProfileId, entryPoint) { mutableStateOf<Long?>(null) }
     var picker by remember { mutableStateOf<SourcePicker?>(null) }
     val sourceProfile = state.profiles.firstOrNull { row ->
-        if (chosenProfileId == null) row.uuid == source?.scope?.profileUuid else row.id == chosenProfileId
+        when {
+            chosenProfileId != null -> row.id == chosenProfileId
+            source != null -> row.uuid == source.scope.profileUuid
+            else -> row.id == defaultProfileId
+        }
     }
     val sourceSemesters = state.sourceSemesters.takeIf { state.sourceSemestersProfileId == sourceProfile?.id }.orEmpty()
     val sourceScope = if (chosenProfileId == null) source?.scope else sourceProfile?.let { profile ->
@@ -179,17 +195,30 @@ fun TransferRoute(
     var askExportPassword by remember { mutableStateOf(false) }
     var outgoing by remember { mutableStateOf<TransferPayload?>(null) }
     var receiveChannels by remember { mutableStateOf(false) }
-    var activeTransport by remember { mutableStateOf<ActiveTransport?>(null) }
+    var filePickerOpen by rememberSaveable { mutableStateOf(false) }
+    var activeTransport by remember {
+        mutableStateOf(initialReceiveTransport?.takeIf { entryPoint == TransferEntryPoint.RECEIVE }?.let {
+            ActiveTransport(TransportChoice(R.string.transfer_channel_nfc, it), null)
+        })
+    }
     var foregroundGeneration by remember { mutableStateOf(0) }
     val channels = remember(transportHosts) {
         listOfNotNull(
             transportHosts.lan?.let { TransportChoice(R.string.transfer_channel_lan, it) },
             transportHosts.bluetooth?.let { TransportChoice(R.string.transfer_channel_bluetooth, it) },
             transportHosts.qr?.let { TransportChoice(R.string.transfer_channel_qr, it) },
-            transportHosts.nfc?.let { TransportChoice(R.string.transfer_channel_nfc, it) },
+            transportHosts.nfc?.let {
+                TransportChoice(R.string.transfer_channel_nfc, it, startReceivingOnSelection = true)
+            },
         )
     }
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(viewModel::read) }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        filePickerOpen = false
+        val current = viewModel.state.value
+        if (uri != null && !current.working && !current.committing && !current.awaitingDocument &&
+            current.preview == null && !current.needsPassword && activeTransport == null
+        ) viewModel.read(uri)
+    }
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DawnShareCodec.MIME_TYPE),
         viewModel::saveDocument)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -212,8 +241,10 @@ fun TransferRoute(
             viewModel.releaseIncomingReceipt()
         }
     }
-    LaunchedEffect(sourceProfile?.id) { viewModel.observeSourceSemesters(sourceProfile?.id) }
-    LaunchedEffect(selectedSource) { viewModel.loadSource(selectedSource) }
+    if (entryPoint != TransferEntryPoint.RECEIVE) {
+        LaunchedEffect(sourceProfile?.id) { viewModel.observeSourceSemesters(sourceProfile?.id) }
+        LaunchedEffect(selectedSource) { viewModel.loadSource(selectedSource) }
+    }
     LaunchedEffect(incomingRequest, state.preview, state.needsPassword, state.working, state.committing, state.awaitingDocument) {
         if (!state.working && !state.committing && !state.awaitingDocument && state.preview == null && !state.needsPassword) {
             incomingRequest?.let(viewModel::readIncoming)
@@ -243,7 +274,20 @@ fun TransferRoute(
     fun canUseHome(): Boolean {
         val current = viewModel.state.value
         return current.preview == null && !current.working && !current.committing && !current.needsPassword && !current.awaitingDocument &&
-            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && activeTransport == null
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && activeTransport == null && !filePickerOpen
+    }
+
+    fun openReceiveFile() {
+        if (!canUseHome()) return
+        receiveChannels = false
+        filePickerOpen = true
+        open.launch(arrayOf("*/*"))
+    }
+
+    fun openReceiveChannel(channel: TransportChoice) {
+        if (!canUseHome()) return
+        receiveChannels = false
+        activeTransport = ActiveTransport(channel, null)
     }
 
     val schoolAllowed = selected == DawnShareType.TIMETABLE || selected == DawnShareType.SCHOOL_CONFIG
@@ -265,22 +309,12 @@ fun TransferRoute(
     if (activeTransport == null) {
         if (receiveChannels) {
             DawnSelectionSheet(stringResource(R.string.transfer_receive_group), onDismissRequest = { receiveChannels = false }) {
-                DawnListRow(title = stringResource(R.string.transfer_open_file), showArrow = true, onClick = {
-                    if (canUseHome()) {
-                        receiveChannels = false
-                        open.launch(arrayOf("*/*"))
-                    }
-                })
-                channels.forEach { channel ->
-                    DawnListRow(title = stringResource(channel.label), showArrow = true, showDivider = true,
-                        onClick = {
-                            if (canUseHome()) {
-                                // 进入通道前收起选择弹层，避免退出通道后弹层复活。
-                                receiveChannels = false
-                                activeTransport = ActiveTransport(channel, null)
-                            }
-                        })
-                }
+                TransferReceiveChoices(
+                    channels = channels,
+                    enabled = true,
+                    onOpenFile = ::openReceiveFile,
+                    onOpenChannel = ::openReceiveChannel,
+                )
             }
         }
         outgoing?.let { payload ->
@@ -371,29 +405,49 @@ fun TransferRoute(
             }
             BackHandler(enabled = isCurrentTransport, onBack = ::closeTransport)
             val channelSession = remember(session) {
-                TransferTransportSession(session.outgoing, submit = { bytes, receipt ->
-                    val accepted = activeTransport === session && session.outgoing == null &&
-                        lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && viewModel.submitReceivedPackage(bytes, receipt)
-                    if (accepted) {
-                        receiveChannels = false
-                        closeTransport()
-                    }
-                    accepted
-                }, close = ::closeTransport)
+                TransferTransportSession(
+                    outgoing = session.outgoing,
+                    submit = { bytes, receipt ->
+                        val accepted = activeTransport === session && session.outgoing == null &&
+                            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                            viewModel.submitReceivedPackage(bytes, receipt)
+                        if (accepted) {
+                            receiveChannels = false
+                            closeTransport()
+                        }
+                        accepted
+                    },
+                    close = ::closeTransport,
+                    startReceiving = entryPoint == TransferEntryPoint.RECEIVE && session.choice.startReceivingOnSelection,
+                    isCurrent = { activeTransport === session },
+                )
             }
             Box(transportSemanticModifier.fillMaxSize()) {
                 key(session) { session.choice.content(channelSession) }
             }
         } else {
             DawnTopBarScaffold(
-                title = title,
-                onBack = { if (isCurrentTransport && !viewModel.closeReceivedContent()) onExit() },
+                title = when (entryPoint) {
+                    TransferEntryPoint.HUB -> title
+                    TransferEntryPoint.SEND -> stringResource(R.string.transfer_share_timetable_title)
+                    TransferEntryPoint.RECEIVE -> stringResource(R.string.transfer_receive_timetable_title)
+                },
+                onBack = {
+                    val receiving = entryPoint == TransferEntryPoint.RECEIVE && viewModel.state.value.working
+                    if (isCurrentTransport && !receiving && !viewModel.closeReceivedContent()) onExit()
+                },
                 modifier = transportSemanticModifier.fillMaxSize(),
                 maxContentWidth = Dp.Infinity,
                 applyHorizontalPadding = false,
             ) {
                 Column(Modifier.fillMaxSize()) {
                     header()
+                    if (entryPoint == TransferEntryPoint.RECEIVE) {
+                        BackHandler(
+                            enabled = isCurrentTransport && (preview != null || state.needsPassword ||
+                                state.working || state.committing),
+                        ) { viewModel.closeReceivedContent() }
+                    }
                     AnimatedContent(
                         targetState = preview,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -424,6 +478,14 @@ fun TransferRoute(
                             TransferHome(
                                 state = state,
                                 active = active,
+                                entryPoint = entryPoint,
+                                receiveChoices = { enabled ->
+                                    TransferReceiveChoices(channels, enabled && !filePickerOpen, {
+                                        if (canInteract()) openReceiveFile()
+                                    }, { channel ->
+                                        if (canInteract()) openReceiveChannel(channel)
+                                    })
+                                },
                                 availableTypes = availableTypes,
                                 selected = selected,
                                 selection = selection,
@@ -445,7 +507,7 @@ fun TransferRoute(
                                 onManageTimetable = onManageTimetable?.let { manage -> { if (canInteract()) manage() } },
                                 onReceive = {
                                     if (canInteract()) {
-                                        if (channels.isEmpty()) open.launch(arrayOf("*/*")) else receiveChannels = true
+                                        if (channels.isEmpty()) openReceiveFile() else receiveChannels = true
                                     }
                                 },
                                 onSelectType = { if (canInteract()) type = it },
@@ -518,11 +580,38 @@ internal fun TransferPageWithActions(
     }
 }
 
+/** 直接收件和原有选择弹层共用方式列表与回调。 */
+@Composable
+private fun TransferReceiveChoices(
+    channels: List<TransportChoice>,
+    enabled: Boolean,
+    onOpenFile: () -> Unit,
+    onOpenChannel: (TransportChoice) -> Unit,
+) {
+    DawnListRow(
+        title = stringResource(R.string.transfer_open_file),
+        showArrow = true,
+        enabled = enabled,
+        onClick = onOpenFile,
+    )
+    channels.forEach { channel ->
+        DawnListRow(
+            title = stringResource(channel.label),
+            showArrow = true,
+            showDivider = true,
+            enabled = enabled,
+            onClick = { onOpenChannel(channel) },
+        )
+    }
+}
+
 /** 接收、发送内容与文件保护各自成组。 */
 @Composable
 private fun TransferHome(
     state: TransferState,
     active: Boolean,
+    entryPoint: TransferEntryPoint,
+    receiveChoices: @Composable (Boolean) -> Unit,
     availableTypes: List<DawnShareType>,
     selected: DawnShareType?,
     selection: Set<Long>,
@@ -559,6 +648,7 @@ private fun TransferHome(
     TransferPageWithActions(
         modifier = modifier,
         active = active,
+        showActions = entryPoint != TransferEntryPoint.RECEIVE,
         content = {
             if (state.working || state.readingSource || state.committing) item {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -586,7 +676,13 @@ private fun TransferHome(
             if (state.importError == ImportFailure.UNDO) item {
                 DawnInlineBanner(DawnHealthTone.BLOCKED, stringResource(R.string.transfer_undo_error))
             }
-            item {
+            if (entryPoint == TransferEntryPoint.RECEIVE) item {
+                DawnGroupCard(title = stringResource(R.string.transfer_receive_group)) {
+                    receiveChoices(enabled)
+                }
+            }
+            if (entryPoint == TransferEntryPoint.RECEIVE) return@TransferPageWithActions
+            if (entryPoint == TransferEntryPoint.HUB) item {
                 DawnGroupCard(title = stringResource(R.string.transfer_receive_group)) {
                     DawnListRow(
                         title = stringResource(R.string.transfer_receive_package),

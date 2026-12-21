@@ -42,6 +42,16 @@ class TransferPayload internal constructor(bytes: ByteArray) {
     }
 }
 
+/** 互传的旧入口、课表发送入口和课表接收入口共用同一预览。 */
+enum class TransferEntryPoint {
+    /** 同时提供发送与接收。 */
+    HUB,
+    /** 显示发送配置及隐私选项。 */
+    SEND,
+    /** 显示接收方式及收件结果。 */
+    RECEIVE,
+}
+
 /** 通道仅在用户选定后挂载，退出组合时应关闭占用的资源和许可请求。 */
 class TransferTransportHosts(
     val lan: (@Composable (TransferTransportSession) -> Unit)? = null,
@@ -55,7 +65,19 @@ class TransferTransportSession internal constructor(
     val outgoing: TransferPayload?,
     private val submit: (ByteArray, TransferReceiptSink?) -> Boolean,
     val close: () -> Unit,
+    startReceiving: Boolean = false,
+    private val isCurrent: () -> Boolean = { true },
 ) {
+    private var receiveStartRequested = outgoing == null && startReceiving
+
+    /** 课表入口选中通道已表达接收意图，当前会话在前台最多消费一次。 */
+    @MainThread
+    fun takeReceiveStartRequest(): Boolean {
+        if (!receiveStartRequested || !isCurrent()) return false
+        receiveStartRequested = false
+        return true
+    }
+
     /** 返回 true 后由路由接管回执句柄。返回 false 时仍由调用方关闭句柄。 */
     @MainThread
     fun submitReceivedPackage(bytes: ByteArray, receipt: TransferReceiptSink? = null): Boolean = submit(bytes, receipt)

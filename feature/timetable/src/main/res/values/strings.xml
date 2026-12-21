@@ -3,6 +3,8 @@
     <string name="timetable_switch_week">切换周次</string>
     <string name="timetable_auto_update">自动更新</string>
     <string name="timetable_import_courses">导入课程</string>
+    <string name="timetable_share_current">分享当前课表</string>
+    <string name="timetable_receive_schedule">接收课表</string>
     <string name="timetable_add_course">添加课程</string>
     <string name="timetable_settings">设置</string>
     <string name="timetable_today_courses">今日课程</string>

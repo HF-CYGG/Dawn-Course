@@ -42,7 +42,9 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.rounded.BeachAccess
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,10 +56,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -198,6 +202,8 @@ fun TimetableTopBar(
     holidayWeek: Int? = null,
     firstGridWeek: Int = 1,
     onOpenCollaboration: (() -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
+    onReceiveClick: (() -> Unit)? = null,
 ) {
     // 每次打开都有独立标记，菜单退场中重新打开也能记录新一轮绘制。
     var weekMenuOpening by remember { mutableStateOf<AtomicBoolean?>(null) }
@@ -539,8 +545,30 @@ fun TimetableTopBar(
                         text = { Text(stringResource(R.string.timetable_import_courses)) },
                         leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
                         onClick = {
-                            editingMenu = false
-                            onImportClick()
+                            if (editingMenu) {
+                                editingMenu = false
+                                onImportClick()
+                            }
+                        },
+                    )
+                    if (onShareClick != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.timetable_share_current)) },
+                        leadingIcon = { Icon(Icons.Default.Share, null) },
+                        onClick = {
+                            if (editingMenu) {
+                                editingMenu = false
+                                onShareClick()
+                            }
+                        },
+                    )
+                    if (onReceiveClick != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.timetable_receive_schedule)) },
+                        leadingIcon = { Icon(Icons.Default.FileDownload, null) },
+                        onClick = {
+                            if (editingMenu) {
+                                editingMenu = false
+                                onReceiveClick()
+                            }
                         },
                     )
                 }
@@ -814,6 +842,8 @@ internal fun TimetableGrid(
     weekLayout: WeekOccurrenceLayout? = null,
     emptySlotLabel: ((LocalDate, Int) -> String?)? = null,
     timeMarker: State<WeekTimeMarker?>? = null,
+    overlapPageActive: Boolean = interactive,
+    onOverlapSheetChange: ((owner: Any, open: Boolean) -> Unit)? = null,
 ) {
     val settings = LocalAppSettings.current
     val maxNodes = settings.maxDailySections
@@ -847,7 +877,10 @@ internal fun TimetableGrid(
             showWeekend = settings.showWeekend
         )
     }
-    var overlapping by remember(layoutItems) { mutableStateOf<List<TimetableLayoutItem>>(emptyList()) }
+    // 翻周或离开周视图时撤下窗口，并丢弃原来的课程选择。
+    var overlapping by remember(layoutItems, overlapPageActive) {
+        mutableStateOf<List<TimetableLayoutItem>>(emptyList())
+    }
     val openCourse: (TimetableLayoutItem) -> Unit = { item ->
         val occurrence = item.occurrence
         if (occurrence != null && onOccurrenceClick != null) onOccurrenceClick(occurrence) else onCourseClick(item.course)
@@ -954,7 +987,11 @@ internal fun TimetableGrid(
                                 interactive = interactive,
                                 onClick = {
                                     val conflicts = layoutItems.filter(item::overlapsInGrid)
-                                    if (conflicts.size > 1) overlapping = conflicts else openCourse(item)
+                                    if (conflicts.size > 1) {
+                                        if (overlapPageActive) overlapping = conflicts
+                                    } else {
+                                        openCourse(item)
+                                    }
                                 }
                             )
                         }
@@ -1014,7 +1051,15 @@ internal fun TimetableGrid(
             }
         }
     }
-    if (overlapping.isNotEmpty()) {
+    if (overlapPageActive && overlapping.isNotEmpty()) {
+        if (onOverlapSheetChange != null) {
+            val report by rememberUpdatedState(onOverlapSheetChange)
+            DisposableEffect(Unit) {
+                val owner = Any()
+                report(owner, true)
+                onDispose { report(owner, false) }
+            }
+        }
         DawnSnapSheet(
             onDismissRequest = { overlapping = emptyList() },
             title = stringResource(R.string.timetable_feedback_overlapping_courses),

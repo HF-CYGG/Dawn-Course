@@ -31,13 +31,15 @@ internal class SharedTimetableRequests(
     var pending by mutableStateOf(savedState.get<ArrayList<Bundle>>(PENDING).orEmpty().mapNotNull(::restore))
         private set
 
-    fun enqueue(intent: Intent, originalFlags: Int) {
-        if (intent.type == DawnShareCodec.MIME_TYPE && pending.any { it.intent.data == intent.data }) return
+    /** 返回新请求 ID，重复的分享文件仍由既有请求处理。 */
+    fun enqueue(intent: Intent, originalFlags: Int): Long? {
+        if (intent.type == DawnShareCodec.MIME_TYPE && pending.any { it.intent.data == intent.data }) return null
         val id = (savedState.get<Long>(NEXT_ID) ?: 0L) + 1L
         val owned = intent.data?.takeIf { intent.type == DawnShareCodec.MIME_TYPE }
             ?.let { retainReadGrant(it, originalFlags) } ?: false
         savedState[NEXT_ID] = id
         update(pending + Request(id, intent, owned))
+        return id
     }
 
     fun replaceFile(requestId: Long, uri: Uri) {

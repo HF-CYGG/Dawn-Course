@@ -42,9 +42,9 @@ import com.dawncourse.core.ui.theme.tabularNumbers
 import com.dawncourse.feature.transfer.R
 import com.dawncourse.feature.transfer.TransferTransportSession
 
-/** 装载 NFC 传输页。用户主动开启后才建立受当前前台生命周期约束的 NFC 会话。 */
+/** NFC 会话从用户授权或系统交接启动，并随当前前台页面退出。 */
 @Composable
-fun DawnNfcTransport(session: TransferTransportSession) {
+fun DawnNfcTransport(session: TransferTransportSession, systemArrival: DawnNfcArrival? = null) {
     val activity = LocalActivity.current
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -79,6 +79,15 @@ fun DawnNfcTransport(session: TransferTransportSession) {
             lifecycle.removeObserver(observer)
             context.unregisterReceiver(receiver)
         }
+    }
+
+    DisposableEffect(controller, lifecycle, systemArrival) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) controller.startRequested(systemArrival)
+        }
+        // 添加观察者时 Lifecycle 会追赶当前状态，首次已 RESUMED 也只消费一次。
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
     val close = {

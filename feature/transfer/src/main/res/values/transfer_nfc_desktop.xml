@@ -1,0 +1,3 @@
+<resources>
+    <bool name="transfer_nfc_desktop_candidate">false</bool>
+</resources>

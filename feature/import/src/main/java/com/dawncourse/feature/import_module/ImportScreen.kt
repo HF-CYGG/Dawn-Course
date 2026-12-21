@@ -72,6 +72,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
@@ -178,6 +179,8 @@ import com.dawncourse.core.ui.theme.tabularNumbers
  *
  * @param onImportSuccess 导入成功后的回调函数，通常用于导航回主页
  * @param viewModel [ImportViewModel] 实例，由 Hilt 注入
+ * @param onOrdinaryDocument 处理通用文件选择结果。挂起识别后须先检查页面是否仍拥有这次选择；
+ * 返回 true 表示 App 已接管或页面已失去选择权，无需继续普通课程解析。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,6 +191,7 @@ fun ImportScreen(
     sharedInput: Intent? = null,
     onSharedInputConsumed: () -> Unit = {},
     qqGroup: String? = null,
+    onOrdinaryDocument: (suspend (Uri, isCurrent: () -> Boolean) -> Boolean)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var qiangZhiDialogStep by remember { mutableStateOf<ImportStep?>(null) }
@@ -197,6 +201,9 @@ fun ImportScreen(
     var qiangZhiPassword by remember { mutableStateOf("") }
     var schoolFileId by rememberSaveable { mutableStateOf<String?>(null) }
     var filePickerPending by rememberSaveable { mutableStateOf(false) }
+    var ordinaryDocument by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val handleOrdinaryDocument by rememberUpdatedState(onOrdinaryDocument)
+    val importLifecycle = LocalLifecycleOwner.current.lifecycle
     val context = LocalContext.current
     val resources by rememberUpdatedState(LocalResources.current)
     val feedback = LocalDawnFeedback.current
@@ -256,17 +263,42 @@ fun ImportScreen(
     }
     var browserActions by remember { mutableStateOf<ImportBrowserActions?>(null) }
     val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (!filePickerPending) return@rememberLauncherForActivityResult
         val selected = schoolFileId
         schoolFileId = null
         filePickerPending = false
         if (uri != null && viewModel.uiState.value.step == ImportStep.Input) {
-            if (selected == null) viewModel.importLocalFile(uri) else viewModel.importSchoolFile(uri, selected)
+            when {
+                selected != null -> viewModel.importSchoolFile(uri, selected)
+                handleOrdinaryDocument == null -> viewModel.importLocalFile(uri)
+                ordinaryDocument == null -> ordinaryDocument = uri
+            }
+        }
+    }
+
+    LaunchedEffect(ordinaryDocument, importLifecycle) {
+        val uri = ordinaryDocument ?: return@LaunchedEffect
+        // 文件选择器可能在恢复前返回结果。只在来源页恢复后识别，离开时取消在途检查。
+        importLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            fun isCurrent(): Boolean {
+                val live = viewModel.uiState.value
+                return ordinaryDocument == uri && importLifecycle.currentState == Lifecycle.State.RESUMED &&
+                    live.step == ImportStep.Input && !live.isLoading && live.htmlFileTerm == null &&
+                    !undoPending && undoTarget == null && qiangZhiDialogStep == null && !live.showWakeUpShareConsent
+            }
+            try {
+                if (isCurrent() && handleOrdinaryDocument?.invoke(uri, ::isCurrent) != true && isCurrent()) {
+                    viewModel.importLocalFile(uri)
+                }
+            } finally {
+                if (ordinaryDocument == uri) ordinaryDocument = null
+            }
         }
     }
 
     fun openFile(selectedSchoolId: String?) {
         val current = viewModel.uiState.value
-        if (current.step != ImportStep.Input || current.isLoading || filePickerPending) return
+        if (current.step != ImportStep.Input || current.isLoading || filePickerPending || ordinaryDocument != null) return
         schoolFileId = selectedSchoolId
         filePickerPending = true
         try {
@@ -425,7 +457,7 @@ fun ImportScreen(
     // 标题下拉在松手时复查步骤、前窗和键盘，保留原生弹窗、网页和输入法的返回顺序。
     fun canDismissFromTitle(state: ImportUiState): Boolean =
         state.step != ImportStep.WebView && !state.isLoading && !undoPending && !filePickerPending &&
-            undoTarget == null && qiangZhiDialogStep == null && state.pendingChanges == null &&
+            ordinaryDocument == null && undoTarget == null && qiangZhiDialogStep == null && state.pendingChanges == null &&
             !state.showWakeUpShareConsent
 
     val settingsPalette = rememberDawnSettingsSurfacePalette()

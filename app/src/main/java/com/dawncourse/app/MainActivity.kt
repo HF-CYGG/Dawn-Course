@@ -30,6 +30,7 @@ import android.net.Uri
 import android.app.NotificationManager
 import android.os.Bundle
 import android.os.Build
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -61,6 +62,8 @@ import androidx.navigation.compose.rememberNavController
 import com.dawncourse.core.domain.model.AppThemeMode
 import com.dawncourse.core.ui.theme.DawnTheme
 import com.dawncourse.feature.transfer.codec.DawnShareCodec
+import com.dawncourse.feature.transfer.transport.nfc.DawnNfcHandoff
+import com.dawncourse.feature.transfer.transport.nfc.recoverDawnNfcCandidateAids
 import com.dawncourse.feature.import_module.ImportScreen
 import com.dawncourse.feature.settings.SettingsScreen
 import com.dawncourse.feature.settings.ProfileManagementScreen
@@ -86,6 +89,7 @@ import dagger.hilt.android.AndroidEntryPoint
 
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.Alignment
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import androidx.lifecycle.ViewModelProvider
@@ -578,6 +582,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // 调试 HCE 注册可能随同签名覆盖安装保留，首帧后交给 NFC 模块核对并恢复。
+            if (!isBenchmarkMode && liveRootDrawn) {
+                LaunchedEffect(Unit) { recoverDawnNfcCandidateAids(applicationContext) }
+            }
+
             // 读取上一次启动时捕获的崩溃报告（如果有）
             //
             // 读取即清除文件（见 CrashReporter.readAndClear），保证同一份崩溃报告只弹一次。
@@ -897,6 +906,24 @@ class MainActivity : ComponentActivity() {
                         val navController = rememberNavController()
                         val toolsSession = remember { DawnToolsSession() }
                         val sharedRequest = sharedTimetableRequests.pending.firstOrNull()
+                        fun ordinaryDocumentHandler(
+                            origin: NavBackStackEntry,
+                        ): suspend (Uri, () -> Boolean) -> Boolean = handleDocument@{ uri, isCurrent ->
+                            val share = pickedDawnShare(uri, packageName, contentResolver)
+                            if (!isCurrent() || navController.currentBackStackEntry != origin) return@handleDocument true
+                            if (share == null) return@handleDocument false
+
+                            val id = sharedTimetableRequests.enqueue(
+                                share,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                            )
+                            // 当前选择直接压在来源页上。排在其他收件后时由现有队列依次打开。
+                            if (id != null && sharedTimetableRequests.pending.firstOrNull()?.id == id) {
+                                navController.navigate("transfer_preview/$id")
+                            }
+                            true
+                        }
+                        var timetableNfcEntryAllowed by remember { mutableStateOf<Boolean?>(null) }
                         var widgetCourse by remember { mutableStateOf<CourseOccurrence?>(null) }
                         val widgetRequest = pendingWidgetCourse
                         LaunchedEffect(widgetRequest) {
@@ -916,7 +943,7 @@ class MainActivity : ComponentActivity() {
                         // 仅实时导航图过渡，启动决策与快照立即切换。
                         UpdateDepthNavHost(navController, pageDepth) {
                             // 课程表主页面
-                            livePage("timetable") {
+                            livePage("timetable") { entry ->
                                 val timetableViewModel = remember {
                                     databaseStartupRuntime.runWhileReady {
                                         ViewModelProvider(this@MainActivity)[TimetableViewModel::class.java].also {
@@ -936,8 +963,23 @@ class MainActivity : ComponentActivity() {
                                         navController.navigate("course_editor")
                                     },
                                     onImportClick = {
-                                        navController.navigate("import")
+                                        if (navController.currentBackStackEntry == entry) {
+                                            navController.navigate(timetableImportRoute(currentTimetableContext))
+                                        }
                                     },
+                                    onShareClick = {
+                                        if (navController.currentBackStackEntry == entry) {
+                                            navController.navigate(timetableShareRoute(currentTimetableContext))
+                                        }
+                                    },
+                                    onReceiveClick = {
+                                        if (navController.currentBackStackEntry == entry) {
+                                            navController.navigate(TIMETABLE_RECEIVE_ROUTE)
+                                        }
+                                    },
+                                    onDesktopReceiveAvailability = if (BuildConfig.DEBUG) {
+                                        { available -> timetableNfcEntryAllowed = available }
+                                    } else null,
                                     onCourseClick = { courseId ->
                                         // 传递 courseId 进行编辑，若为 0 或 null 则为新建
                                         navController.navigate("course_editor?courseId=$courseId")
@@ -972,13 +1014,20 @@ class MainActivity : ComponentActivity() {
                                 boundProvider = { timetableActions?.boundProvider?.collectAsStateWithLifecycle()?.value },
                             )
                             // 导入页面
-                            livePage("import") {
+                            livePage(
+                                "import?targetProfileId={targetProfileId}",
+                                arguments = listOf(navArgument("targetProfileId") {
+                                    type = NavType.LongType
+                                    defaultValue = 0L
+                                }),
+                            ) { entry ->
                                 ImportScreen(
                                     qqGroup = officialQqGroup,
+                                    targetProfileId = entry.arguments?.getLong("targetProfileId")?.takeIf { it > 0L },
+                                    onOrdinaryDocument = ordinaryDocumentHandler(entry),
                                     onImportSuccess = {
-                                        // 导入成功后返回上一页
-                                        navController.popBackStack()
-                                    }
+                                        if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                                    },
                                 )
                             }
                             livePage(
@@ -990,6 +1039,7 @@ class MainActivity : ComponentActivity() {
                                 ImportScreen(
                                     qqGroup = officialQqGroup,
                                     sharedInput = input?.intent,
+                                    onOrdinaryDocument = ordinaryDocumentHandler(entry),
                                     onSharedInputConsumed = { input?.let { sharedTimetableRequests.consume(it.id) } },
                                     onImportSuccess = { navController.popBackStack() },
                                 )
@@ -1129,6 +1179,7 @@ class MainActivity : ComponentActivity() {
                                 ImportScreen(
                                     qqGroup = officialQqGroup,
                                     targetProfileId = backStackEntry.arguments?.getLong("targetProfileId") ?: 0L,
+                                    onOrdinaryDocument = ordinaryDocumentHandler(backStackEntry),
                                     onImportSuccess = {
                                         navController.popBackStack("timetable", inclusive = false)
                                     },
@@ -1244,8 +1295,39 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        if (BuildConfig.DEBUG) {
+                            val appDialogOpen by rememberUpdatedState(
+                                releaseInfo != null || updateError != null || crashReport != null ||
+                                    exhaustedMuteRecoveries.isNotEmpty(),
+                            )
+                            LaunchedEffect(navController, toolsSession) {
+                                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                                    DawnNfcHandoff.arrivals.collectLatest { arrival ->
+                                        if (arrival == null || toolsSession.desktopNfcArrival === arrival) return@collectLatest
+                                        val origin = navController.currentBackStackEntry
+                                            ?: navController.currentBackStackEntryFlow.first()
+                                        if (origin.destination.route != "timetable") {
+                                            DawnNfcHandoff.discard(arrival)
+                                            return@collectLatest
+                                        }
+                                        val allowed = snapshotFlow { timetableNfcEntryAllowed }.first { it != null }
+                                        if (allowed != true || navController.currentBackStackEntry != origin ||
+                                            appDialogOpen || pendingEduNotice != null || pendingWidgetCourse != null ||
+                                            widgetCourse != null || sharedTimetableRequests.pending.isNotEmpty() ||
+                                            DawnNfcHandoff.arrivals.value !== arrival
+                                        ) {
+                                            DawnNfcHandoff.discard(arrival)
+                                            return@collectLatest
+                                        }
+                                        toolsSession.desktopNfcArrival = arrival
+                                        navController.navigate(DESKTOP_NFC_RECEIVE_ROUTE)
+                                    }
+                                }
+                            }
+                        }
                         LaunchedEffect(sharedRequest?.id) {
                             val id = sharedRequest?.id ?: return@LaunchedEffect
+                            if (sharedTimetableRequests.pending.firstOrNull()?.id != id) return@LaunchedEffect
                             val current = navController.currentBackStackEntry
                             val destination = if (sharedRequest.intent.type == DawnShareCodec.MIME_TYPE) {
                                 "transfer_preview"
@@ -1475,6 +1557,27 @@ private suspend fun importShareInput(intent: Intent?, appPackage: String, resolv
     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf(String::isNotBlank)
         ?: return null
     return Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_TEXT, text)
+}
+
+/** MIME 与显示名仅用于选择收件入口，内容由互传流程验包。 */
+internal fun isDawnShareDocument(mime: String? = null, displayName: String? = null): Boolean =
+    mime?.substringBefore(';')?.trim()?.equals(DawnShareCodec.MIME_TYPE, ignoreCase = true) == true ||
+        displayName?.trim()?.endsWith(DawnShareCodec.EXTENSION, ignoreCase = true) == true
+
+/** SAF 只读元数据，沿用系统分享入口的 URI 边界与请求结构。 */
+private suspend fun pickedDawnShare(uri: Uri, appPackage: String, resolver: ContentResolver): Intent? {
+    if (!isExternalContent(uri, appPackage)) return null
+    val recognized = withContext(Dispatchers.IO) {
+        val mime = runCatching { resolver.getType(uri) }.getOrNull()
+        if (isDawnShareDocument(mime)) return@withContext true
+        val displayName = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+        isDawnShareDocument(displayName = displayName)
+    }
+    if (!recognized) return null
+    return importShareInput(Intent(Intent.ACTION_VIEW).setDataAndType(uri, DawnShareCodec.MIME_TYPE), appPackage, resolver)
 }
 
 /** 只比较授权边界所需的 scheme 与 provider，不解析文件路径。 */

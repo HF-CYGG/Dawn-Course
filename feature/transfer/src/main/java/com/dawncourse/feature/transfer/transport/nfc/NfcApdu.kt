@@ -6,6 +6,7 @@ import java.security.MessageDigest
 
 /** Dawn Transfer 的 ISO-DEP 短 APDU 协议。应用标识也声明在 HCE 资源中。 */
 internal object NfcApdu {
+    const val AID = "F04441574E5452414E5346455201"
     private val aid = byteArrayOf(
         0xF0.toByte(), 0x44, 0x41, 0x57, 0x4E, 0x54, 0x52, 0x41, 0x4E, 0x53, 0x46, 0x45, 0x52, 0x01,
     )
@@ -144,20 +145,37 @@ internal class NfcOffer(
     private val identity = NfcApdu.Identity(session, NfcApdu.sha256(bytes), bytes.size)
     private var data: ByteArray? = bytes
     private var selected = false
+    private var type4: NfcType4? = null
+    private var type4Selected = false
     private var previous: NfcApdu.Window? = null
     private var nextSequence = 0
     private var nextOffset = 0
     private var acknowledged = false
     private var closed = false
 
+    fun enableDiscovery() {
+        if (!closed && !acknowledged) type4 = NfcType4(identity.session)
+    }
+
     fun process(command: ByteArray, now: Long): ByteArray {
         if (now >= expiresAt) close()
         if (closed) return NfcApdu.status(NfcApdu.UNAVAILABLE)
         return try {
-            if (NfcApdu.isSelect(command)) {
-                selected = command.contentEquals(NfcApdu.select())
-                requireFrame(selected, NfcApdu.BAD_AID)
-                NfcApdu.identityBytes(identity) + NfcApdu.status(NfcApdu.OK)
+            if (NfcApdu.isSelect(command) && (!type4Selected || command.getOrNull(2) == 4.toByte())) {
+                deselect()
+                when {
+                    command.contentEquals(NfcApdu.select()) -> {
+                        selected = true
+                        NfcApdu.identityBytes(identity) + NfcApdu.status(NfcApdu.OK)
+                    }
+                    type4 != null && NfcType4.selectsApplication(command) -> {
+                        type4Selected = true
+                        NfcApdu.status(NfcApdu.OK)
+                    }
+                    else -> throw NfcFrameException(NfcApdu.BAD_AID)
+                }
+            } else if (type4Selected) {
+                checkNotNull(type4).process(command)
             } else {
                 requireFrame(selected, NfcApdu.UNAVAILABLE)
                 when (command.getOrNull(1)?.toInt()) {
@@ -189,6 +207,7 @@ internal class NfcOffer(
         requireFrame(nextOffset == identity.total && body.int == nextSequence, NfcApdu.BAD_SEQUENCE)
         if (!acknowledged) {
             acknowledged = true
+            type4 = null
             releaseData()
             onReceived()
         }
@@ -204,11 +223,14 @@ internal class NfcOffer(
     fun deselect() {
         // 射频断开只清除选中态，同一发送会话仍可从最后一个短块继续。
         selected = false
+        type4Selected = false
+        type4?.deselect()
     }
 
     fun close() {
         closed = true
         deselect()
+        type4 = null
         releaseData()
         identity.session.fill(0)
         identity.digest.fill(0)
@@ -232,11 +254,17 @@ internal class NfcDownload(private val maxBytes: Int) {
     fun read(
         deviceLimit: Int,
         transceive: (ByteArray) -> ByteArray,
+        expectedSession: ByteArray? = null,
         onProgress: (received: Int, total: Int) -> Unit = { _, _ -> },
     ): ByteArray {
         val limit = NfcApdu.chunkLimit(deviceLimit)
         val existing = identity
         val offered = NfcApdu.readIdentity(transceive(NfcApdu.select()), maxBytes)
+        // 桌面交接只续接 NDEF 标记对应的同一包。前台手动收件仍能切换发送端。
+        if (expectedSession != null) {
+            requireFrame(expectedSession.contentEquals(offered.session), NfcApdu.BAD_AID)
+            requireFrame(existing == null || existing.matches(offered), NfcApdu.BAD_DATA)
+        }
         val current = if (existing != null && existing.matches(offered)) {
             existing
         } else {

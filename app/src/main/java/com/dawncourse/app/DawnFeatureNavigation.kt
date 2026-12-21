@@ -27,12 +27,14 @@ import com.dawncourse.feature.alarm.SmartAlarmRoute
 import com.dawncourse.feature.alarm.SmartAlarmController
 import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
 import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -65,12 +67,15 @@ import com.dawncourse.core.ui.theme.rememberListInsets
 import com.dawncourse.feature.availability.AvailabilityMember
 import com.dawncourse.feature.availability.AvailabilityRoute
 import com.dawncourse.feature.availability.AvailabilitySource
+import com.dawncourse.feature.transfer.TransferEntryPoint
 import com.dawncourse.feature.transfer.TransferRoute
 import com.dawncourse.feature.transfer.TransferSource
 import com.dawncourse.feature.transfer.TransferTransportHosts
 import com.dawncourse.feature.transfer.codec.DawnShareCodec
 import com.dawncourse.feature.transfer.transport.ble.DawnBleTransport
 import com.dawncourse.feature.transfer.transport.lan.DawnLanTransport
+import com.dawncourse.feature.transfer.transport.nfc.DawnNfcArrival
+import com.dawncourse.feature.transfer.transport.nfc.DawnNfcHandoff
 import com.dawncourse.feature.transfer.transport.nfc.DawnNfcTransport
 import com.dawncourse.feature.transfer.transport.qr.DawnQrTransport
 import java.time.Instant
@@ -106,6 +111,25 @@ internal fun observeActiveEduSyncTarget(
 internal class DawnToolsSession {
     var members by mutableStateOf<List<AvailabilityMember>>(emptyList())
     var shared by mutableStateOf<AvailabilityProfile?>(null)
+
+    /** 仅当前调试收件目的地持有，禁止写入导航参数或保存状态。 */
+    var desktopNfcArrival: DawnNfcArrival? = null
+}
+
+internal const val TIMETABLE_SEND_ROUTE = "timetable_share"
+internal const val TIMETABLE_RECEIVE_ROUTE = "timetable_receive"
+internal const val DESKTOP_NFC_RECEIVE_ROUTE = "$TIMETABLE_RECEIVE_ROUTE?desktop=true"
+
+/** 只使用触发时已确认的课表。没有课表上下文时沿用首次导入的入口。 */
+internal fun timetableImportRoute(timetable: ActiveTimetableContext?): String =
+    timetable?.profile?.id?.takeIf { it > 0L }?.let { "import?targetProfileId=$it" } ?: "import"
+
+/** 一起保存课表身份及其当前学期，避免目的地重新取到另一套活动课表。 */
+internal fun timetableShareRoute(timetable: ActiveTimetableContext?): String {
+    val current = timetable ?: return TIMETABLE_SEND_ROUTE
+    val profile = current.profile.takeIf { it.id > 0L } ?: return TIMETABLE_SEND_ROUTE
+    val scope = current.scopeOrNull() ?: return "$TIMETABLE_SEND_ROUTE?profileId=${profile.id}"
+    return "$TIMETABLE_SEND_ROUTE?profileId=${profile.id}&profileUuid=${Uri.encode(scope.profileUuid)}&semesterId=${scope.semesterId}"
 }
 
 /** 工具目的地的导航模板。 */
@@ -113,6 +137,8 @@ private enum class DawnToolDestination(val route: String) {
     Landing("dawn_tools"),
     SmartAlarm("smart_alarm"),
     TransferHub("transfer_hub?profileId={profileId}"),
+    TimetableSend("$TIMETABLE_SEND_ROUTE?profileId={profileId}&profileUuid={profileUuid}&semesterId={semesterId}"),
+    TimetableReceive("$TIMETABLE_RECEIVE_ROUTE?desktop={desktop}"),
     TransferPreview("transfer_preview/{requestId}"),
     Collaboration("collaborate_hub"),
     AvailabilitySend("availability_send"),
@@ -125,7 +151,7 @@ private enum class DawnToolDestination(val route: String) {
 /** 同时接受导航模板与实际路径。共享课表与互传预览只接受已注册的参数形状。 */
 internal fun resolvePageTransitionType(route: String?): DawnPageTransitionType {
     val isModal = when (route?.substringBefore('?')) {
-        "import", "profile_import", "course_editor" -> true
+        "import", "profile_import", "course_editor", TIMETABLE_SEND_ROUTE, TIMETABLE_RECEIVE_ROUTE -> true
         else -> route == "shared_timetable/{requestId}" ||
             route == "transfer_preview/{requestId}" ||
             route?.takeIf { it.startsWith("shared_timetable/") || it.startsWith("transfer_preview/") }
@@ -236,6 +262,57 @@ internal fun NavGraphBuilder.registerNextStageDestinations(
             fallbackSectionTimes = fallbackSectionTimes(),
             onManageTimetable = { navController.navigate("profile_manager") },
             transportHosts = transferTransportHosts,
+            onOpenAvailability = { id, availability -> acceptAvailability(id, availability) },
+        )
+    }
+    toolDestination(
+        DawnToolDestination.TimetableSend,
+        arguments = listOf(
+            navArgument("profileId") { type = NavType.LongType; defaultValue = 0L },
+            navArgument("profileUuid") { type = NavType.StringType; nullable = true; defaultValue = null },
+            navArgument("semesterId") { type = NavType.LongType; defaultValue = 0L },
+        ),
+    ) { entry ->
+        val profileId = entry.arguments?.getLong("profileId")?.takeIf { it > 0L }
+        val profileUuid = entry.arguments?.getString("profileUuid")?.takeIf(String::isNotBlank)
+        val semesterId = entry.arguments?.getLong("semesterId")?.takeIf { it > 0L }
+        val sectionTimes = fallbackSectionTimes()
+        val source = if (profileId != null && profileUuid != null && semesterId != null) {
+            val zone = ZoneId.systemDefault()
+            TransferSource(ScheduleScope(profileUuid, semesterId), LocalDate.now(zone), zone, sectionTimes)
+        } else null
+        TransferRoute(
+            title = stringResource(R.string.next_stage_transfer),
+            onExit = { if (navController.currentBackStackEntry == entry) navController.popBackStack() },
+            source = source,
+            initialProfileId = profileId,
+            fallbackSectionTimes = sectionTimes,
+            onManageTimetable = { navController.navigate("profile_manager") },
+            transportHosts = transferTransportHosts,
+            entryPoint = TransferEntryPoint.SEND,
+        )
+    }
+    toolDestination(
+        DawnToolDestination.TimetableReceive,
+        arguments = listOf(navArgument("desktop") { type = NavType.BoolType; defaultValue = false }),
+    ) { entry ->
+        val arrival = remember(entry) {
+            session.desktopNfcArrival.takeIf { BuildConfig.DEBUG && entry.arguments?.getBoolean("desktop") == true }
+        }
+        if (arrival != null) DisposableEffect(arrival) {
+            onDispose {
+                DawnNfcHandoff.discard(arrival)
+                if (session.desktopNfcArrival === arrival) session.desktopNfcArrival = null
+            }
+        }
+        TransferRoute(
+            title = stringResource(R.string.next_stage_transfer),
+            onExit = { if (navController.currentBackStackEntry == entry) navController.popBackStack() },
+            transportHosts = transferTransportHosts,
+            entryPoint = TransferEntryPoint.RECEIVE,
+            initialReceiveTransport = if (arrival != null) {
+                { channelSession -> DawnNfcTransport(channelSession, systemArrival = arrival) }
+            } else null,
             onOpenAvailability = { id, availability -> acceptAvailability(id, availability) },
         )
     }
