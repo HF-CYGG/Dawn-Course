@@ -1,29 +1,6 @@
 package com.dawncourse.app
 
-import com.dawncourse.core.ui.theme.DawnMotionTokens
-import com.dawncourse.core.ui.theme.LocalReducedMotion
-import androidx.navigation.NavGraphBuilder
-import androidx.navigation.NavHostController
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.animateFloatAsState
-import com.dawncourse.core.ui.feedback.DawnConfirmDialog
-import com.dawncourse.core.ui.feedback.FeedbackKind
-import com.dawncourse.core.ui.feedback.DawnToastHandle
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.catch
-import com.dawncourse.core.domain.repository.ScheduleRevisionClaim
-import com.dawncourse.core.domain.edusync.EduSyncState
-import com.dawncourse.core.domain.edusync.EduSyncRun
-import androidx.compose.runtime.produceState
-import com.dawncourse.core.domain.model.SyncProviderType
-import com.dawncourse.core.domain.edusync.EduSyncRepository
-import com.dawncourse.app.schedule.EduSyncNoticeLink
-import com.dawncourse.app.schedule.EduSyncAppEffects
-import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
 import android.annotation.SuppressLint
-import androidx.compose.runtime.State
 import android.content.Intent
 import android.content.ContentResolver
 import android.net.Uri
@@ -36,6 +13,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,27 +24,37 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.enableEdgeToEdge
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.dawncourse.core.domain.model.AppThemeMode
+import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnTheme
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
+import com.dawncourse.core.domain.repository.ScheduleRevisionClaim
 import com.dawncourse.feature.transfer.codec.DawnShareCodec
 import com.dawncourse.feature.transfer.transport.nfc.DawnNfcHandoff
 import com.dawncourse.feature.transfer.transport.nfc.recoverDawnNfcCandidateAids
 import com.dawncourse.feature.import_module.ImportScreen
+import com.dawncourse.feature.settings.SettingsAboutUpdateState
 import com.dawncourse.feature.settings.SettingsScreen
 import com.dawncourse.feature.settings.ProfileManagementScreen
 import com.dawncourse.feature.import_module.QidiAutoSyncScreen
@@ -74,11 +64,7 @@ import com.dawncourse.feature.update.UpdateErrorDialog
 import com.dawncourse.feature.update.UpdateInfo
 import com.dawncourse.feature.update.UpdateLivePill
 import com.dawncourse.feature.update.UpdateSheetCloseAction
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.focus.FocusRequester
-import com.dawncourse.feature.settings.SettingsAboutUpdateState
 import com.dawncourse.feature.update.formatUpdateShortVersion
-import androidx.compose.runtime.key
 import com.dawncourse.feature.update.UpdateUiState
 import com.dawncourse.feature.update.UpdateViewModel
 import com.dawncourse.feature.update.DownloadedUpdatePackage
@@ -87,27 +73,33 @@ import com.dawncourse.feature.update.UpdateInstallAction
 import com.dawncourse.feature.update.UpdateInstaller
 import dagger.hilt.android.AndroidEntryPoint
 
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.Alignment
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.dawncourse.feature.timetable.CourseEditorLoading
 import com.dawncourse.feature.timetable.CourseEditorScreen
+import com.dawncourse.feature.timetable.CourseEditorLoading
 import com.dawncourse.feature.timetable.CourseEditorViewModel
 import com.dawncourse.feature.timetable.CourseDetailSheet
 import com.dawncourse.feature.timetable.ScopedCourseDetailLoader
 import com.dawncourse.feature.timetable.TimetableQuickAdd
 import com.dawncourse.feature.timetable.notification.ReminderDiagnosticsRoute
 import com.dawncourse.feature.timetable.notification.ReminderScheduler
-import com.dawncourse.app.schedule.ScheduleEffectsWork
 import com.dawncourse.app.sync.WebDavAutoSyncScheduler
+import com.dawncourse.app.schedule.ScheduleEffectsWork
+import com.dawncourse.app.schedule.EduSyncAppEffects
+import com.dawncourse.app.schedule.EduSyncNoticeLink
+import com.dawncourse.core.domain.edusync.EduSyncRepository
+import com.dawncourse.core.domain.edusync.EduSyncRun
+import com.dawncourse.core.domain.edusync.EduSyncState
+import com.dawncourse.core.domain.model.SyncProviderType
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -126,6 +118,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -158,8 +152,11 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.LifecycleEventObserver
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
 import com.dawncourse.core.ui.feedback.DawnFeedbackController
 import com.dawncourse.core.ui.feedback.DawnFeedbackHost
+import com.dawncourse.core.ui.feedback.DawnToastHandle
+import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.components.DawnSectionCard
 
 /**
@@ -184,12 +181,9 @@ class MainActivity : ComponentActivity() {
     /** 延迟解析实时 Room 依赖，保持启动快照分支独立。 */
     @Inject
     lateinit var scopedCourseDetails: Lazy<ScopedCourseDetailLoader>
-    private var pendingWidgetCourse by mutableStateOf<WidgetCourseLink.Request?>(null)
-    private val officialQqGroup: String?
-        get() = getString(R.string.official_qq_group).trim().takeIf { it.matches(Regex("[1-9][0-9]{4,14}")) }
-
     @Inject
     lateinit var scheduleSnapshots: Lazy<ScheduleSnapshotRepository>
+
 
     @Inject
     lateinit var eduSync: Lazy<EduSyncRepository>
@@ -198,7 +192,7 @@ class MainActivity : ComponentActivity() {
     lateinit var eduEffects: Lazy<EduSyncAppEffects>
 
     private var pendingEduNotice by mutableStateOf<String?>(null)
-
+    private var pendingWidgetCourse by mutableStateOf<WidgetCourseLink.Request?>(null)
     private val sharedTimetableRequests by lazy { ViewModelProvider(this)[SharedTimetableRequests::class.java] }
     private var timetableActions: TimetableViewModel? = null
 
@@ -266,6 +260,9 @@ class MainActivity : ComponentActivity() {
         hasStoppedSinceStart = true
         super.onStop()
     }
+
+    private val officialQqGroup: String?
+        get() = getString(R.string.official_qq_group).trim().takeIf { it.matches(Regex("[1-9][0-9]{4,14}")) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         if (savedInstanceState == null) {
@@ -394,7 +391,8 @@ class MainActivity : ComponentActivity() {
                 null -> null
             }
             var updateSheetClosing by remember { mutableStateOf(false) }
-            // 关闭对话框会清空 UI 状态，设置页仍可展示本会话已确认的新版本。
+            var crashReport by remember { mutableStateOf<String?>(null) }
+            // 设置首页保留本会话已确认的新版本，仍按实际忽略设置过滤。
             var verifiedAvailableUpdate by remember(updateViewModel) { mutableStateOf<UpdateInfo?>(null) }
             var installPermissionHint by remember(updateViewModel) {
                 mutableStateOf<Pair<UpdateUiState.Available, DawnToastHandle>?>(null)
@@ -434,7 +432,6 @@ class MainActivity : ComponentActivity() {
                 pendingUpdateVersionCode = null
                 pendingInstallAttemptId = null
             }
-            var crashReport by remember { mutableStateOf<String?>(null) }
             fun rememberPendingUpdate(updatePackage: DownloadedUpdatePackage, attemptId: Long) {
                 pendingUpdateFilePath = updatePackage.filePath
                 pendingUpdateFileName = updatePackage.fileName
@@ -446,6 +443,7 @@ class MainActivity : ComponentActivity() {
                 val current = updateViewModel.uiState.value as? UpdateUiState.InstallHandoff ?: return false
                 return pendingInstallAttemptId == attemptId && current.attemptId == attemptId && current.phase == phase
             }
+            // 启动外部窗口前读取即时状态，避免等待校验期间被静音恢复抢占。
             fun canHandOffUpdate(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                 viewModel.exhaustedMuteRecoveries.value.isEmpty() && crashReport == null &&
                 !updateSheetClosing && updateViewModel.currentVersionDetails.value == null
@@ -904,8 +902,8 @@ class MainActivity : ComponentActivity() {
                         // Navigation Host 导航主机
                         // 管理应用内的页面跳转
                         val navController = rememberNavController()
-                        val toolsSession = remember { DawnToolsSession() }
                         val sharedRequest = sharedTimetableRequests.pending.firstOrNull()
+                        val toolsSession = remember { DawnToolsSession() }
                         fun ordinaryDocumentHandler(
                             origin: NavBackStackEntry,
                         ): suspend (Uri, () -> Boolean) -> Boolean = handleDocument@{ uri, isCurrent ->
@@ -940,7 +938,6 @@ class MainActivity : ComponentActivity() {
                             }
                             pendingWidgetCourse = null
                         }
-                        // 仅实时导航图过渡，启动决策与快照立即切换。
                         UpdateDepthNavHost(navController, pageDepth) {
                             // 课程表主页面
                             livePage("timetable") { entry ->
@@ -987,11 +984,11 @@ class MainActivity : ComponentActivity() {
                                     onNavigateToQidiSync = {
                                         navController.navigate("zf_sync?provider=QIDI")
                                     },
+                                    onOpenSyncCenter = { navController.navigate("edu_sync_center") },
+                                    onOpenCollaboration = { navController.navigate("dawn_tools") },
                                     onNavigateToZfSync = {
                                         navController.navigate("zf_sync")
                                     },
-                                    onOpenSyncCenter = { navController.navigate("edu_sync_center") },
-                                    onOpenCollaboration = { navController.navigate("dawn_tools") },
                                     onQuickAdd = { slot ->
                                         navController.navigate(
                                             "course_editor?slotDay=${slot.date.toEpochDay()}&slotWeek=${slot.week}&slotSection=${slot.section}",
@@ -1235,8 +1232,8 @@ class MainActivity : ComponentActivity() {
                                 val initialShortName by courseEditorViewModel.initialShortName.collectAsStateWithLifecycle()
                                 val editorSaving by courseEditorViewModel.saving.collectAsStateWithLifecycle()
                                 val shortNameRetryRequired by courseEditorViewModel.shortNameRetryRequired.collectAsStateWithLifecycle()
-                                val editorCompleted by courseEditorViewModel.saveCompleted.collectAsStateWithLifecycle()
                                 val editorLoadFailed by courseEditorViewModel.loadFailed.collectAsStateWithLifecycle()
+                                val editorCompleted by courseEditorViewModel.saveCompleted.collectAsStateWithLifecycle()
                                 val finishEditor: () -> Unit = {
                                     if (navController.currentBackStackEntry == backStackEntry) navController.popBackStack()
                                 }
@@ -1522,7 +1519,57 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** 在配置变更期间保留尚未交付给导入页的分享，已交付的输入不再重复解析。 */
+/** 更新窗口可恢复的触发入口。实际焦点对象在当前组合中创建。 */
+private enum class UpdateFocusEntry {
+    /** 关于页的检查更新按钮。 */
+    AboutCheck,
+    /** 关于页的版本徽章。 */
+    AboutVersion,
+    /** 根内容的后台更新胶囊。 */
+    LivePill,
+}
+
+/** 更新抽屉只缩放导航页面，根级胶囊与其他窗口使用原有坐标。 */
+@Composable
+private fun UpdateDepthNavHost(
+    navController: NavHostController,
+    pageDepth: State<Float>,
+    builder: NavGraphBuilder.() -> Unit,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        val scale = if (reducedMotion) 1f else pageDepth.value
+        scaleX = scale
+        scaleY = scale
+    }) {
+        DawnLiveNavHost(navController, builder)
+    }
+}
+
+/** 将更新业务状态映射为设置页拥有的纯展示契约。 */
+private fun UpdateUiState.toSettingsAboutUpdateState(): SettingsAboutUpdateState {
+    val update = when (this) {
+        is UpdateUiState.Available -> updateInfo
+        is UpdateUiState.Downloading -> updateInfo
+        is UpdateUiState.Verifying -> updateInfo
+        is UpdateUiState.ReadyToInstall -> updateInfo
+        is UpdateUiState.InstallHandoff -> updateInfo
+        UpdateUiState.Checking -> return SettingsAboutUpdateState.Checking
+        is UpdateUiState.NoUpdate -> return SettingsAboutUpdateState.UpToDate
+        else -> return SettingsAboutUpdateState.Idle
+    }
+    return SettingsAboutUpdateState.Available(formatUpdateShortVersion(update.versionName))
+}
+
+/** 发布与版本说明共用一个窗口，只有正在前台显示的状态提供内容。 */
+private fun UpdateUiState.foregroundReleaseInfo(): UpdateInfo? = when (this) {
+    is UpdateUiState.Available -> updateInfo.takeIf { isSheetVisible }
+    is UpdateUiState.Downloading -> updateInfo.takeUnless { isBackgrounded }
+    is UpdateUiState.Verifying -> updateInfo.takeUnless { isBackgrounded }
+    is UpdateUiState.ReadyToInstall -> updateInfo.takeUnless { isBackgrounded }
+    else -> null
+}
+
 private val TIMETABLE_FILE_MIME_TYPES = setOf(
     DawnShareCodec.MIME_TYPE,
     "text/calendar",
@@ -1617,33 +1664,6 @@ private data class WidgetForegroundInput(
     )
 }
 
-private enum class UpdateFocusEntry {
-    /** 关于页的检查更新按钮。 */
-    AboutCheck,
-    /** 关于页的版本徽章。 */
-    AboutVersion,
-    /** 根内容的后台更新胶囊。 */
-    LivePill,
-}
-
-/** 更新抽屉只缩放导航页面，根级胶囊与其他窗口使用原有坐标。 */
-@Composable
-private fun UpdateDepthNavHost(
-    navController: NavHostController,
-    pageDepth: State<Float>,
-    builder: NavGraphBuilder.() -> Unit,
-) {
-    val reducedMotion = LocalReducedMotion.current
-    Box(Modifier.fillMaxSize().graphicsLayer {
-        val scale = if (reducedMotion) 1f else pageDepth.value
-        scaleX = scale
-        scaleY = scale
-    }) {
-        DawnLiveNavHost(navController, builder)
-    }
-}
-
-
 /** 记录真实绘制，后续启动工作从绘制回调返回主线程消息队列后再提交。 */
 @Composable
 private fun Modifier.onFirstStartupDraw(section: String, onDrawn: (() -> Unit)? = null): Modifier {
@@ -1687,26 +1707,4 @@ private fun MainRootErrorScreen(onRestart: () -> Unit) {
             }
         }
     }
-}
-
-private fun UpdateUiState.foregroundReleaseInfo(): UpdateInfo? = when (this) {
-    is UpdateUiState.Available -> updateInfo.takeIf { isSheetVisible }
-    is UpdateUiState.Downloading -> updateInfo.takeUnless { isBackgrounded }
-    is UpdateUiState.Verifying -> updateInfo.takeUnless { isBackgrounded }
-    is UpdateUiState.ReadyToInstall -> updateInfo.takeUnless { isBackgrounded }
-    else -> null
-}
-
-private fun UpdateUiState.toSettingsAboutUpdateState(): SettingsAboutUpdateState {
-    val update = when (this) {
-        is UpdateUiState.Available -> updateInfo
-        is UpdateUiState.Downloading -> updateInfo
-        is UpdateUiState.Verifying -> updateInfo
-        is UpdateUiState.ReadyToInstall -> updateInfo
-        is UpdateUiState.InstallHandoff -> updateInfo
-        UpdateUiState.Checking -> return SettingsAboutUpdateState.Checking
-        is UpdateUiState.NoUpdate -> return SettingsAboutUpdateState.UpToDate
-        else -> return SettingsAboutUpdateState.Idle
-    }
-    return SettingsAboutUpdateState.Available(formatUpdateShortVersion(update.versionName))
 }

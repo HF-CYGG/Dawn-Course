@@ -1,41 +1,18 @@
 package com.dawncourse.app
 
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
-import com.dawncourse.feature.timetable.CourseDetailSheet
-import com.dawncourse.feature.settings.EduAccountBindingSheet
-import com.dawncourse.feature.edusync.EduSyncRoute
-import com.dawncourse.core.domain.util.runSuspendCatching
-import com.dawncourse.core.domain.model.SyncProviderType
-import com.dawncourse.core.domain.model.ScheduleScope
-import com.dawncourse.core.domain.edusync.EduSyncTarget
-import com.dawncourse.core.domain.edusync.EduSyncState
-import com.dawncourse.core.domain.edusync.EduSyncRun
-import com.dawncourse.core.domain.edusync.EduSyncRepository
-import com.dawncourse.app.schedule.EduSyncNoticeLink
-import com.dawncourse.app.schedule.EduSyncAppEffects
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.runtime.collectAsState
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.Spacer
-import com.dawncourse.feature.alarm.SmartAlarmRoute
-import com.dawncourse.feature.alarm.SmartAlarmController
-import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -43,19 +20,32 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
 import com.dawncourse.app.schedule.AvailabilityScheduleChanges
+import com.dawncourse.app.schedule.EduSyncAppEffects
+import com.dawncourse.app.schedule.EduSyncNoticeLink
 import com.dawncourse.core.domain.availability.Availability
 import com.dawncourse.core.domain.availability.AvailabilityProfile
+import com.dawncourse.core.domain.edusync.EduSyncRepository
+import com.dawncourse.core.domain.edusync.EduSyncRun
+import com.dawncourse.core.domain.edusync.EduSyncState
+import com.dawncourse.core.domain.edusync.EduSyncTarget
 import com.dawncourse.core.domain.model.ActiveTimetableContext
+import com.dawncourse.core.domain.model.ScheduleScope
 import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.SyncProviderType
+import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
+import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.core.ui.components.DawnHealthTone
 import com.dawncourse.core.ui.components.DawnInlineBanner
 import com.dawncourse.core.ui.components.DawnToolsAppearance
@@ -64,9 +54,14 @@ import com.dawncourse.core.ui.feedback.DawnFeedbackController
 import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.theme.DawnPageTransitionType
 import com.dawncourse.core.ui.theme.rememberListInsets
+import com.dawncourse.feature.alarm.SmartAlarmController
+import com.dawncourse.feature.alarm.SmartAlarmRoute
 import com.dawncourse.feature.availability.AvailabilityMember
 import com.dawncourse.feature.availability.AvailabilityRoute
 import com.dawncourse.feature.availability.AvailabilitySource
+import com.dawncourse.feature.edusync.EduSyncRoute
+import com.dawncourse.feature.settings.EduAccountBindingSheet
+import com.dawncourse.feature.timetable.CourseDetailSheet
 import com.dawncourse.feature.transfer.TransferEntryPoint
 import com.dawncourse.feature.transfer.TransferRoute
 import com.dawncourse.feature.transfer.TransferSource
@@ -83,7 +78,12 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 动画已交付，或原组合已销毁后重新进入，才允许原课程条目自行退出。 */
 internal fun isEduCourseCloseReady(delivered: Boolean, closing: Boolean, reentered: Boolean): Boolean =
@@ -108,6 +108,7 @@ internal fun observeActiveEduSyncTarget(
     target?.takeIf { it.scope == scope }
 }
 
+/** 活着的导航会话只保留已确认的忙闲交换结果，不持久化外部文件或同学数据。 */
 internal class DawnToolsSession {
     var members by mutableStateOf<List<AvailabilityMember>>(emptyList())
     var shared by mutableStateOf<AvailabilityProfile?>(null)
@@ -637,3 +638,5 @@ internal fun NavGraphBuilder.registerNextStageDestinations(
         }
     }
 }
+
+/** 窄窗口及放大字体时保留同一个入口，给顶栏标题留出空间。 */

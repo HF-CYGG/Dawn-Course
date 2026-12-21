@@ -1,15 +1,5 @@
 package com.dawncourse.app
 
-import androidx.compose.material.icons.rounded.Sync
-import com.dawncourse.core.ui.theme.DawnStatusPill
-import com.dawncourse.core.ui.components.dawnGlyphColors
-import com.dawncourse.core.ui.components.DawnListRow
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.CalendarMonth
-import com.dawncourse.core.ui.components.DawnTopBarScaffold
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,7 +12,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -41,6 +37,10 @@ import com.dawncourse.core.domain.model.ScheduleScope
 import com.dawncourse.core.ui.components.DawnGlyphPlate
 import com.dawncourse.core.ui.components.DawnGlyphTone
 import com.dawncourse.core.ui.components.DawnGroupCard
+import com.dawncourse.core.ui.components.DawnListRow
+import com.dawncourse.core.ui.components.DawnTopBarScaffold
+import com.dawncourse.core.ui.components.dawnGlyphColors
+import com.dawncourse.core.ui.theme.DawnStatusPill
 import com.dawncourse.core.ui.theme.pressScale
 import com.dawncourse.core.ui.theme.tabularNumbers
 
