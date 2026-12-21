@@ -106,6 +106,7 @@ internal object QrTransferFrames {
     class Assembler(private val maxBytes: Int = MAX_BYTES) {
         private var active: Pending? = null
         private var finished = false
+        private var lastIndex: Int? = null
 
         fun add(text: String): Scan {
             if (finished) return Scan.Ignored
@@ -115,6 +116,7 @@ internal object QrTransferFrames {
             frame.chunk.copyInto(pending.bytes, destinationOffset = frame.index * CHUNK_BYTES)
             pending.seen[frame.index] = true
             pending.received += 1
+            lastIndex = frame.index
             if (pending.received < frame.count) return Scan.Progress(pending.received, frame.count)
 
             finished = true
@@ -124,10 +126,24 @@ internal object QrTransferFrames {
             return Scan.Corrupt
         }
 
+        /** 返回当前未完成会话已接受的 0-based 帧索引集合；空闲或结束后返回空集。 */
+        fun receivedFrameIndices(): Set<Int> {
+            val seen = active?.seen ?: return emptySet()
+            return buildSet {
+                for (index in seen.indices) {
+                    if (seen[index]) add(index)
+                }
+            }
+        }
+
+        /** 返回最近一次被接受帧的 0-based 索引；尚未接受或已重置时返回 `null`。 */
+        fun lastReceivedFrameIndex(): Int? = lastIndex
+
         fun reset() {
             active?.bytes?.fill(0)
             active = null
             finished = false
+            lastIndex = null
         }
 
         private class Pending(first: Frame) {
