@@ -7,6 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,14 +34,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Nfc
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -119,6 +129,8 @@ private enum class SourcePicker { PROFILE, SEMESTER }
 
 private data class TransportChoice(
     @param:StringRes val label: Int,
+    val icon: ImageVector,
+    val tone: DawnGlyphTone,
     val content: @Composable (TransferTransportSession) -> Unit,
     val startReceivingOnSelection: Boolean = false,
 )
@@ -198,17 +210,29 @@ fun TransferRoute(
     var filePickerOpen by rememberSaveable { mutableStateOf(false) }
     var activeTransport by remember {
         mutableStateOf(initialReceiveTransport?.takeIf { entryPoint == TransferEntryPoint.RECEIVE }?.let {
-            ActiveTransport(TransportChoice(R.string.transfer_channel_nfc, it), null)
+            ActiveTransport(TransportChoice(R.string.transfer_channel_nfc, Icons.Rounded.Nfc, DawnGlyphTone.Teal, it), null)
         })
     }
     var foregroundGeneration by remember { mutableStateOf(0) }
     val channels = remember(transportHosts) {
         listOfNotNull(
-            transportHosts.lan?.let { TransportChoice(R.string.transfer_channel_lan, it) },
-            transportHosts.bluetooth?.let { TransportChoice(R.string.transfer_channel_bluetooth, it) },
-            transportHosts.qr?.let { TransportChoice(R.string.transfer_channel_qr, it) },
+            transportHosts.lan?.let {
+                TransportChoice(R.string.transfer_channel_lan, Icons.Rounded.Wifi, DawnGlyphTone.Primary, it)
+            },
+            transportHosts.bluetooth?.let {
+                TransportChoice(R.string.transfer_channel_bluetooth, Icons.Rounded.Bluetooth, DawnGlyphTone.Primary, it)
+            },
+            transportHosts.qr?.let {
+                TransportChoice(R.string.transfer_channel_qr, Icons.Rounded.QrCode2, DawnGlyphTone.Amber, it)
+            },
             transportHosts.nfc?.let {
-                TransportChoice(R.string.transfer_channel_nfc, it, startReceivingOnSelection = true)
+                TransportChoice(
+                    R.string.transfer_channel_nfc,
+                    Icons.Rounded.Nfc,
+                    DawnGlyphTone.Teal,
+                    it,
+                    startReceivingOnSelection = true,
+                )
             },
         )
     }
@@ -319,27 +343,46 @@ fun TransferRoute(
         }
         outgoing?.let { payload ->
             DawnSelectionSheet(stringResource(R.string.transfer_send_channel), onDismissRequest = { outgoing = null }) {
-                DawnListRow(title = stringResource(R.string.transfer_share_package), showArrow = true, onClick = {
-                    if (canUseHome()) {
-                        outgoing = null
-                        viewModel.shareFile(payload) { intent -> context.startActivity(Intent.createChooser(intent, chooser)) }
-                    }
-                })
-                DawnListRow(title = stringResource(R.string.transfer_save_file), showArrow = true, showDivider = true, onClick = {
-                    if (canUseHome()) {
-                        outgoing = null
-                        viewModel.requestSave(payload) { create.launch("DawnCourse${DawnShareCodec.EXTENSION}") }
-                    }
-                })
+                DawnListRow(
+                    title = stringResource(R.string.transfer_share_package),
+                    icon = Icons.Rounded.Share,
+                    iconTone = DawnGlyphTone.Primary,
+                    showArrow = true,
+                    onClick = {
+                        if (canUseHome()) {
+                            outgoing = null
+                            viewModel.shareFile(payload) { intent -> context.startActivity(Intent.createChooser(intent, chooser)) }
+                        }
+                    },
+                )
+                DawnListRow(
+                    title = stringResource(R.string.transfer_save_file),
+                    icon = Icons.Rounded.SaveAlt,
+                    iconTone = DawnGlyphTone.Teal,
+                    showArrow = true,
+                    showDivider = true,
+                    onClick = {
+                        if (canUseHome()) {
+                            outgoing = null
+                            viewModel.requestSave(payload) { create.launch("DawnCourse${DawnShareCodec.EXTENSION}") }
+                        }
+                    },
+                )
                 channels.forEach { channel ->
-                    DawnListRow(title = stringResource(channel.label), showArrow = true, showDivider = true,
+                    DawnListRow(
+                        title = stringResource(channel.label),
+                        icon = channel.icon,
+                        iconTone = channel.tone,
+                        showArrow = true,
+                        showDivider = true,
                         onClick = {
                             if (canUseHome()) {
                                 // 进入通道前清空待发弹层状态，避免退出通道后弹层复活。
                                 outgoing = null
                                 activeTransport = ActiveTransport(channel, payload)
                             }
-                        })
+                        },
+                    )
                 }
             }
         }
@@ -544,28 +587,40 @@ fun TransferRoute(
     }
 }
 
-/** 正文居中限宽，只有底栏的 24dp 羽化与列表视口重叠。 */
+/** 正文居中限宽，只有底栏的 24dp 羽化与列表视口重叠；忙态条叠层淡入淡出避免顶跳。 */
 @Composable
 internal fun TransferPageWithActions(
     modifier: Modifier,
     active: Boolean,
     showActions: Boolean = true,
+    loading: Boolean = false,
     bottomSpacing: Dp = 16.dp,
     content: LazyListScope.() -> Unit,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
+    val reducedMotion = LocalReducedMotion.current
     val listInset = rememberListInsets()
     // 与 DawnEasedBottomBar 的装饰层等高，末项可滚到羽化上方。
     val fadeHeight = 24.dp
     val bottomPadding = bottomSpacing + if (showActions) fadeHeight else 0.dp
     Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        LazyColumn(
-            modifier = Modifier.widthIn(max = 632.dp).fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(start = listInset, end = listInset, top = 8.dp, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            userScrollEnabled = active,
-            content = content,
-        )
+        Box(Modifier.widthIn(max = 632.dp).fillMaxWidth().weight(1f)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = listInset, end = listInset, top = 8.dp, bottom = bottomPadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                userScrollEnabled = active,
+                content = content,
+            )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = loading,
+                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                enter = fadeIn(DawnMotionTokens.quickFloatTween(reducedMotion)),
+                exit = fadeOut(DawnMotionTokens.quickFloatTween(reducedMotion)),
+            ) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
         if (showActions) {
             DawnEasedBottomBar(
                 modifier = Modifier.layout { measurable, constraints ->
@@ -590,6 +645,8 @@ private fun TransferReceiveChoices(
 ) {
     DawnListRow(
         title = stringResource(R.string.transfer_open_file),
+        icon = Icons.Rounded.FolderOpen,
+        iconTone = DawnGlyphTone.Teal,
         showArrow = true,
         enabled = enabled,
         onClick = onOpenFile,
@@ -597,6 +654,8 @@ private fun TransferReceiveChoices(
     channels.forEach { channel ->
         DawnListRow(
             title = stringResource(channel.label),
+            icon = channel.icon,
+            iconTone = channel.tone,
             showArrow = true,
             showDivider = true,
             enabled = enabled,
@@ -649,10 +708,8 @@ private fun TransferHome(
         modifier = modifier,
         active = active,
         showActions = entryPoint != TransferEntryPoint.RECEIVE,
+        loading = state.working || state.readingSource || state.committing,
         content = {
-            if (state.working || state.readingSource || state.committing) item {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
             state.error?.takeUnless { state.needsPassword }?.let { failure ->
                 item { DawnInlineBanner(DawnHealthTone.BLOCKED, stringResource(failure.label())) }
             }

@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -208,8 +207,8 @@ internal fun TransferImportPreview(
     TransferPageWithActions(
         modifier = modifier.then(if (active) Modifier.imePadding() else Modifier),
         active = active,
+        loading = state.committing,
         content = {
-            if (state.committing) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.importError?.let { failure ->
                 item {
                     DawnInlineBanner(
