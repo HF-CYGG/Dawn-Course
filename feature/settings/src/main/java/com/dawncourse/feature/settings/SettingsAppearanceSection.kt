@@ -1,5 +1,6 @@
 package com.dawncourse.feature.settings
 
+import android.view.View
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
@@ -22,36 +23,43 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.ColorUtils
-import androidx.core.graphics.drawable.toBitmap
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.AppThemeMode
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.DividerType
+import com.dawncourse.core.domain.model.WallpaperBlurEffect
+import com.dawncourse.core.domain.model.WallpaperFraming
 import com.dawncourse.core.domain.model.WallpaperMode
+import com.dawncourse.core.domain.model.WallpaperTextMode
+import com.dawncourse.core.ui.R as CoreUiR
+import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.components.DawnDialogAction
+import com.dawncourse.core.ui.components.DawnDialogActionKind
+import com.dawncourse.core.ui.components.DawnDialogActions
 import com.dawncourse.core.ui.components.TimetableCourseCard
+import com.dawncourse.core.ui.components.TimetableWallpaper
+import com.dawncourse.core.ui.components.WallpaperPreviewState
+import com.dawncourse.core.ui.components.withWallpaperTextEdge
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnSegmentedControl
@@ -60,10 +68,6 @@ import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.LocalWallpaperContrastColor
 import com.dawncourse.core.ui.theme.dawnCardBorder
 import com.dawncourse.core.ui.theme.tabularNumbers
-import com.dawncourse.core.ui.util.CourseColorUtils
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -88,6 +92,8 @@ internal fun SettingsAppearanceSection(
         label = "wallpaperOptions",
     )
     var showColorPicker by remember(canInteract) { mutableStateOf(false) }
+    val wallpaperUri = settings.wallpaperUri?.takeIf { it.isNotBlank() }
+    var showWallpaperFraming by remember(canInteract, wallpaperUri) { mutableStateOf(false) }
 
     val previewSettings = settings.copy(
         dividerWidthDp = dividerWidth.displayedValue(settings.dividerWidthDp),
@@ -102,6 +108,11 @@ internal fun SettingsAppearanceSection(
         WallpaperMode.CROP to stringResource(R.string.settings_wallpaper_crop),
         WallpaperMode.FILL to stringResource(R.string.settings_wallpaper_fill),
     )
+    val wallpaperTextLabels = mapOf(
+        WallpaperTextMode.AUTO to stringResource(R.string.settings_wallpaper_text_auto),
+        WallpaperTextMode.WHITE to stringResource(R.string.settings_wallpaper_text_white),
+        WallpaperTextMode.BLACK to stringResource(R.string.settings_wallpaper_text_black),
+    )
     val dividerLabels = mapOf(
         DividerType.SOLID to stringResource(R.string.settings_grid_solid),
         DividerType.DASHED to stringResource(R.string.settings_grid_dashed),
@@ -112,7 +123,7 @@ internal fun SettingsAppearanceSection(
     val locale = LocalConfiguration.current.locales[0]
     val percentLabel: (Float) -> String = { String.format(locale, percentFormat, (it * 100).roundToInt()) }
     val currentColor = remember(settings.dividerColor) { settingsGridColor(settings.dividerColor) }
-    val hasWallpaper = settings.wallpaperUri != null
+    val hasWallpaper = wallpaperUri != null
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val previewHeight = (maxHeight * 0.28f).coerceAtMost(174.dp)
@@ -168,6 +179,24 @@ internal fun SettingsAppearanceSection(
                     )
                     SettingsExpandable(visible = hasWallpaper) {
                         Column {
+                            SettingRow(
+                                title = stringResource(R.string.settings_wallpaper_framing),
+                                onClick = { if (canInteract() && wallpaperUri != null) showWallpaperFraming = true },
+                                showArrow = true,
+                                showDivider = true,
+                            )
+                            SettingRow(
+                                title = stringResource(R.string.settings_wallpaper_text_mode),
+                                showDivider = true,
+                            ) {
+                                AppearanceSegments(
+                                    options = WallpaperTextMode.entries,
+                                    selectedIndex = settings.wallpaperTextMode.ordinal,
+                                    labelOf = { wallpaperTextLabels.getValue(it) },
+                                    onSelect = { _, mode -> viewModel.setWallpaperTextMode(mode) },
+                                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                                )
+                            }
                             SettingRow(
                                 title = stringResource(R.string.settings_wallpaper_mode),
                                 onClick = { wallpaperExpanded = !wallpaperExpanded },
@@ -251,6 +280,31 @@ internal fun SettingsAppearanceSection(
             }
         }
     }
+    if (showWallpaperFraming && wallpaperUri != null && canInteract()) {
+        // 设置和课表共用 Activity 的 Compose 根视图。取景使用它的实测像素，跟随宿主窗口重新布局。
+        val hostView = LocalView.current
+        var hostViewport by remember(hostView) { mutableStateOf(IntSize(hostView.width, hostView.height)) }
+        DisposableEffect(hostView) {
+            val onLayoutChanged = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                hostViewport = IntSize(view.width, view.height)
+            }
+            hostView.addOnLayoutChangeListener(onLayoutChanged)
+            hostViewport = IntSize(hostView.width, hostView.height)
+            onDispose { hostView.removeOnLayoutChangeListener(onLayoutChanged) }
+        }
+        WallpaperFramingDialog(
+            settings = settings,
+            hostViewport = hostViewport,
+            onDismiss = { showWallpaperFraming = false },
+            onSave = { framing, onFinished ->
+                if (canInteract() && settingsState.value.wallpaperUri == wallpaperUri) {
+                    viewModel.saveWallpaperFraming(wallpaperUri, framing, onFinished)
+                } else {
+                    onFinished(false)
+                }
+            },
+        )
+    }
     if (showFonts && canInteract()) {
         DawnSelectionSheet(
             title = stringResource(R.string.settings_appearance_font),
@@ -279,6 +333,128 @@ internal fun SettingsAppearanceSection(
                 showColorPicker = false
             },
         )
+    }
+}
+
+/** 按宿主课表画幅预览壁纸。只有当前 URI 的图片就绪并明确应用后才提交构图。 */
+@Composable
+private fun WallpaperFramingDialog(
+    settings: AppSettings,
+    hostViewport: IntSize,
+    onDismiss: () -> Unit,
+    onSave: (WallpaperFraming, (Boolean) -> Unit) -> Unit,
+) {
+    val initialFraming = settings.wallpaperFraming
+    var draft by remember(settings.wallpaperUri) { mutableStateOf(initialFraming) }
+    var isSaving by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
+    val hasHostViewport = hostViewport.width > 0 && hostViewport.height > 0
+    var previewState by remember(settings.wallpaperUri, hasHostViewport) {
+        mutableStateOf(WallpaperPreviewState.LOADING)
+    }
+    val canEdit = !isSaving && previewState == WallpaperPreviewState.READY
+    val scaleFormat = stringResource(R.string.settings_wallpaper_framing_scale_value)
+    val scaleLabel = String.format(LocalConfiguration.current.locales[0], scaleFormat, (draft.scale * 100).roundToInt())
+    val updateDraft: (WallpaperFraming) -> Unit = {
+        if (!isSaving && previewState == WallpaperPreviewState.READY) {
+            draft = it
+            saveFailed = false
+        }
+    }
+
+    DawnActionDialog(
+        title = stringResource(R.string.settings_wallpaper_framing),
+        onDismissRequest = onDismiss,
+        isSaving = isSaving,
+        footer = { actionsEnabled ->
+            if (saveFailed) {
+                Text(
+                    text = stringResource(R.string.settings_wallpaper_framing_save_failed),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            DawnDialogActions(
+                actionsEnabled = actionsEnabled,
+                actions = listOf(
+                    DawnDialogAction(
+                        label = stringResource(CoreUiR.string.dawn_cancel),
+                        kind = DawnDialogActionKind.Cancel,
+                        onClick = onDismiss,
+                    ),
+                    DawnDialogAction(
+                        label = stringResource(
+                            if (isSaving) R.string.settings_wallpaper_framing_saving else R.string.settings_wallpaper_framing_apply,
+                        ),
+                        enabled = canEdit && draft != initialFraming,
+                        onClick = {
+                            // 回调和重组之间可能还有已排队的点击，提交前再读一次当前图片状态。
+                            if (!isSaving && previewState == WallpaperPreviewState.READY && draft != initialFraming) {
+                                isSaving = true
+                                saveFailed = false
+                                onSave(draft) { saved ->
+                                    if (saved) onDismiss()
+                                    else {
+                                        isSaving = false
+                                        saveFailed = true
+                                    }
+                                }
+                            }
+                        },
+                    ),
+                ),
+            )
+        },
+    ) {
+        val instructions = when (previewState) {
+            WallpaperPreviewState.LOADING -> R.string.settings_wallpaper_framing_loading
+            WallpaperPreviewState.READY -> R.string.settings_wallpaper_framing_instructions
+            WallpaperPreviewState.UNAVAILABLE -> R.string.settings_wallpaper_framing_unavailable
+        }
+        Text(
+            text = stringResource(instructions),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (previewState == WallpaperPreviewState.UNAVAILABLE) {
+                MaterialTheme.colorScheme.error
+            } else {
+                Color.Unspecified
+            },
+        )
+        if (hasHostViewport) {
+            val viewportAspect = hostViewport.width.toFloat() / hostViewport.height
+            val previewWidth = with(LocalDensity.current) { (hostViewport.width * 0.42f).toDp() }
+            TimetableWallpaper(
+                settings = settings.copy(
+                    wallpaperScale = draft.scale,
+                    wallpaperPositionX = draft.positionX,
+                    wallpaperPositionY = draft.positionY,
+                ),
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+                    .widthIn(max = previewWidth)
+                    .fillMaxWidth()
+                    .aspectRatio(viewportAspect)
+                    .clip(RoundedCornerShape(DawnDesignTokens.RadiusMedium)),
+                onFramingChange = updateDraft,
+                onPreviewStateChanged = { previewState = it },
+            )
+        }
+        Text(scaleLabel, style = MaterialTheme.typography.labelLarge.tabularNumbers())
+        Slider(
+            value = draft.scale,
+            onValueChange = { updateDraft(draft.copy(scale = it)) },
+            enabled = canEdit,
+            valueRange = AppSettings.MIN_WALLPAPER_SCALE..AppSettings.MAX_WALLPAPER_SCALE,
+            modifier = Modifier.semantics { contentDescription = scaleLabel },
+        )
+        TextButton(
+            onClick = { updateDraft(WallpaperFraming()) },
+            enabled = canEdit && draft != WallpaperFraming(),
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            Text(stringResource(R.string.settings_wallpaper_framing_reset))
+        }
     }
 }
 
@@ -333,12 +509,26 @@ internal fun SettingsCardAppearancePage(settingsState: State<AppSettings>, viewM
                         description = stringResource(R.string.settings_wallpaper_blur_desc),
                         showDivider = true,
                     )
+                    SettingRow(title = stringResource(R.string.settings_wallpaper_blur_effect), showDivider = true) {
+                        val labels = mapOf(
+                            WallpaperBlurEffect.GAUSSIAN to stringResource(R.string.settings_wallpaper_blur_gaussian),
+                            WallpaperBlurEffect.HORIZONTAL to stringResource(R.string.settings_wallpaper_blur_horizontal),
+                            WallpaperBlurEffect.VERTICAL to stringResource(R.string.settings_wallpaper_blur_vertical),
+                        )
+                        AppearanceSegments(
+                            options = WallpaperBlurEffect.entries,
+                            selectedIndex = settings.wallpaperBlurEffect.ordinal,
+                            labelOf = { labels.getValue(it) },
+                            onSelect = { _, effect -> viewModel.setWallpaperBlurEffect(effect) },
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        )
+                    }
                     SmoothSliderSetting(
                         title = stringResource(R.string.settings_wallpaper_brightness),
                         value = settings.backgroundBrightness,
                         draft = brightness,
                         onSave = { value, done -> viewModel.saveAppearanceSlider(AppearanceSlider.BRIGHTNESS, value, done) },
-                        valueRange = 0f..1f,
+                        valueRange = 0f..AppSettings.MAX_BACKGROUND_BRIGHTNESS,
                         valueText = percentLabel,
                         description = stringResource(R.string.settings_wallpaper_brightness_desc),
                         showDivider = true,
@@ -433,7 +623,7 @@ private fun AppearancePreview(settings: AppSettings, previewHeight: Dp) {
         label = "appearancePreviewBackground",
     )
     val wallpaper = settings.wallpaperUri
-    var wallpaperColor by remember(wallpaper) { mutableStateOf<Color?>(null) }
+    var wallpaperColor by remember(wallpaper, scheme.onSurface) { mutableStateOf(scheme.onSurface) }
     val lineColor = remember(settings.dividerColor, settings.dividerAlpha) {
         settingsGridColor(settings.dividerColor).copy(alpha = settings.dividerAlpha)
     }
@@ -461,9 +651,11 @@ private fun AppearancePreview(settings: AppSettings, previewHeight: Dp) {
             modifier = Modifier.fillMaxWidth().height(previewHeight).shadow(2.dp, radius)
                 .clip(radius).background(previewBackground).border(dawnCardBorder(), radius),
         ) {
-            if (!wallpaper.isNullOrBlank()) {
-                key(wallpaper) { SettingsPreviewWallpaper(settings) { wallpaperColor = it } }
-            }
+            TimetableWallpaper(
+                settings = settings,
+                modifier = Modifier.matchParentSize(),
+                onContentColorChanged = { wallpaperColor = it },
+            )
             // 等比例压缩节次间距，保留线宽、透明度和虚实样式。
             val rowHeight = (settings.courseItemHeightDp.coerceIn(40, 100) * 0.60f).dp
             Canvas(Modifier.matchParentSize()) {
@@ -474,18 +666,18 @@ private fun AppearancePreview(settings: AppSettings, previewHeight: Dp) {
                     y += rowPx
                 }
             }
-            val timeColor = if (wallpaper.isNullOrBlank()) scheme.onSurface
-                else previewTimeColor(wallpaperColor, scheme.background, settings.backgroundBrightness, settings.transparency)
+            val hasWallpaper = !wallpaper.isNullOrBlank()
+            val wallpaperForeground = wallpaperColor.takeIf { hasWallpaper && it != scheme.onSurface }
+                ?: Color.Unspecified
             Text(
                 text = "08:00",
-                style = MaterialTheme.typography.labelMedium.tabularNumbers(),
-                color = timeColor,
+                style = MaterialTheme.typography.labelMedium.tabularNumbers().withWallpaperTextEdge(wallpaperForeground),
+                color = if (hasWallpaper) wallpaperColor else scheme.onSurface,
                 modifier = Modifier.padding(start = 12.dp, top = 10.dp),
             )
-            val hasWallpaper = !wallpaper.isNullOrBlank()
             CompositionLocalProvider(
                 LocalAppSettings provides settings,
-                LocalWallpaperContrastColor provides if (hasWallpaper) timeColor else Color.Unspecified,
+                LocalWallpaperContrastColor provides wallpaperForeground,
             ) {
                 TimetableCourseCard(
                     course = course,
@@ -496,76 +688,6 @@ private fun AppearancePreview(settings: AppSettings, previewHeight: Dp) {
             }
         }
     }
-}
-
-/** 按预览实际绘制顺序算背景，再检查时间轴小字的对比度。 */
-private fun previewTimeColor(wallpaper: Color?, background: Color, brightness: Float, overlay: Float): Color {
-    val image = wallpaper?.let { color ->
-        color.copy(red = color.red * brightness, green = color.green * brightness, blue = color.blue * brightness)
-            .compositeOver(background)
-    } ?: background
-    val rendered = Color.Black.copy(alpha = overlay).compositeOver(image)
-    val preferred = CourseColorUtils.getBestContentColor(rendered)
-    return if (ColorUtils.calculateContrast(preferred.toArgb(), rendered.toArgb()) >= 4.5) preferred
-        else if (preferred == Color.Black) Color.White else Color.Black
-}
-
-/** 壁纸解码键只跟随 URI，拖动通过颜色矩阵、模糊和遮罩更新。 */
-@Composable
-private fun BoxScope.SettingsPreviewWallpaper(settings: AppSettings, onColorSampled: (Color?) -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val wallpaper = settings.wallpaperUri
-    var analyzed by remember(wallpaper) { mutableStateOf(false) }
-    val reducedMotion = LocalReducedMotion.current
-    val request = remember(context, wallpaper, reducedMotion) {
-        ImageRequest.Builder(context).data(wallpaper).allowHardware(false).crossfade(!reducedMotion).build()
-    }
-    val brightnessMatrix = remember(settings.backgroundBrightness) {
-        val brightness = settings.backgroundBrightness
-        ColorMatrix().apply { setToScale(brightness, brightness, brightness, 1f) }
-    }
-    AsyncImage(
-        model = request,
-        contentDescription = null,
-        contentScale = if (settings.wallpaperMode == WallpaperMode.CROP) ContentScale.Crop else ContentScale.FillBounds,
-        colorFilter = ColorFilter.colorMatrix(brightnessMatrix),
-        modifier = Modifier.matchParentSize().blur(settings.backgroundBlur.dp),
-        onSuccess = { result ->
-            if (!analyzed) {
-                analyzed = true
-                scope.launch {
-                    val color = withContext(Dispatchers.Default) {
-                        runCatching {
-                            val bitmap = result.result.drawable.toBitmap(32, 32)
-                            val pixels = IntArray(bitmap.width * bitmap.height)
-                            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                            // 保留有透明区域的壁纸颜色，后续与实际主题底色合成。
-                            var opacity = 0
-                            var red = 0
-                            var green = 0
-                            var blue = 0
-                            for (pixel in pixels) {
-                                val alpha = android.graphics.Color.alpha(pixel)
-                                opacity += alpha
-                                red += android.graphics.Color.red(pixel) * alpha
-                                green += android.graphics.Color.green(pixel) * alpha
-                                blue += android.graphics.Color.blue(pixel) * alpha
-                            }
-                            if (opacity == 0) Color.Transparent else Color(
-                                red = red / (255f * opacity),
-                                green = green / (255f * opacity),
-                                blue = blue / (255f * opacity),
-                                alpha = opacity / (255f * pixels.size),
-                            )
-                        }.getOrNull()
-                    }
-                    onColorSampled(color)
-                }
-            }
-        },
-    )
-    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = settings.transparency)))
 }
 
 /** 与实际课表网格使用同一非法色值回退。 */

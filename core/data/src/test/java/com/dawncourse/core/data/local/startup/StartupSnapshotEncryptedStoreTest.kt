@@ -11,7 +11,9 @@ import com.dawncourse.core.domain.model.StartupSnapshotSemester
 import com.dawncourse.core.domain.model.StartupSnapshotThemeMode
 import com.dawncourse.core.domain.model.StartupSnapshotValidity
 import com.dawncourse.core.domain.model.StartupSnapshotVisualSettings
+import com.dawncourse.core.domain.model.StartupSnapshotWallpaperBlurEffect
 import com.dawncourse.core.domain.model.StartupSnapshotWallpaperMode
+import com.dawncourse.core.domain.model.StartupSnapshotWallpaperTextMode
 import com.dawncourse.core.domain.model.StartupSnapshotWeekType
 import com.dawncourse.core.domain.repository.StartupSnapshotReadResult
 import org.junit.Assert.assertEquals
@@ -34,10 +36,38 @@ class StartupSnapshotEncryptedStoreTest {
     fun envelopeRejectsMagicAndProtocolVersion() {
         assertEquals(null, StartupSnapshotPayloadCodec.decode(byteArrayOf(0, 1, 2)))
         val valid = StartupSnapshotPayloadCodec.encode(signedSnapshot())
-        val formerFormat = valid.copyOf()
-        ByteBuffer.wrap(formerFormat, 4, Int.SIZE_BYTES).putInt(1)
         assertEquals(signedSnapshot(), StartupSnapshotPayloadCodec.decode(valid))
-        assertEquals(null, StartupSnapshotPayloadCodec.decode(formerFormat))
+        for (version in listOf(2, 3)) {
+            val formerFormat = valid.copyOf()
+            ByteBuffer.wrap(formerFormat, 4, Int.SIZE_BYTES).putInt(version)
+            assertEquals(null, StartupSnapshotPayloadCodec.decode(formerFormat))
+        }
+    }
+
+    @Test
+    fun encryptedRoundTripPreservesWallpaperVisualSettings() {
+        val baseline = signedSnapshot()
+        val store = StartupSnapshotEncryptedStore(InMemoryAtomicByteStore(), FixedKeyProvider(key))
+        for (effect in StartupSnapshotWallpaperBlurEffect.entries) {
+            val textMode = when (effect) {
+                StartupSnapshotWallpaperBlurEffect.GAUSSIAN -> StartupSnapshotWallpaperTextMode.AUTO
+                StartupSnapshotWallpaperBlurEffect.HORIZONTAL -> StartupSnapshotWallpaperTextMode.WHITE
+                StartupSnapshotWallpaperBlurEffect.VERTICAL -> StartupSnapshotWallpaperTextMode.BLACK
+            }
+            val unsigned = baseline.copy(visualSettings = baseline.visualSettings.copy(
+                wallpaperUri = "content://wallpaper/custom",
+                wallpaperScale = 2.25f,
+                wallpaperBlurEffect = effect,
+                backgroundBrightness = 1.5f,
+                backgroundBlur = 35f,
+                wallpaperPositionX = 0.125f,
+                wallpaperPositionY = 0.8f,
+                wallpaperTextMode = textMode,
+            ))
+            val expected = unsigned.copy(revision = StartupSnapshotRevision.create(unsigned))
+            assertTrue(store.replace(expected))
+            assertEquals(StartupSnapshotReadResult.Available(expected), store.read(7L, now, expected.zoneId))
+        }
     }
 
     @Test
@@ -196,6 +226,31 @@ class StartupSnapshotEncryptedStoreTest {
     }
 
     @Test
+    fun payloadPreflightAccountsForWallpaperFieldsAtTotalByteLimit() {
+        val maxPayloadBytes = 512 * 1024
+        val course = StartupSnapshotCourse(
+            id = 1L, name = "课", teacher = "", location = "", dayOfWeek = 1,
+            startSection = 1, duration = 1, startWeek = 1, endWeek = 18,
+            weekType = StartupSnapshotWeekType.ALL, color = "#112233",
+        )
+        val baseline = signedSnapshot(courses = (1L..33L).map { course.copy(id = it, name = "a") })
+        val remainingBytes = maxPayloadBytes - StartupSnapshotPayloadCodec.encode(baseline).size
+        val courses = baseline.courses.mapIndexed { index, item ->
+            val extraBytes = (remainingBytes - index * 16_383).coerceIn(0, 16_383)
+            item.copy(name = "a".repeat(1 + extraBytes))
+        }
+        val atLimit = signedSnapshot(courses = courses)
+        val encoded = StartupSnapshotPayloadCodec.encode(atLimit)
+        assertEquals(maxPayloadBytes, encoded.size)
+        assertEquals(atLimit, StartupSnapshotPayloadCodec.decode(encoded))
+
+        val last = courses.last()
+        val aboveLimit = signedSnapshot(courses = courses.dropLast(1) + last.copy(name = last.name + "a"))
+        assertFalse(StartupSnapshotPayloadCodec.canEncode(aboveLimit))
+        assertEquals(null, StartupSnapshotPayloadCodec.decode(encoded + byteArrayOf(0)))
+    }
+
+    @Test
     fun replaceRejectsTwoThousandLargeCoursesBeforeCreatingAKeyOrPayload() {
         val largeName = "课".repeat(5_461) // 16,383 UTF-8 bytes，单字段合法但组合必超 512 KiB。
         val course = StartupSnapshotCourse(
@@ -290,11 +345,14 @@ class StartupSnapshotEncryptedStoreTest {
         val wallpaperMode = offset
         offset += Int.SIZE_BYTES
         val themeMode = offset
+        offset += Int.SIZE_BYTES + 5 + Int.SIZE_BYTES * 3 // 主题、五个布尔值、模糊半径、亮度、缩放
         return linkedMapOf(
             "fontStyle" to fontStyle,
             "dividerType" to dividerType,
             "wallpaperMode" to wallpaperMode,
             "themeMode" to themeMode,
+            "wallpaperBlurEffect" to offset,
+            "wallpaperTextMode" to offset + Int.SIZE_BYTES * 3, // 模糊效果及横纵位置之后
         )
     }
 

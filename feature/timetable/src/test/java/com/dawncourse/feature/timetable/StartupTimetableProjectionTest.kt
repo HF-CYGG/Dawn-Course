@@ -9,9 +9,11 @@ import com.dawncourse.core.domain.model.StartupSnapshotRevision
 import com.dawncourse.core.domain.model.StartupSnapshotSemester
 import com.dawncourse.core.domain.model.StartupSnapshotThemeMode
 import com.dawncourse.core.domain.model.StartupSnapshotVisualSettings
+import com.dawncourse.core.domain.model.StartupSnapshotWallpaperBlurEffect
 import com.dawncourse.core.domain.model.StartupSnapshotWallpaperMode
 import com.dawncourse.core.domain.model.StartupSnapshotWeekType
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.WallpaperBlurEffect
 import java.time.LocalDate
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -36,6 +38,9 @@ class StartupTimetableProjectionTest {
         assertEquals("#123456", presentation.settings.dividerColor)
         assertEquals(16, presentation.settings.cardCornerRadius)
         assertEquals(64, presentation.settings.courseItemHeightDp)
+        assertEquals(1.25f, presentation.settings.wallpaperScale, 0f)
+        assertEquals(1.35f, presentation.settings.backgroundBrightness, 0f)
+        assertEquals(WallpaperBlurEffect.VERTICAL, presentation.settings.wallpaperBlurEffect)
         assertEquals(Course.WEEK_TYPE_ODD, presentation.courses.single().weekType)
         assertEquals(42L, presentation.items.single().course.id)
         assertEquals(false, presentation.items.single().isCurrentWeek)
@@ -121,7 +126,9 @@ class StartupTimetableProjectionTest {
             hideNonThisWeek = false,
             showDateInHeader = false,
             backgroundBlur = 0f,
-            backgroundBrightness = 1f,
+            backgroundBrightness = 1.35f,
+            wallpaperScale = 1.25f,
+            wallpaperBlurEffect = StartupSnapshotWallpaperBlurEffect.VERTICAL,
         ),
         createdAtEpochMillis = 0L,
         expiresAtEpochMillis = StartupSnapshot.TTL_MILLIS,

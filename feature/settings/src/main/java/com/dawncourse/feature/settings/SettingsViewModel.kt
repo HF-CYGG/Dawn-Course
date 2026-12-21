@@ -50,6 +50,8 @@ import com.dawncourse.core.domain.model.DatedSectionTimes
 import com.dawncourse.core.domain.model.ScheduleScope
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.TeachingDayOverride
+import com.dawncourse.core.domain.model.WallpaperFraming
+import com.dawncourse.core.domain.model.WallpaperTextMode
 import java.time.LocalDate
 import java.time.ZoneId
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -122,6 +124,7 @@ class SettingsViewModel @Inject constructor(
     /** 普通写入和根流失败的独立事件，不能伪装成凭据绑定结果。 */
     val uiEvents = settingsUiEventFlow(uiEventChannel)
     private val appearanceSliderWrites = Mutex()
+    private val wallpaperFramingWrite = Mutex()
     private val numericSettingWrites = Mutex()
 
     /** 普通设置写入统一收敛为语义失败事件，取消语义由 runSuspendCatching 保留。 */
@@ -963,6 +966,43 @@ class SettingsViewModel @Inject constructor(
 
     fun setWallpaperMode(mode: com.dawncourse.core.domain.model.WallpaperMode) {
         launchSettingsOperation { settingsRepository.setWallpaperMode(mode) }
+    }
+
+    /** 同时提交取景的三个值，并等待设置流显示同一张壁纸的保存结果。 */
+    internal fun saveWallpaperFraming(
+        expectedUri: String,
+        framing: WallpaperFraming,
+        onFinished: (Boolean) -> Unit,
+    ) {
+        viewModelScope.launch {
+            if (!wallpaperFramingWrite.tryLock()) {
+                onFinished(false)
+                return@launch
+            }
+            var observed = false
+            try {
+                val saved = runSuspendCatching {
+                    settingsRepository.setWallpaperFraming(expectedUri, framing)
+                }.getOrDefault(false)
+                if (saved) {
+                    observed = withTimeoutOrNull(5_000L) {
+                        settings.first { it.wallpaperUri != expectedUri || it.wallpaperFraming == framing }
+                            .wallpaperUri == expectedUri
+                    } ?: false
+                }
+            } finally {
+                wallpaperFramingWrite.unlock()
+                onFinished(observed)
+            }
+        }
+    }
+
+    internal fun setWallpaperTextMode(mode: WallpaperTextMode) {
+        launchSettingsOperation { settingsRepository.setWallpaperTextMode(mode) }
+    }
+
+    fun setWallpaperBlurEffect(effect: com.dawncourse.core.domain.model.WallpaperBlurEffect) {
+        launchSettingsOperation { settingsRepository.setWallpaperBlurEffect(effect) }
     }
 
     fun setThemeMode(mode: com.dawncourse.core.domain.model.AppThemeMode) {

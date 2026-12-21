@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.WallpaperTextMode
 import com.dawncourse.core.ui.R
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.LocalAppSettings
@@ -82,28 +83,17 @@ fun TimetableCourseCard(
         isWallpaperSet -> 0.72f
         else -> 0.58f
     }
-    val wallpaperContrast = LocalWallpaperContrastColor.current
-    val effectiveSurface = if (isWallpaperSet && wallpaperContrast != Color.Unspecified) {
-        // 按壁纸采样对比度推导真实底层明暗，防止主题 surface 在合成校验时反向否定壁纸文字色。
-        if (wallpaperContrast.luminance() >= 0.5f) Color(0xFF141416) else Color.White
-    } else {
-        colorScheme.surface
-    }
-    val preferredTextColor = if (isCurrentWeek) {
-        if (isWallpaperSet && settings.cardAlpha < 0.45f && wallpaperContrast != Color.Unspecified) {
-            wallpaperContrast
-        } else {
-            palette.content
-        }
-    } else {
-        colorScheme.onSurface
-    }
-    val resolvedTextColor = resolveCourseTextColor(
+    val wallpaperForeground = if (isWallpaperSet) LocalWallpaperContrastColor.current else Color.Unspecified
+    val wallpaperTextColor = courseWallpaperTextColor(settings.wallpaperTextMode, baseColor, wallpaperForeground)
+    val resolvedTextColor = wallpaperTextColor ?: resolveCourseTextColor(
         baseColor = baseColor,
-        surfaceColor = effectiveSurface,
-        fallback = preferredTextColor,
+        surfaceColor = colorScheme.surface,
+        fallback = if (isCurrentWeek) palette.content else colorScheme.onSurface,
     ).copy(alpha = contentAlpha)
-    val resolvedSecondaryColor = resolvedTextColor.copy(alpha = (contentAlpha * 0.78f).coerceAtLeast(0.45f))
+    val resolvedSecondaryColor = wallpaperTextColor
+        ?: resolvedTextColor.copy(alpha = (contentAlpha * 0.78f).coerceAtLeast(0.45f))
+    val textEdgeColor = wallpaperTextColor ?: Color.Unspecified
+    val badgeWallpaperTextColor = wallpaperTextColor.takeUnless { settings.wallpaperTextMode == WallpaperTextMode.AUTO }
 
     // 3. 统一圆角与半透明极细描边
     val cornerRadiusDp = settings.cardCornerRadius.coerceIn(0, 32).dp
@@ -175,8 +165,8 @@ fun TimetableCourseCard(
                                     fontSize = 9.5.sp,
                                     lineHeight = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = colorScheme.onErrorContainer,
-                                ),
+                                    color = badgeWallpaperTextColor ?: colorScheme.onErrorContainer,
+                                ).withWallpaperTextEdge(badgeWallpaperTextColor ?: Color.Unspecified),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -190,7 +180,7 @@ fun TimetableCourseCard(
                             fontSize = if (isCurrentWeek) 12.sp else 11.sp,
                             lineHeight = 14.5.sp,
                             color = resolvedTextColor,
-                        ),
+                        ).withWallpaperTextEdge(textEdgeColor),
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -206,7 +196,7 @@ fun TimetableCourseCard(
                                     fontSize = 10.sp,
                                     lineHeight = 11.5.sp,
                                     color = resolvedSecondaryColor,
-                                ),
+                                ).withWallpaperTextEdge(textEdgeColor),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -220,7 +210,7 @@ fun TimetableCourseCard(
                                     fontSize = 10.sp,
                                     lineHeight = 11.5.sp,
                                     color = resolvedSecondaryColor,
-                                ),
+                                ).withWallpaperTextEdge(textEdgeColor),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )

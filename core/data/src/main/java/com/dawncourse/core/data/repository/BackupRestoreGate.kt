@@ -247,6 +247,9 @@ internal object BackupPayloadValidator {
         settings.fontStyle.name
         settings.dividerType.name
         settings.wallpaperMode.name
+        // Gson 为旧备份保留无参构造默认值；显式 null 或未知枚举会在此被拒绝。
+        settings.wallpaperBlurEffect.name
+        settings.wallpaperTextMode.name
         settings.themeMode.name
         settings.webDavAutoSyncMode.name
         settings.webDavAutoSyncIntervalUnit.name
@@ -262,6 +265,13 @@ internal object BackupPayloadValidator {
         require(settings.cardAlpha.isFinite()) { "卡片透明度无效" }
         require(settings.backgroundBlur.isFinite()) { "背景模糊值无效" }
         require(settings.backgroundBrightness.isFinite()) { "背景亮度无效" }
+        require(
+            settings.wallpaperScale.isFinite() &&
+                settings.wallpaperScale in AppSettings.MIN_WALLPAPER_SCALE..AppSettings.MAX_WALLPAPER_SCALE
+        ) { "壁纸缩放倍率无效" }
+        require(settings.wallpaperPositionX in 0f..1f && settings.wallpaperPositionY in 0f..1f) {
+            "壁纸取景位置无效"
+        }
     }
 
     private fun legacyProfileUuid(timestamp: Long): String = UUID.nameUUIDFromBytes(

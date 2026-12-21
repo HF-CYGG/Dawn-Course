@@ -31,13 +31,18 @@ import com.dawncourse.core.domain.model.StartupSnapshotDividerType
 import com.dawncourse.core.domain.model.StartupSnapshotFontStyle
 import com.dawncourse.core.domain.model.StartupSnapshotThemeMode
 import com.dawncourse.core.domain.model.StartupSnapshotVisualSettings
+import com.dawncourse.core.domain.model.StartupSnapshotWallpaperBlurEffect
 import com.dawncourse.core.domain.model.StartupSnapshotWallpaperMode
+import com.dawncourse.core.domain.model.StartupSnapshotWallpaperTextMode
 import com.dawncourse.core.domain.model.StartupSnapshotWeekType
+import com.dawncourse.core.domain.model.WallpaperBlurEffect
 import com.dawncourse.core.domain.model.WallpaperMode
+import com.dawncourse.core.domain.model.WallpaperTextMode
+import com.dawncourse.core.domain.usecase.effectiveTeachingWeekCount
+import com.dawncourse.core.ui.components.withWallpaperTextEdge
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import com.dawncourse.core.domain.usecase.effectiveTeachingWeekCount
 
 /**
  * 数据库尚未 Ready 时的纯首帧课表内容。
@@ -50,23 +55,17 @@ fun StartupTimetableContent(
     presentation: StartupTimetablePresentation,
     modifier: Modifier = Modifier,
 ) {
-    // 与实时课表使用同一背景亮度回调，避免首帧与实时 Root 出现相反的文字对比度。
-    var isWallpaperLight by remember(presentation.settings.wallpaperUri) { mutableStateOf(false) }
-    val textColor = if (presentation.settings.wallpaperUri.isNullOrBlank()) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        if (isWallpaperLight) Color(0xFF1A1A1A) else Color.White
+    val defaultTextColor = MaterialTheme.colorScheme.onSurface
+    var textColor by remember(presentation.settings.wallpaperUri, defaultTextColor) {
+        mutableStateOf(defaultTextColor)
     }
     val scrollState = rememberScrollState()
 
     Box(modifier = modifier.fillMaxSize()) {
         TimetableBackground(
-            wallpaperUri = presentation.settings.wallpaperUri,
-            wallpaperMode = presentation.settings.wallpaperMode,
-            backgroundBlur = presentation.settings.backgroundBlur,
-            backgroundBrightness = presentation.settings.backgroundBrightness,
-            transparency = presentation.settings.transparency,
-            onWallpaperLightChanged = { isWallpaperLight = it },
+            settings = presentation.settings,
+            modifier = Modifier.matchParentSize(),
+            onContentColorChanged = { textColor = it },
         )
 
         when (presentation.mode) {
@@ -89,11 +88,12 @@ fun StartupTimetableContent(
 
             StartupTimetablePresentationMode.InSemester -> {
                 val layout = requireNotNull(presentation.layout)
+                val wallpaperForeground = textColor.takeUnless { it == defaultTextColor } ?: Color.Unspecified
                 Column(modifier = Modifier.fillMaxSize().padding(top = 20.dp)) {
                     Text(
                         text = stringResource(R.string.timetable_week_number, presentation.currentWeek),
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleLarge.withWallpaperTextEdge(wallpaperForeground),
                         color = textColor,
                     )
                     WeekHeader(
@@ -113,6 +113,7 @@ fun StartupTimetableContent(
                         TimetableGrid(
                             courses = emptyList(),
                             currentWeek = presentation.currentWeek,
+                            wallpaperForeground = wallpaperForeground,
                             modifier = Modifier.weight(1f),
                             interactive = false,
                             onCourseClick = {},
@@ -252,6 +253,19 @@ fun StartupSnapshotVisualSettings.toAppSettings(): AppSettings = AppSettings(
     showDateInHeader = showDateInHeader,
     backgroundBlur = backgroundBlur,
     backgroundBrightness = backgroundBrightness,
+    wallpaperScale = wallpaperScale,
+    wallpaperBlurEffect = when (wallpaperBlurEffect) {
+        StartupSnapshotWallpaperBlurEffect.GAUSSIAN -> WallpaperBlurEffect.GAUSSIAN
+        StartupSnapshotWallpaperBlurEffect.HORIZONTAL -> WallpaperBlurEffect.HORIZONTAL
+        StartupSnapshotWallpaperBlurEffect.VERTICAL -> WallpaperBlurEffect.VERTICAL
+    },
+    wallpaperPositionX = wallpaperPositionX,
+    wallpaperPositionY = wallpaperPositionY,
+    wallpaperTextMode = when (wallpaperTextMode) {
+        StartupSnapshotWallpaperTextMode.AUTO -> WallpaperTextMode.AUTO
+        StartupSnapshotWallpaperTextMode.WHITE -> WallpaperTextMode.WHITE
+        StartupSnapshotWallpaperTextMode.BLACK -> WallpaperTextMode.BLACK
+    },
 )
 
 private fun StartupSnapshotCourse.toCourse(semesterId: Long): Course = Course(

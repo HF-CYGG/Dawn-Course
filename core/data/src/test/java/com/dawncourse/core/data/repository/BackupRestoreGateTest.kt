@@ -8,6 +8,9 @@ import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.model.SyncSourceBinding
 import com.dawncourse.core.domain.model.TeachingDayOverride
 import com.dawncourse.core.domain.model.TimetableProfile
+import com.dawncourse.core.domain.model.WallpaperBlurEffect
+import com.dawncourse.core.domain.model.WallpaperMode
+import com.dawncourse.core.domain.model.WallpaperTextMode
 import com.dawncourse.core.domain.model.WebDavBackup
 import com.google.gson.Gson
 import kotlinx.coroutines.runBlocking
@@ -20,6 +23,69 @@ import org.junit.Test
 /** 备份在任何破坏性 Room 操作前的共享 fail-closed 门禁。 */
 class BackupRestoreGateTest {
     private val gson = Gson()
+
+    @Test
+    fun legacyLocalAndWebDavBackupsKeepWallpaperAndDefaultMissingFields() {
+        val json = """
+            {
+              "version":2,
+              "exportTime":1,
+              "lastModified":1,
+              "appVersionName":"test",
+              "settings":{
+                "wallpaperUri":"content://wallpaper/legacy",
+                "blurredWallpaperUri":"file:///legacy-blur.jpg",
+                "wallpaperMode":"FILL",
+                "backgroundBlur":42,
+                "backgroundBrightness":0.75,
+                "wallpaperScale":1.75,
+                "wallpaperBlurEffect":"HORIZONTAL"
+              },
+              "semesters":[{"id":1,"name":"学期","startDate":1,"weekCount":20}],
+              "courses":[],
+              "selectedSemesterId":0
+            }
+        """.trimIndent()
+        val local = calendarGson.fromJson(json, LocalBackupData::class.java)
+        val webDav = calendarGson.fromJson(json, WebDavBackup::class.java)
+        val expected = AppSettings(
+            wallpaperUri = "content://wallpaper/legacy",
+            blurredWallpaperUri = "file:///legacy-blur.jpg",
+            wallpaperMode = WallpaperMode.FILL,
+            backgroundBlur = 42f,
+            backgroundBrightness = 0.75f,
+            wallpaperScale = 1.75f,
+            wallpaperBlurEffect = WallpaperBlurEffect.HORIZONTAL,
+            wallpaperPositionX = 0.5f,
+            wallpaperPositionY = 0.5f,
+            wallpaperTextMode = WallpaperTextMode.AUTO,
+        )
+        assertEquals(expected, BackupPayloadValidator.validate(local.toRestorePayload()).settings)
+        assertEquals(expected, BackupPayloadValidator.validate(webDav.toRestorePayload()).settings)
+    }
+
+    @Test
+    fun invalidWallpaperVisualSettingsFailBeforeCommit() = runBlocking {
+        val settings = listOf(0.49f, 2.51f, Float.NaN, Float.POSITIVE_INFINITY).map {
+            AppSettings(wallpaperScale = it)
+        } + listOf(
+            AppSettings(wallpaperPositionX = -0.01f),
+            AppSettings(wallpaperPositionX = Float.NaN),
+            AppSettings(wallpaperPositionY = 1.01f),
+            AppSettings(wallpaperPositionY = Float.POSITIVE_INFINITY),
+            calendarGson.fromJson("""{"wallpaperBlurEffect":"UNKNOWN"}""", AppSettings::class.java),
+            calendarGson.fromJson("""{"wallpaperTextMode":"UNKNOWN"}""", AppSettings::class.java),
+            calendarGson.fromJson("""{"wallpaperTextMode":null}""", AppSettings::class.java),
+        )
+        for (invalid in settings) {
+            var commitCalled = false
+            val result = BackupRestoreGate.validateThenCommit(validPayload(settings = invalid)) {
+                commitCalled = true
+            }
+            assertTrue(result.isFailure)
+            assertFalse(commitCalled)
+        }
+    }
 
     @Test
     fun jsonNullSettingsFailsBeforeCommit() = runBlocking {
@@ -175,7 +241,15 @@ class BackupRestoreGateTest {
         )
         val backup = com.dawncourse.core.domain.model.LocalBackupData(
             exportTime = 1L, appVersionName = "2.0.0.00",
-            settings = AppSettings(courseShortNames = mapOf(22L to "  数学:甲  ", 99L to "已删除课程")),
+            settings = AppSettings(
+                courseShortNames = mapOf(22L to "  数学:甲  ", 99L to "已删除课程"),
+                wallpaperScale = 2.5f,
+                wallpaperBlurEffect = WallpaperBlurEffect.VERTICAL,
+                backgroundBrightness = 1.5f,
+                wallpaperPositionX = 0.125f,
+                wallpaperPositionY = 1f,
+                wallpaperTextMode = WallpaperTextMode.BLACK,
+            ),
             semesters = listOf(semester(11L, profileId = 7L), semester(12L, profileId = 7L)),
             courses = listOf(course(21L, 11L, name = "数学"), course(22L, 11L, name = "数学").copy(locallyEdited = true)),
             sourceBindings = emptyList(), profiles = listOf(profile), activeProfileId = 7L,
@@ -184,7 +258,8 @@ class BackupRestoreGateTest {
         val json = calendarGson.toJson(backup)
         val decoded = calendarGson.fromJson(json, com.dawncourse.core.domain.model.LocalBackupData::class.java)
         val validated = BackupPayloadValidator.validate(decoded.toRestorePayload())
-        assertEquals(mapOf(22L to "数学:甲"), validated.settings.courseShortNames)
+        val expectedSettings = backup.settings.copy(courseShortNames = mapOf(22L to "数学:甲"))
+        assertEquals(expectedSettings, validated.settings)
         assertEquals(backup.calendarPolicies, validated.calendarPolicies)
         val webDav = WebDavBackup(
             lastModified = 1L, settings = backup.settings, semesters = backup.semesters, courses = backup.courses,
@@ -192,7 +267,9 @@ class BackupRestoreGateTest {
             calendarPolicies = backup.calendarPolicies,
         )
         val decodedWebDav = calendarGson.fromJson(calendarGson.toJson(webDav), WebDavBackup::class.java)
-        assertEquals(backup.calendarPolicies, BackupPayloadValidator.validate(decodedWebDav.toRestorePayload()).calendarPolicies)
+        val validatedWebDav = BackupPayloadValidator.validate(decodedWebDav.toRestorePayload())
+        assertEquals(backup.calendarPolicies, validatedWebDav.calendarPolicies)
+        assertEquals(expectedSettings, validatedWebDav.settings)
         assertEquals(listOf(21L, 22L), validated.courses.map { it.id })
         assertTrue(validated.courses.single { it.id == 22L }.locallyEdited)
         val wrongSemester = decoded.copy(

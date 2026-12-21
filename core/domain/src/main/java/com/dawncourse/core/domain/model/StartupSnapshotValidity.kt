@@ -61,7 +61,12 @@ fun StartupSnapshot.isStartupSnapshotSemanticallyValid(): Boolean {
         visualSettings.cardCornerRadius in 0..64 &&
         visualSettings.cardAlpha.isFinite() && visualSettings.cardAlpha in 0f..1f &&
         visualSettings.backgroundBlur.isFinite() && visualSettings.backgroundBlur in 0f..100f &&
-        visualSettings.backgroundBrightness.isFinite() && visualSettings.backgroundBrightness in 0f..1f &&
+        visualSettings.backgroundBrightness.isFinite() &&
+        visualSettings.backgroundBrightness in 0f..AppSettings.MAX_BACKGROUND_BRIGHTNESS &&
+        visualSettings.wallpaperScale.isFinite() &&
+        visualSettings.wallpaperScale in AppSettings.MIN_WALLPAPER_SCALE..AppSettings.MAX_WALLPAPER_SCALE &&
+        visualSettings.wallpaperPositionX in 0f..1f &&
+        visualSettings.wallpaperPositionY in 0f..1f &&
         visualSettings.sectionTimes.all { it.startTime.isNotBlank() && it.endTime.isNotBlank() }
 }
 

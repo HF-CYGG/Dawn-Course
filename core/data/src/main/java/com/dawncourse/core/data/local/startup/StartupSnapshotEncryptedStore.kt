@@ -15,7 +15,9 @@ import com.dawncourse.core.domain.model.StartupSnapshotSemester
 import com.dawncourse.core.domain.model.StartupSnapshotThemeMode
 import com.dawncourse.core.domain.model.StartupSnapshotValidity
 import com.dawncourse.core.domain.model.StartupSnapshotVisualSettings
+import com.dawncourse.core.domain.model.StartupSnapshotWallpaperBlurEffect
 import com.dawncourse.core.domain.model.StartupSnapshotWallpaperMode
+import com.dawncourse.core.domain.model.StartupSnapshotWallpaperTextMode
 import com.dawncourse.core.domain.model.StartupSnapshotWeekType
 import com.dawncourse.core.domain.model.isStartupSnapshotSemanticallyValid
 import com.dawncourse.core.domain.model.validateForStartup
@@ -299,6 +301,11 @@ object StartupSnapshotPayloadCodec {
         writePresence(settings.showDateInHeader)
         writeInt(settings.backgroundBlur.toRawBits())
         writeInt(settings.backgroundBrightness.toRawBits())
+        writeInt(settings.wallpaperScale.toRawBits())
+        writeInt(settings.wallpaperBlurEffect.toWireCode())
+        writeInt(settings.wallpaperPositionX.toRawBits())
+        writeInt(settings.wallpaperPositionY.toRawBits())
+        writeInt(settings.wallpaperTextMode.toWireCode())
     }
 
     private fun DataOutputStream.writePresence(value: Boolean) = writeByte(if (value) 1 else 0)
@@ -353,6 +360,11 @@ object StartupSnapshotPayloadCodec {
         showDateInHeader = presence(),
         backgroundBlur = Float.fromBits(int()),
         backgroundBrightness = Float.fromBits(int()),
+        wallpaperScale = Float.fromBits(int()),
+        wallpaperBlurEffect = int().toWallpaperBlurEffect(),
+        wallpaperPositionX = Float.fromBits(int()),
+        wallpaperPositionY = Float.fromBits(int()),
+        wallpaperTextMode = int().toWallpaperTextMode(),
     )
 
     private fun StartupSnapshotWeekType.toWireCode(): Int = when (this) {
@@ -373,6 +385,16 @@ object StartupSnapshotPayloadCodec {
     private fun StartupSnapshotWallpaperMode.toWireCode(): Int = when (this) {
         StartupSnapshotWallpaperMode.CROP -> 0
         StartupSnapshotWallpaperMode.FILL -> 1
+    }
+    private fun StartupSnapshotWallpaperBlurEffect.toWireCode(): Int = when (this) {
+        StartupSnapshotWallpaperBlurEffect.GAUSSIAN -> 0
+        StartupSnapshotWallpaperBlurEffect.HORIZONTAL -> 1
+        StartupSnapshotWallpaperBlurEffect.VERTICAL -> 2
+    }
+    private fun StartupSnapshotWallpaperTextMode.toWireCode(): Int = when (this) {
+        StartupSnapshotWallpaperTextMode.AUTO -> 0
+        StartupSnapshotWallpaperTextMode.WHITE -> 1
+        StartupSnapshotWallpaperTextMode.BLACK -> 2
     }
     private fun StartupSnapshotThemeMode.toWireCode(): Int = when (this) {
         StartupSnapshotThemeMode.SYSTEM -> 0
@@ -402,6 +424,18 @@ object StartupSnapshotPayloadCodec {
         0 -> StartupSnapshotWallpaperMode.CROP
         1 -> StartupSnapshotWallpaperMode.FILL
         else -> throw IllegalArgumentException("unknown wallpaper mode")
+    }
+    private fun Int.toWallpaperBlurEffect(): StartupSnapshotWallpaperBlurEffect = when (this) {
+        0 -> StartupSnapshotWallpaperBlurEffect.GAUSSIAN
+        1 -> StartupSnapshotWallpaperBlurEffect.HORIZONTAL
+        2 -> StartupSnapshotWallpaperBlurEffect.VERTICAL
+        else -> throw IllegalArgumentException("unknown wallpaper blur effect")
+    }
+    private fun Int.toWallpaperTextMode(): StartupSnapshotWallpaperTextMode = when (this) {
+        0 -> StartupSnapshotWallpaperTextMode.AUTO
+        1 -> StartupSnapshotWallpaperTextMode.WHITE
+        2 -> StartupSnapshotWallpaperTextMode.BLACK
+        else -> throw IllegalArgumentException("unknown wallpaper text mode")
     }
     private fun Int.toThemeMode(): StartupSnapshotThemeMode = when (this) {
         0 -> StartupSnapshotThemeMode.SYSTEM
@@ -464,8 +498,8 @@ object StartupSnapshotPayloadCodec {
             int()
             int()
             repeat(5) { presence() }
-            int()
-            int()
+            // 模糊半径、亮度、缩放倍率、模糊效果、横纵取景位置和文字模式。
+            repeat(7) { int() }
         }
     }
 

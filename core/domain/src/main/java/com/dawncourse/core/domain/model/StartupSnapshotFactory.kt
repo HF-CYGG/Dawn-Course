@@ -115,6 +115,19 @@ private fun AppSettings.toStartupSnapshotVisualSettings(): StartupSnapshotVisual
         showDateInHeader = showDateInHeader,
         backgroundBlur = backgroundBlur,
         backgroundBrightness = backgroundBrightness,
+        wallpaperScale = wallpaperScale,
+        wallpaperBlurEffect = when (wallpaperBlurEffect) {
+            WallpaperBlurEffect.GAUSSIAN -> StartupSnapshotWallpaperBlurEffect.GAUSSIAN
+            WallpaperBlurEffect.HORIZONTAL -> StartupSnapshotWallpaperBlurEffect.HORIZONTAL
+            WallpaperBlurEffect.VERTICAL -> StartupSnapshotWallpaperBlurEffect.VERTICAL
+        },
+        wallpaperPositionX = wallpaperPositionX,
+        wallpaperPositionY = wallpaperPositionY,
+        wallpaperTextMode = when (wallpaperTextMode) {
+            WallpaperTextMode.AUTO -> StartupSnapshotWallpaperTextMode.AUTO
+            WallpaperTextMode.WHITE -> StartupSnapshotWallpaperTextMode.WHITE
+            WallpaperTextMode.BLACK -> StartupSnapshotWallpaperTextMode.BLACK
+        },
     )
 
 private val STARTUP_SNAPSHOT_COURSE_ORDER = compareBy<StartupSnapshotCourse>(

@@ -49,6 +49,13 @@ class StartupSnapshotFactoryTest {
                 sectionTimes = listOf(SectionTime("08:00", "08:45")),
                 enableWebDavAutoSync = true,
                 lastImportUrl = "https://not-in-snapshot.example",
+                backgroundBrightness = 1.5f,
+                backgroundBlur = 24f,
+                wallpaperScale = 1.75f,
+                wallpaperBlurEffect = WallpaperBlurEffect.HORIZONTAL,
+                wallpaperPositionX = 0.2f,
+                wallpaperPositionY = 0.8f,
+                wallpaperTextMode = WallpaperTextMode.BLACK,
             ),
             createdAtEpochMillis = 1_780_000_000_000L,
             zoneId = "Asia/Shanghai",
@@ -60,6 +67,13 @@ class StartupSnapshotFactoryTest {
         assertEquals("高等数学", snapshot.courses.single().name)
         assertEquals(StartupSnapshotWeekType.ODD, snapshot.courses.single().weekType)
         assertEquals("#112233", snapshot.visualSettings.dividerColor)
+        assertEquals(1.5f, snapshot.visualSettings.backgroundBrightness, 0f)
+        assertEquals(24f, snapshot.visualSettings.backgroundBlur, 0f)
+        assertEquals(1.75f, snapshot.visualSettings.wallpaperScale, 0f)
+        assertEquals(StartupSnapshotWallpaperBlurEffect.HORIZONTAL, snapshot.visualSettings.wallpaperBlurEffect)
+        assertEquals(0.2f, snapshot.visualSettings.wallpaperPositionX, 0f)
+        assertEquals(0.8f, snapshot.visualSettings.wallpaperPositionY, 0f)
+        assertEquals(StartupSnapshotWallpaperTextMode.BLACK, snapshot.visualSettings.wallpaperTextMode)
         assertEquals(StartupSnapshot.TTL_MILLIS, snapshot.expiresAtEpochMillis - snapshot.createdAtEpochMillis)
         assertEquals(StartupSnapshotRevision.create(snapshot), snapshot.revision)
     }

@@ -44,11 +44,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -65,13 +68,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -104,14 +113,14 @@ import com.dawncourse.core.ui.components.AnimatedDropdownMenu
 import com.dawncourse.core.ui.components.AnimatedDropdownMenuWithVisibleDraw
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.LocalReducedMotion
-import com.dawncourse.core.ui.theme.LocalWallpaperContrastColor
 import com.dawncourse.core.ui.theme.tabularNumbers
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.ui.theme.LocalAppSettings
+import com.dawncourse.core.ui.theme.LocalWallpaperContrastColor
 import com.dawncourse.core.ui.components.TimetableCourseCard
+import com.dawncourse.core.ui.components.withWallpaperTextEdge
 import com.dawncourse.core.ui.components.DawnListRow
 import com.dawncourse.core.ui.feedback.DawnSnapSheet
-import kotlin.math.roundToInt
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -203,6 +212,7 @@ fun TimetableTopBar(
     onOpenCollaboration: (() -> Unit)? = null,
     onShareClick: (() -> Unit)? = null,
     onReceiveClick: (() -> Unit)? = null,
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     // 每次打开都有独立标记，菜单退场中重新打开也能记录新一轮绘制。
     var weekMenuOpening by remember { mutableStateOf<AtomicBoolean?>(null) }
@@ -215,12 +225,8 @@ fun TimetableTopBar(
     val weekOptionsMaxHeight = if (hasMenuActions) {
         maxOf(minOf(304.dp, screenHeight - 144.dp), screenHeight * 0.55f).coerceAtMost(360.dp)
     } else 360.dp
-    val contrastColor = LocalWallpaperContrastColor.current
-    val topBarIconColor = if (contrastColor != Color.Unspecified) {
-        contrastColor
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
+    val wallpaperForeground = timetableWallpaperForeground(textColor)
+    val showIconEdge = wallpaperForeground != Color.Unspecified
 
     TopAppBar(
         title = {
@@ -250,7 +256,7 @@ fun TimetableTopBar(
                     else stringResource(R.string.timetable_week_number, displayedWeek)
                     val weekTitleStyle = MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.Bold
-                    ).tabularNumbers()
+                    ).tabularNumbers().withWallpaperTextEdge(wallpaperForeground)
                     // 因 core/ui 的 DawnRollingText 受内部 LocalDawnToolsAppearance 门控且不支持 maxLines/overflow，
                     // 此处保留同款方向滚轮与等宽样式，确保主课表在非工具外观下同样平滑且不溢出。
                     if (reducedMotion) {
@@ -258,7 +264,7 @@ fun TimetableTopBar(
                             text = weekTitleText,
                             modifier = Modifier.weight(1f, fill = false),
                             style = weekTitleStyle,
-                            color = topBarIconColor,
+                            color = textColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -288,17 +294,18 @@ fun TimetableTopBar(
                                 text = shown.second,
                                 modifier = semantics,
                                 style = weekTitleStyle,
-                                color = topBarIconColor,
+                                color = textColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    Icon(
+                    TimetableToolbarIcon(
                         imageVector = Icons.Default.ArrowDropDown,
                         contentDescription = stringResource(R.string.timetable_switch_week),
+                        showEdge = showIconEdge,
                         modifier = Modifier.padding(start = 4.dp),
-                        tint = topBarIconColor
+                        tint = textColor,
                     )
                 }
                 val subtitleLineHeight = MaterialTheme.typography.labelSmall.lineHeight
@@ -333,9 +340,12 @@ fun TimetableTopBar(
                                 text = shown.text,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = if (shown.isCurrentWeek) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (shown.isCurrentWeek) MaterialTheme.colorScheme.primary
-                                    else topBarIconColor.copy(alpha = 0.85f),
-                                ).tabularNumbers(),
+                                    color = when {
+                                        wallpaperForeground != Color.Unspecified -> wallpaperForeground
+                                        shown.isCurrentWeek -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
+                                ).tabularNumbers().withWallpaperTextEdge(wallpaperForeground),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -521,12 +531,20 @@ fun TimetableTopBar(
         },
         actions = {
             IconButton(onClick = onSyncClick) {
-                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.timetable_auto_update))
+                TimetableToolbarIcon(
+                    Icons.Default.Refresh,
+                    stringResource(R.string.timetable_auto_update),
+                    showEdge = showIconEdge,
+                )
             }
             var editingMenu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { editingMenu = true }) {
-                    Icon(Icons.Default.Add, stringResource(R.string.timetable_add_or_import))
+                    TimetableToolbarIcon(
+                        Icons.Default.Add,
+                        stringResource(R.string.timetable_add_or_import),
+                        showEdge = showIconEdge,
+                    )
                 }
                 AnimatedDropdownMenu(
                     expanded = editingMenu,
@@ -574,20 +592,66 @@ fun TimetableTopBar(
             }
             if (onOpenCollaboration != null) {
                 IconButton(onClick = onOpenCollaboration) {
-                    Icon(Icons.Default.Groups, contentDescription = stringResource(R.string.timetable_collaboration_tools))
+                    TimetableToolbarIcon(
+                        Icons.Default.Groups,
+                        stringResource(R.string.timetable_collaboration_tools),
+                        showEdge = showIconEdge,
+                    )
                 }
             }
             IconButton(onClick = onSettingsClick) {
-                Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.timetable_settings))
+                TimetableToolbarIcon(
+                    Icons.Default.Settings,
+                    stringResource(R.string.timetable_settings),
+                    showEdge = showIconEdge,
+                )
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,
             scrolledContainerColor = Color.Transparent,
-            titleContentColor = topBarIconColor,
-            actionIconContentColor = topBarIconColor
+            titleContentColor = textColor,
+            actionIconContentColor = textColor
         ),
         modifier = Modifier
+    )
+}
+
+/** 仅在壁纸上的顶栏图标补充反色轮廓，主图标沿用原有色值、语义和按钮热区。 */
+@Composable
+private fun TimetableToolbarIcon(
+    imageVector: ImageVector,
+    contentDescription: String,
+    showEdge: Boolean,
+    modifier: Modifier = Modifier,
+    tint: Color = LocalContentColor.current,
+) {
+    val painter = rememberVectorPainter(imageVector)
+    val edge = if (showEdge) Modifier.drawWithCache {
+        val radius = 1.dp.toPx()
+        val edgeColor = if (tint.luminance() >= 0.5f) Color.Black else Color.White
+        val edgeFilter = ColorFilter.tint(edgeColor)
+        val offsets = listOf(
+            Offset(-radius, 0f), Offset(radius, 0f),
+            Offset(0f, -radius), Offset(0f, radius),
+        )
+        onDrawBehind {
+            val iconSize = size
+            // 同一矢量的四向偏移只扩展图形轮廓，由后绘制的主图标盖住内部。
+            with(painter) {
+                for (offset in offsets) {
+                    translate(left = offset.x, top = offset.y) {
+                        draw(iconSize, colorFilter = edgeFilter)
+                    }
+                }
+            }
+        }
+    } else Modifier
+    Icon(
+        painter = painter,
+        contentDescription = contentDescription,
+        modifier = modifier.then(edge),
+        tint = tint,
     )
 }
 
@@ -598,13 +662,12 @@ internal data class WeekTimeMarker(val positionDp: Float, val label: String)
 internal fun CurrentTimeAxisMarker(
     timeMarker: State<WeekTimeMarker?>,
     modifier: Modifier = Modifier,
+    wallpaperForeground: Color = Color.Unspecified,
 ) {
     val marker = timeMarker.value ?: return
-    val hasWallpaper = !LocalAppSettings.current.wallpaperUri.isNullOrBlank()
     val primary = MaterialTheme.colorScheme.primary
-    // 有壁纸时改用半透明压暗胶囊与亮色字，避免不透明硬色块遮挡背景且保证可读性。
-    val pillBackground = if (hasWallpaper) Color.Black.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surface
-    val pillTextColor = if (hasWallpaper) Color.White else primary
+    val hasWallpaperForeground = wallpaperForeground != Color.Unspecified
+    val labelBackground = if (hasWallpaperForeground) Modifier else Modifier.background(MaterialTheme.colorScheme.surface)
     val description = stringResource(R.string.timetable_current_time, marker.label)
     Layout(
         modifier = modifier.drawBehind {
@@ -620,14 +683,17 @@ internal fun CurrentTimeAxisMarker(
                 text = marker.label,
                 modifier = Modifier
                     .clearAndSetSemantics { contentDescription = description }
-                    .background(pillBackground, if (hasWallpaper) RoundedCornerShape(4.dp) else RoundedCornerShape(0.dp))
-                    .padding(horizontal = if (hasWallpaper) 1.5.dp else 1.dp, vertical = if (hasWallpaper) 0.5.dp else 0.dp),
+                    .then(labelBackground)
+                    .padding(
+                        horizontal = if (hasWallpaperForeground) 1.5.dp else 1.dp,
+                        vertical = if (hasWallpaperForeground) 0.5.dp else 0.dp,
+                    ),
                 style = TextStyle(
-                    color = pillTextColor,
+                    color = if (hasWallpaperForeground) wallpaperForeground else primary,
                     fontSize = with(LocalDensity.current) { 8.dp.toSp() },
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                ),
+                ).withWallpaperTextEdge(wallpaperForeground),
                 maxLines = 1,
             )
         },
@@ -673,6 +739,8 @@ fun WeekHeader(
     val days = weekDates?.map { it.dayOfWeek.value } ?: (1..if (settings.showWeekend) 7 else 5).toList()
     val today = todayDate.dayOfWeek.value // 从周一的 1 到周日的 7。
     val maxDotSize = 4.dp
+    val wallpaperForeground = timetableWallpaperForeground(textColor)
+    val hasWallpaperForeground = wallpaperForeground != Color.Unspecified
     
     Row(
         modifier = modifier
@@ -696,7 +764,9 @@ fun WeekHeader(
             ) {
                 Text(
                     text = labels[dayValue - 1],
-                    color = if (isToday) textColor else textColor.copy(alpha = 0.7f),
+                    style = LocalTextStyle.current.withWallpaperTextEdge(wallpaperForeground),
+                    color = if (isToday || hasWallpaperForeground) textColor
+                        else textColor.copy(alpha = 0.7f),
                     fontSize = if (isToday) 15.sp else 12.sp,
                     fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.Medium
                 )
@@ -711,8 +781,9 @@ fun WeekHeader(
 
                     Text(
                         text = dateText,
-                        style = MaterialTheme.typography.labelSmall.tabularNumbers(),
-                        color = if (isToday) textColor else textColor.copy(alpha = 0.5f),
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers().withWallpaperTextEdge(wallpaperForeground),
+                        color = if (isToday || hasWallpaperForeground) textColor
+                            else textColor.copy(alpha = 0.5f),
                         fontSize = if (isToday) 11.sp else 10.sp,
                         fontWeight = if (isToday) FontWeight.Bold else FontWeight.Light
                     )
@@ -754,10 +825,15 @@ internal fun TimeColumnIndicator(
     val nodeHeight = settings.courseItemHeightDp.dp
     val times = weekLayout?.commonTimes ?: settings.sectionTimes
     val breaks = if (weekLayout == null) remember(times, maxNodes) { sectionBreaks(times, maxNodes) } else emptySet()
+    val wallpaperForeground = timetableWallpaperForeground(textColor)
+    val timeTextColor = if (wallpaperForeground != Color.Unspecified) textColor else textColor.copy(alpha = 0.8f)
+    val timeStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 8.sp,
+        fontFamily = FontFamily.Monospace,
+    ).withWallpaperTextEdge(wallpaperForeground)
 
     Column(
-        modifier = modifier
-            .width(TIME_COLUMN_WIDTH), // 限制宽度
+        modifier = modifier.width(TIME_COLUMN_WIDTH),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         val leading = weekLayout?.rows?.firstOrNull()?.top ?: 0f
@@ -775,7 +851,7 @@ internal fun TimeColumnIndicator(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.SansSerif
-                    ).tabularNumbers(),
+                    ).tabularNumbers().withWallpaperTextEdge(wallpaperForeground),
                     color = textColor
                 )
                 // Show configured time or default
@@ -785,21 +861,15 @@ internal fun TimeColumnIndicator(
                 
                 if (settings.showSidebarTime && startTime != null) Text(
                     text = startTime,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 8.sp,
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    color = textColor.copy(alpha = 0.8f)
+                    style = timeStyle,
+                    color = timeTextColor
                 )
                 
                 if (settings.showSidebarTime && endTime != null) {
                     Text(
                         text = endTime,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 8.sp,
-                            fontFamily = FontFamily.Monospace
-                        ),
-                        color = textColor.copy(alpha = 0.8f)
+                        style = timeStyle,
+                        color = timeTextColor
                     )
                 }
             }
@@ -827,6 +897,7 @@ internal fun TimeColumnIndicator(
  * @param currentWeek 当前周次
  * @param modifier 修饰符
  * @param onCourseClick 课程点击回调
+ * @param wallpaperForeground 当前壁纸合成后的前景色，未加载时为 [Color.Unspecified]
  */
 @Composable
 internal fun TimetableGrid(
@@ -843,6 +914,7 @@ internal fun TimetableGrid(
     timeMarker: State<WeekTimeMarker?>? = null,
     overlapPageActive: Boolean = interactive,
     onOverlapSheetChange: ((owner: Any, open: Boolean) -> Unit)? = null,
+    wallpaperForeground: Color = Color.Unspecified,
 ) {
     val settings = LocalAppSettings.current
     val maxNodes = settings.maxDailySections
@@ -975,24 +1047,26 @@ internal fun TimetableGrid(
         } else {
             Layout(
                 content = {
-                    layoutItems.forEachIndexed { index, item ->
-                        val course = item.course
-                        val isWallpaperSet = settings.wallpaperUri.isNullOrBlank().not()
-                        androidx.compose.runtime.key(item.occurrence?.id?.stableKey ?: course.id, index) {
-                            CourseCard(
-                                course = course,
-                                isCurrentWeek = item.isCurrentWeek,
-                                isWallpaperSet = isWallpaperSet,
-                                interactive = interactive,
-                                onClick = {
-                                    val conflicts = layoutItems.filter(item::overlapsInGrid)
-                                    if (conflicts.size > 1) {
-                                        if (overlapPageActive) overlapping = conflicts
-                                    } else {
-                                        openCourse(item)
+                    val isWallpaperSet = !settings.wallpaperUri.isNullOrBlank()
+                    CompositionLocalProvider(LocalWallpaperContrastColor provides wallpaperForeground) {
+                        layoutItems.forEachIndexed { index, item ->
+                            val course = item.course
+                            androidx.compose.runtime.key(item.occurrence?.id?.stableKey ?: course.id, index) {
+                                CourseCard(
+                                    course = course,
+                                    isCurrentWeek = item.isCurrentWeek,
+                                    isWallpaperSet = isWallpaperSet,
+                                    interactive = interactive,
+                                    onClick = {
+                                        val conflicts = layoutItems.filter(item::overlapsInGrid)
+                                        if (conflicts.size > 1) {
+                                            if (overlapPageActive) overlapping = conflicts
+                                        } else {
+                                            openCourse(item)
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 },

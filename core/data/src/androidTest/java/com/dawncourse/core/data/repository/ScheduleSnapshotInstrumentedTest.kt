@@ -3,6 +3,9 @@ package com.dawncourse.core.data.repository
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,6 +20,9 @@ import com.dawncourse.core.domain.model.ScheduleScope
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.TimetableProfile
+import com.dawncourse.core.domain.model.WallpaperBlurEffect
+import com.dawncourse.core.domain.model.WallpaperFraming
+import com.dawncourse.core.domain.model.WallpaperTextMode
 import com.dawncourse.core.domain.repository.ScheduleRevisionClaim
 import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
 import java.io.File
@@ -83,6 +89,79 @@ class ScheduleSnapshotInstrumentedTest {
         preferencesScope.cancel()
         preferencesFile.delete()
         database.close()
+    }
+
+    @Test
+    fun wallpaperSettingsReadOldPreferencesAndPersistAcrossWritePaths() = runBlocking {
+        preferences.edit {
+            it[stringPreferencesKey("wallpaper_uri")] = "content://wallpaper/legacy"
+            it[floatPreferencesKey("background_brightness")] = 0.75f
+            it[floatPreferencesKey("background_blur")] = 30f
+        }
+        val legacy = settings.settings.first()
+        assertEquals("content://wallpaper/legacy", legacy.wallpaperUri)
+        assertEquals(0.75f, legacy.backgroundBrightness, 0f)
+        assertEquals(30f, legacy.backgroundBlur, 0f)
+        assertEquals(WallpaperFraming(1f, 0.5f, 0.5f), legacy.wallpaperFraming)
+        assertEquals(WallpaperTextMode.AUTO, legacy.wallpaperTextMode)
+        assertEquals(WallpaperBlurEffect.GAUSSIAN, legacy.wallpaperBlurEffect)
+
+        settings.setWallpaperScale(3f)
+        settings.setWallpaperBlurEffect(WallpaperBlurEffect.HORIZONTAL)
+        settings.setBackgroundBlur(Float.NaN)
+        settings.setBackgroundBrightness(1.5f)
+        val edited = settings.settings.first()
+        assertEquals(2.5f, edited.wallpaperScale, 0f)
+        assertEquals(WallpaperBlurEffect.HORIZONTAL, edited.wallpaperBlurEffect)
+        assertEquals(0f, edited.backgroundBlur, 0f)
+        assertEquals(1.5f, edited.backgroundBrightness, 0f)
+
+        val restored = legacy.copy(
+            wallpaperScale = 0.5f,
+            wallpaperBlurEffect = WallpaperBlurEffect.VERTICAL,
+            wallpaperPositionX = 0.25f,
+            wallpaperPositionY = 0.8f,
+            wallpaperTextMode = WallpaperTextMode.WHITE,
+        )
+        settings.restoreAllSettingsAndSelection(restored, selectedSemesterId = 42L)
+        assertEquals(restored, settings.settings.first())
+        assertEquals(42L, settings.selectedSemesterId.first())
+    }
+
+    @Test
+    fun wallpaperFramingCommitsOnlyForCurrentUriAndResetsPositionWhenUriChanges() = runBlocking {
+        val firstUri = "content://wallpaper/first"
+        val secondUri = "content://wallpaper/second"
+        val framing = WallpaperFraming(1.75f, 0.2f, 0.8f)
+        settings.setWallpaperUri(firstUri)
+        settings.setWallpaperTextMode(WallpaperTextMode.BLACK)
+        assertTrue(settings.setWallpaperFraming(firstUri, framing))
+        val edited = settings.settings.first()
+        assertEquals(framing, edited.wallpaperFraming)
+        assertEquals(WallpaperTextMode.BLACK, edited.wallpaperTextMode)
+
+        settings.setWallpaperUri(firstUri)
+        assertEquals(edited, settings.settings.first())
+
+        settings.setWallpaperUri(secondUri)
+        val replaced = edited.copy(
+            wallpaperUri = secondUri,
+            wallpaperPositionX = 0.5f,
+            wallpaperPositionY = 0.5f,
+        )
+        assertFalse(settings.setWallpaperFraming(firstUri, WallpaperFraming()))
+        assertEquals(replaced, settings.settings.first())
+
+        assertTrue(settings.setWallpaperFraming(secondUri, WallpaperFraming(3f, Float.NaN, -1f)))
+        val normalized = settings.settings.first()
+        assertEquals(WallpaperFraming(2.5f, 0.5f, 0f), normalized.wallpaperFraming)
+
+        settings.setWallpaperUri(null)
+        assertFalse(settings.setWallpaperFraming(secondUri, framing))
+        assertEquals(
+            normalized.copy(wallpaperUri = null, wallpaperPositionX = 0.5f, wallpaperPositionY = 0.5f),
+            settings.settings.first(),
+        )
     }
 
     @Test

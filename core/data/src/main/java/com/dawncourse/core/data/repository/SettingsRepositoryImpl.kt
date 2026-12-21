@@ -21,6 +21,9 @@ import com.dawncourse.core.domain.model.AppFontStyle
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.DividerType
 import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.WallpaperBlurEffect
+import com.dawncourse.core.domain.model.WallpaperFraming
+import com.dawncourse.core.domain.model.WallpaperTextMode
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
 import com.dawncourse.core.domain.repository.SettingsRepository
@@ -100,6 +103,16 @@ class SettingsRepositoryImpl @Inject constructor(
         val COURSE_SHORT_NAMES = stringSetPreferencesKey("course_short_names")
         /** 壁纸缩放模式 */
         val WALLPAPER_MODE = stringPreferencesKey("wallpaper_mode")
+        /** 壁纸相对于原铺放尺寸的倍率。 */
+        val WALLPAPER_SCALE = floatPreferencesKey("wallpaper_scale")
+        /** 壁纸横向取景比例。 */
+        val WALLPAPER_POSITION_X = floatPreferencesKey("wallpaper_position_x")
+        /** 壁纸纵向取景比例。 */
+        val WALLPAPER_POSITION_Y = floatPreferencesKey("wallpaper_position_y")
+        /** 已加载壁纸时的文字颜色偏好。 */
+        val WALLPAPER_TEXT_MODE = stringPreferencesKey("wallpaper_text_mode")
+        /** 模糊效果以枚举名存储，避免依赖枚举声明顺序。 */
+        val WALLPAPER_BLUR_EFFECT = stringPreferencesKey("wallpaper_blur_effect")
         /** 主题模式 */
         val THEME_MODE = stringPreferencesKey("theme_mode")
         /** 是否显示周末 */
@@ -230,8 +243,15 @@ class SettingsRepositoryImpl @Inject constructor(
         val ignoredUpdateVersion = preferences[PreferencesKeys.IGNORED_UPDATE_VERSION] ?: 0
         val lastImportUrl = preferences[PreferencesKeys.LAST_IMPORT_URL]
         val blurredWallpaperUri = preferences[PreferencesKeys.BLURRED_WALLPAPER_URI]
-        val backgroundBlur = preferences[PreferencesKeys.BACKGROUND_BLUR] ?: 0f
-        val backgroundBrightness = preferences[PreferencesKeys.BACKGROUND_BRIGHTNESS] ?: 1.0f
+        val backgroundBlur = preferences[PreferencesKeys.BACKGROUND_BLUR].normalizedBackgroundBlur()
+        val backgroundBrightness = preferences[PreferencesKeys.BACKGROUND_BRIGHTNESS].normalizedBackgroundBrightness()
+        val wallpaperScale = preferences[PreferencesKeys.WALLPAPER_SCALE].normalizedWallpaperScale()
+        val wallpaperBlurEffectName = preferences[PreferencesKeys.WALLPAPER_BLUR_EFFECT]
+        val wallpaperBlurEffect = WallpaperBlurEffect.entries.firstOrNull { it.name == wallpaperBlurEffectName }
+            ?: WallpaperBlurEffect.GAUSSIAN
+        val wallpaperTextModeName = preferences[PreferencesKeys.WALLPAPER_TEXT_MODE]
+        val wallpaperTextMode = WallpaperTextMode.entries.firstOrNull { it.name == wallpaperTextModeName }
+            ?: WallpaperTextMode.AUTO
 
         // 组合为 AppSettings 返回
         AppSettings(
@@ -272,7 +292,12 @@ class SettingsRepositoryImpl @Inject constructor(
             blurredWallpaperUri = blurredWallpaperUri,
             backgroundBlur = backgroundBlur,
             backgroundBrightness = backgroundBrightness,
+            wallpaperScale = wallpaperScale,
+            wallpaperBlurEffect = wallpaperBlurEffect,
             courseShortNames = preferences.readCourseShortNames(),
+            wallpaperPositionX = preferences[PreferencesKeys.WALLPAPER_POSITION_X].normalizedWallpaperPosition(),
+            wallpaperPositionY = preferences[PreferencesKeys.WALLPAPER_POSITION_Y].normalizedWallpaperPosition(),
+            wallpaperTextMode = wallpaperTextMode,
         )
     }
 
@@ -288,10 +313,14 @@ class SettingsRepositoryImpl @Inject constructor(
     /**
      * 设置壁纸 URI
      *
-     * 当清空壁纸时，同时清理模糊缓存。
+     * URI 改变时重置取景位置，清空壁纸时同时清理模糊缓存。
      */
     override suspend fun setWallpaperUri(uri: String?) {
         dataStore.edit { preferences ->
+            if (preferences[PreferencesKeys.WALLPAPER_URI] != uri) {
+                preferences.remove(PreferencesKeys.WALLPAPER_POSITION_X)
+                preferences.remove(PreferencesKeys.WALLPAPER_POSITION_Y)
+            }
             if (uri == null) {
                 preferences.remove(PreferencesKeys.WALLPAPER_URI)
                 preferences.remove(PreferencesKeys.BLURRED_WALLPAPER_URI)
@@ -427,6 +456,29 @@ class SettingsRepositoryImpl @Inject constructor(
      */
     override suspend fun setWallpaperMode(mode: com.dawncourse.core.domain.model.WallpaperMode) {
         dataStore.edit { it[PreferencesKeys.WALLPAPER_MODE] = mode.name }
+    }
+
+    override suspend fun setWallpaperScale(scale: Float) {
+        dataStore.edit { it[PreferencesKeys.WALLPAPER_SCALE] = scale.normalizedWallpaperScale() }
+    }
+
+    override suspend fun setWallpaperFraming(expectedUri: String, framing: WallpaperFraming): Boolean {
+        var saved = false
+        dataStore.edit { preferences ->
+            // 在同一笔事务里比较和写入，防止旧壁纸的草稿应用到新壁纸。
+            if (preferences[PreferencesKeys.WALLPAPER_URI] != expectedUri) return@edit
+            preferences.writeWallpaperFraming(framing)
+            saved = true
+        }
+        return saved
+    }
+
+    override suspend fun setWallpaperTextMode(mode: WallpaperTextMode) {
+        dataStore.edit { it[PreferencesKeys.WALLPAPER_TEXT_MODE] = mode.name }
+    }
+
+    override suspend fun setWallpaperBlurEffect(effect: WallpaperBlurEffect) {
+        dataStore.edit { it[PreferencesKeys.WALLPAPER_BLUR_EFFECT] = effect.name }
     }
 
     /**
@@ -596,14 +648,14 @@ class SettingsRepositoryImpl @Inject constructor(
      * 设置背景模糊半径
      */
     override suspend fun setBackgroundBlur(blur: Float) {
-        dataStore.edit { it[PreferencesKeys.BACKGROUND_BLUR] = blur }
+        dataStore.edit { it[PreferencesKeys.BACKGROUND_BLUR] = blur.normalizedBackgroundBlur() }
     }
 
     /**
      * 设置背景亮度
      */
     override suspend fun setBackgroundBrightness(brightness: Float) {
-        dataStore.edit { it[PreferencesKeys.BACKGROUND_BRIGHTNESS] = brightness }
+        dataStore.edit { it[PreferencesKeys.BACKGROUND_BRIGHTNESS] = brightness.normalizedBackgroundBrightness() }
     }
 
     override suspend fun getCourseShortName(courseId: Long): String? =
@@ -745,6 +797,9 @@ class SettingsRepositoryImpl @Inject constructor(
         this[PreferencesKeys.SHOW_COURSE_ICONS] = settings.showCourseIcons
         writeCourseShortNames(settings.courseShortNames)
         this[PreferencesKeys.WALLPAPER_MODE] = settings.wallpaperMode.name
+        writeWallpaperFraming(settings.wallpaperFraming)
+        this[PreferencesKeys.WALLPAPER_TEXT_MODE] = settings.wallpaperTextMode.name
+        this[PreferencesKeys.WALLPAPER_BLUR_EFFECT] = settings.wallpaperBlurEffect.name
         this[PreferencesKeys.THEME_MODE] = settings.themeMode.name
         this[PreferencesKeys.SHOW_WEEKEND] = settings.showWeekend
         this[PreferencesKeys.SHOW_SIDEBAR_TIME] = settings.showSidebarTime
@@ -768,9 +823,32 @@ class SettingsRepositoryImpl @Inject constructor(
             ?: remove(PreferencesKeys.LAST_IMPORT_URL)
         settings.blurredWallpaperUri?.let { this[PreferencesKeys.BLURRED_WALLPAPER_URI] = it }
             ?: remove(PreferencesKeys.BLURRED_WALLPAPER_URI)
-        this[PreferencesKeys.BACKGROUND_BLUR] = settings.backgroundBlur
-        this[PreferencesKeys.BACKGROUND_BRIGHTNESS] = settings.backgroundBrightness
+        this[PreferencesKeys.BACKGROUND_BLUR] = settings.backgroundBlur.normalizedBackgroundBlur()
+        this[PreferencesKeys.BACKGROUND_BRIGHTNESS] = settings.backgroundBrightness.normalizedBackgroundBrightness()
     }
+
+    /** 取景编辑与完整恢复使用同一持久化字段和范围。 */
+    private fun MutablePreferences.writeWallpaperFraming(framing: WallpaperFraming) {
+        this[PreferencesKeys.WALLPAPER_SCALE] = framing.scale.normalizedWallpaperScale()
+        this[PreferencesKeys.WALLPAPER_POSITION_X] = framing.positionX.normalizedWallpaperPosition()
+        this[PreferencesKeys.WALLPAPER_POSITION_Y] = framing.positionY.normalizedWallpaperPosition()
+    }
+
+    /** 旧数据和新写入使用同一边界，缺失或非有限值回退到原铺放尺寸。 */
+    private fun Float?.normalizedWallpaperScale(): Float = this?.takeIf(Float::isFinite)
+        ?.coerceIn(AppSettings.MIN_WALLPAPER_SCALE, AppSettings.MAX_WALLPAPER_SCALE)
+        ?: AppSettings.DEFAULT_WALLPAPER_SCALE
+
+    /** 旧设置缺少取景位置时使用居中；非有限位置也回退到居中。 */
+    private fun Float?.normalizedWallpaperPosition(): Float = this?.takeIf(Float::isFinite)
+        ?.coerceIn(0f, 1f) ?: AppSettings.DEFAULT_WALLPAPER_POSITION
+
+    /** 关闭模糊是缺失或非有限值的默认表现。 */
+    private fun Float?.normalizedBackgroundBlur(): Float = this?.takeIf(Float::isFinite)?.coerceIn(0f, 100f) ?: 0f
+
+    /** 缺失或非有限的亮度值使用原亮度。 */
+    private fun Float?.normalizedBackgroundBrightness(): Float = this?.takeIf(Float::isFinite)
+        ?.coerceIn(0f, AppSettings.MAX_BACKGROUND_BRIGHTNESS) ?: 1f
 
     /**
      * 生成模糊壁纸并更新缓存 URI

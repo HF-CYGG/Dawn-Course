@@ -33,12 +33,9 @@ class StartupTimetableContentSourceContractTest {
 
         assertTrue(source.contains("TimetableBackground("))
         listOf(
-            "wallpaperUri = presentation.settings.wallpaperUri",
-            "wallpaperMode = presentation.settings.wallpaperMode",
-            "backgroundBlur = presentation.settings.backgroundBlur",
-            "backgroundBrightness = presentation.settings.backgroundBrightness",
-            "transparency = presentation.settings.transparency",
-            "onWallpaperLightChanged",
+            "settings = presentation.settings",
+            "onContentColorChanged = { textColor = it }",
+            "wallpaperForeground = textColor.takeUnless",
         ).forEach { required ->
             assertTrue("snapshot background must consume $required", source.contains(required))
         }

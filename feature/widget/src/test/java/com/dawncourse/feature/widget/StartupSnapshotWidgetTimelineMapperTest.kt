@@ -3,6 +3,7 @@ package com.dawncourse.feature.widget
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrenceId
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.StartupSnapshot
@@ -94,17 +95,16 @@ class StartupSnapshotWidgetTimelineMapperTest {
     }
 
     @Test
-    fun `旧快照保留全部身份且完整数据重建后与实时课次一致`() {
+    fun `当前协议保留旧形状的全部课次身份且完整数据重建后与实时课次一致`() {
         val original = course(31L, "实验课", startSection = 1)
         val enriched = original.copy(id = 32L, teacher = "${original.teacher} 教学班:01 考核方式:考试")
         val rebuilt = snapshot(courses = listOf(original, enriched))
         val representative = rebuilt.courses.single()
-        // 旧工厂保留不同教师原文，但载荷无法证明该行是否曾有备注、编辑或其他保护依据。
-        val unsignedLegacy = rebuilt.copy(
-            protocolVersion = 2,
+        // 用当前协议模拟旧工厂保留不同教师原文的载荷，载荷无法还原备注、编辑等保护依据。
+        val unsignedLegacyShape = rebuilt.copy(
             courses = listOf(representative, representative.copy(id = enriched.id, teacher = enriched.teacher)),
         )
-        val legacy = unsignedLegacy.copy(revision = StartupSnapshotRevision.create(unsignedLegacy))
+        val legacyShape = unsignedLegacyShape.copy(revision = StartupSnapshotRevision.create(unsignedLegacyShape))
         val date = LocalDate.of(2026, 9, 2)
         val nowMillis = instantAt(date, "08:20")
         val mapper = StartupSnapshotWidgetTimelineMapper()
@@ -112,11 +112,28 @@ class StartupSnapshotWidgetTimelineMapperTest {
             checkNotNull(rebuilt.semester).toSemester(), listOf(original, enriched), date, date, zoneId, sectionTimes,
         )
 
-        assertEquals(StartupSnapshotValidity.VALID, legacy.validateForStartup(legacy.profile.id, nowMillis, zoneId.id))
-        assertEquals(listOf(31L, 32L), mapper.map(legacy, nowMillis).displayItems.map(WidgetCourseItem::courseId))
-        assertEquals(listOf(31L), live.map { it.id.courseId })
-        assertEquals(live.map { it.id.courseId }, mapper.map(rebuilt, nowMillis).displayItems.map(WidgetCourseItem::courseId))
-        assertNotEquals(legacy.contentIdentity(), rebuilt.contentIdentity())
+        assertEquals(StartupSnapshotValidity.VALID, legacyShape.validateForStartup(legacyShape.profile.id, nowMillis, zoneId.id))
+        assertEquals(
+            listOf(CourseOccurrenceId(original.id, date), CourseOccurrenceId(enriched.id, date)),
+            mapper.map(legacyShape, nowMillis).displayItems.map { item ->
+                val row = item.row
+                CourseOccurrenceId(item.courseId, row.originalDate, row.variant)
+            },
+        )
+
+        // v2 在进入 mapper 前就是缓存未命中，完整数据重建出的快照才可用于投影。
+        val oldProtocol = legacyShape.copy(protocolVersion = 2)
+        assertEquals(StartupSnapshotValidity.UNKNOWN_PROTOCOL, oldProtocol.validateForStartup(rebuilt.profile.id, nowMillis, zoneId.id))
+        assertEquals(StartupSnapshotValidity.VALID, rebuilt.validateForStartup(rebuilt.profile.id, nowMillis, zoneId.id))
+        assertEquals(listOf(CourseOccurrenceId(original.id, date)), live.map { it.id })
+        assertEquals(
+            live.map { it.id },
+            mapper.map(rebuilt, nowMillis).displayItems.map { item ->
+                val row = item.row
+                CourseOccurrenceId(item.courseId, row.originalDate, row.variant)
+            },
+        )
+        assertNotEquals(legacyShape.contentIdentity(), rebuilt.contentIdentity())
     }
 
     @Test

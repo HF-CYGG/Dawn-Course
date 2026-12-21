@@ -291,13 +291,11 @@ internal fun TimetableScreen(
     var hasScrolledToCurrentWeek by rememberSaveable { mutableStateOf(false) }
     
     val settings = LocalAppSettings.current
-    // 壁纸亮度判断结果（true 表示亮图，false 表示暗图）
-    var isWallpaperLight by remember(settings.wallpaperUri) { mutableStateOf(false) }
-    val timetableTextColor = if (settings.wallpaperUri.isNullOrBlank()) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        if (isWallpaperLight) Color(0xFF1A1A1A) else Color.White
+    val defaultTextColor = MaterialTheme.colorScheme.onSurface
+    var timetableTextColor by remember(settings.wallpaperUri, defaultTextColor) {
+        mutableStateOf(defaultTextColor)
     }
+    val wallpaperForeground = timetableWallpaperForeground(timetableTextColor)
 
     val firstContentDraw = remember { AtomicBoolean(true) }
     val view = LocalView.current
@@ -403,12 +401,9 @@ internal fun TimetableScreen(
 
         // 1. 背景图 (沉浸式) - 使用独立组件以优化性能
         TimetableBackground(
-            wallpaperUri = settings.wallpaperUri,
-            wallpaperMode = settings.wallpaperMode,
-            backgroundBlur = settings.backgroundBlur,
-            backgroundBrightness = settings.backgroundBrightness,
-            transparency = settings.transparency,
-            onWallpaperLightChanged = { isWallpaperLight = it }
+            settings = settings,
+            modifier = Modifier.matchParentSize(),
+            onContentColorChanged = { timetableTextColor = it },
         )
 
         // 2. 内容层 (Scaffold)
@@ -419,6 +414,7 @@ internal fun TimetableScreen(
             topBar = {
                 // 顶部栏 (透明背景)
                 TimetableTopBar(
+                    textColor = timetableTextColor,
                     displayedWeek = displayedWeek,
                     realCurrentWeek = realCurrentWeek,
                     isHolidayMode = weekPages.isHoliday(displayedWeek),
@@ -648,7 +644,11 @@ internal fun TimetableScreen(
                                             Box {
                                                 TimeColumnIndicator(textColor = timetableTextColor, weekLayout = weekLayout)
                                                 if (timeMarker != null) {
-                                                    CurrentTimeAxisMarker(timeMarker, Modifier.matchParentSize())
+                                                    CurrentTimeAxisMarker(
+                                                        timeMarker,
+                                                        Modifier.matchParentSize(),
+                                                        wallpaperForeground,
+                                                    )
                                                 }
                                             }
 
@@ -660,6 +660,7 @@ internal fun TimetableScreen(
                                                 TimetableGrid(
                                                     courses = courses,
                                                     currentWeek = week,
+                                                    wallpaperForeground = wallpaperForeground,
                                                     interactive = weekActive,
                                                     overlapPageActive = weekActive && isSettledPage(),
                                                     onOverlapSheetChange = if (onDesktopReceiveAvailability != null) {

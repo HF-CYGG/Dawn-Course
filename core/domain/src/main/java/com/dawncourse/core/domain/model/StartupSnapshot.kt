@@ -23,8 +23,8 @@ data class StartupSnapshot(
     val revision: StartupSnapshotRevision,
 ) {
     companion object {
-        /** v2 只允许已确认没有独立日历规则的课表；v1 无法证明这一点。 */
-        const val CURRENT_PROTOCOL_VERSION = 2
+        /** v4 在 v3 壁纸设置上增加取景位置和文字模式，旧快照由正式数据重建。 */
+        const val CURRENT_PROTOCOL_VERSION = 4
 
         /** 启动加速最多保留七天，过期后只能回退数据库实时路径。 */
         const val TTL_MILLIS = 7L * 24L * 60L * 60L * 1_000L
@@ -95,6 +95,16 @@ data class StartupSnapshotVisualSettings(
     val showDateInHeader: Boolean,
     val backgroundBlur: Float,
     val backgroundBrightness: Float,
+    /** 壁纸在原铺放尺寸上的缩放倍率。 */
+    val wallpaperScale: Float = AppSettings.DEFAULT_WALLPAPER_SCALE,
+    /** 壁纸启用模糊时的效果。 */
+    val wallpaperBlurEffect: StartupSnapshotWallpaperBlurEffect = StartupSnapshotWallpaperBlurEffect.GAUSSIAN,
+    /** 首帧壁纸横向取景比例。 */
+    val wallpaperPositionX: Float = AppSettings.DEFAULT_WALLPAPER_POSITION,
+    /** 首帧壁纸纵向取景比例。 */
+    val wallpaperPositionY: Float = AppSettings.DEFAULT_WALLPAPER_POSITION,
+    /** 壁纸已加载时的首帧文字颜色偏好。 */
+    val wallpaperTextMode: StartupSnapshotWallpaperTextMode = StartupSnapshotWallpaperTextMode.AUTO,
 )
 
 /** 节次时间按列表下标表达节次，顺序本身属于渲染语义。 */
@@ -106,6 +116,27 @@ data class StartupSnapshotSectionTime(
 enum class StartupSnapshotFontStyle { SYSTEM, SERIF, MONOSPACE }
 enum class StartupSnapshotDividerType { SOLID, DASHED, DOTTED }
 enum class StartupSnapshotWallpaperMode { CROP, FILL }
+
+/** 首帧壁纸文字模式，协议使用显式编码。 */
+enum class StartupSnapshotWallpaperTextMode {
+    /** 根据壁纸自动选择文字颜色。 */
+    AUTO,
+    /** 使用白色文字。 */
+    WHITE,
+    /** 使用黑色文字。 */
+    BLACK,
+}
+
+/** 首帧壁纸模糊效果，协议使用显式编码。 */
+enum class StartupSnapshotWallpaperBlurEffect {
+    /** 双轴高斯柔焦。 */
+    GAUSSIAN,
+    /** 水平方向模糊。 */
+    HORIZONTAL,
+    /** 垂直方向模糊。 */
+    VERTICAL,
+}
+
 enum class StartupSnapshotThemeMode { SYSTEM, LIGHT, DARK }
 
 /** 已持久化的快照摘要；值是小写 SHA-256 十六进制字符串。 */
@@ -204,6 +235,11 @@ private object StartupSnapshotCanonicalEncoder {
         writeBoolean(settings.showDateInHeader)
         writeInt(settings.backgroundBlur.toRawBits())
         writeInt(settings.backgroundBrightness.toRawBits())
+        writeInt(settings.wallpaperScale.toRawBits())
+        writeInt(settings.wallpaperBlurEffect.wireCode())
+        writeInt(settings.wallpaperPositionX.toRawBits())
+        writeInt(settings.wallpaperPositionY.toRawBits())
+        writeInt(settings.wallpaperTextMode.wireCode())
     }
 
     private fun DataOutputStream.writeText(value: String) {
@@ -238,6 +274,18 @@ private object StartupSnapshotCanonicalEncoder {
     private fun StartupSnapshotWallpaperMode.wireCode(): Int = when (this) {
         StartupSnapshotWallpaperMode.CROP -> 0
         StartupSnapshotWallpaperMode.FILL -> 1
+    }
+
+    private fun StartupSnapshotWallpaperBlurEffect.wireCode(): Int = when (this) {
+        StartupSnapshotWallpaperBlurEffect.GAUSSIAN -> 0
+        StartupSnapshotWallpaperBlurEffect.HORIZONTAL -> 1
+        StartupSnapshotWallpaperBlurEffect.VERTICAL -> 2
+    }
+
+    private fun StartupSnapshotWallpaperTextMode.wireCode(): Int = when (this) {
+        StartupSnapshotWallpaperTextMode.AUTO -> 0
+        StartupSnapshotWallpaperTextMode.WHITE -> 1
+        StartupSnapshotWallpaperTextMode.BLACK -> 2
     }
 
     private fun StartupSnapshotThemeMode.wireCode(): Int = when (this) {
