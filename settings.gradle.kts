@@ -30,13 +30,13 @@ buildscript {
     configurations.classpath {
         resolutionStrategy {
             // 强制 Netty 使用安全版本 (>= 4.1.125.Final)
-            force("io.netty:netty-codec-http2:4.2.16.Final")
-            force("io.netty:netty-handler:4.2.16.Final")
-            force("io.netty:netty-codec:4.2.16.Final")
-            force("io.netty:netty-common:4.2.16.Final")
-            force("io.netty:netty-codec-http:4.2.16.Final")
-            force("io.netty:netty-transport-native-epoll:4.2.16.Final")
-            force("io.netty:netty-transport-native-unix-common:4.2.16.Final")
+            force("io.netty:netty-codec-http2:4.2.17.Final")
+            force("io.netty:netty-handler:4.2.17.Final")
+            force("io.netty:netty-codec:4.2.17.Final")
+            force("io.netty:netty-common:4.2.17.Final")
+            force("io.netty:netty-codec-http:4.2.17.Final")
+            force("io.netty:netty-transport-native-epoll:4.2.17.Final")
+            force("io.netty:netty-transport-native-unix-common:4.2.17.Final")
             
             // 强制 Bouncy Castle 使用安全版本 (jdk15on: 1.70, jdk18on: 1.83)
             // 旧插件可能仍依赖 jdk15on
@@ -52,7 +52,7 @@ buildscript {
             force("org.apache.commons:commons-compress:1.28.0")
             
             // 强制 Protobuf-java (>= 3.25.5)
-            force("com.google.protobuf:protobuf-java:4.35.1")
+            force("com.google.protobuf:protobuf-java:4.36.1")
             
             // 强制 JDOM2 (>= 2.0.6.1)
             force("org.jdom:jdom2:2.0.6.1")
@@ -61,7 +61,7 @@ buildscript {
             force("org.bitbucket.b_c:jose4j:0.9.6")
             
             // 强制 Guava (>= 33.0.0-android)
-            force("com.google.guava:guava:33.6.0-android")
+            force("com.google.guava:guava:33.7.1-android")
             
             // 强制 Gson (>= 2.10.1)
             force("com.google.code.gson:gson:2.13.2")

@@ -18,7 +18,7 @@ room = "2.8.4" # Room 数据库框架
 sqlcipher = "4.18.0" # maintained sqlcipher-android；支持 Android 16 KB page size
 ksp = "2.3.11" # 吸收 origin/main 的 KSP 修复版本
 coroutines = "1.10.2" # Kotlin 协程
-navigation-compose = "2.9.8" # Compose 导航组件
+navigation-compose = "2.10.0" # Compose 导航组件
 glance = "1.1.1" # 桌面小组件 (Widget) 框架
 work = "2.11.2" # WorkManager 后台任务
 datastore = "1.2.1" # DataStore 数据存储
@@ -28,7 +28,7 @@ javax-inject = "1" # Java 注入标准注解
 coil = "2.7.0" # 图片加载框架
 security-crypto = "1.1.0" # AndroidX Security Crypto
 startup-runtime = "1.2.0" # App Startup
-benchmark = "1.5.0-rc01" # 1.4.x 不兼容 AGP 9 新 DSL；RC01 为当前官方 AGP 9 兼容线
+benchmark = "1.5.0-rc02" # 1.4.x 不兼容 AGP 9 新 DSL；RC01 为当前官方 AGP 9 兼容线
 uiautomator = "2.4.0" # Macrobenchmark UI 驱动
 core-splashscreen = "1.2.0" # Android 12+ SplashScreen 兼容层
 
@@ -38,9 +38,9 @@ bouncycastle = "1.83"
 jose4j = "0.9.6"
 commons-compress = "1.28.0"
 commons-io = "2.22.0"
-protobuf = "4.35.1"
+protobuf = "4.36.1"
 jdom = "2.0.6.1"
-guava = "33.6.0-android"
+guava = "33.7.1-android"
 gson = "2.13.2"
 jsoup = "1.23.1"
 palette = "1.0.0"
@@ -129,10 +129,10 @@ palette-ktx = { group = "androidx.palette", name = "palette-ktx", version.ref = 
 # Networking
 retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version = "2.11.0" }
 converter-gson = { group = "com.squareup.retrofit2", name = "converter-gson", version = "2.11.0" }
-okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version = "4.12.0" }
-logging-interceptor = { group = "com.squareup.okhttp3", name = "logging-interceptor", version = "4.12.0" }
-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version = "4.12.0" }
-okhttp-tls = { group = "com.squareup.okhttp3", name = "okhttp-tls", version = "4.12.0" }
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version = "5.5.0" }
+logging-interceptor = { group = "com.squareup.okhttp3", name = "logging-interceptor", version = "5.5.0" }
+mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version = "5.5.0" }
+okhttp-tls = { group = "com.squareup.okhttp3", name = "okhttp-tls", version = "5.5.0" }
 
 # Future Phases (Widget & WorkManager)
 glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
