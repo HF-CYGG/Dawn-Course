@@ -6,6 +6,7 @@
     <string name="about_update_checking">Checking for updates…</string>
     <string name="about_update_current">You are up to date · Checked just now</string>
     <string name="about_update_available">New version available: %1$s</string>
+    <string name="about_update_just_updated">✦ Updated to v%1$s</string>
     <string name="about_update_repository_subtitle">github.com/HF-CYGG/Dawn-Course</string>
     <string name="about_update_license_subtitle">GNU General Public License v3.0</string>
     <string name="about_update_colophon">Dawn Course · Made for Clean Schedules</string>

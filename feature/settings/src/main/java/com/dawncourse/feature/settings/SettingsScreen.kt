@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -693,9 +694,15 @@ fun SettingsScreen(
         }
     }
 
-    val versionName = remember(context) {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+    val packageInfo = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
     }
+    val versionName = packageInfo?.versionName.orEmpty()
+    val versionCode = packageInfo?.let(PackageInfoCompat::getLongVersionCode) ?: 0L
+    val firstInstallTimeMillis = packageInfo?.firstInstallTime ?: 0L
+    val lastUpdateTimeMillis = packageInfo?.lastUpdateTime ?: 0L
     val surfaces = rememberDawnSettingsSurfacePalette()
     val aboutPalette = rememberDawnUpdatePalette()
     val syncPalette = rememberDawnSyncBackupPalette()
@@ -1090,6 +1097,9 @@ fun SettingsScreen(
                                             onLicenseClick = guard(::openLicense),
                                             updateCheckFocusRequester = updateCheckFocusRequester,
                                             updateVersionFocusRequester = updateVersionFocusRequester,
+                                            versionCode = versionCode,
+                                            firstInstallTimeMillis = firstInstallTimeMillis,
+                                            lastUpdateTimeMillis = lastUpdateTimeMillis,
                                         )
                                     }
                                 }

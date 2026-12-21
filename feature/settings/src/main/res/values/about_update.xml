@@ -6,6 +6,7 @@
     <string name="about_update_checking">正在检查更新…</string>
     <string name="about_update_current">已是最新版本 · 刚刚检查</string>
     <string name="about_update_available">发现新版本 %1$s</string>
+    <string name="about_update_just_updated">✦ 已更新至 v%1$s</string>
     <string name="about_update_repository_subtitle">github.com/HF-CYGG/Dawn-Course</string>
     <string name="about_update_license_subtitle">GNU General Public License v3.0</string>
     <string name="about_update_colophon">Dawn Course · Made for Clean Schedules</string>

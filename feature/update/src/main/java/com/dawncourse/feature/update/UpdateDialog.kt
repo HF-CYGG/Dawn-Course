@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -35,10 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -75,6 +69,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dawncourse.core.ui.components.DawnAnimatedCheckIcon
+import com.dawncourse.core.ui.components.DawnBrandLogoMode
 import com.dawncourse.core.ui.components.DawnUpdateBrandLogo
 import com.dawncourse.core.ui.components.rememberDawnTintPressIndication
 import com.dawncourse.core.ui.feedback.DawnUpdateSheet
@@ -157,7 +153,7 @@ fun UpdateDialog(
         body = { enabled, wholeSheetScrolls, close, titleFocus ->
             Column {
                 UpdateSheetTop(palette, enabled, if (canDefer) ({ close(closeDismiss) }) else null) {
-                    UpdateReleaseHeader(info, version, packageSize, isUpdate, palette, titleFocus)
+                    UpdateReleaseHeader(info, version, packageSize, isUpdate, phase, progressPercent, palette, titleFocus)
                 }
                 UpdateSheetDivider(palette)
                 UpdateReleaseNotes(notes, palette, wholeSheetScrolls, enabled)
@@ -208,34 +204,35 @@ private fun UpdateReleaseHeader(
     version: String,
     packageSize: String?,
     isUpdate: Boolean,
+    phase: UpdateDialogPhase,
+    progressPercent: Int?,
     palette: DawnUpdatePalette,
     titleFocus: Modifier,
 ) {
+    val logoMode = when (phase) {
+        UpdateDialogPhase.DETAILS -> DawnBrandLogoMode.ENTER
+        UpdateDialogPhase.AVAILABLE -> DawnBrandLogoMode.AVAILABLE
+        UpdateDialogPhase.DOWNLOADING -> DawnBrandLogoMode.DOWNLOADING
+        UpdateDialogPhase.VERIFYING -> DawnBrandLogoMode.VERIFYING
+        UpdateDialogPhase.READY -> DawnBrandLogoMode.READY
+    }
+    val downloadProgress = progressPercent?.coerceIn(0, 100)?.div(100f)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val shape = RoundedCornerShape(DawnUpdateTokens.ReleaseLogo)
-        Box(Modifier.size(56.dp)) {
-            DawnUpdateBrandLogo(
-                Modifier.size(56.dp).shadow(8.dp, shape).clip(shape)
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), shape),
-            )
-            if (isUpdate) {
-                Box(
-                    Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(22.dp)
-                        .shadow(3.dp, CircleShape)
-                        .background(palette.accent, CircleShape)
-                        .border(2.5.dp, palette.surfaceL1, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(12.dp), tint = palette.accentOn)
-                }
-            }
-        }
+        DawnUpdateBrandLogo(
+            modifier = Modifier.size(76.dp),
+            mode = logoMode,
+            downloadProgress = downloadProgress,
+            visualSize = 56.dp,
+            interactive = true,
+            showBadge = isUpdate,
+        )
         Text(
             version,
-            modifier = Modifier.padding(top = 14.dp).then(titleFocus).semantics { heading() },
+            // NOTE: 76.dp 容器在 56.dp 视觉徽章上下各预留 10.dp 光环边距，补 4.dp 以维持 14.dp 视觉间距。
+            modifier = Modifier.padding(top = 4.dp).then(titleFocus).semantics { heading() },
             style = TextStyle(
                 color = palette.textPrimary,
                 fontSize = 24.sp,
@@ -449,6 +446,7 @@ private fun UpdateReleaseCtaLabel(
     percent: Int?,
     bytesPerSecond: Long?,
 ) {
+    val reducedMotion = LocalReducedMotion.current
     if (phase == UpdateDialogPhase.DOWNLOADING) {
         val speed = bytesPerSecond?.takeIf { it > 0L }?.let {
             if (it >= 1024L * 1024) stringResource(R.string.update_speed_mb, it / (1024.0 * 1024.0))
@@ -477,9 +475,12 @@ private fun UpdateReleaseCtaLabel(
                 Text(
                     stringResource(R.string.update_sheet_percent, percent),
                     color = palette.textPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
                 )
             }
         }
@@ -506,7 +507,11 @@ private fun UpdateReleaseCtaLabel(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (phase == UpdateDialogPhase.READY) {
-            Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = color)
+            DawnAnimatedCheckIcon(
+                tint = color,
+                modifier = Modifier.size(16.dp),
+                animateOnEnter = !reducedMotion,
+            )
         }
         if (phase == UpdateDialogPhase.VERIFYING) {
             Canvas(Modifier.size(15.dp).dawnUpdateSpin()) {
