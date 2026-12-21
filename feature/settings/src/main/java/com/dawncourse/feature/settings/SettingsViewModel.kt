@@ -1,12 +1,7 @@
 package com.dawncourse.feature.settings
 
-import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.distinctUntilChanged
-import com.dawncourse.core.domain.repository.CredentialUnbindRevision
 import android.os.SystemClock
 import android.webkit.URLUtil
-import com.dawncourse.core.domain.model.WebDavBackupCatalog
-import kotlinx.coroutines.flow.onEach
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dawncourse.core.domain.util.runSuspendCatching
@@ -22,6 +17,7 @@ import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.CredentialsRepository
 import com.dawncourse.core.domain.repository.SyncSourceBindingRepository
 import com.dawncourse.core.domain.repository.CredentialBindingMutationResult
+import com.dawncourse.core.domain.repository.CredentialUnbindRevision
 import com.dawncourse.core.domain.repository.SyncStateRepository
 import com.dawncourse.core.domain.repository.WebDavCredentialsRepository
 import com.dawncourse.core.domain.repository.WebDavSyncRepository
@@ -39,6 +35,7 @@ import com.dawncourse.core.domain.model.SyncCredentials
 import com.dawncourse.core.domain.model.SyncErrorCode
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
+import com.dawncourse.core.domain.model.WebDavBackupCatalog
 import com.dawncourse.core.domain.model.WebDavBackupSource
 import com.dawncourse.core.domain.model.WebDavCredentials
 import com.dawncourse.core.domain.model.WebDavSyncResult
@@ -79,6 +76,9 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.onEach
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1301,7 +1301,7 @@ class SettingsViewModel @Inject constructor(
         return webDavAccountRevision == revision
     }
 
-    /** 即使新的配置指向同一 URL，也不可沿用旧账号的选项和确认。 */
+    /** 即使新的配置指向同一 URL，也不可沿用旧账号的选项、确认和连通性。 */
     private fun updateWebDavAccount(account: WebDavCredentials?) {
         if (account == webDavAccount) return
         webDavAccount = account
@@ -1380,6 +1380,27 @@ class SettingsViewModel @Inject constructor(
     }
 }
 
+/** 独立于上传和恢复的当前账号连通状态。 */
+internal enum class SettingsWebDavConnectionState {
+    /** 尚未保存账号配置。 */
+    Unconfigured,
+    /** 正在探测已配置的 WebDAV 地址。 */
+    Checking,
+    /** 当前配置已通过只读访问检查。 */
+    Connected,
+    /** 当前配置尚未确认可访问。 */
+    Disconnected,
+}
+
+/** 单消费者的 WebDAV 操作反馈，手动备份完成可使用底部提示。 */
+internal data class SettingsWebDavMessage(
+    /** 用户操作或连接探测的结果。 */
+    val result: WebDavSyncResult,
+    /** 仅手动上传真正成功时为 true。 */
+    val uploadCompleted: Boolean = false,
+)
+
+/** 全应用清空的操作级状态，终态由可见界面消费一次。 */
 /** 解绑按钮展示的档案与凭据身份。在同提供者换绑时，原快照保有旧代际。 */
 internal data class EduUnbindTarget(
     val profileId: Long,
@@ -1391,6 +1412,12 @@ internal data class EduUnbindTarget(
         active != null && active.profile.id == profileId && active.profile.uuid == profileUuid &&
             bound == provider && revision.profileUuid == profileUuid
 }
+
+/** 请求来源与预览同次发布，避免把显式版本的结果展示为 Latest。 */
+internal data class SettingsWebDavPreview(
+    val source: WebDavBackupSource,
+    val result: WebDavSyncResult? = null,
+)
 
 internal enum class SettingsClearDataState {
     /** 等待用户确认或下一次操作。 */
@@ -1522,29 +1549,3 @@ private fun LocalBackupPreviewResult.toUiState(pendingUri: String): LocalBackupP
         digest = digest,
     )
 }
-
-/** 请求来源与预览同次发布，避免把显式版本的结果展示为 Latest。 */
-internal data class SettingsWebDavPreview(
-    val source: WebDavBackupSource,
-    val result: WebDavSyncResult? = null,
-)
-
-/** 独立于上传和恢复的当前账号连通状态。 */
-internal enum class SettingsWebDavConnectionState {
-    /** 尚未保存账号配置。 */
-    Unconfigured,
-    /** 正在探测已配置的 WebDAV 地址。 */
-    Checking,
-    /** 当前配置已通过只读访问检查。 */
-    Connected,
-    /** 当前配置尚未确认可访问。 */
-    Disconnected,
-}
-
-/** 单消费者的 WebDAV 操作反馈，手动备份完成可使用底部提示。 */
-internal data class SettingsWebDavMessage(
-    /** 用户操作或连接探测的结果。 */
-    val result: WebDavSyncResult,
-    /** 仅手动上传真正成功时为 true。 */
-    val uploadCompleted: Boolean = false,
-)

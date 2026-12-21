@@ -1,30 +1,12 @@
 package com.dawncourse.feature.settings
 
-import com.dawncourse.core.ui.feedback.FeedbackKind
-import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import androidx.annotation.StringRes
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.liveRegion
-import com.dawncourse.core.ui.components.rememberDawnPressIndication
-import com.dawncourse.core.ui.feedback.DawnHoldConfirmSheet
-import java.time.Instant
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -47,7 +30,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
@@ -79,10 +62,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -92,10 +84,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dawncourse.core.domain.model.ProfileDeletionImpact
 import com.dawncourse.core.ui.components.AnimatedDropdownMenu
 import com.dawncourse.core.ui.components.DawnActionDialog
+import com.dawncourse.core.ui.feedback.DawnHoldConfirmSheet
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import com.dawncourse.core.ui.components.DawnDialogAction
 import com.dawncourse.core.ui.components.DawnDialogActionKind
 import com.dawncourse.core.ui.components.DawnDialogActions
 import com.dawncourse.core.ui.components.DawnFormSheet
+import com.dawncourse.core.ui.components.dawnSettingsClickable
+import com.dawncourse.core.ui.components.rememberDawnPressIndication
 import com.dawncourse.core.ui.theme.DawnDesignTokens
 import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
@@ -103,7 +100,10 @@ import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.rememberDawnSurfacePalette
 import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
 import com.dawncourse.core.ui.theme.tabularNumbers
+import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /**
  * 独立多课表管理页面。
@@ -201,7 +201,7 @@ fun ProfileManagementContent(
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.profile_management_back),
                         )
                     }

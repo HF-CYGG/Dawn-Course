@@ -5,6 +5,10 @@
     <string name="settings_widget_add">Add</string>
     <string name="settings_widget_add_description">Add home screen widget</string>
     <string name="settings_widget_manual_add">Adding from the app is unavailable. Touch and hold an empty spot on the home screen, open Widgets, then add Timetable.</string>
+    <string name="settings_widget_refresh_title">Refresh home screen widget</string>
+    <string name="settings_widget_refresh_desc">Sync the latest timetable to your widget right away</string>
+    <string name="settings_widget_configure_title">Widget settings</string>
+    <string name="settings_widget_configure_desc">Choose which timetable and scope the widget displays</string>
     <string name="settings_app_icon">App Icon</string>
     <string name="settings_app_version">Version %1$s</string>
     <string name="course_status_notification_title">Course status notification</string>
@@ -24,7 +28,14 @@
     <string name="profile_management_empty">No timetable available</string>
     <string name="profile_management_more_actions">More actions for %1$s</string>
     <string name="profile_management_rename">Rename</string>
-    <string name="profile_management_select_semester">Select active semester</string>
+    <string name="profile_management_manage_semesters">Manage semesters</string>
+    <string name="profile_management_delete_semester_title">Delete semester</string>
+    <string name="profile_management_delete_semester_action">Delete semester %1$s, starting %2$s</string>
+    <string name="profile_management_delete_semester_warning">This permanently deletes semester “%2$s” (starting %3$s) from “%1$s”, including its courses (%4$d), adjustments, and import history. This cannot be undone.</string>
+    <string name="profile_management_delete_semester_fallback">“%1$s” (starting %2$s) will become the active semester.</string>
+    <string name="profile_management_delete_semester_no_fallback">This timetable will have no semesters. You can create one here.</string>
+    <string name="profile_management_success_delete_semester">Deleted semester “%1$s”</string>
+    <string name="profile_management_failure_delete_semester">Could not delete the semester. Select a semester from the current list and confirm again.</string>
     <string name="profile_management_create_semester">Create semester</string>
     <string name="profile_management_import">Import courses</string>
     <string name="profile_management_delete">Delete permanently</string>
@@ -205,16 +216,4 @@
     <string name="settings_notification_reliability">Scheduling reliability</string>
     <string name="settings_bind_action">Link</string>
     <string name="settings_unbind_action">Unlink</string>
-    <string name="profile_management_manage_semesters">Manage semesters</string>
-    <string name="profile_management_delete_semester_title">Delete semester</string>
-    <string name="profile_management_delete_semester_action">Delete semester %1$s, starting %2$s</string>
-    <string name="profile_management_delete_semester_warning">This permanently deletes semester “%2$s” (starting %3$s) from “%1$s”, including its courses (%4$d), adjustments, and import history. This cannot be undone.</string>
-    <string name="profile_management_delete_semester_fallback">“%1$s” (starting %2$s) will become the active semester.</string>
-    <string name="profile_management_delete_semester_no_fallback">This timetable will have no semesters. You can create one here.</string>
-    <string name="profile_management_success_delete_semester">Deleted semester “%1$s”</string>
-    <string name="profile_management_failure_delete_semester">Could not delete the semester. Select a semester from the current list and confirm again.</string>
-    <string name="settings_widget_refresh_title">Refresh home screen widget</string>
-    <string name="settings_widget_refresh_desc">Sync the latest timetable to your widget right away</string>
-    <string name="settings_widget_configure_title">Widget settings</string>
-    <string name="settings_widget_configure_desc">Choose which timetable and scope the widget displays</string>
 </resources>

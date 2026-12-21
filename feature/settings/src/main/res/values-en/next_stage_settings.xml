@@ -1,8 +1,8 @@
 <resources>
-    <string name="next_edu_title">Academic timetable sync</string>
-    <string name="next_share_profile">Share timetable %1$s</string>
     <string name="next_tools_group">Collaboration and smart tools</string>
     <string name="next_transfer_title">Share and receive timetables</string>
     <string name="next_availability_title">Compare availability and plan shifts</string>
     <string name="next_alarm_title">Smart class alarm</string>
+    <string name="next_edu_title">Academic timetable sync</string>
+    <string name="next_share_profile">Share timetable %1$s</string>
 </resources>

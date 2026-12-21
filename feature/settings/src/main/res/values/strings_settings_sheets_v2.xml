@@ -13,6 +13,9 @@
     <string name="sheets_v2_clear_warning">确定要清空所有本地数据吗？此操作不可恢复。</string>
     <string name="sheets_v2_clear">清空</string>
     <string name="sheets_v2_cleared">已清空</string>
+    <string name="sheets_v2_clear_failed">清空未完成，部分数据可能已清除。</string>
+    <string name="sheets_v2_clear_hold">长按清空</string>
+    <string name="sheets_v2_delete_hold">长按删除</string>
     <string name="sheets_v2_permission_title">需要勿扰权限</string>
     <string name="sheets_v2_permission_help">自动静音期望已保存。授予勿扰权限后会使用 Dawn Course 应用级勿扰，暂不授权时将降级为震动。</string>
     <string name="sheets_v2_permission_grant">去授权</string>
@@ -94,7 +97,4 @@
     <string name="sheets_v2_brand_note">永久免费 · GPL-3.0 · 离线优先</string>
     <string name="sheets_v2_repository">源码仓库</string>
     <string name="sheets_v2_license">GPL-3.0</string>
-    <string name="sheets_v2_delete_hold">长按删除</string>
-    <string name="sheets_v2_clear_failed">清空未完成，部分数据可能已清除。</string>
-    <string name="sheets_v2_clear_hold">长按清空</string>
 </resources>

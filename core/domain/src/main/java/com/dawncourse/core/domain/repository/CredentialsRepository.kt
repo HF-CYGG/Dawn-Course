@@ -22,6 +22,9 @@ interface CredentialsRepository {
     /** 读取匹配提供者的凭据代际，供有确认流程的解绑复核。 */
     suspend fun readCredentialGeneration(profileUuid: String, expectedProvider: SyncProviderType): String? = null
 
+    /** 调用方已持业务门禁；删除档案前按现有归属收敛旧凭据。 */
+    suspend fun prepareCredentialStorageForProfileDeletion(profileId: Long) {}
+
     /**
      * 保存/更新凭据（覆盖写）
      *
@@ -35,9 +38,6 @@ interface CredentialsRepository {
     /**
      * 清除已绑定凭据
      */
-    /** 调用方已持业务门禁；删除档案前按现有归属收敛旧凭据。 */
-    suspend fun prepareCredentialStorageForProfileDeletion(profileId: Long) {}
-
     suspend fun clearCredentials(profileId: Long)
 
     /**

@@ -1,118 +1,101 @@
 package com.dawncourse.feature.settings
 
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import com.dawncourse.core.ui.components.DawnStepperControl
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.window.SecureFlagPolicy
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.dawncourse.core.domain.model.ActiveTimetableContext
-import com.dawncourse.core.ui.feedback.DawnConfirmDialog
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.ClipData
-import androidx.compose.material.icons.outlined.PersonOutline
-import com.dawncourse.core.domain.model.WebDavBackupCatalog
-import com.dawncourse.core.domain.model.WebDavBackupEntry
-import com.dawncourse.core.ui.components.DawnSyncAccountItem
-import com.dawncourse.core.ui.components.DawnUnfold
-import com.dawncourse.core.ui.feedback.FeedbackKind
-import com.dawncourse.core.ui.feedback.LocalDawnFeedback
-import com.dawncourse.core.ui.theme.DawnMotionTokens
-import com.dawncourse.core.ui.theme.LocalReducedMotion
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.ui.semantics.selected
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.unit.sp
-import com.dawncourse.core.domain.model.BackupRestoreMode
-import com.dawncourse.core.ui.components.DawnSyncConnectionIndicator
-import com.dawncourse.core.ui.components.DawnSyncConnectionState
-import com.dawncourse.core.ui.components.DawnSyncListItem
-import com.dawncourse.core.ui.components.DawnSyncNeutralButton
-import com.dawncourse.core.ui.components.DawnSyncSection
-import com.dawncourse.core.ui.components.DawnSyncSheet
-import com.dawncourse.core.ui.feedback.DawnSyncHoldConfirmSheet
-import com.dawncourse.core.ui.components.DawnSyncTonalButton
-import com.dawncourse.core.ui.feedback.rememberDawnFeedbackFocusReturn
-import com.dawncourse.core.ui.theme.rememberDawnSyncBackupPalette
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.webkit.URLUtil
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.domain.model.LocalBackupPreview
 import com.dawncourse.core.domain.model.SyncErrorCode
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
 import com.dawncourse.core.domain.model.WebDavBackup
+import com.dawncourse.core.domain.model.WebDavBackupCatalog
+import com.dawncourse.core.domain.model.WebDavBackupEntry
 import com.dawncourse.core.domain.model.WebDavBackupSource
 import com.dawncourse.core.domain.model.WebDavCredentials
 import com.dawncourse.core.domain.model.WebDavSyncResult
 import com.dawncourse.core.domain.model.WebDavUploadRequest
 import com.dawncourse.core.domain.model.WebDavUploadRevision
+import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.ui.R as CoreUiR
-import com.dawncourse.core.ui.components.AnimatedDropdownMenu
-import com.dawncourse.core.ui.components.DawnActionDialog
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
-import com.dawncourse.core.ui.components.DawnDialogAction
-import com.dawncourse.core.ui.components.DawnDialogActionKind
-import com.dawncourse.core.ui.components.DawnDialogActions
-import com.dawncourse.core.ui.components.DawnFormRow
-import com.dawncourse.core.ui.components.DawnFormSheet
-import com.dawncourse.core.ui.components.DawnSectionCard
+import com.dawncourse.core.ui.components.DawnStepperControl
+import com.dawncourse.core.ui.components.DawnSyncAccountItem
+import com.dawncourse.core.ui.components.DawnSyncConnectionIndicator
+import com.dawncourse.core.ui.components.DawnSyncConnectionState
+import com.dawncourse.core.ui.components.DawnSyncListItem
+import com.dawncourse.core.ui.components.DawnSyncNeutralButton
+import com.dawncourse.core.ui.components.DawnSyncSection
+import com.dawncourse.core.ui.components.DawnUnfold
+import com.dawncourse.core.ui.components.DawnSyncSheet
+import com.dawncourse.core.ui.components.DawnSyncTonalButton
 import com.dawncourse.core.ui.components.OptimizedTimePickerDialog
-import com.dawncourse.core.ui.theme.*
+import com.dawncourse.core.ui.feedback.DawnConfirmDialog
+import com.dawncourse.core.ui.feedback.DawnSyncHoldConfirmSheet
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
+import com.dawncourse.core.ui.feedback.rememberDawnFeedbackFocusReturn
+import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.rememberDawnSyncBackupPalette
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
@@ -121,7 +104,6 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Date
 import java.util.TimeZone
-import kotlinx.coroutines.delay
 
 /** 设置壳持有唯一弹窗状态，二级页通过同一组入口请求弹层。 */
 internal sealed class SettingsDialogState {
@@ -226,29 +208,25 @@ private fun SettingsConfirmation(
     destructive: Boolean = false,
 ) {
     var submitted by remember(title, confirmLabel) { mutableStateOf(false) }
-    DawnActionDialog(
+    DawnConfirmDialog(
         title = title,
-        icon = if (destructive) Icons.Default.Warning else null,
+        message = message,
+        confirmText = stringResource(confirmLabel),
+        destructive = destructive,
         onDismissRequest = onDismiss,
-        onClose = onDismiss,
-        footer = { enabled ->
-            SettingsConfirmationActions(
-                confirmLabel = confirmLabel,
-                onDismiss = onDismiss,
-                actionsEnabled = enabled,
-                confirmEnabled = !submitted,
-                destructive = destructive,
-            ) {
-                if (!submitted) {
-                    submitted = true
-                    onConfirm()
-                }
+        // 按下确认即提交，避免退场期间窗口重建丢失用户操作。
+        closeOnAction = false,
+        confirmEnabled = !submitted,
+        onConfirm = {
+            if (!submitted) {
+                submitted = true
+                onConfirm()
             }
         },
-    ) { Text(message, style = MaterialTheme.typography.bodyLarge.tabularNumbers()) }
+    )
 }
 
-/** 数据页内联备份入口；只处理预览和确认，SAF 与恢复状态由设置壳负责。 */
+
 /** SAF、恢复权限及访问生命周期由设置壳持有。抽屉只提交当前已展示的预览与模式。 */
 @Composable
 internal fun LocalBackupSection(
@@ -1032,6 +1010,45 @@ private fun SyncFormRow(
     }
 }
 
+@Composable
+private fun SyncSheetNote(
+    message: String,
+    modifier: Modifier = Modifier,
+    error: Boolean = false,
+    accent: Boolean = false,
+) {
+    val palette = rememberDawnSyncBackupPalette()
+    Text(
+        message,
+        if (error) modifier.semantics { liveRegion = LiveRegionMode.Polite } else modifier,
+        color = when {
+            error -> palette.danger
+            accent -> palette.accent
+            else -> palette.textSecondary
+        },
+        fontSize = 12.5.sp, lineHeight = 18.sp,
+    )
+}
+
+@Composable
+private fun SyncSheetConfirmation(
+    enabled: Boolean,
+    confirmLabel: String,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DawnSyncNeutralButton(
+            stringResource(CoreUiR.string.dawn_cancel), onCancel, Modifier.weight(1f), actionRow = true,
+        )
+        DawnSyncTonalButton(confirmLabel, onConfirm, Modifier.weight(1f), enabled = enabled, danger = true)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WebDavScheduleCard(
@@ -1531,79 +1548,5 @@ private fun rememberBackupDateFormatter(zoneId: ZoneId = ZoneId.systemDefault())
     val locale = LocalConfiguration.current.locales[0]
     return remember(locale, zoneId) {
         SimpleDateFormat("yyyy-MM-dd HH:mm", locale).apply { timeZone = TimeZone.getTimeZone(zoneId) }
-    }
-}
-
-/** 错误和状态文案保持可读，并让读屏播报错误变化。 */
-@Composable
-private fun SettingsNote(message: String, error: Boolean = false) {
-    Text(
-        message,
-        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
-        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = if (error) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
-    )
-}
-
-/** 设置确认共用智能底栏，提交条件与对话框整体忙碌态分别由调用方提供。 */
-@Composable
-private fun SettingsConfirmationActions(
-    confirmLabel: Int,
-    onDismiss: () -> Unit,
-    actionsEnabled: Boolean,
-    confirmEnabled: Boolean,
-    destructive: Boolean,
-    onConfirm: () -> Unit,
-) {
-    DawnDialogActions(
-        actions = listOf(
-            DawnDialogAction(stringResource(CoreUiR.string.dawn_cancel), onDismiss, DawnDialogActionKind.Cancel),
-            DawnDialogAction(
-                label = stringResource(confirmLabel),
-                onClick = onConfirm,
-                kind = if (destructive) DawnDialogActionKind.Destructive else DawnDialogActionKind.Primary,
-                enabled = confirmEnabled,
-            ),
-        ),
-        actionsEnabled = actionsEnabled,
-    )
-}
-
-@Composable
-private fun SyncSheetNote(
-    message: String,
-    modifier: Modifier = Modifier,
-    error: Boolean = false,
-    accent: Boolean = false,
-) {
-    val palette = rememberDawnSyncBackupPalette()
-    Text(
-        message,
-        if (error) modifier.semantics { liveRegion = LiveRegionMode.Polite } else modifier,
-        color = when {
-            error -> palette.danger
-            accent -> palette.accent
-            else -> palette.textSecondary
-        },
-        fontSize = 12.5.sp, lineHeight = 18.sp,
-    )
-}
-
-@Composable
-private fun SyncSheetConfirmation(
-    enabled: Boolean,
-    confirmLabel: String,
-    onCancel: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DawnSyncNeutralButton(
-            stringResource(CoreUiR.string.dawn_cancel), onCancel, Modifier.weight(1f), actionRow = true,
-        )
-        DawnSyncTonalButton(confirmLabel, onConfirm, Modifier.weight(1f), enabled = enabled, danger = true)
     }
 }

@@ -1,31 +1,11 @@
 package com.dawncourse.core.data.local.startup
 
-import okio.buffer
-import okio.Timeout
-import okio.Source
-import okhttp3.ResponseBody
-import okhttp3.EventListener
-import okhttp3.Dns
-import okhttp3.Call
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.async
-import kotlinx.coroutines.CompletableDeferred
-import javax.net.SocketFactory
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.CountDownLatch
-import java.net.InetAddress
-import java.io.IOException
-import okhttp3.Request
-import org.junit.Assert.assertNotSame
-import java.util.concurrent.atomic.AtomicReference
-import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.data.repository.BackupSnapshot
 import com.dawncourse.core.data.repository.WebDavSyncRepositoryImpl
 import com.dawncourse.core.data.repository.calendarGson
 import com.dawncourse.core.data.repository.strongEtag
 import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.domain.model.LastSyncInfo
 import com.dawncourse.core.domain.model.SyncErrorCode
 import com.dawncourse.core.domain.model.SyncProviderType
@@ -36,18 +16,38 @@ import com.dawncourse.core.domain.model.WebDavCredentials
 import com.dawncourse.core.domain.model.WebDavUploadRequest
 import com.dawncourse.core.domain.repository.SyncStateRepository
 import com.dawncourse.core.domain.repository.WebDavCredentialsRepository
+import java.io.IOException
+import java.net.InetAddress
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.SocketFactory
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.Dns
+import okhttp3.EventListener
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -474,5 +474,6 @@ class DatabaseRecoveryWebDavPathPolicyTest {
     private object RejectingDns : Dns {
         override fun lookup(hostname: String): List<InetAddress> = error("合成拦截器无需解析 DNS")
     }
+
     private data class RemoteFile(val body: String, val etag: String)
 }

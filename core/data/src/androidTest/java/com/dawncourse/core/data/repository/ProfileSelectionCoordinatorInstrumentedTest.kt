@@ -1,65 +1,56 @@
 package com.dawncourse.core.data.repository
 
-import com.dawncourse.core.domain.edusync.EduSyncReviewExpiredException
-import com.dawncourse.core.domain.edusync.EduSyncRun
-import org.junit.Assert.assertNull
-import androidx.security.crypto.EncryptedFile
-import androidx.security.crypto.MasterKey
-import com.dawncourse.core.domain.usecase.DetectConflictUseCase
-import com.dawncourse.core.domain.model.SharedScheduleImportResult
-import com.dawncourse.core.domain.model.SharedScheduleImportRequest
-import com.dawncourse.core.domain.model.SharedScheduleContents
-import com.dawncourse.core.domain.model.SharedImportTargetIssue
-import com.dawncourse.core.domain.model.SharedImportTargetException
-import com.dawncourse.core.domain.model.SharedImportPayload
-import com.dawncourse.core.domain.model.SharedImportDestination
-import com.dawncourse.core.domain.model.SharedCourseEntry
-import com.dawncourse.core.domain.repository.CredentialBindingMutationResult
-import com.dawncourse.core.domain.model.SyncCredentialType
-import com.dawncourse.core.domain.edusync.EduSyncReviewDecision
-import com.dawncourse.core.domain.edusync.EduSyncTarget
-import com.dawncourse.core.domain.edusync.EduSyncState
-import com.dawncourse.core.domain.edusync.EduSyncRemoteSnapshot
-import com.dawncourse.core.domain.edusync.EduSyncRemoteKey
-import com.dawncourse.core.domain.edusync.EduSyncRemoteCourse
-import com.dawncourse.core.domain.edusync.EduSyncPlanner
-import com.dawncourse.core.domain.edusync.EduSyncInvalidation
-import com.dawncourse.core.domain.edusync.EduSyncMode
-import com.dawncourse.core.domain.model.Course
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import com.dawncourse.core.domain.model.TeachingDayOverride
-import androidx.room.withTransaction
-import com.dawncourse.core.domain.model.ScheduleScope
-import com.dawncourse.core.domain.repository.CourseCalendarRepository
-import java.time.Duration
-import com.dawncourse.core.domain.model.SharedOccurrenceRule
-import com.dawncourse.core.domain.model.SharedSemesterStrategy
-import com.dawncourse.core.domain.model.DatedSectionTimes
 import android.content.Context
-import com.dawncourse.core.data.local.entity.SyncSourceBindingEntity
-import com.dawncourse.core.data.local.entity.EduSyncRunEntity
-import com.dawncourse.core.data.local.entity.ImportBatchEntity
-import com.dawncourse.core.data.local.entity.SharedImportReceiptEntity
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.room.Room
+import androidx.room.withTransaction
+import androidx.security.crypto.EncryptedFile
+import androidx.security.crypto.MasterKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dawncourse.core.data.local.AppDatabase
 import com.dawncourse.core.data.local.ScheduleChangeTracking
+import com.dawncourse.core.data.local.entity.SyncSourceBindingEntity
+import com.dawncourse.core.domain.edusync.EduSyncMode
+import com.dawncourse.core.domain.edusync.EduSyncInvalidation
+import com.dawncourse.core.domain.edusync.EduSyncPlanner
+import com.dawncourse.core.domain.edusync.EduSyncRemoteCourse
+import com.dawncourse.core.domain.edusync.EduSyncRemoteKey
+import com.dawncourse.core.domain.edusync.EduSyncRemoteSnapshot
+import com.dawncourse.core.domain.edusync.EduSyncReviewDecision
+import com.dawncourse.core.domain.edusync.EduSyncReviewExpiredException
+import com.dawncourse.core.domain.edusync.EduSyncRun
+import com.dawncourse.core.domain.edusync.EduSyncState
+import com.dawncourse.core.domain.edusync.EduSyncTarget
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.model.SharedCourseEntry
+import com.dawncourse.core.domain.model.SharedImportDestination
+import com.dawncourse.core.domain.model.SharedImportPayload
+import com.dawncourse.core.domain.model.SharedImportTargetException
+import com.dawncourse.core.domain.model.SharedImportTargetIssue
+import com.dawncourse.core.domain.model.SharedOccurrenceRule
+import com.dawncourse.core.domain.model.SharedScheduleContents
+import com.dawncourse.core.domain.model.SharedScheduleImportRequest
+import com.dawncourse.core.domain.model.SharedScheduleImportResult
+import com.dawncourse.core.domain.model.SharedSemesterStrategy
 import com.dawncourse.core.data.local.entity.CourseEntity
+import com.dawncourse.core.data.local.entity.EduSyncRunEntity
+import com.dawncourse.core.data.local.entity.ImportBatchEntity
+import com.dawncourse.core.data.local.entity.SharedImportReceiptEntity
 import com.dawncourse.core.data.local.entity.toDomain
 import com.dawncourse.core.data.local.entity.SemesterEntity
 import com.dawncourse.core.data.local.entity.TimetableProfileEntity
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.domain.model.ActiveTimetableContext
-import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.BackupRestoreMode
+import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
+import com.dawncourse.core.domain.model.DatedSectionTimes
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.ImportCommitRequest
 import com.dawncourse.core.domain.model.ImportCommitResult
@@ -71,16 +62,24 @@ import com.dawncourse.core.domain.model.ProfileMutationResult
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.SemesterCalendarPolicy
 import com.dawncourse.core.domain.model.SyncCredentials
+import com.dawncourse.core.domain.model.SyncCredentialType
 import com.dawncourse.core.domain.model.SyncProviderType
+import com.dawncourse.core.domain.model.TeachingDayOverride
+import com.dawncourse.core.domain.repository.CredentialBindingMutationResult
 import com.dawncourse.core.domain.repository.CredentialsRepository
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.CourseRepository
 import com.dawncourse.core.domain.repository.SettingsRepository
+import com.dawncourse.core.domain.usecase.DetectConflictUseCase
 import com.dawncourse.core.domain.usecase.ResolveCourseOccurrencesUseCase
 import java.io.File
 import java.io.IOException
+import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Provider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -104,6 +103,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -140,11 +140,6 @@ class ProfileSelectionCoordinatorInstrumentedTest {
         settingsRepository = object : SettingsRepository by persistedSettings {
             override val settings = MutableStateFlow(AppSettings(sectionTimes = listOf(SectionTime("07:00", "08:00"))))
             override val selectedSemesterId = MutableStateFlow<Long?>(null)
-
-            override suspend fun restoreAllSettingsAndSelection(settings: AppSettings, selectedSemesterId: Long?) {
-                this.settings.value = settings
-                this.selectedSemesterId.value = selectedSemesterId
-            }
 
             override suspend fun setSectionTimes(times: List<SectionTime>) {
                 settings.value = settings.value.copy(sectionTimes = times)
@@ -1994,50 +1989,6 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             calendar.observePolicy(semester).first())
     }
 
-    private fun backupCredentialVault() = CredentialsRepositoryImpl(
-        ApplicationProvider.getApplicationContext(),
-        database.timetableProfileDao(),
-        database.semesterDao(),
-        SemesterSelectionStore(failingDataStore),
-    )
-
-    @Test
-    fun legacyCredentialIsReadWithoutMigrationThenRemovedWithItsOriginalProfile() = runBlocking {
-        val profile = insertProfile("旧凭据所属课表", 0)
-        val fallbackId = insertProfile("保留课表", 1)
-        val semester = insertSemester(profile)
-        val active = activateTestSemester(profile, semester)
-        SemesterSelectionStore(failingDataStore).selectSemester(semester)
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val legacyFile = File(context.filesDir, "dc_sync_credentials.json")
-        assertFalse(legacyFile.exists())
-        val vault = backupCredentialVault()
-        val localCoordinator = createCoordinator(activeStore, failingDataStore, mutationGate, credentialsRepository = vault)
-
-        try {
-            val key = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-            EncryptedFile.Builder(context, legacyFile, key, EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB)
-                .build().openFileOutput().use {
-                    it.write("""{"provider":"ZF","type":"PASSWORD","username":"synthetic-legacy","secret":"fixture"}""".toByteArray())
-                }
-            assertEquals("synthetic-legacy", vault.getCredentials(profile)?.username)
-            assertTrue(legacyFile.exists())
-            assertNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
-
-            val preview = requireNotNull(localCoordinator.previewDeletion(profile))
-            assertEquals(1, preview.credentialCount)
-            assertFalse(legacyFile.exists())
-            assertEquals(SyncProviderType.ZF, vault.observeCredentialBindingRevision(active.profile.uuid).first()?.first)
-            assertTrue(localCoordinator.delete(preview) is ProfileMutationResult.Success)
-            assertEquals(fallbackId, activeStore.activeProfileId.first())
-            assertNull(vault.getCredentials(fallbackId))
-            assertNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
-        } finally {
-            legacyFile.delete()
-            vault.clearCredentials(profile)
-        }
-    }
-
     @Test
     fun backupCompensationRestoresEduBaselineAndCurrentReviewWithoutRevivingExpiredLeases() = runBlocking {
         val profile = insertProfile("教务恢复课表", 0)
@@ -2155,6 +2106,50 @@ class ProfileSelectionCoordinatorInstrumentedTest {
             assertNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
             assertNull(sync.readRun(completed.id)?.committedRevision)
         } finally {
+            vault.clearCredentials(profile)
+        }
+    }
+
+    private fun backupCredentialVault() = CredentialsRepositoryImpl(
+        ApplicationProvider.getApplicationContext(),
+        database.timetableProfileDao(),
+        database.semesterDao(),
+        SemesterSelectionStore(failingDataStore),
+    )
+
+    @Test
+    fun legacyCredentialIsReadWithoutMigrationThenRemovedWithItsOriginalProfile() = runBlocking {
+        val profile = insertProfile("旧凭据所属课表", 0)
+        val fallbackId = insertProfile("保留课表", 1)
+        val semester = insertSemester(profile)
+        val active = activateTestSemester(profile, semester)
+        SemesterSelectionStore(failingDataStore).selectSemester(semester)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val legacyFile = File(context.filesDir, "dc_sync_credentials.json")
+        assertFalse(legacyFile.exists())
+        val vault = backupCredentialVault()
+        val localCoordinator = createCoordinator(activeStore, failingDataStore, mutationGate, credentialsRepository = vault)
+
+        try {
+            val key = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+            EncryptedFile.Builder(context, legacyFile, key, EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB)
+                .build().openFileOutput().use {
+                    it.write("""{"provider":"ZF","type":"PASSWORD","username":"synthetic-legacy","secret":"fixture"}""".toByteArray())
+                }
+            assertEquals("synthetic-legacy", vault.getCredentials(profile)?.username)
+            assertTrue(legacyFile.exists())
+            assertNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
+
+            val preview = requireNotNull(localCoordinator.previewDeletion(profile))
+            assertEquals(1, preview.credentialCount)
+            assertFalse(legacyFile.exists())
+            assertEquals(SyncProviderType.ZF, vault.observeCredentialBindingRevision(active.profile.uuid).first()?.first)
+            assertTrue(localCoordinator.delete(preview) is ProfileMutationResult.Success)
+            assertEquals(fallbackId, activeStore.activeProfileId.first())
+            assertNull(vault.getCredentials(fallbackId))
+            assertNull(vault.observeCredentialBindingRevision(active.profile.uuid).first())
+        } finally {
+            legacyFile.delete()
             vault.clearCredentials(profile)
         }
     }

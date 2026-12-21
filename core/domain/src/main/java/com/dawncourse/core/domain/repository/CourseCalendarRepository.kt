@@ -61,7 +61,7 @@ interface CourseCalendarRepository {
         transform: (Semester, CourseCalendarPolicy, List<SectionTime>) -> CourseCalendarPolicy,
     ): Result<Unit>
 
-    /** 一次读取学期、课程及规则的同一 Room 快照。 */
+    /** 一次读取学期、课程及规则的同一 Room 快照。额外保护 ID 由已有设置的调用方提供。 */
     suspend fun readOccurrences(
         semesterId: Long,
         firstDate: LocalDate,

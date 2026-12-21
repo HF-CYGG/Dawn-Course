@@ -1,35 +1,21 @@
 package com.dawncourse.feature.settings
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import com.dawncourse.core.ui.theme.DawnMotionTokens
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import com.dawncourse.core.domain.edusync.EduSyncRun
-import com.dawncourse.core.domain.edusync.EduSyncState
-import com.dawncourse.core.domain.model.ScheduleScope
 import android.Manifest
-import android.text.format.DateUtils
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp as lerpColor
-import androidx.compose.ui.platform.LocalConfiguration
-import com.dawncourse.core.ui.components.DawnSyncConnectionState
-import com.dawncourse.core.ui.feedback.DawnToastPlacement
-import com.dawncourse.core.ui.theme.rememberDawnSyncBackupPalette
-import java.text.DateFormat
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.format.DateUtils
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.stopScroll
@@ -38,8 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ListAlt
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -47,17 +33,21 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.FocusRequester
-import com.dawncourse.core.ui.theme.rememberDawnUpdatePalette
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -68,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -76,22 +67,31 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.dawncourse.core.domain.edusync.EduSyncRun
+import com.dawncourse.core.domain.edusync.EduSyncState
 import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.ScheduleScope
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.ui.components.DawnInlineBanner
+import com.dawncourse.core.ui.components.DawnSyncConnectionState
 import com.dawncourse.core.ui.components.dawnSettingsClickable
 import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.DawnToastPlacement
 import com.dawncourse.core.ui.feedback.LocalDawnFeedback
 import com.dawncourse.core.ui.feedback.rememberDawnFeedbackFocusReturn
 import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
 import com.dawncourse.core.ui.theme.DawnStatusPill
+import com.dawncourse.core.ui.theme.rememberDawnUpdatePalette
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
+import com.dawncourse.core.ui.theme.rememberDawnSyncBackupPalette
 import com.dawncourse.core.ui.theme.rememberListInsets
 import com.dawncourse.core.ui.theme.tabularNumbers
 import java.text.SimpleDateFormat
+import java.text.DateFormat
 import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
@@ -176,12 +176,16 @@ fun SettingsScreen(
     val teachingDayEditor by viewModel.teachingDayEditor.collectAsStateWithLifecycle()
     val teachingDaySaving by viewModel.teachingDaySaving.collectAsStateWithLifecycle()
     val teachingDayUndos by viewModel.teachingDayUndos.collectAsStateWithLifecycle()
+    val clearDataState by viewModel.clearDataState.collectAsStateWithLifecycle()
     val boundProvider by viewModel.boundProvider.collectAsStateWithLifecycle()
     val eduUnbindTarget by viewModel.eduUnbindTarget.collectAsStateWithLifecycle()
     val lastSyncDesc by viewModel.lastSyncDescription.collectAsStateWithLifecycle()
     // WebDAV 同步状态
     val webDavCredentials by viewModel.webDavCredentials.collectAsStateWithLifecycle()
     val webDavPreview by viewModel.webDavPreview.collectAsStateWithLifecycle()
+    val webDavActionResult by viewModel.webDavActionResult.collectAsStateWithLifecycle()
+    val webDavArchiveId by viewModel.webDavLastArchivedId.collectAsStateWithLifecycle()
+    val webDavBusy by viewModel.webDavBusy.collectAsStateWithLifecycle()
     val webDavConnectionState by viewModel.webDavConnectionState.collectAsStateWithLifecycle()
     val webDavConnection = when (webDavConnectionState) {
         SettingsWebDavConnectionState.Unconfigured -> DawnSyncConnectionState.Unconfigured
@@ -190,11 +194,7 @@ fun SettingsScreen(
         SettingsWebDavConnectionState.Disconnected -> DawnSyncConnectionState.Disconnected
     }
     val webDavCatalog by viewModel.webDavBackupCatalog.collectAsStateWithLifecycle()
-    val webDavActionResult by viewModel.webDavActionResult.collectAsStateWithLifecycle()
-    val webDavArchiveId by viewModel.webDavLastArchivedId.collectAsStateWithLifecycle()
-    val webDavBusy by viewModel.webDavBusy.collectAsStateWithLifecycle()
     // 本地备份弹窗状态
-    val clearDataState by viewModel.clearDataState.collectAsStateWithLifecycle()
     val localBackupState by viewModel.localBackupState.collectAsStateWithLifecycle()
     val localBackupPreviewState by viewModel.localBackupPreviewState.collectAsStateWithLifecycle()
     // 日历导出状态
@@ -697,13 +697,29 @@ fun SettingsScreen(
         context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
     }
     val surfaces = rememberDawnSettingsSurfacePalette()
-    val layoutDirection = LocalLayoutDirection.current
     val aboutPalette = rememberDawnUpdatePalette()
     val syncPalette = rememberDawnSyncBackupPalette()
-    val layers = pageMotion.layers
     val syncChrome = currentPage.isSyncPage
+    val locale = LocalConfiguration.current.locales[0]
+    // 文案引用验证过的当前备份时间，历史恢复及其他来源的同步时间不参与。
+    val currentRemoteBackupTime = webDavPreview.verifiedLatestEntry()?.lastModifiedMillis
+    val lastSuccess = (currentRemoteBackupTime ?: verifiedWebDavUploadTime)
+        ?.takeIf { webDavCredentials != null && it > 0 }
+    val successToday = lastSuccess != null && DateUtils.isToday(lastSuccess)
+    val formattedSuccess = remember(lastSuccess, successToday, locale) {
+        lastSuccess?.let {
+            val formatter = if (successToday) DateFormat.getTimeInstance(DateFormat.SHORT, locale)
+            else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale)
+            formatter.format(Date(it))
+        }
+    }
+    val webDavLastSuccess = if (successToday && formattedSuccess != null) {
+        stringResource(R.string.sync_home_webdav_today, formattedSuccess)
+    } else formattedSuccess
+    val layoutDirection = LocalLayoutDirection.current
+    val layers = pageMotion.layers
     val haptic = LocalHapticFeedback.current
-    // 已回到设置根页时将下一次返回交给宿主，即使正文仍在完成退场。
+    // 根导航退场期间栈顶已改变，但其生命周期可能仍是 STARTED；仅在仍有子页时拦截返回，避免退出设置前的第二次返回被吞掉。
     val handlesBack = isNavigationTop() && pageStack.size > 1
     val predictiveBack = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     val backBlockedForDisplay = when (currentPage) {
@@ -744,23 +760,7 @@ fun SettingsScreen(
         }
     }
 
-    // 顶栏固定使用页面色，只有渐变覆盖滚动内容，跨页不继承旧滚动偏移。
-    val locale = LocalConfiguration.current.locales[0]
-    // 文案引用验证过的当前备份时间，历史恢复及其他来源的同步时间不参与。
-    val currentRemoteBackupTime = webDavPreview.verifiedLatestEntry()?.lastModifiedMillis
-    val lastSuccess = (currentRemoteBackupTime ?: verifiedWebDavUploadTime)
-        ?.takeIf { webDavCredentials != null && it > 0 }
-    val successToday = lastSuccess != null && DateUtils.isToday(lastSuccess)
-    val formattedSuccess = remember(lastSuccess, successToday, locale) {
-        lastSuccess?.let {
-            val formatter = if (successToday) DateFormat.getTimeInstance(DateFormat.SHORT, locale)
-            else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale)
-            formatter.format(Date(it))
-        }
-    }
-    val webDavLastSuccess = if (successToday && formattedSuccess != null) {
-        stringResource(R.string.sync_home_webdav_today, formattedSuccess)
-    } else formattedSuccess
+    // 顶栏固定使用页面色并在子页转场时平滑插值，避免只有正文运动而顶栏 0ms 跳变。
     Scaffold(
         containerColor = if (syncChrome) syncPalette.surfaceL0 else surfaces.page,
         topBar = {
@@ -1304,6 +1304,9 @@ private fun SettingsPageLayout(
     }
 }
 
+private val SettingsPage.isSyncPage: Boolean
+    get() = this == SettingsPage.DataSync || this == SettingsPage.WebDavSync
+
 @Composable
 internal fun SettingsScrollableColumn(
     pageScroll: NestedScrollConnection,
@@ -1498,6 +1501,3 @@ private fun CurrentTimetableCard(title: String, timetable: ActiveTimetableContex
         }
     }
 }
-
-private val SettingsPage.isSyncPage: Boolean
-    get() = this == SettingsPage.DataSync || this == SettingsPage.WebDavSync

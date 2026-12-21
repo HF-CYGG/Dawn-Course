@@ -5,6 +5,10 @@
     <string name="settings_widget_add">添加</string>
     <string name="settings_widget_add_description">添加桌面小组件</string>
     <string name="settings_widget_manual_add">当前桌面不支持在应用内添加。长按桌面空白处，打开“小组件”，添加“课程表”。</string>
+    <string name="settings_widget_refresh_title">刷新桌面小组件</string>
+    <string name="settings_widget_refresh_desc">立即同步当前课表到桌面小组件</string>
+    <string name="settings_widget_configure_title">桌面小组件设置</string>
+    <string name="settings_widget_configure_desc">配置小组件绑定的课表与显示范围</string>
     <string name="settings_app_icon">应用图标</string>
     <string name="settings_app_version">版本 %1$s</string>
     <string name="course_status_notification_title">课程状态通知</string>
@@ -24,7 +28,14 @@
     <string name="profile_management_empty">暂无可用课表</string>
     <string name="profile_management_more_actions">%1$s 的更多操作</string>
     <string name="profile_management_rename">重命名</string>
-    <string name="profile_management_select_semester">选择活动学期</string>
+    <string name="profile_management_manage_semesters">管理学期</string>
+    <string name="profile_management_delete_semester_title">删除学期</string>
+    <string name="profile_management_delete_semester_action">删除学期「%1$s」，开学日期 %2$s</string>
+    <string name="profile_management_delete_semester_warning">将永久删除课表「%1$s」中的学期「%2$s」（%3$s 开学）及其 %4$d 门课程、调整和导入记录。此操作无法撤销。</string>
+    <string name="profile_management_delete_semester_fallback">删除后，活动学期将切换为「%1$s」（%2$s 开学）。</string>
+    <string name="profile_management_delete_semester_no_fallback">删除后，此课表将没有学期。你可以在这里创建新学期。</string>
+    <string name="profile_management_success_delete_semester">已删除学期「%1$s」</string>
+    <string name="profile_management_failure_delete_semester">无法删除学期。请从当前列表重新选择学期并确认。</string>
     <string name="profile_management_create_semester">创建学期</string>
     <string name="profile_management_import">导入课程</string>
     <string name="profile_management_delete">永久删除</string>
@@ -205,16 +216,4 @@
     <string name="settings_notification_reliability">调度可靠性</string>
     <string name="settings_bind_action">绑定</string>
     <string name="settings_unbind_action">解绑</string>
-    <string name="profile_management_manage_semesters">管理学期</string>
-    <string name="profile_management_delete_semester_title">删除学期</string>
-    <string name="profile_management_delete_semester_action">删除学期「%1$s」，开学日期 %2$s</string>
-    <string name="profile_management_delete_semester_warning">将永久删除课表「%1$s」中的学期「%2$s」（%3$s 开学）及其 %4$d 门课程、调整和导入记录。此操作无法撤销。</string>
-    <string name="profile_management_delete_semester_fallback">删除后，活动学期将切换为「%1$s」（%2$s 开学）。</string>
-    <string name="profile_management_delete_semester_no_fallback">删除后，此课表将没有学期。你可以在这里创建新学期。</string>
-    <string name="profile_management_success_delete_semester">已删除学期「%1$s」</string>
-    <string name="profile_management_failure_delete_semester">无法删除学期。请从当前列表重新选择学期并确认。</string>
-    <string name="settings_widget_refresh_title">刷新桌面小组件</string>
-    <string name="settings_widget_refresh_desc">立即同步当前课表到桌面小组件</string>
-    <string name="settings_widget_configure_title">桌面小组件设置</string>
-    <string name="settings_widget_configure_desc">配置小组件绑定的课表与显示范围</string>
 </resources>

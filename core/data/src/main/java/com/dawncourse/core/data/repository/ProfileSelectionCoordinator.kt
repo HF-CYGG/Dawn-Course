@@ -1,6 +1,5 @@
 package com.dawncourse.core.data.repository
 
-import com.dawncourse.core.domain.repository.CredentialUnbindRevision
 import androidx.room.withTransaction
 import com.dawncourse.core.data.local.AppDatabase
 import com.dawncourse.core.data.local.startup.DawnStartupTrace
@@ -28,6 +27,7 @@ import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.TimetableProfileSummary
 import com.dawncourse.core.domain.repository.CredentialBindingMutationResult
+import com.dawncourse.core.domain.repository.CredentialUnbindRevision
 import com.dawncourse.core.domain.repository.CredentialsRepository
 import java.util.UUID
 import javax.inject.Inject
