@@ -1137,7 +1137,8 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onOpenTransfer = { navController.navigate("transfer_hub") },
                                     onOpenCollaboration = { navController.navigate("collaborate_hub") },
-                                    onOpenSmartAlarm = { navController.navigate("smart_alarm") },
+                                    onOpenSmartAlarm = { navController.navigate(SMART_ALARM_ROUTE) },
+                                    onOpenSmartAlarmFromHome = { navController.openSmartAlarmFromSettingsHome() },
                                     onOpenEduSync = { navController.navigate("edu_sync_center?fromSyncBackup=true") },
                                     eduPendingReview = verifiedReview,
                                     hasAvailableUpdate = verifiedAvailableUpdate?.let { info ->

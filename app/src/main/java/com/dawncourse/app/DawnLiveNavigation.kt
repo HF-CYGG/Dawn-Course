@@ -68,6 +68,15 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
         LocalSyncBackupEdgeTracker provides trackSyncBackupOverlay,
         LocalSyncBackupRootActive provides syncBackupRootActive,
     ) {
+        // 普通与预测返回都使用动画的实际页面对，避免手势取消或快速连退时误用栈历史。
+        val pagePopEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
+            resolvePagePopEnterTransition(
+                initialState.destination.route,
+                targetState.destination.route,
+                reducedMotion,
+                direction,
+            )
+        }
         val pagePopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
             when (resolvePagePopTransitionType(initialState.destination.route, targetState.destination.route)) {
                 DawnPageTransitionType.SPATIAL_PUSH -> DawnMotionTokens.pagePushPopExit(reducedMotion, direction)
@@ -115,13 +124,7 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
                         slideInHorizontally(syncDrawerSpec()) { -syncDrawerParallax(it) * direction.logicalSign } +
                             fadeIn(syncDrawerSpec(), initialAlpha = 0.48f)
                 }
-                // 快速连退或取消手势时仍取动画实际离开的页，不读取已弹出的栈历史。
-                resolvePagePopEnterTransition(
-                    initialState.destination.route,
-                    targetState.destination.route,
-                    reducedMotion,
-                    direction,
-                )
+                pagePopEnter()
             },
             popExitTransition = popExit@{
                 if (isSyncBackupEduEdge(targetState, initialState)) {
@@ -130,21 +133,15 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
                 }
                 pagePopExit()
             },
-            // 课表返回边复用普通返回规格，其他边继续采用系统手势的默认过渡。
             predictivePopEnterTransition = { swipeEdge ->
-                if (targetState.destination.route == "timetable") {
-                    resolvePagePopEnterTransition(
-                        initialState.destination.route,
-                        targetState.destination.route,
-                        reducedMotion,
-                        direction,
-                    )
+                if (usesPagePopForPredictiveBack()) {
+                    pagePopEnter()
                 } else {
                     DefaultNavTransitions.predictivePopEnterTransition.invoke(this, swipeEdge)
                 }
             },
             predictivePopExitTransition = { swipeEdge ->
-                if (targetState.destination.route == "timetable") {
+                if (usesPagePopForPredictiveBack()) {
                     pagePopExit()
                 } else {
                     DefaultNavTransitions.predictivePopExitTransition.invoke(this, swipeEdge)
@@ -154,6 +151,33 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
         )
     }
 }
+
+/** 从实际退场的闹钟条目读取打开来源，手势取消时仍使用同一条目。 */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.usesPagePopForPredictiveBack(): Boolean {
+    val fromRoute = initialState.destination.route
+    return usesPagePopForPredictiveBack(
+        fromRoute,
+        targetState.destination.route,
+        smartAlarmFromSettingsHome = fromRoute == SMART_ALARM_ROUTE &&
+            initialState.arguments?.getBoolean(SMART_ALARM_FROM_SETTINGS_HOME_ARG) == true,
+    )
+}
+
+/** 回主课表及三个首页入口回设置时，预测返回复用普通返回规格。 */
+internal fun usesPagePopForPredictiveBack(
+    fromRoute: String?,
+    toRoute: String?,
+    smartAlarmFromSettingsHome: Boolean = false,
+): Boolean =
+    when (toRoute) {
+        "timetable" -> true
+        "settings" -> when (fromRoute) {
+            SMART_ALARM_ROUTE -> smartAlarmFromSettingsHome
+            "collaborate_hub" -> true
+            else -> fromRoute?.substringBefore('?') == "transfer_hub"
+        }
+        else -> false
+    }
 
 /** 主课表使用横向返回规格，其余返回边沿用离场页的动效类型。 */
 internal fun resolvePagePopTransitionType(fromRoute: String?, toRoute: String?): DawnPageTransitionType =

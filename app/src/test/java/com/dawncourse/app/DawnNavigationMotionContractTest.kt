@@ -6,6 +6,7 @@ import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.ui.theme.DawnPageTransitionType.MODAL_RISE
 import com.dawncourse.core.ui.theme.DawnPageTransitionType.SPATIAL_PUSH
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -16,6 +17,7 @@ import org.junit.Test
 class DawnNavigationMotionContractTest {
     @Test
     fun settingsRootReturnRevealsTimetableInPlace() {
+        assertTrue(usesPagePopForPredictiveBack("settings", "timetable"))
         assertEquals(SPATIAL_PUSH, resolvePagePopTransitionType("settings", "timetable"))
         for (direction in LayoutDirection.entries) {
             for (reducedMotion in listOf(false, true)) {
@@ -24,6 +26,70 @@ class DawnNavigationMotionContractTest {
                     resolvePagePopEnterTransition("settings", "timetable", reducedMotion, direction),
                 )
             }
+        }
+    }
+
+    @Test
+    fun settingsToolReturnsReuseOrdinaryHorizontalMotion() {
+        val routes = listOf(
+            "transfer_hub",
+            "transfer_hub?profileId={profileId}",
+            "transfer_hub?profileId=12",
+            "collaborate_hub",
+        )
+        for (route in routes) {
+            assertTrue(route, usesPagePopForPredictiveBack(route, "settings"))
+            assertEquals(route, SPATIAL_PUSH, resolvePagePopTransitionType(route, "settings"))
+        }
+    }
+
+    @Test
+    fun smartAlarmReusesOrdinaryMotionOnlyFromSettingsHome() {
+        assertEquals("smart_alarm", SMART_ALARM_ROUTE)
+        assertTrue(usesPagePopForPredictiveBack(SMART_ALARM_ROUTE, "settings", smartAlarmFromSettingsHome = true))
+        assertFalse(usesPagePopForPredictiveBack(SMART_ALARM_ROUTE, "settings", smartAlarmFromSettingsHome = false))
+        assertFalse(usesPagePopForPredictiveBack(SMART_ALARM_ROUTE, "settings"))
+        assertFalse(usesPagePopForPredictiveBack(SMART_ALARM_ROUTE, "dawn_tools", smartAlarmFromSettingsHome = true))
+        assertEquals(SPATIAL_PUSH, resolvePagePopTransitionType(SMART_ALARM_ROUTE, "settings"))
+    }
+
+    @Test
+    fun settingsAlarmEntrypointsWireDifferentOriginSignals() {
+        val settings = File(
+            "../feature/settings/src/main/java/com/dawncourse/feature/settings/SettingsScreen.kt",
+        ).readText()
+        val home = settings.substringAfter("SettingsHome(").substringBefore("onOpenPage =")
+        val notification = settings.substringAfter("SettingsNotificationSection(").substringBefore("onOpenExactAlarmSettings =")
+        assertTrue(home.contains("onOpenSmartAlarm = onOpenSmartAlarmFromHome?.let { guard(it) }"))
+        assertTrue(notification.contains("onOpenSmartAlarm = onOpenSmartAlarm?.let { guard(it) }"))
+
+        val activity = File("src/main/java/com/dawncourse/app/MainActivity.kt").readText()
+        assertTrue(activity.contains("onOpenSmartAlarm = { navController.navigate(SMART_ALARM_ROUTE) }"))
+        assertTrue(activity.contains("onOpenSmartAlarmFromHome = { navController.openSmartAlarmFromSettingsHome() }"))
+
+        val navigation = File("src/main/java/com/dawncourse/app/DawnFeatureNavigation.kt").readText()
+        val homeNavigation = navigation.substringAfter("fun NavHostController.openSmartAlarmFromSettingsHome()")
+            .substringBefore("/**")
+        assertTrue(homeNavigation.contains("graph[SMART_ALARM_ROUTE].id"))
+        assertTrue(homeNavigation.contains("putBoolean(SMART_ALARM_FROM_SETTINGS_HOME_ARG, true)"))
+    }
+
+    @Test
+    fun unrelatedEdgesKeepDefaultPredictiveMotion() {
+        val edges = listOf(
+            "transfer_hub?profileId={profileId}" to "dawn_tools",
+            "collaborate_hub" to "dawn_tools",
+            "smart_alarm" to "dawn_tools",
+            "transfer_hub?profileId=12" to "profile_manager",
+            "profile_manager" to "settings",
+            "reminder_diagnostics" to "settings",
+            "edu_sync_center?fromSyncBackup={fromSyncBackup}" to "settings",
+            "availability_send" to "collaborate_hub",
+            "availability_receive" to "collaborate_hub",
+            "transfer_preview/{requestId}" to "transfer_hub?profileId={profileId}",
+        )
+        for ((fromRoute, toRoute) in edges) {
+            assertFalse("$fromRoute → $toRoute", usesPagePopForPredictiveBack(fromRoute, toRoute))
         }
     }
 
@@ -56,6 +122,7 @@ class DawnNavigationMotionContractTest {
             profileImport,
         )
         for (route in modalRoutes) {
+            assertTrue(route, usesPagePopForPredictiveBack(route, "timetable"))
             val returnType = resolvePagePopTransitionType(route, "timetable")
             assertEquals(route, SPATIAL_PUSH, returnType)
             assertEquals(route, LivePageVeil(0.28f, 280), livePageVeil(returnType, popping = true))

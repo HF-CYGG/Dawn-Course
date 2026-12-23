@@ -143,6 +143,9 @@ fun SettingsScreen(
     hasAvailableUpdate = false,
 )
 
+/**
+ * @param onOpenSmartAlarmFromHome 设置首页的闹钟入口，默认沿用通知子页使用的共用回调。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -168,6 +171,7 @@ fun SettingsScreen(
     updateVersionFocusRequester: FocusRequester? = null,
     eduPendingReview: EduSyncRun? = null,
     qqGroup: String? = null,
+    onOpenSmartAlarmFromHome: (() -> Unit)? = onOpenSmartAlarm,
 ) {
     val settingsState = viewModel.settings.collectAsStateWithLifecycle()
     val settings by settingsState
@@ -863,7 +867,7 @@ fun SettingsScreen(
                                                 onOpenProfileManager = guard(onOpenProfileManager),
                                                 onOpenTransfer = onOpenTransfer?.let { guard(it) },
                                                 onOpenCollaboration = onOpenCollaboration?.let { guard(it) },
-                                                onOpenSmartAlarm = onOpenSmartAlarm?.let { guard(it) },
+                                                onOpenSmartAlarm = onOpenSmartAlarmFromHome?.let { guard(it) },
                                                 onOpenPage = { if (ownsPage()) navigateToPage(it) },
                                             )
                                         }

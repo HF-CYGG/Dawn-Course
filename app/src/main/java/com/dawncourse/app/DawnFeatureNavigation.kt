@@ -2,6 +2,7 @@ package com.dawncourse.app
 
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +31,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.get
 import androidx.navigation.navArgument
 import com.dawncourse.app.schedule.AvailabilityScheduleChanges
 import com.dawncourse.app.schedule.EduSyncAppEffects
@@ -120,6 +122,18 @@ internal class DawnToolsSession {
 internal const val TIMETABLE_SEND_ROUTE = "timetable_share"
 internal const val TIMETABLE_RECEIVE_ROUTE = "timetable_receive"
 internal const val DESKTOP_NFC_RECEIVE_ROUTE = "$TIMETABLE_RECEIVE_ROUTE?desktop=true"
+internal const val SMART_ALARM_ROUTE = "smart_alarm"
+
+/** 只有设置首页打开闹钟时才标记来源，用于选择该边的预测返回规格。 */
+internal const val SMART_ALARM_FROM_SETTINGS_HOME_ARG = "fromSettingsHome"
+
+/** 按既有目的地 ID 携带来源入栈，保留旧版保存条目的路由身份。 */
+internal fun NavHostController.openSmartAlarmFromSettingsHome() {
+    navigate(
+        graph[SMART_ALARM_ROUTE].id,
+        Bundle().apply { putBoolean(SMART_ALARM_FROM_SETTINGS_HOME_ARG, true) },
+    )
+}
 
 /** 只使用触发时已确认的课表。没有课表上下文时沿用首次导入的入口。 */
 internal fun timetableImportRoute(timetable: ActiveTimetableContext?): String =
@@ -136,7 +150,7 @@ internal fun timetableShareRoute(timetable: ActiveTimetableContext?): String {
 /** 工具目的地的导航模板。 */
 private enum class DawnToolDestination(val route: String) {
     Landing("dawn_tools"),
-    SmartAlarm("smart_alarm"),
+    SmartAlarm(SMART_ALARM_ROUTE),
     TransferHub("transfer_hub?profileId={profileId}"),
     TimetableSend("$TIMETABLE_SEND_ROUTE?profileId={profileId}&profileUuid={profileUuid}&semesterId={semesterId}"),
     TimetableReceive("$TIMETABLE_RECEIVE_ROUTE?desktop={desktop}"),
@@ -225,12 +239,18 @@ internal fun NavGraphBuilder.registerNextStageDestinations(
             onBack = { navController.popBackStack() },
             onTransfer = { navController.navigate("transfer_hub") },
             onCollaboration = { navController.navigate("collaborate_hub") },
-            onAlarm = { navController.navigate("smart_alarm") },
+            onAlarm = { navController.navigate(SMART_ALARM_ROUTE) },
             onEduSync = { navController.navigate("edu_sync_center") },
             onManageTimetable = { navController.navigate("profile_manager") },
         )
     }
-    toolDestination(DawnToolDestination.SmartAlarm) {
+    toolDestination(
+        DawnToolDestination.SmartAlarm,
+        arguments = listOf(navArgument(SMART_ALARM_FROM_SETTINGS_HOME_ARG) {
+            type = NavType.BoolType
+            defaultValue = false
+        }),
+    ) {
         val scope = timetable()?.scopeOrNull()
         if (scope == null) {
             ScopedToolMessage(
