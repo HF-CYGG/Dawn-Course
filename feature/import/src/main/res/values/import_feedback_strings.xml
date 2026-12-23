@@ -2,6 +2,10 @@
 <resources>
     <string name="import_feedback_replace_consequence">将对目标学期应用刚刚确认的 %1$d 项变更，其中的移除项将从该学期课表删除。</string>
     <string name="import_feedback_browser_check_summary">请确认当前页面已显示完整的个人课表，再重试提取。</string>
+    <string name="import_feedback_smart_parser_conflict">解析结果不一致。请返回「通用教务导入」，手动选择教务系统后重试。</string>
+    <string name="import_feedback_smart_zhengfang_frame">请直接打开正方个人课表完整页面，确认学期后再提取。</string>
+    <string name="import_feedback_smart_frame_limit">当前网页嵌套的框架超出提取范围。请直接打开完整的个人课表再提取。</string>
+    <string name="import_feedback_smart_qiangzhi_incomplete">强智课表有课程缺少有效信息。请打开完整课表再提取，或改用文件导入。</string>
     <string name="import_feedback_browser_reload_summary">网页未完成加载。请检查网络或网址后重新加载。</string>
     <string name="import_feedback_copied">已复制诊断摘要</string>
     <string name="import_feedback_copy_failed">复制诊断摘要失败</string>

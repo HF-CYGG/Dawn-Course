@@ -1,17 +1,22 @@
 package com.dawncourse.feature.import_module.engine
 
+import com.dawncourse.core.domain.model.EduFingerprintV1
 import com.dawncourse.core.domain.model.MAX_SECTIONS
 import com.dawncourse.core.domain.model.MAX_WEEKS
+import com.dawncourse.core.domain.util.runSuspendCatching
 import com.dawncourse.feature.import_module.catalog.catalogParserDependencies
 import com.dawncourse.feature.import_module.model.LocalImportException
+import com.dawncourse.feature.import_module.model.LocalTimetableHtml
 import com.dawncourse.feature.import_module.model.ParsedCourse
 import com.dawncourse.feature.import_module.model.TimetableHtmlProvider
 import com.dawncourse.feature.import_module.model.readLocalTimetablePreviewCourses
+import com.dawncourse.feature.import_module.model.staticTimetableForParser
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -137,6 +142,58 @@ class GenericQiangZhiWebTest {
     }
 
     @Test
+    fun `旧版和标准强智课槽缺节次时不能使用其他解析器的局部结果`() = runBlocking {
+        val complete = slot("完整课", "1-6周[03-04节]")
+        val incomplete = slot("缺节次课", "1-6周")
+        val legacy = table(complete + "---------------------" + incomplete)
+        val standard = standardGrid(
+            """<div class="kbcontent1">$complete</div>""",
+            """<div class="kbcontent1">$incomplete</div>""",
+        ).replace("第3节", "时段")
+        val partial = engine.parseHtmlWithJsoup(legacy)
+        assertEquals(listOf("完整课"), partial.map { it.name })
+        for (html in listOf(legacy, standard)) {
+            val result = selectSmartTimetable(smartFallbackProviders(emptyList()), TimetableHtmlProvider.KINGOSOFT) { provider ->
+                if (provider == TimetableHtmlProvider.QIANGZHI) {
+                    readGenericQiangZhiWebTimetable(html, engine, smart = true) { replayBundledScript(it) }
+                } else partial
+            }
+            assertEquals(SmartTimetableSelection.IncompleteQiangZhi, result)
+        }
+    }
+
+    @Test
+    fun `没有星期表头的标准强智课格缺节次时拒绝青果局部结果`() = runBlocking {
+        fun course(name: String, time: String) = """<div class="timetable_con"><u class="title">$name</u>
+            <span title="节/周">$time</span><span title="教师">合成甲</span><span title="教室">A101</span></div>"""
+        val html = """<table id="kbtable"><tr>
+            <td id="1-3" class="td">${course("合成完整课", "(3-4节) 1-3周")}</td>
+            <td id="2-3">${course("合成缺节次课", "1-3周")}</td>
+            </tr></table>"""
+        val alternative = replayBundledScript(html, TimetableHtmlProvider.KINGOSOFT)
+        assertEquals(listOf("合成完整课"), alternative.map { it.name })
+        assertEquals(SmartTimetableSelection.IncompleteQiangZhi, replaySmart(html))
+    }
+
+    @Test
+    fun `青果明细复用强智样式只有在确认强智个人课表路由时才触发结构拒绝`() = runBlocking {
+        val html = """<table>
+            <tr><th>课程名称</th><th>星期</th><th>周次</th><th>节次</th><th>教师</th><th>上课地点</th></tr>
+            <tr><td><span class="kbcontent">合成青果课</span></td><td>星期三</td>
+                <td>1,3,7周</td><td>3-4节</td><td>合成甲</td><td>A101</td></tr></table>"""
+        assertThrows(IncompleteQiangZhiWebTimetable::class.java) { engine.parseLegacyWebTimetable(html) }
+
+        val kingosoft = replayBundledScript(html, TimetableHtmlProvider.KINGOSOFT)
+        assertTrue(kingosoft.isNotEmpty() && kingosoft.all { it.name == "合成青果课" && it.dayOfWeek == 3 })
+        assertEquals(SmartTimetableSelection.Ready(kingosoft), replaySmart(html))
+
+        val route = EduFingerprintV1.probes.single { it.id == "qiangzhi.xskb_list_do" }
+        val capture = SmartTimetableCapture(html, false, setOf(route), listOf(0), tableCount = 1)
+        assertEquals(SmartTimetableSelection.IncompleteQiangZhi, replaySmart(html, capture))
+        assertFalse(capture.copy(tableCount = 2).hasQiangZhiPersonalRoute())
+    }
+
+    @Test
     fun `宿主有部分课程时诊断仍显示完整性错误`() {
         val execution = ScriptEngine.ScriptExecutionResult(
             raw = """[{"name":"完整课","day":1,"weeks":[1],"sections":[1,2]}]""",
@@ -146,6 +203,14 @@ class GenericQiangZhiWebTest {
         )
         val failure = assertThrows(LocalImportException::class.java) { readLocalTimetablePreviewCourses(execution) }
         assertTrue(failure.message.orEmpty().contains("未能完整识别课表"))
+        val foreignGrid = standardGrid("", "").replace("id=\"kbtable\"", "id=\"another-grid\"")
+        val mismatched = assertThrows(LocalImportException::class.java) { readQiangZhiWebPreviewCourses(foreignGrid, execution) }
+        assertNotEquals(IncompleteQiangZhiWebTimetable::class.java, mismatched.javaClass)
+        val timedOut = execution.copy(ok = false, errorCode = ScriptEngine.ERROR_TIMEOUT, diagnostics = emptyList())
+        val timedOutFailure = assertThrows(LocalImportException::class.java) {
+            readQiangZhiWebPreviewCourses(standardGrid("", ""), timedOut)
+        }
+        assertNotEquals(IncompleteQiangZhiWebTimetable::class.java, timedOutFailure.javaClass)
     }
 
     private fun table(html: String): String = """<table><tr><td><div class="kbcontent" id="td13">$html</div></td></tr></table>"""
@@ -161,30 +226,55 @@ class GenericQiangZhiWebTest {
     private suspend fun parseGenericWithBundledScript(html: String): List<ParsedCourse> =
         readGenericQiangZhiWebTimetable(html, engine) { scriptHtml -> replayBundledScript(scriptHtml) }
 
-    private fun replayBundledScript(html: String): List<ParsedCourse> {
+    private suspend fun replaySmart(html: String, capture: SmartTimetableCapture? = null): SmartTimetableSelection =
+        selectSmartTimetable(smartFallbackProviders(emptyList()), preferred = null) { provider ->
+            runSuspendCatching {
+                if (provider == TimetableHtmlProvider.QIANGZHI) {
+                    readGenericQiangZhiWebTimetable(
+                        html, engine, smart = true, confirmedPersonalRoute = capture?.hasQiangZhiPersonalRoute() == true,
+                    ) { replayBundledScript(it) }
+                } else {
+                    replayBundledScript(html, provider)
+                }
+            }.getOrElse {
+                if (it is IncompleteQiangZhiWebTimetable) throw it
+                emptyList()
+            }
+        }
+
+    private fun replayBundledScript(
+        html: String,
+        provider: TimetableHtmlProvider = TimetableHtmlProvider.QIANGZHI,
+    ): List<ParsedCourse> {
         val module = listOf(File("feature/import"), File(".")).first { File(it, "tools/school-directory.cjs").isFile }
-        val parser = TimetableHtmlProvider.QIANGZHI.parser
+        val parser = provider.parser
         val assets = listOf("../../app/src/main/assets/runtime/script_host.js") +
             catalogParserDependencies(parser).map { "src/main/assets/$it" } + "src/main/assets/parsers/$parser"
         val script = """
             const fs = require('node:fs');
             const vm = require('node:vm');
             const html = fs.readFileSync(0, 'utf8');
-            const code = process.argv.slice(1).map(file => fs.readFileSync(file, 'utf8'));
-            const guard = fs.readFileSync('src/main/assets/school-catalog/qiangzhi-web-strict.js', 'utf8');
-            code.push(';(' + guard + ')($MAX_WEEKS, $MAX_SECTIONS);');
+            const [parser, ...files] = process.argv.slice(1);
+            const code = files.map(file => fs.readFileSync(file, 'utf8'));
+            if (parser === 'qiangzhi.js') {
+              const guard = fs.readFileSync('src/main/assets/school-catalog/qiangzhi-web-strict.js', 'utf8');
+              code.push(';(' + guard + ')($MAX_WEEKS, $MAX_SECTIONS);');
+            }
             code.push('__dawnHost.begin(globalThis, html, { targetType });');
             code.push('const result = JSON.parse(__dawnHost.resultJson());');
             code.push('result.diagnostics = (globalThis.__dc_diag || []).slice(0, 512); JSON.stringify(result);');
             process.stdout.write(vm.runInNewContext(code.join('\n'), { html, targetType: 'parser' }, { timeout: 2000 }));
         """.trimIndent()
-        val process = ProcessBuilder(listOf("node", "-e", script) + assets).directory(module).redirectErrorStream(true).start()
+        val process = ProcessBuilder(listOf("node", "-e", script, parser) + assets).directory(module).redirectErrorStream(true).start()
         try {
-            process.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(html) }
-            assertTrue("随包强智脚本回放超时", process.waitFor(10, TimeUnit.SECONDS))
+            val input = staticTimetableForParser(LocalTimetableHtml(html, "", provider), provider)
+            process.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(input) }
+            assertTrue("随包解析脚本回放超时", process.waitFor(10, TimeUnit.SECONDS))
             val output = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             assertEquals(output, 0, process.exitValue())
-            return readLocalTimetablePreviewCourses(scriptExecutionResultFromJson(output))
+            val execution = scriptExecutionResultFromJson(output)
+            return if (provider == TimetableHtmlProvider.QIANGZHI) readQiangZhiWebPreviewCourses(html, execution)
+            else readLocalTimetablePreviewCourses(execution)
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }

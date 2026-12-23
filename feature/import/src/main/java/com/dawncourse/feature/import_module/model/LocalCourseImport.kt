@@ -10,7 +10,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /** 仅包含可直接展示给用户的本地文件导入错误。 */
-internal class LocalImportException(message: String) : IllegalArgumentException(message)
+internal open class LocalImportException(message: String) : IllegalArgumentException(message)
 
 internal const val MAX_IMPORT_BYTES = 4 * 1024 * 1024
 internal const val MAX_IMPORT_ROWS = 2_000

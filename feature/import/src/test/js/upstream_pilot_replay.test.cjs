@@ -122,7 +122,7 @@ function browserReplay(source, cases, genericSource) {
     return {calls, result: window.attempt.result};
   }
   window.addEventListener('load', async () => {
-    const result = {pilot: await Promise.all(cases.map(reply)), generic: globalThis.eval(genericSource)};
+    const result = {pilot: await Promise.all(cases.map(reply)), generic: globalThis.eval(genericSource)()};
     const bytes = new TextEncoder().encode(JSON.stringify(result));
     document.querySelector('#dawn-replay-result').textContent = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''));
   });

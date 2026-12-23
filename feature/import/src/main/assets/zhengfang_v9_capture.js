@@ -13,17 +13,20 @@
   const byId = (id) => document.getElementById(id);
   const taishanOldRoute = taishanOldPath && taishanOrigin;
   const taishanShortRoute = taishanOrigin && location.pathname === '/jwglxt/kbcx/xskbcxMobile_cxTimeTableIndex.html';
-  const taishanGrid = taishanOldRoute ? byId('myTab') : null;
+  const taishanDesktopRoute = taishanOrigin && location.pathname === '/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html';
+  const legacyGridRoute = taishanOldRoute || (allowMobileReview === true &&
+    /^(?:\/jwglxt)?\/kbcx\/xskbcxMobile_cxXskbcxIndex\.html$/i.test(location.pathname));
+  const legacyGrid = legacyGridRoute ? byId('myTab') : null;
   // 同一路由也可能返回严格学期正文。只有专用网格结构参与移动复核，空 table1 是旧页占位。
-  const taishanLayout = taishanOldRoute && (taishanGrid?.tagName === 'TABLE' || byId('table_tb')?.tagName === 'TBODY');
+  const legacyGridLayout = legacyGridRoute && (legacyGrid?.tagName === 'TABLE' || byId('table_tb')?.tagName === 'TBODY');
   const modern = byId('app') && byId('coursesTable');
   const legacyContainer = byId('table1');
   const legacy = byId('xnm')?.tagName === 'DIV' && byId('xqm')?.tagName === 'DIV' && legacyContainer;
   const desktopGrid = pc && byId('kbgrid_table_0');
-  const root = taishanLayout ? taishanGrid : modern || legacy || desktopGrid;
+  const root = legacyGridLayout ? legacyGrid : modern || legacy || desktopGrid;
   if (!root && !pc && !mobilePath) return fail('not_applicable');
   if (!sameOrigin) return fail('entry_mismatch');
-  if ((modern && (legacy || taishanLayout)) || (taishanLayout && (allowMobileReview !== true ||
+  if ((modern && (legacy || legacyGridLayout)) || (legacyGridLayout && (allowMobileReview !== true ||
       legacyContainer?.childElementCount || legacyContainer?.textContent.trim()))) return fail('unrecognized_page');
   const desktop = Boolean(desktopGrid && root === desktopGrid);
   const desktopCompatibility = desktop && allowDesktopReview;
@@ -34,6 +37,8 @@
   const pageKeys = ['page', 'pageNo', 'pageNumber', 'pageSize'];
   const personalHeadings = 'h1, h2, h3, h4, h5, h6, [role="heading"], .page-title, .panel-title';
   const modeControls = '[aria-selected="true"], [aria-pressed="true"]';
+  const resultTabSelector = id => ':is([role="tab"], [data-toggle="tab"])' +
+    `:is([href="#${id}"], [data-target="#${id}"], [aria-controls~="${id}"])`;
 
   const MAX_ROWS = 2000;
   let visits = 0, chars = 0;
@@ -42,23 +47,32 @@
     if (++visits > 20000 || chars > limit) throw new RangeError();
   }
 
+  const rectHasArea = rect => rect.width > 0 && rect.height > 0;
+
   function visible(node) {
-    if (!node?.getClientRects().length) return false;
+    const rects = node?.getClientRects();
+    if (!rects?.length) return false;
     for (let part = node, depth = 0; part; part = part.parentElement) {
       if (++depth > 48) throw new RangeError();
       const style = getComputedStyle(part);
       if (part.hidden || part.getAttribute('aria-hidden') === 'true' || style.display === 'none' ||
           /^(?:hidden|collapse)$/.test(style.visibility) || Number(style.opacity) === 0 ||
           style.contentVisibility === 'hidden' || /^rect\(0px,\s*0px,\s*0px,\s*0px\)$/.test(style.clip) ||
-          /^inset\((?:50|100)%/.test(style.clipPath || '') ||
-          (/^(?:clip|hidden)$/.test(style.overflowX) && part.clientWidth === 0) ||
-          (/^(?:clip|hidden)$/.test(style.overflowY) && part.clientHeight === 0)) return false;
+          /^inset\((?:50|100)%/.test(style.clipPath || '')) return false;
+      const zeroSizeOverflow = (/^(?:clip|hidden)$/.test(style.overflowX) && part.clientWidth === 0) ||
+        (/^(?:clip|hidden)$/.test(style.overflowY) && part.clientHeight === 0);
+      if (zeroSizeOverflow) {
+        // 普通行内 SPAN 的 client 尺寸为零，行内矩形仍可显示。例外只适用于当前节点自身。
+        const renderedInlineSpan = part === node && part.tagName === 'SPAN' && style.display === 'inline' &&
+          (style.content === 'normal' || style.content === 'none') && [...rects].some(rectHasArea);
+        if (!renderedInlineSpan) return false;
+      }
     }
     return true;
   }
 
   const hasRenderedArea = (node) => visible(node) &&
-    [...node.getClientRects()].some(rect => rect.width > 0 && rect.height > 0);
+    [...node.getClientRects()].some(rectHasArea);
 
   // 排除表单值、隐藏详情、脚本、提示文案和嵌套表，单元格只投影可见文本。
   function text(node) {
@@ -171,20 +185,36 @@
   const other = /(?:行政班|教学班|教师|专业|年级|教室|班级|公共|其他)\s*(?:学期\s*)?(?:课程表|课表)/;
   const wholeTerm = /全学期|全部周次|所有周次|全周次|(?:个人|学生|我的)\s*学期\s*(?:课程表|课表)/;
   const singleWeek = /(?:^|[\s，、:：(（])(?:第\s*)?\d{1,2}\s*周(?:$|[\s，、)）])|本周|当前周/;
+  const rangeSeparator = '至|到|[-–—－~～]';
+  const month = '(?:0?[1-9]|1[0-2])', dayOfMonth = '(?:0?[1-9]|[12]\\d|3[01])';
+  const numericMonthDay = `${month}\\s*[-./]\\s*${dayOfMonth}`;
+  const chineseMonthDay = `${month}\\s*月\\s*${dayOfMonth}\\s*[日号]`;
+  const calendarDate = `20\\d{2}\\s*(?:[-./]\\s*${numericMonthDay}|年\\s*${chineseMonthDay})`;
+  const endDate = `(?:${calendarDate}|${numericMonthDay}|${chineseMonthDay})`;
+  const dateRange = new RegExp(`(?<!\\d)${calendarDate}\\s*(?:${rangeSeparator})\\s*${endDate}(?!\\d)`);
+  const weekRange = new RegExp(`(?:^|[\\s，、:：(（])(?:第\\s*)?\\d{1,2}\\s*周?\\s*(?:${rangeSeparator})\\s*(?:第\\s*)?\\d{1,2}\\s*周`);
   const emptyCell = /^(?:[—-]+|&nbsp;)?$/;
   const omittedText = /…|\.{3,}|(?:仅显示|另有)\s*\d+|(?:部分|省略)课程|^(?:更多课程|查看更多|显示更多|加载更多|展开全部|下一页|上一页)$/;
   const slotPattern = /^([1-7])-(0?[1-9]|[1-5]\d|6[0-4])$/;
   const weekdayPattern = /^(?:星期|周)([一二三四五六日天])$/;
 
-  function resultTerm(label) {
+  function resultTermClaim(label) {
     if (label.length > 256 || other.test(label) || !personal.test(label)) return fail('unrecognized_page');
     if (omittedText.test(label)) return fail('incomplete_schedule');
-    if (singleWeek.test(label) || singleWeek.test(text(byId('zs'))) || !wholeTerm.test(label)) {
+    const weekLabel = text(byId('zs'));
+    // 周次和日期范围会缩小结果；全学期标题或逐课学期字段只能证明所属学期。
+    if (!wholeTerm.test(label) || [label, weekLabel].some(value =>
+      singleWeek.test(value) || weekRange.test(value) || dateRange.test(value))) {
       return fail('week_scope_unverified');
     }
     const receipts = terms(label);
     if (receipts.size !== 1) return fail('semester_unverified');
-    const [contentTerm] = receipts;
+    return receipts.values().next().value;
+  }
+
+  function resultTerm(label) {
+    const contentTerm = resultTermClaim(label);
+    if (typeof contentTerm !== 'string') return contentTerm;
     const chosen = selectedTerm();
     if (!chosen) return fail('semester_unverified');
     return chosen === contentTerm ? contentTerm : fail('semester_mismatch');
@@ -249,6 +279,14 @@
     return value === count || value === String(count);
   }
 
+  function rowsMatchDeclaration(table) {
+    const count = table.getAttribute('aria-rowcount');
+    return (count === null || exactCount(count, table.rows.length)) && [...table.rows].every((row, index) => {
+      const declaredIndex = row.getAttribute('aria-rowindex');
+      return declaredIndex === null || exactCount(declaredIndex, index + 1);
+    });
+  }
+
   // 全学期标题只声明查询范围。当前没有经核实的未筛选且无缺页回执，所有候选均须经新增或合并预览。
   function reply(courses, contentTerm, kind = 'zhengfang_v9', externalHeading = null) {
     if (!Array.isArray(courses)) return courses;
@@ -267,11 +305,13 @@
       const ids = ['coursesTable', 'table1', 'kbgrid_table_0', 'kblist_table', 'shcPDF', 'xnm', 'xqm',
         'xnm_chosen', 'xqm_chosen', 'tab1', 'zcview', 'kcmc', 'zs'];
       // 首次读取可能走严格正文，同页切到专用网格后仍须监测复核涉及的内容。
-      if (taishanOldRoute || taishanShortRoute) ids.push('cx-block', 'dx-block');
-      if (taishanOldRoute) ids.push('myTab', 'table_tb');
+      if (legacyGridRoute || taishanShortRoute) ids.push('cx-block', 'dx-block');
+      if (legacyGridRoute) ids.push('myTab', 'table_tb');
+      if (taishanDesktopRoute) ids.push('table2');
       const watched = `${ids.map(id => '#' + id).join(', ')}, ${filterControls}, ${pageControls}, ` +
         'style, link[rel~="stylesheet"], input[name="radio1"], #to-search, .bootstrap-select, [aria-controls="kbgrid_table_0"]' +
         (desktopCompatibility ? `, ${personalHeadings}, [aria-selected], [aria-pressed]` : '') +
+        (taishanDesktopRoute ? `, ${resultTabSelector('table1')}, ${resultTabSelector('table2')}` : '') +
         (taishanShortRoute ? ', [aria-busy], [role="progressbar"], input[type="password"]' : '');
       const elementFor = node => node?.nodeType === 1 ? node : node?.parentElement;
       const touches = node => Boolean(elementFor(node)?.closest(watched) || state.externalHeading?.contains(node));
@@ -407,6 +447,33 @@
     const sibling = table.previousElementSibling;
     return sibling && (/^H[1-6]$/.test(sibling.tagName) || sibling.getAttribute('role') === 'heading' ||
       sibling.classList.contains('timetable_title')) ? sibling : null;
+  }
+
+  // 泰山的标签页样式缺失时会同时渲染两张表。只有已核实的配对面板和一致的选择状态才能排除备用表。
+  function inactiveTaishanDesktopList(table, list) {
+    if (!taishanDesktopRoute || list.tagName !== 'TABLE') return false;
+    const gridPane = byId('table1'), listPane = byId('table2');
+    const group = gridPane?.parentElement;
+    if (!group?.classList.contains('tab-content') || group.childElementCount !== 2 || listPane?.parentElement !== group ||
+        table.parentElement !== gridPane || list.parentElement !== listPane ||
+        [gridPane, listPane].some(pane => !pane.classList.contains('tab-pane') || pane.childElementCount !== 1) ||
+        !gridPane.classList.contains('active') || ['active', 'in', 'show'].some(name => listPane.classList.contains(name)) ||
+        document.querySelectorAll('#table1, #table2, #kbgrid_table_0, #kblist_table').length !== 4) return false;
+
+    const stateMatches = (node, selected, ...additionalAttributes) =>
+      ['aria-selected', 'aria-expanded', ...additionalAttributes].every(attribute => {
+        const value = node.getAttribute(attribute);
+        return value === null || value === String(selected);
+      });
+    if (!stateMatches(gridPane, true) || !stateMatches(listPane, false) ||
+        ![null, 'false'].includes(gridPane.getAttribute('aria-hidden')) ||
+        ![null, 'true'].includes(listPane.getAttribute('aria-hidden'))) return false;
+
+    const gridTabs = [...document.querySelectorAll(resultTabSelector('table1'))];
+    const listTabs = [...document.querySelectorAll(resultTabSelector('table2'))];
+    return gridTabs.every(tab => stateMatches(tab, true, 'aria-pressed') && !listTabs.includes(tab)) && listTabs.every(tab =>
+      stateMatches(tab, false, 'aria-pressed') && !tab.classList.contains('active') &&
+      !(tab.parentElement?.tagName === 'LI' && tab.parentElement.classList.contains('active')));
   }
 
   // 用可见星期轴约束课程坐标，标题与图例可和星期轴同体或放在独立 thead 中。
@@ -694,7 +761,7 @@
       fail(desktop ? 'desktop_unverified' : 'unrecognized_page');
   }
 
-  // 只读取查询面板中的两个学期标签，候选学期必须随课段一起由用户确认。
+  // 只读取查询面板中的两个学期标签。泰山以此生成待复核候选，通用旧版仅用来核对正文。
   function taishanCandidateTerm(panel) {
     const labels = ['xnm', 'xqm'].map(id => {
       const label = byId(id);
@@ -710,7 +777,7 @@
     part.nodeType === 3 && (part.length > 256 || !emptyCell.test(part.data.trim())));
 
   // 旧手机版五行详情表依次为课程、班级、地点、教师、周次。班级不进入回执。
-  function taishanLesson(block, day, sections) {
+  function legacyGridLesson(block, day, sections) {
     const [detail] = block.children;
     const body = detail?.tBodies?.[0];
     if (block.tagName !== 'DIV' || !hasRenderedArea(block) || looseGridText(block) ||
@@ -721,18 +788,18 @@
       const field = cell?.children[0];
       return tr.cells.length === 1 && cell.tagName === 'TD' && cell.rowSpan === 1 && cell.colSpan === 1 &&
         cell.children.length === 1 && field?.tagName === 'P' && field.classList.contains('weui-grid__label') &&
-        !field.childElementCount && !looseGridText(tr) && !looseGridText(cell) && visible(field) ? field : null;
+        !field.childElementCount && !looseGridText(tr) && !looseGridText(cell) ? field : null;
     });
     if (fields.some(field => !field)) return null;
     const projected = [fields[0], ...fields.slice(2)];
-    if (projected.some(field => getComputedStyle(field).fontSize === '0px')) return null;
+    if (projected.some(field => !visible(field) || getComputedStyle(field).fontSize === '0px')) return null;
     const [name, room, teacher, weeks] = projected.map(text);
     if ([name, room, teacher, weeks].some(value => omittedText.test(value))) return null;
     return row(name, day, numbers(weeks, true), sections, teacher, room);
   }
 
-  // 泰山旧页每一节均保留七个物理格。跨节课格以 rowspan 展开，续排格的 data 指回起节。
-  function captureTaishanGrid(table) {
+  // 已核实的旧版样式每节保留七个物理格，跨节续排格的 data 指回起节。
+  function captureLegacyMobileGrid(table) {
     const periodPanel = byId('zcview'), queryPanel = byId('cx-block');
     const periodHost = byId('dx-block');
     if (periodPanel?.tagName !== 'FORM' || !periodHost || periodPanel.parentElement !== periodHost ||
@@ -747,14 +814,25 @@
     if (radios.length !== 2 || !week || !semester || !radios.every(radio => queryPanel.contains(radio)) ||
         week.previousElementSibling?.textContent.trim() !== '周次课表' ||
         semester.previousElementSibling?.textContent.trim() !== '学期课表') return fail('week_scope_unverified');
-    const term = taishanCandidateTerm(queryPanel);
-    if (!term) return fail('semester_unverified');
     const body = byId('table_tb');
-    if (table.tagName !== 'TABLE' || !body || table.children.length !== 1 || table.tBodies[0] !== body ||
-        !hasRenderedArea(table) || looseGridText(table) || looseGridText(body)) return fail('incomplete_schedule');
+    const caption = taishanOldRoute ? null : table.caption;
+    if (table.tagName !== 'TABLE' || !body || table.children.length !== (caption ? 2 : 1) || table.tBodies[0] !== body ||
+        caption?.querySelector('table, .lesson, .timetable_con') || !hasRenderedArea(table) ||
+        looseGridText(table) || looseGridText(body)) return fail('incomplete_schedule');
+    // 通用入口的学期须由可见结果标题证明。泰山沿用原有查询面板候选与复核。
+    const captionLabel = hasRenderedArea(caption) ? text(caption) : '';
+    const term = taishanOldRoute ? taishanCandidateTerm(queryPanel) : captionLabel ? resultTermClaim(captionLabel) : '';
+    if (typeof term !== 'string') return term;
+    if (!term) return fail('semester_unverified');
+    if (caption) {
+      const title = compact(captionLabel.replace(termPattern, '').replace(/全学期|全部周次|所有周次|全周次/g, ''));
+      if (!/^(?:个人|学生|我的)(?:学期)?(?:课程表|课表)$/.test(title)) return fail('unrecognized_page');
+      const selected = taishanCandidateTerm(queryPanel);
+      if (selected && selected !== term) return fail('semester_mismatch');
+    }
     const [head, ...periods] = body.rows;
     // 该页的固定课节轴有 10 节。缺行时无法证明剩余格覆盖整个课表。
-    if (!head || periods.length !== 10 || table.querySelector('a, button, [role="button"]') ||
+    if (!head || periods.length !== 10 || !rowsMatchDeclaration(table) || table.querySelector('a, button, [role="button"]') ||
         [...body.rows].some(tr => !hasRenderedArea(tr) || looseGridText(tr) || tr.cells.length !== 8 ||
           [...tr.cells].some(cell => cell.tagName !== 'TD' || cell.colSpan !== 1))) return fail('incomplete_schedule');
     const [corner, ...weekdays] = head.cells;
@@ -798,7 +876,7 @@
         const sections = Array.from({length: cell.rowSpan}, (_, offset) => section + offset).join(',');
         for (const block of lessons) {
           if (courses.length >= MAX_ROWS) return fail('capture_too_large');
-          const lesson = block.classList.contains('lesson') && taishanLesson(block, day + 1, sections);
+          const lesson = block.classList.contains('lesson') && legacyGridLesson(block, day + 1, sections);
           if (!lesson) return fail('incomplete_schedule');
           courses.push(lesson);
         }
@@ -1125,9 +1203,21 @@
     return startMobileQuery({contentTerm, blocks}, revision, mobileAction.key);
   }
 
+  function controlsGrid(element) {
+    const ids = element.getAttribute('aria-controls').trim().split(/\s+/);
+    return ids.some(id => {
+      const panel = id && byId(id);
+      // 显式控制目标与课表须在同一包含链上，旁栏独立区域可使用自己的控件。
+      return panel && (root.contains(panel) || panel.contains(root));
+    });
+  }
+
   function linkedGridControl(control) {
-    return root.contains(control) || Boolean(control.closest('[aria-controls~="kbgrid_table_0"]')) ||
-      control.getAttribute('aria-controls')?.split(/\s+/).includes(root.id);
+    if (root.contains(control)) return true;
+    for (let part = control.closest('[aria-controls]'); part; part = part.parentElement?.closest('[aria-controls]')) {
+      if (controlsGrid(part)) return true;
+    }
+    return [...control.querySelectorAll('[aria-controls]')].some(controlsGrid);
   }
 
   function timetablePageLink(control) {
@@ -1141,20 +1231,22 @@
     }
   }
 
-  // 有明确旁栏边界的通用分页可忽略。其余可见分页即使挂在课表外层也要否决。
+  // 旁栏只有在未指向课表时才能排除。电脑版还允许课表外无关联的隐藏控件。
   function gridPager(control) {
     const marked = control.getAttribute('data-has-more') === 'true';
-    if (root.contains(control) || (marked && linkedGridControl(control))) return true;
-    if (marked && !control.closest('aside, [role="complementary"]') && visible(control.parentElement)) return true;
-    return visible(control) && (linkedGridControl(control) || timetablePageLink(control) ||
-      !control.closest('aside, [role="complementary"]'));
+    if (linkedGridControl(control) || timetablePageLink(control)) return true;
+    if (control.closest('aside, [role="complementary"]')) return false;
+    return !desktopCompatibility || visible(control) || (marked && visible(control.parentElement));
+  }
+
+  function isSemesterForm(form) {
+    return form && [byId('xnm'), byId('xqm')].some(select => select &&
+      (select.form === form || form.contains(select)));
   }
 
   function gridFilter(control) {
     if (linkedGridControl(control)) return true;
-    const form = control.form || control.closest('form');
-    const semesterForm = form && [byId('xnm'), byId('xqm')].some(select => select &&
-      (select.form === form || form.contains(select)));
+    const semesterForm = isSemesterForm(control.form || control.closest('form'));
     if (semesterForm && control.getAttribute('name') === 'kcmc' && visible(control.parentElement)) return true;
     if (control.getAttribute('data-filter-active') === 'true' && visible(control.parentElement) &&
         !control.closest('aside, [role="complementary"]')) return true;
@@ -1164,6 +1256,13 @@
     if (semesterForm) return true;
     const parent = root.parentElement;
     return parent && !/^(?:BODY|HTML|MAIN|FORM)$/.test(parent.tagName) && parent.contains(control);
+  }
+
+  function unrelatedSidebarSearch(control) {
+    return control.closest('aside, [role="complementary"]') && !linkedGridControl(control) &&
+      !isSemesterForm(control.form || control.closest('form')) &&
+      control.getAttribute('name') !== 'kcmc' && !control.classList.contains('course-filter') &&
+      control.getAttribute('data-filter-active') !== 'true';
   }
 
   function emptyDesktopShell() {
@@ -1194,18 +1293,20 @@
     const filters = [...document.querySelectorAll(filterControls)];
     const namedFilter = byId('kcmc');
     const pagers = [...document.querySelectorAll(pageControls)];
-    const hasFilter = namedFilter?.tagName === 'INPUT' || filters.length;
+    const allowSidebarSearch = modern || (!taishanOldRoute && (legacy || legacyGridLayout));
+    const hasFilter = namedFilter?.tagName === 'INPUT' ||
+      filters.some(control => !allowSidebarSearch || !unrelatedSidebarSearch(control));
     if (['kcmc', 'filter', 'keyword', 'search'].some(key => query?.has(key)) || (desktopCompatibility ?
       (namedFilter?.tagName === 'INPUT' && (!namedFilter.parentElement || visible(namedFilter.parentElement))) ||
       filters.some(gridFilter) : hasFilter)) return fail('course_filter_active');
-    if (pageKeys.some(key => query?.has(key)) ||
-        (desktopCompatibility ? pagers.some(gridPager) : pagers.length)) return fail('incomplete_schedule');
+    if (pageKeys.some(key => query?.has(key)) || pagers.some(gridPager)) return fail('incomplete_schedule');
     const weekTab = byId('tab1')?.querySelector('.weui_navbar_item[value="1"]');
     if (visible(byId('zcview')) || (text(weekTab) === '周课表' &&
-        (weekTab.getAttribute('aria-selected') === 'true' || weekTab.classList.contains('weui_bar_item_on')))) {
+        (weekTab.getAttribute('aria-selected') === 'true' || weekTab.classList.contains('weui_bar_item_on') ||
+          weekTab.classList.contains('bg_blue')))) {
       return fail('week_scope_unverified');
     }
-    if (legacy && !taishanLayout) {
+    if (legacy && !legacyGridLayout) {
       const modes = [...document.querySelectorAll('input[type="radio"][name="radio1"]')]
         .filter(input => visible(input.parentElement));
       const termMode = modes.find(input => text(input.previousElementSibling) === '学期课表');
@@ -1215,7 +1316,7 @@
     if ([...root.querySelectorAll('a, button, [role="button"]')].some(control => omittedText.test(text(control)))) {
       return fail('incomplete_schedule');
     }
-    if (taishanLayout) return captureTaishanGrid(root);
+    if (legacyGridLayout) return captureLegacyMobileGrid(root);
     if (modern) {
       const shortGrid = shortMobileGrid(root);
       if (shortGrid) return shortGrid;
@@ -1245,36 +1346,38 @@
     if (table.tagName !== 'TABLE') return fail(desktop ? 'desktop_unverified' : 'unrecognized_page');
     if (!table.rows.length) return fail('schedule_pending');
     if (table.rows.length > MAX_ROWS + 2) return fail('capture_too_large');
-    const declaredRows = table.getAttribute('aria-rowcount');
-    if (!hasRenderedArea(table) || (declaredRows !== null && !exactCount(declaredRows, table.rows.length)) ||
-        [...table.rows].some((row, index) => {
-          const declaredIndex = row.getAttribute('aria-rowindex');
+    if (!hasRenderedArea(table) || !rowsMatchDeclaration(table) ||
+        [...table.rows].some(row => {
           const [cell] = row.cells;
           const emptyEnd = desktopCompatibility && visible(row) && (!cell ||
             (row.cells.length === 1 && cell.colSpan >= 8 && visible(cell) && !cell.childElementCount &&
               emptyCell.test(cell.textContent.trim())));
-          return (!emptyEnd && !hasRenderedArea(row)) || (declaredIndex !== null && !exactCount(declaredIndex, index + 1));
+          return !emptyEnd && !hasRenderedArea(row);
         })) return fail('incomplete_schedule');
     if (desktopCompatibility) {
       const weeks = byId('zs');
       const weekLabel = visible(weeks) && weeks.tagName === 'SELECT' ? weeks.selectedOptions[0]?.label || '' : text(weeks);
-      if (visible(byId('kblist_table'))) return fail('desktop_unverified');
+      const list = byId('kblist_table');
+      const hasVisibleList = visible(list);
+      if (hasVisibleList && !inactiveTaishanDesktopList(table, list)) return fail('desktop_unverified');
       const selectedMode = [...document.querySelectorAll(modeControls)]
         .some(control => /^(?:周课表|按周查看|周视图)$/.test(text(control)));
       if (selectedMode || singleWeek.test(weekLabel) || desktopWeek.test(weekLabel) ||
           (/^[0-9]{1,2}$/.test(weekLabel.trim()) && Number(weekLabel) > 0)) return fail('week_scope_unverified');
       const reviewed = reviewDesktopGrid(table);
       if (reviewed !== null) return reviewed;
+      if (hasVisibleList) return fail('desktop_unverified');
       // 无星期轴的既有严格布局保留原作用域与逐课学期校验。
       if (hasFilter) return fail('course_filter_active');
-      if (pagers.length) return fail('incomplete_schedule');
     }
-    // 分离式表头只在每一行都能证明自身学期时可用。
-    if (modern && table.caption && table.tHead?.rows.length === 1 && table.tBodies.length === 1) {
+    // 新版可按多个表体分组。每组必须有正文，每一行仍须独立证明学期并通过完整列校验。
+    if (modern && table.caption && table.tHead?.rows.length === 1 && table.tBodies.length) {
       const contentTerm = resultTerm(text(table.caption));
       if (typeof contentTerm !== 'string') return contentTerm;
-      if (table.tFoot?.rows.length) return fail('incomplete_schedule');
-      const rows = [table.tHead.rows[0], ...table.tBodies[0].rows];
+      const bodies = [...table.tBodies];
+      if (table.tFoot?.rows.length || bodies.some(body => !body.rows.length)) return fail('incomplete_schedule');
+      const rows = [table.tHead.rows[0], ...bodies.flatMap(body => [...body.rows])];
+      if (rows.length !== table.rows.length) return fail('incomplete_schedule');
       return reply(listCourses(rows, contentTerm) ?? fail('unrecognized_page'), contentTerm);
     }
     // 旧布局的正文首行作为范围和学期证据时，必须与课程在同一个 tbody。

@@ -2,6 +2,10 @@
 <resources>
     <string name="import_feedback_replace_consequence">Apply the %1$d changes you just reviewed to the target term. Courses marked for removal will be removed from that timetable.</string>
     <string name="import_feedback_browser_check_summary">Make sure your full personal timetable is visible before trying again.</string>
+    <string name="import_feedback_smart_parser_conflict">The parsers found different results. Return to Generic school import, choose your school system, and try again.</string>
+    <string name="import_feedback_smart_zhengfang_frame">Open the full Zhengfang personal timetable directly, confirm the term, and try again.</string>
+    <string name="import_feedback_smart_frame_limit">This page exceeds the frame limits for extraction. Open the full personal timetable directly and try again.</string>
+    <string name="import_feedback_smart_qiangzhi_incomplete">Some Qiangzhi courses are missing required details. Open the full timetable and try again, or import a file.</string>
     <string name="import_feedback_browser_reload_summary">The page did not finish loading. Check the connection or address, then reload.</string>
     <string name="import_feedback_copied">Diagnostic summary copied</string>
     <string name="import_feedback_copy_failed">Could not copy the diagnostic summary</string>

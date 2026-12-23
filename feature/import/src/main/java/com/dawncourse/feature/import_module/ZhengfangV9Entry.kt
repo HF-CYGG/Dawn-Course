@@ -16,6 +16,10 @@ internal const val TAISHAN_ZHENGFANG_MOBILE_TERM = "$TAISHAN_ZHENGFANG_ORIGIN/jw
 internal const val TAISHAN_ZHENGFANG_MOBILE_OVERVIEW = "$TAISHAN_ZHENGFANG_ORIGIN/jwglxt/kbcx/xskbcxMobile_cxTimeTableIndex.html"
 private const val TAISHAN_ZHENGFANG_DESKTOP_PERSONAL = "$TAISHAN_ZHENGFANG_ORIGIN/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html"
 
+// 已知个人课表路由必须经过主文档确认，识别范围独立于实际来源授权。
+internal val ZHENGFANG_DESKTOP_PATH = Regex("/(?:jwglxt/)?kbcx/xskbcx_cxXskbcxIndex\\.html", RegexOption.IGNORE_CASE)
+internal val ZHENGFANG_MOBILE_PATH = Regex("/(?:jwglxt/)?kbcx/xskbcxMobile_[a-z]+\\.html", RegexOption.IGNORE_CASE)
+
 /** 目录只允许泰山内置路径。通用入口以用户主动提交的来源为边界，站外 SSO 不能改变它。 */
 internal fun allowsZhengfangV9Entry(adapter: SchoolCatalogAdapter?, entryKey: String?, currentUrl: String): Boolean {
     val origin = SchoolCatalogUrls.httpsOrigin(currentUrl) ?: return false

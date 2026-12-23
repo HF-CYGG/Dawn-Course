@@ -8,12 +8,14 @@ import com.dawncourse.core.domain.model.EduFingerprintVariant
 import com.dawncourse.core.domain.model.EduProbeSignal
 import com.dawncourse.core.domain.model.EduSignalKind
 import com.dawncourse.core.domain.model.SchoolSystemType
+import com.dawncourse.feature.import_module.model.TimetableHtmlProvider
 import java.io.File
 import java.time.Instant
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,6 +73,23 @@ class EduSystemFingerprintMatcherTest {
         assertEquals(32, result.size)
         assertEquals(result.distinct().sorted(), result)
         assertTrue(result.all { it in ids })
+    }
+
+    @Test
+    fun `优先选择要求单一投影表与路由互证且无冲突强证据`() {
+        val catalog = readCatalog()
+        fun preferred(tableCount: Int, vararg ids: String): TimetableHtmlProvider? {
+            val probes = EduFingerprintV1.probes.filter { it.id in ids }.toSet()
+            val capture = SmartTimetableCapture("<table></table>", false, probes, listOf(0), tableCount)
+            return preferredSmartProvider(catalog, capture, matchEduFingerprint(catalog, probes, false))
+        }
+
+        assertEquals(TimetableHtmlProvider.QIANGZHI, preferred(1, "qiangzhi.jsxsd", "qiangzhi.kbtable"))
+        assertEquals(TimetableHtmlProvider.KINGOSOFT, preferred(1, "kingosoft.kbfb_classsel", "kingosoft.pagerept"))
+        assertNull(preferred(1, "zf.jwglxt", "zf.xskbcx"))
+        assertNull(preferred(1, "zf.jwglxt", "zf.timetable_con"))
+        assertNull(preferred(1, "qiangzhi.jsxsd", "qiangzhi.kbtable", "zf.jwglxt"))
+        assertNull(preferred(2, "qiangzhi.jsxsd", "qiangzhi.kbtable"))
     }
 
     private fun readCatalog(): EduFingerprintCatalog {

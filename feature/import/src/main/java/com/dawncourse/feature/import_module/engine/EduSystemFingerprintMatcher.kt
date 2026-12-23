@@ -7,7 +7,7 @@ import com.dawncourse.core.domain.model.PageFingerprint
 import com.dawncourse.core.domain.model.SchoolSystemType
 import com.dawncourse.feature.import_module.model.TimetableHtmlProvider
 
-/** 匹配结果只决定尝试顺序。学校身份与远程脚本准入分别检查。 */
+/** 教务类型的指纹匹配结果。学校身份与远程脚本准入分别检查。 */
 internal data class EduFingerprintMatch(
     val ranked: List<EduSystemRank>,
     val topScore: Int,
@@ -30,14 +30,14 @@ internal data class EduFingerprintMatch(
 internal data class EduSystemRank(val system: SchoolSystemType, val variant: String, val score: Int, val strong: Boolean)
 
 /** 优先运行命中的随包实现，保留三大离线兜底。 */
-internal fun smartFallbackProviders(ranked: List<SchoolSystemType>): List<TimetableHtmlProvider> {
-    val builtIn = mapOf(
-        SchoolSystemType.QIANGZHI to TimetableHtmlProvider.QIANGZHI,
-        SchoolSystemType.ZF to TimetableHtmlProvider.ZHENGFANG,
-        SchoolSystemType.KINGOSOFT to TimetableHtmlProvider.KINGOSOFT,
-    )
-    return (ranked.mapNotNull(builtIn::get) + builtIn.values).distinct()
-}
+internal fun smartFallbackProviders(ranked: List<SchoolSystemType>): List<TimetableHtmlProvider> =
+    (ranked.mapNotNull(smartBuiltInProviders::get) + smartBuiltInProviders.values).distinct()
+
+internal val smartBuiltInProviders = mapOf(
+    SchoolSystemType.QIANGZHI to TimetableHtmlProvider.QIANGZHI,
+    SchoolSystemType.ZF to TimetableHtmlProvider.ZHENGFANG,
+    SchoolSystemType.KINGOSOFT to TimetableHtmlProvider.KINGOSOFT,
+)
 
 internal fun matchEduFingerprint(
     catalog: EduFingerprintCatalog,

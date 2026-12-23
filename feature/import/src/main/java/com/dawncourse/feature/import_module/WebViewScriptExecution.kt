@@ -119,7 +119,7 @@ internal suspend fun captureZhengfangMobilePage(
     val target = zhengfangTarget(startUrl) ?: return@withContext ZhengfangMobilePageCapture.NotApplicable
     fun current() = isCurrent() && webView.url == startUrl
     if (!current()) return@withContext zhengfangAttention("entry_mismatch")
-    val allowMobileReview = mobileReviewAllowed && sameOrigin && target == TAISHAN_ZHENGFANG_MOBILE_TERM
+    val allowMobileReview = mobileReviewAllowed && sameOrigin && ZHENGFANG_LEGACY_MOBILE_PATH.matches(URI(target).rawPath)
     val (result, queriedModern) = evaluateZhengfangCapture(
         webView, target, desktopAllowed = true, sameOrigin = sameOrigin,
         desktopReviewAllowed = desktopReviewAllowed, mobileReviewAllowed = allowMobileReview, current = ::current,
@@ -160,7 +160,8 @@ internal suspend fun captureGenericZhengfangPage(
     if (!acceptsZhengfang) return zhengfangAttention("provider_required")
     val result = captureZhengfangMobilePage(
         webView, sameOrigin, desktopReviewAllowed = desktop,
-        mobileReviewAllowed = allowsTaishanZhengfangMobileReview(null, entryKey, url), isCurrent = isCurrent,
+        // 用户主动打开的同源旧版个人课表可以复用移动复核。新版查询仍单独校验泰山权限。
+        mobileReviewAllowed = sameOrigin && ZHENGFANG_LEGACY_MOBILE_PATH.matches(path), isCurrent = isCurrent,
         modernQueryAllowed = queryModern && allowsTaishanZhengfangModernQuery(null, entryKey, url),
     )
     // 路由识别比采集白名单宽。已识别的 V9 路由即使校验失败也要消费此次提取。
@@ -334,9 +335,9 @@ private fun decodeZhengfangResult(
             ZhengfangReviewKind.DESKTOP
         }
         "zhengfang_v9_mobile_review" -> {
-            if (!(mobileReviewAllowed && target == TAISHAN_ZHENGFANG_MOBILE_TERM ||
-                    queriedModern && target == TAISHAN_ZHENGFANG_MOBILE_OVERVIEW)
-            ) throw schoolCaptureError("entry_mismatch")
+            val allowed = if (queriedModern) target == TAISHAN_ZHENGFANG_MOBILE_OVERVIEW
+                else mobileReviewAllowed && ZHENGFANG_LEGACY_MOBILE_PATH.matches(URI(target).rawPath)
+            if (!allowed) throw schoolCaptureError("entry_mismatch")
             ZhengfangReviewKind.MOBILE
         }
         else -> throw schoolCaptureError("unrecognized_page")
@@ -580,8 +581,7 @@ private fun allowsSchoolZhengfangDesktopReview(adapter: SchoolCatalogAdapter, ta
         ZHENGFANG_DESKTOP_PATH.matches(URI(target).rawPath)
 
 private val ZHENGFANG_CAPTURE_KINDS = setOf("zhengfang_v9", "zhengfang_v9_desktop_review", "zhengfang_v9_mobile_review")
-private val ZHENGFANG_DESKTOP_PATH = Regex("/(?:jwglxt/)?kbcx/xskbcx_cxXskbcxIndex\\.html", RegexOption.IGNORE_CASE)
-private val ZHENGFANG_MOBILE_PATH = Regex("/(?:jwglxt/)?kbcx/xskbcxMobile_[a-z]+\\.html", RegexOption.IGNORE_CASE)
+private val ZHENGFANG_LEGACY_MOBILE_PATH = Regex("/(?:jwglxt/)?kbcx/xskbcxMobile_cxXskbcxIndex\\.html", RegexOption.IGNORE_CASE)
 private val ZHENGFANG_REVISION = Regex("[0-9a-f-]{36}:[0-9]{1,16}")
 private val CAPTURE_ERRORS = setOf(
     "entry_mismatch", "semester_unverified", "semester_mismatch", "unrecognized_page", "capture_too_large", "no_courses",

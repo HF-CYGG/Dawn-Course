@@ -32,7 +32,9 @@ class ImportDiagnosticPrivacyContractTest {
         assertTrue(zhengfang.contains("ZhengfangReviewRequest(request.document, PendingZhengfangReview.Generic(it))"))
         assertTrue(zhengfang.contains("onLocalPreview = { previewZhengfang(current, it, sameNavigation) }"))
         assertTrue(zhengfang.contains("if (handledZhengfang) return@launchBrowserCapture"))
-        assertTrue(parser.contains("readGenericBuiltIn(capture.localHtml, provider)"))
+        assertTrue(capture.indexOf("if (handledZhengfang) return@launchBrowserCapture") <
+            capture.indexOf("WebViewEduFingerprintProbe.withTimetableCapture(script)"))
+        assertTrue(parser.contains("readGenericBuiltIn(capture.localHtml, provider, smartCapture = capture)"))
         assertTrue(parser.contains("isCurrent = stillCurrent"))
         assertTrue(parser.contains("smartFallbackProviders(ranked)"))
         assertFalse(parser.contains("getScriptWithInfo"))
@@ -85,11 +87,11 @@ class ImportDiagnosticPrivacyContractTest {
     @Test
     fun manualAndSmartShareTheScopedQiangZhiBundledFallback() {
         val viewModel = sourceFile("ImportViewModel.kt")
-        assertTrue(viewModel.contains("readGenericQiangZhiWebTimetable(html, qiangZhiApiEngine)"))
+        assertTrue(viewModel.contains("html, qiangZhiApiEngine, smart = smartCapture != null"))
         assertTrue(viewModel.substringAfter("fun parseGenericTimetable(").substringBefore("internal suspend fun parseSmartTimetable(")
             .contains("readGenericBuiltIn(html, provider)"))
         assertTrue(viewModel.substringAfter("internal suspend fun parseSmartTimetable(").substringBefore("private fun showLocalFileFailure(")
-            .contains("readGenericBuiltIn(capture.localHtml, provider)"))
+            .contains("readGenericBuiltIn(capture.localHtml, provider, smartCapture = capture)"))
     }
 
     @Test
@@ -212,7 +214,10 @@ class ImportDiagnosticPrivacyContractTest {
         assertTrue(invalidation.contains("diagnosticDocument = null"))
         assertTrue(source.contains("modeProbeJob?.cancel()"))
         assertTrue(desktop.contains("requestedMode === request && currentDocument(document)"))
-        assertTrue(desktop.indexOf("if (!current() || pageBusy") in 0 until desktop.indexOf("browser.loadUrl(desktopEntry)"))
+        val probeAwait = desktop.indexOf("probe.await()")
+        val finalGuard = desktop.lastIndexOf("if (!current() || pageBusy || browser.progress != 100) return@LaunchedEffect")
+        val navigation = desktop.indexOf("browser.loadUrl(targetEntry)")
+        assertTrue(probeAwait >= 0 && finalGuard in (probeAwait + 1) until navigation)
         assertTrue(source.contains("visible = !dockHidden") && source.contains("ImportBrowserDock("))
     }
 

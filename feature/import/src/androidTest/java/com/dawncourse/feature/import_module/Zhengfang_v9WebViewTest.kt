@@ -66,6 +66,83 @@ class Zhengfang_v9WebViewTest {
     }
 
     @Test
+    fun modernGroupedTermTableChecksScopeAndSidebarControls() = runBlocking {
+        val result = """
+            <table id='term-result'>
+              <caption id='term-caption'>$TERM_ONE 个人学期课表</caption>
+              <thead><tr><th>课程名称</th><th>星期</th><th>周次</th><th>节次</th><th>学期</th></tr></thead>
+              <tbody><tr><td>合成甲</td><td>星期二</td><td>1-5周（单）</td><td>3-4节</td><td>$TERM_ONE</td></tr></tbody>
+              <tbody><tr><td>合成乙</td><td>星期二</td><td>2-6周（双）</td><td>3-4节</td><td>$TERM_ONE</td></tr></tbody>
+            </table>
+        """.trimIndent()
+        val sidebar = """
+            <aside>
+              <div id='announcements'>合成公告</div>
+              <input id='fixture-search' type='search' aria-controls='announcements'>
+              <nav class='pagination'><button id='fixture-next' aria-controls='announcements'>下一页</button></nav>
+            </aside>
+        """.trimIndent()
+        val panel = "<main id='term-panel'>${modern(result, weekVisible = false)}</main>"
+        withFixture(panel + sidebar) { view ->
+            val preview = requireNotNull(extractWithBrowserButton(view).preview)
+            assertEquals(TERM_ONE, preview.contentTerm)
+            val rows = JSONObject(preview.input).getJSONArray("kbList")
+            assertEquals(2, rows.length())
+            assertEquals("合成甲", rows.getJSONObject(0).getString("kcmc"))
+            assertEquals("1,3,5", rows.getJSONObject(0).getString("zcd"))
+            assertEquals("合成乙", rows.getJSONObject(1).getString("kcmc"))
+            assertEquals("2,4,6", rows.getJSONObject(1).getString("zcd"))
+            assertEquals("3,4", rows.getJSONObject(1).getString("jcs"))
+
+            evaluateWebViewScript(view, """
+                document.getElementById('fixture-next').setAttribute('aria-controls', 'term-panel'); true
+            """.trimIndent())
+            val blocked = extractWithBrowserButton(view)
+            assertEquals("incomplete_schedule", blocked.error)
+            assertNull(blocked.preview)
+
+            evaluateWebViewScript(view, """
+                document.getElementById('fixture-next').setAttribute('aria-controls', 'announcements');
+                document.getElementById('fixture-search').setAttribute('aria-controls', 'term-panel'); true
+            """.trimIndent())
+            assertEquals("course_filter_active", extractWithBrowserButton(view).error)
+
+            evaluateWebViewScript(view, """
+                document.getElementById('fixture-search').setAttribute('aria-controls', 'announcements');
+                document.getElementById('term-caption').append(' 2026-09-14 至 10-12'); true
+            """.trimIndent())
+            assertEquals("week_scope_unverified", extractWithBrowserButton(view).error)
+        }
+    }
+
+    @Test
+    fun genericLegacyStrictTableDistinguishesSidebarSearch() = runBlocking {
+        val url = "$FIXTURE_ORIGIN/jwglxt/kbcx/xskbcxMobile_cxXskbcxIndex.html"
+        val html = """
+            <div id='xnm'>2026-2027</div><div id='xqm'>第一学期</div>
+            <main id='term-panel'><div id='table1'>${list(TERM_ONE, TERM_ONE, "全学期")}</div></main>
+            <aside><div id='announcements'>合成公告</div>
+              <input id='fixture-search' type='search' aria-controls='announcements'>
+            </aside>
+        """.trimIndent()
+        withFixture(html, url) { view ->
+            val preview = requireNotNull(extractWithBrowserButton(view).preview)
+            assertEquals(TERM_ONE, preview.contentTerm)
+
+            evaluateWebViewScript(view, """
+                document.getElementById('fixture-search').setAttribute('aria-controls', 'term-panel'); true
+            """.trimIndent())
+            assertEquals("course_filter_active", extractWithBrowserButton(view).error)
+
+            evaluateWebViewScript(view, """
+                const search = document.getElementById('fixture-search');
+                search.setAttribute('aria-controls', 'announcements'); search.name = 'kcmc'; true
+            """.trimIndent())
+            assertEquals("course_filter_active", extractWithBrowserButton(view).error)
+        }
+    }
+
+    @Test
     fun desktopButtonRouteOffersLocalReviewOnlyAfterSameOriginAndResultChecks() = runBlocking {
         val grid = """
             <div id='xnm'>2026-2027</div><div id='xqm'>第一学期</div>
@@ -176,6 +253,46 @@ class Zhengfang_v9WebViewTest {
     }
 
     @Test
+    fun taishanDesktopUsesActiveGridWhenInactivePairedListRenders() = runBlocking {
+        val html = desktopSameBodyTableWithOtherCourses()
+            .replace("<table id='kbgrid_table_0'", """
+                <div class='tab-content'><div id='table1' class='tab-pane active in'>
+                  <table id='kbgrid_table_0'
+            """.trimIndent())
+            .replaceFirst("</table>", """
+                </table></div><div id='table2' class='tab-pane'>
+                  <table id='kblist_table'><tr><td>仅备用表显示的合成内容</td></tr></table>
+                </div></div>
+            """.trimIndent())
+        val entryKey = importBrowserOriginModeKey(TAISHAN_ZHENGFANG_ORIGIN)
+        withFixture(html, url = "$TAISHAN_ZHENGFANG_ORIGIN/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html") { view ->
+            val listVisible = evaluateWebViewScript(view, "document.getElementById('kblist_table').getClientRects().length > 0")
+            assertEquals("true", listVisible)
+            val ready = requireNotNull(extractWithBrowserButton(view, entryKey).desktopReview)
+            assertEquals(TERM_ONE, ready.contentTerm)
+            val rows = JSONObject(ready.input).getJSONArray("kbList")
+            assertEquals(1, rows.length())
+            assertEquals("合成网格课程", rows.getJSONObject(0).getString("kcmc"))
+            assertEquals("1,2", rows.getJSONObject(0).getString("jcs"))
+            assertEquals("1,3,5", rows.getJSONObject(0).getString("zcd"))
+
+            val rejectedChanges = listOf(
+                "document.getElementById('table2').classList.add('active'); true",
+                """
+                    document.getElementById('table2').classList.remove('active');
+                    document.body.append(document.getElementById('kblist_table')); true
+                """.trimIndent(),
+            )
+            for (script in rejectedChanges) {
+                evaluateWebViewScript(view, script)
+                val blocked = extractWithBrowserButton(view, entryKey)
+                assertEquals("desktop_unverified", blocked.error)
+                assertNull(blocked.desktopReview)
+            }
+        }
+    }
+
+    @Test
     fun desktopSameBodyGridWithOtherCoursesOnlyOffersReviewForScheduledCourses() = runBlocking {
         withFixture(desktopSameBodyTableWithOtherCourses(), url = DESKTOP_URL) { view ->
             val extracted = extractWithBrowserButton(view)
@@ -217,7 +334,10 @@ class Zhengfang_v9WebViewTest {
             assertEquals(generic.input, school.input)
             assertEquals(1, JSONObject(school.input).getJSONArray("kbList").length())
             assertEquals("entry_mismatch", extractWithBrowserButton(view).error)
-            assertEquals("entry_mismatch", captureSchoolSchedule(view, adapter, true, TERM_ONE) { false }.errorCode())
+            assertEquals(
+                "entry_mismatch",
+                captureSchoolSchedule(view, adapter, true, TERM_ONE, sameNavigation = { false }).errorCode(),
+            )
 
             evaluateWebViewScript(view, "document.querySelector('.timetable_con').hidden = true; true")
             assertEquals("incomplete_schedule", captureSchoolSchedule(view, adapter, true, TERM_ONE).errorCode())
@@ -273,6 +393,45 @@ class Zhengfang_v9WebViewTest {
 
             evaluateWebViewScript(view, "document.getElementById('zcview').style.display = 'block'; true")
             assertEquals("week_scope_unverified", captureSchoolSchedule(view, adapter, true, TERM_ONE).errorCode())
+        }
+    }
+
+    @Test
+    fun genericLegacyMobileRequiresVisiblePersonalSemesterAndReview() = runBlocking {
+        val url = "$FIXTURE_ORIGIN/jwglxt/kbcx/xskbcxMobile_cxXskbcxIndex.html"
+        val css = "<style>.lesson tr:nth-child(2) { display:none }</style>"
+        val caption = "<caption id='legacy-caption'>$TERM_ONE 个人学期课表</caption>"
+        val html = taishanLegacyMobileTerm().replace("<table id='myTab'>", "<table id='myTab'>$caption")
+        withFixture(css + html, url) { view ->
+            val action = extractWithBrowserButton(view)
+            val review = requireNotNull(action.mobileReview)
+            assertNull(action.preview)
+            assertNull(action.desktopReview)
+            assertFalse(review.queriedModern)
+            assertEquals(TERM_ONE, review.contentTerm)
+            assertEquals(2, JSONObject(review.input).getJSONArray("kbList").length())
+            assertFalse(review.input.contains("仅页面保留的合成班级"))
+            assertEquals(review, extractWithBrowserButton(view).mobileReview)
+
+            val otherOrigin = importBrowserOriginModeKey("https://other-fixture.invalid")
+            assertEquals("entry_mismatch", extractWithBrowserButton(view, entryKey = otherOrigin).error)
+            assertEquals("provider_required", extractWithBrowserButton(view, acceptsZhengfang = false).error)
+
+            evaluateWebViewScript(view, "document.getElementById('xqm').textContent = '2'; true")
+            val mismatch = extractWithBrowserButton(view)
+            assertEquals("semester_mismatch", mismatch.error)
+            assertNull(mismatch.mobileReview)
+
+            evaluateWebViewScript(view, "document.getElementById('xqm').textContent = '1'; true")
+            evaluateWebViewScript(view, "document.getElementById('legacy-caption').hidden = true; true")
+            val hidden = extractWithBrowserButton(view)
+            assertEquals("semester_unverified", hidden.error)
+            assertNull(hidden.mobileReview)
+
+            evaluateWebViewScript(view, "document.getElementById('legacy-caption').hidden = false; true")
+            val restored = requireNotNull(extractWithBrowserButton(view).mobileReview)
+            assertEquals(review.input, restored.input)
+            assertNotEquals(review.revision, restored.revision)
         }
     }
 

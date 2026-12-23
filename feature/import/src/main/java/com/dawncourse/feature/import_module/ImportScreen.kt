@@ -114,6 +114,7 @@ import com.dawncourse.feature.import_module.catalog.SchoolCatalogImportException
 import com.dawncourse.feature.import_module.catalog.SchoolScheduleCapture
 import com.dawncourse.feature.import_module.catalog.ZhengfangReviewKind
 import com.dawncourse.feature.import_module.engine.WebViewEduFingerprintProbe
+import com.dawncourse.feature.import_module.engine.SmartTimetableCapture
 import com.dawncourse.core.ui.components.BatchGenerateTimeDialog
 import com.dawncourse.core.ui.components.DawnDatePickerDialog
 import kotlinx.coroutines.Dispatchers
@@ -1180,6 +1181,9 @@ private data class ImportUndoTarget(
 
 private data class ImportBrowserDocument(val view: WebView, val epoch: Int, val url: String)
 
+/** 已获准的原始 PC GET，仅供手机入口未打开时由用户主动恢复。 */
+private data class ImportBrowserMobileFallback(val originalUrl: String, val document: ImportBrowserDocument)
+
 internal enum class ImportDiagnosticRetry { Reload, Extract }
 
 /** 加载失败只允许重载，同一有效文档才能再次提取。 */
@@ -1289,6 +1293,9 @@ private fun WebViewStep(
     var requestedMode by remember { mutableStateOf<ImportBrowserModeRequest?>(null) }
     var modeProbeJob by remember { mutableStateOf<Job?>(null) }
     var zhengfangEntryOrigin by remember { mutableStateOf<String?>(null) }
+    // 手机入口回落到桌面时保留本次页面，下一次主动导航才重新允许自动尝试。
+    var allowAutomaticMobileEntry by remember { mutableStateOf(true) }
+    var mobileFallback by remember { mutableStateOf<ImportBrowserMobileFallback?>(null) }
     var legacyMobileAttempt by remember { mutableStateOf(false) }
     var legacyMobileRecovery by remember { mutableStateOf(false) }
     val legacyMobileUnavailable by rememberUpdatedState(stringResource(R.string.import_zhengfang_v9_mobile_details_unavailable))
@@ -1485,6 +1492,7 @@ private fun WebViewStep(
 
     fun invalidatePage() {
         pageEpoch++
+        mobileFallback = null
         viewModel.cancelBrowserImportRead(browserSession)
         clearModeRequest()
         dockScroll.reset()
@@ -1500,6 +1508,13 @@ private fun WebViewStep(
         diagnosticDocument = null
         showImportSupport = false
         noTimetableFound = false
+    }
+
+    fun invalidatePageKeepingMobileFallback(fallback: ImportBrowserMobileFallback?) {
+        invalidatePage()
+        if (fallback != null) {
+            mobileFallback = fallback.copy(document = fallback.document.copy(epoch = pageEpoch))
+        }
     }
 
     /** 捕获及后续应用结果都绑定真实浏览器、导航代数和本轮提取。 */
@@ -1693,6 +1708,7 @@ private fun WebViewStep(
             historyModeEntry(history, targetIndex) ?: modePreferences.initialEntry(null)
         } else modeEntry
         pendingBack = WebImportPendingBack(history.currentIndex, targetEntry)
+        allowAutomaticMobileEntry = false
         syncHistoryUserAgent = false
         val ua = targetEntry.mode.userAgent(defaultUserAgent)
         if (browser.settings.userAgentString != ua) {
@@ -1792,6 +1808,12 @@ private fun WebViewStep(
     /** 地址栏与应用主动发起的重载共用当前浏览会话的入口校验。 */
     fun allowedHttpUrl(url: String?): String? = url?.takeIf(::isSafeHttpUrl)?.takeIf { isAllowedNavigation(it) }
 
+    fun applyVisibleBrowserViewport(browser: WebView) {
+        if (!ownsBrowser() || browser !== webView || pageLoadFailed || modeReload != null || pendingBack != null) return
+        val url = allowedHttpUrl(browser.url) ?: return
+        browser.evaluateJavascript(importBrowserViewportScript(url, modeEntry.mode), null)
+    }
+
     // 无入口地址时只显示 Compose 输入。此状态属于当前浏览会话，网页跳转不会重建 WebView。
     var browserEntryUrl by remember { mutableStateOf(allowedHttpUrl(normalizeHttpUrl(uiState.webUrl))) }
 
@@ -1804,10 +1826,15 @@ private fun WebViewStep(
         pageLoading = true
     }
 
+    fun markMobileEntryNavigation() {
+        allowAutomaticMobileEntry = false
+        zhengfangEntryOrigin = TAISHAN_ZHENGFANG_ORIGIN
+    }
+
     fun openTaishanMobilePage(browser: WebView, target: String, legacy: Boolean) {
         clearLegacyMobileNavigation()
         legacyMobileAttempt = legacy
-        zhengfangEntryOrigin = TAISHAN_ZHENGFANG_ORIGIN
+        markMobileEntryNavigation()
         modeReload = ImportBrowserModeReload(ImportBrowserMode.MOBILE)
         prepareMainFrameLoad(target)
         val ua = ImportBrowserMode.MOBILE.userAgent(defaultUserAgent)
@@ -1826,10 +1853,54 @@ private fun WebViewStep(
 
     val canQueryModern = canQueryModernOn(browserAddress)
 
+    fun mobileModeEntry(
+        mode: ImportBrowserMode,
+        url: String,
+        allowMobileEntry: Boolean = true,
+    ): String? = importBrowserMobileModeEntry(
+        mode, url, modeEntry.key, schoolAdapter, genericProvider == TimetableHtmlProvider.ZHENGFANG || smart, allowMobileEntry,
+    )?.let(::allowedHttpUrl)
+
+    fun automaticMobileModeEntry(url: String): String? =
+        mobileModeEntry(modeEntry.mode, url, allowAutomaticMobileEntry)?.also { markMobileEntryNavigation() }
+
+    fun rememberMobileFallback(browser: WebView, originalUrl: String?, target: String) {
+        if (originalUrl != null && originalUrl != target) {
+            mobileFallback = ImportBrowserMobileFallback(originalUrl, ImportBrowserDocument(browser, pageEpoch, target))
+        }
+    }
+
+    fun currentMobileFallback(browser: WebView?) = mobileFallback?.takeIf {
+        ownsBrowser() && browser != null && browser === webView && browser === it.document.view &&
+            pageEpoch == it.document.epoch && pendingBack == null && requestedMode == null &&
+            modeReload == null && modeEntry.mode == ImportBrowserMode.MOBILE
+    }
+
+    fun openOriginalDesktopEntry(fallback: ImportBrowserMobileFallback) {
+        val browser = fallback.document.view
+        if (!pageLoadFailed || isLoading || currentMobileFallback(browser) !== fallback) return
+        val original = allowedHttpUrl(fallback.originalUrl) ?: return
+        if (mobileModeEntry(modeEntry.mode, original) == null) return
+        // 相同手机 URL 的迟到错误无法区分请求。只有当前错误提示的点击能消费原 GET。
+        mobileFallback = null
+        zhengfangEntryOrigin = null
+        allowAutomaticMobileEntry = false
+        clearLegacyMobileNavigation()
+        viewModel.updateResultText("")
+        prepareMainFrameLoad(original)
+        browserAddress = original
+        if (schoolAdapter == null) viewModel.updateWebUrl(original)
+        browser.loadUrl(original)
+    }
+
     fun setBrowserMode(mode: ImportBrowserMode, openSchedule: Boolean = false) {
         if (!ownsBrowser() || pendingBack != null || pageLoadFailed || modeReload != null || requestedMode != null) return
         showBrowserModeMenu = false
-        if (mode == modeEntry.mode && !openSchedule) {
+        val browser = webView
+        // 历史返回可能在手机档位下打开固定桌面入口，此时再次选手机仍应恢复手机课表。
+        if (mode == modeEntry.mode && !openSchedule &&
+            browser?.url?.let { mobileModeEntry(mode, it) } == null
+        ) {
             if (modeEntry.key == null) modeEntry = modePreferences.select(modeEntry, mode)
             return
         }
@@ -1837,7 +1908,6 @@ private fun WebViewStep(
         showModePostRejection = false
         invalidatePage()
         clearPageHint()
-        val browser = webView
         if (browser == null || !pageBusy && allowedHttpUrl(browser.url) == null) {
             modeEntry = modePreferences.select(modeEntry, mode)
             browser?.settings?.userAgentString = mode.userAgent(defaultUserAgent)
@@ -1872,13 +1942,17 @@ private fun WebViewStep(
         if (!current() || pageBusy || browser.progress != 100) return@LaunchedEffect
         val desktopEntry = reloadUrl?.let { zhengfangV9DesktopEntry(it, entryReceipt, schoolAdapter) }
             ?.let(::allowedHttpUrl)
+        // 泰山桌面个人课表是固定路径。手机档位经现有目录和路径校验回到新版手机课表。
+        val mobileEntry = reloadUrl?.let { mobileModeEntry(mode, it) }
+        val targetEntry = desktopEntry ?: mobileEntry
         requestedMode = null
-        if (desktopEntry != null) {
-            zhengfangEntryOrigin = SchoolCatalogUrls.httpsOrigin(desktopEntry)
+        if (targetEntry != null) {
+            if (mobileEntry != null) markMobileEntryNavigation()
+            else zhengfangEntryOrigin = SchoolCatalogUrls.httpsOrigin(targetEntry)
             modeReload = ImportBrowserModeReload(mode)
-            prepareMainFrameLoad(desktopEntry)
+            prepareMainFrameLoad(targetEntry)
             browser.settings.userAgentString = ua
-            browser.loadUrl(desktopEntry)
+            browser.loadUrl(targetEntry)
         } else if (explicit && (entryReceipt != "3" || browser.settings.userAgentString == ua)) {
             viewModel.updateResultText(desktopEntryUnavailable)
         } else if (browser.settings.userAgentString != ua && reloadUrl != null) {
@@ -1893,8 +1967,8 @@ private fun WebViewStep(
             browser.settings.userAgentString = ua
             browser.reload()
         } else {
-            browser.settings.userAgentString = ua
             modeEntry = modePreferences.select(modeEntry, mode)
+            applyVisibleBrowserViewport(browser)
             requestHint(browser)
         }
     }
@@ -1928,16 +2002,18 @@ private fun WebViewStep(
         cancelBrowserModeChange(browser)
         showModePostRejection = false
         modeEntry = modePreferences.submitAddress(modeEntry, schoolId, safeUrl)
-        browserAddress = safeUrl
+        allowAutomaticMobileEntry = true
+        val target = automaticMobileModeEntry(safeUrl) ?: safeUrl
+        browserAddress = target
         addressDraft = null
-        resetConnectionForNavigation(browser, safeUrl)
-        val sameDocument = browser.url?.let { isWebAddressFragmentChange(it, safeUrl) } == true
-        hintSession.submitAddress(safeUrl, sameDocument)
+        resetConnectionForNavigation(browser, target)
+        val sameDocument = browser.url?.let { isWebAddressFragmentChange(it, target) } == true
+        hintSession.submitAddress(target, sameDocument)
         pageLoadFailed = hintSession.hasFailed
         clearPageHint()
         val ua = modeEntry.mode.userAgent(defaultUserAgent)
         if (browser.settings.userAgentString != ua) {
-            // 地址栏导航已取代旧请求。先停止旧加载，再用新入口 UA 发起用户提交的 URL。
+            // 地址栏导航已取代旧请求。先停止旧加载，避免修改 UA 时重启上一页请求。
             if (previousLoadPending || browser.progress < 100) browser.stopLoading()
             browser.settings.userAgentString = ua
         }
@@ -1947,8 +2023,9 @@ private fun WebViewStep(
             webProgress = 0
             pageLoading = true
         }
-        if (schoolAdapter == null) viewModel.updateWebUrl(safeUrl)
-        browser.loadUrl(safeUrl)
+        if (schoolAdapter == null) viewModel.updateWebUrl(target)
+        if (!sameDocument) rememberMobileFallback(browser, safeUrl, target)
+        browser.loadUrl(target)
     }
 
     fun parseJavascriptResult(raw: String?): String {
@@ -2169,7 +2246,7 @@ private fun WebViewStep(
                     val probeScript = WebViewEduFingerprintProbe.withTimetableCapture(script)
                     val captured = WebViewEduFingerprintProbe.decode(evaluateWebViewScript(current, probeScript, isCurrent = sameNavigation))
                     if (!sameNavigation()) return@launchBrowserCapture
-                    if (captured == null || captured.localHtml.isBlank()) {
+                    if (captured == null || captured is SmartTimetableCapture && captured.localHtml.isBlank()) {
                         viewModel.updateResultText(noDataMessage)
                         noTimetableFound = true
                         return@launchBrowserCapture
@@ -2183,7 +2260,8 @@ private fun WebViewStep(
                     }
                     viewModel.parseSmartTimetable(captured, sameNavigation, check)
                 } else if (genericProvider != null) {
-                    val html = parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation))
+                    val captureScript = "($script)()"
+                    val html = parseJavascriptResult(evaluateWebViewScript(current, captureScript, isCurrent = sameNavigation))
                     if (!sameNavigation()) return@launchBrowserCapture
                     if (html.isBlank()) {
                         viewModel.updateResultText(noDataMessage)
@@ -2191,7 +2269,7 @@ private fun WebViewStep(
                     } else {
                         viewModel.parseGenericTimetable(html, genericProvider, isCurrent = sameNavigation) {
                             recheckBrowserCapture(sameNavigation) {
-                                parseJavascriptResult(evaluateWebViewScript(current, script, isCurrent = sameNavigation)) == html
+                                parseJavascriptResult(evaluateWebViewScript(current, captureScript, isCurrent = sameNavigation)) == html
                             }
                         }
                     }
@@ -2474,11 +2552,16 @@ private fun WebViewStep(
             )
         }
         if (active && pageLoadFailed && uiState.resultText.isNotBlank()) {
+            val fallback = currentMobileFallback(browser)?.takeUnless { isLoading }
             DawnInlineBanner(
                 kind = FeedbackKind.ERROR,
                 title = uiState.resultText,
-                actionLabel = stringResource(R.string.import_browser_help_title).takeIf { browser != null },
-                onAction = ::openDiagnostic,
+                actionLabel = stringResource(
+                    if (fallback != null) R.string.import_zhengfang_v9_open_personal else R.string.import_browser_help_title,
+                ).takeIf { browser != null },
+                onAction = {
+                    if (fallback == null) openDiagnostic() else openOriginalDesktopEntry(fallback)
+                },
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -2564,7 +2647,7 @@ private fun WebViewStep(
                         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     }
                     // 创建或恢复浏览器时，首个 loadUrl 之前先应用入口的 UA。
-                    val entryUrl = if (webViewGeneration == 0) launchUrl
+                    val requestedEntryUrl = if (webViewGeneration == 0) launchUrl
                         else allowedHttpUrl(normalizeHttpUrl(uiState.webUrl))
                     if (webViewGeneration == 0 && ownsBrowser()) {
                         modeEntry = modePreferences.submitAddress(modeEntry, schoolId, launchUrl)
@@ -2580,14 +2663,19 @@ private fun WebViewStep(
                     }
 
                     webViewClient = object : WebViewClient() {
-                        private fun blockZhengfangEntryRedirect(view: WebView?, url: String): Boolean {
+                        private fun blockZhengfangEntryRedirect(
+                            view: WebView?, url: String, offerOriginalEntry: Boolean = false,
+                        ): Boolean {
                             val origin = zhengfangEntryOrigin ?: return false
                             if (view == null || view !== webView ||
                                 SchoolCatalogUrls.httpsOrigin(url) == origin
                             ) return false
-                            // 只限制 App 主动打开个人课表产生的导航链，用户仍可从原页面手动登录。
+                            val fallback = currentMobileFallback(view)?.takeIf {
+                                offerOriginalEntry && pageLoading && !pageLoadFailed
+                            }
+                            // 拒绝站外目标。自动尝试失败时，只为当前原 GET 保留明确的手动入口。
                             val mobileEntry = allowsMobileControls() &&
-                                (legacyMobileAttempt || modeReload?.mode == ImportBrowserMode.MOBILE)
+                                (legacyMobileAttempt || (modeReload?.mode ?: modeEntry.mode) == ImportBrowserMode.MOBILE)
                             legacyMobileRecovery = mobileEntry && legacyMobileAttempt
                             legacyMobileAttempt = false
                             zhengfangEntryOrigin = null
@@ -2595,8 +2683,20 @@ private fun WebViewStep(
                             pageLoading = false
                             syncHistoryUserAgent = true
                             syncBrowserUserAgentWhenIdle(view)
-                            invalidatePage()
-                            viewModel.updateResultText(if (mobileEntry) legacyMobileUnavailable else desktopEntryUnavailable)
+                            if (fallback != null) {
+                                hintSession.failNavigation(fallback.document.url)
+                                pageLoadFailed = true
+                                clearPageHint()
+                                clearConnectionIndicator()
+                            }
+                            invalidatePageKeepingMobileFallback(fallback)
+                            viewModel.updateResultText(
+                                when {
+                                    fallback != null -> resources.getString(R.string.import_v2_page_load_failed)
+                                    mobileEntry -> legacyMobileUnavailable
+                                    else -> desktopEntryUnavailable
+                                },
+                            )
                             return true
                         }
 
@@ -2618,7 +2718,9 @@ private fun WebViewStep(
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                             if (!ownsBrowser()) return true
                             val url = request?.url?.toString().orEmpty()
-                            if (request?.isForMainFrame == true && blockZhengfangEntryRedirect(view, url)) return true
+                            if (request?.isForMainFrame == true &&
+                                blockZhengfangEntryRedirect(view, url, request.isRedirect && request.method == "GET")
+                            ) return true
                             if (url == "about:blank") {
                                 if (schoolAdapter?.requiredStaticParser != null) return true
                                 if (view === webView && request?.isForMainFrame == true) {
@@ -2629,9 +2731,31 @@ private fun WebViewStep(
                                 return false
                             }
                             val blocked = !isAllowedNavigation(url, request?.isForMainFrame == true)
-                            if (!blocked && view === webView && request?.isForMainFrame == true) {
-                                if (request.hasGesture() && !request.isRedirect) clearLegacyMobileNavigation()
+                            if (!blocked && view != null && view === webView && request?.isForMainFrame == true) {
+                                val ordinaryNavigation = pendingBack == null && requestedMode == null &&
+                                    modeReload == null && zhengfangEntryOrigin == null && !syncHistoryUserAgent
+                                if (request.hasGesture() && !request.isRedirect) {
+                                    clearLegacyMobileNavigation()
+                                    if (ordinaryNavigation) allowAutomaticMobileEntry = true
+                                }
+                                // 仅用户主动的站内 GET 可选择手机版。登录重定向和历史继续原导航。
+                                if (ordinaryNavigation &&
+                                    isTaishanMobileEntryLink(request.method, request.hasGesture(), request.isRedirect, view.url)
+                                ) {
+                                    automaticMobileModeEntry(url)?.let { target ->
+                                        prepareMainFrameLoad(target)
+                                        rememberMobileFallback(view, url, target)
+                                        view.loadUrl(target)
+                                        return true
+                                    }
+                                }
+                                // 同源 GET 重定向可以继续这一尝试。站点已回落到获准 PC 页时保留原生导航。
+                                val continuation = currentMobileFallback(view)?.takeIf {
+                                    !pageLoadFailed && request.isRedirect && request.method == "GET" &&
+                                        mobileModeEntry(modeEntry.mode, url) == null
+                                }
                                 prepareHintNavigation(view, url, request.isRedirect)
+                                mobileFallback = continuation?.copy(document = ImportBrowserDocument(view, pageEpoch, url))
                                 resetConnectionForNavigation(view, url, request.isRedirect)
                             }
                             return blocked
@@ -2677,7 +2801,12 @@ private fun WebViewStep(
                             request: WebResourceRequest?,
                             error: WebResourceError?
                         ) {
-                            if (reportMainFrameFailure(view, request)) pageLoading = false
+                            // 仅明确的连接故障可以提供原入口按钮。认证和证书错误仍走原拒绝流程。
+                            val offerOriginalEntry = when (error?.errorCode) {
+                                ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT -> true
+                                else -> false
+                            }
+                            reportMainFrameFailure(view, request, offerOriginalEntry)
                         }
 
                         override fun onReceivedHttpError(
@@ -2685,7 +2814,8 @@ private fun WebViewStep(
                             request: WebResourceRequest?,
                             errorResponse: android.webkit.WebResourceResponse?,
                         ) {
-                            reportMainFrameFailure(view, request)
+                            val status = errorResponse?.statusCode
+                            reportMainFrameFailure(view, request, offerOriginalEntry = status == 404 || status == 410)
                         }
 
                         override fun onFormResubmission(
@@ -2696,6 +2826,7 @@ private fun WebViewStep(
                             // 继续由平台拒绝重发登录等表单。取消可能没有后续的页面结束回调。
                             super.onFormResubmission(view, dontResend, resend)
                             if (ownsBrowser() && view != null && view === webView) {
+                                mobileFallback = null
                                 val switching = modeReload != null || requestedMode != null
                                 if (switching) {
                                     if (legacyMobileAttempt && allowsMobileControls()) {
@@ -2712,12 +2843,17 @@ private fun WebViewStep(
                             }
                         }
 
-                        private fun reportMainFrameFailure(view: WebView?, request: WebResourceRequest?): Boolean {
+                        private fun reportMainFrameFailure(
+                            view: WebView?, request: WebResourceRequest?, offerOriginalEntry: Boolean,
+                        ) {
                             if (!ownsBrowser() || view == null || view !== webView ||
                                 request == null || !request.isForMainFrame
-                            ) return false
+                            ) return
                             // 加载期间 view.url 可能仍是上一页。用已收到的主帧开始或重定向地址核对错误回执。
-                            if (!hintSession.failNavigation(request.url.toString())) return false
+                            if (!hintSession.failNavigation(request.url.toString())) return
+                            val fallback = currentMobileFallback(view)?.takeIf {
+                                offerOriginalEntry && request.method == "GET" && request.url.toString() == it.document.url
+                            }
                             val failedLegacy = allowsMobileControls() && (legacyMobileAttempt ||
                                 allowsTaishanZhengfangMobileReview(schoolAdapter, modeEntry.key, request.url.toString()))
                             legacyMobileRecovery = failedLegacy
@@ -2727,14 +2863,13 @@ private fun WebViewStep(
                             pageLoadFailed = true
                             pageLoading = false
                             if (pendingBack != null) finishBrowserBack(view, view.copyBackForwardList())
-                            invalidatePage()
+                            invalidatePageKeepingMobileFallback(fallback)
                             clearPageHint()
                             clearConnectionIndicator()
                             viewModel.updateResultText(
                                 if (failedLegacy) legacyMobileUnavailable
                                 else resources.getString(R.string.import_v2_page_load_failed),
                             )
-                            return true
                         }
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -2753,11 +2888,16 @@ private fun WebViewStep(
                             if (!legacyMobileAttempt && !hintSession.hasFailed) clearLegacyMobileNavigation()
                             showModePostRejection = false
                             modeReload = modeReload?.copy(started = true)
+                            // 用户直接打开新版入口时也保留其可能的桌面回落。
+                            if (url != null && (modeReload?.mode ?: modeEntry.mode) == ImportBrowserMode.MOBILE &&
+                                canQueryModernOn(url)
+                            ) allowAutomaticMobileEntry = false
                             hintSession.startNavigation(url)
                             pageLoadFailed = hintSession.hasFailed
+                            val continuation = currentMobileFallback(view)?.takeIf { it.document.url == url }
                             clearPageHint()
                             clearConnectionIndicator()
-                            invalidatePage()
+                            invalidatePageKeepingMobileFallback(continuation)
                             if (!pageLoadFailed) {
                                 webProgress = 0
                                 pageLoading = true
@@ -2782,11 +2922,15 @@ private fun WebViewStep(
                                         modeHistory.record(addresses, history.currentIndex, modeEntry)
                                     }
                                 }
-                                invalidatePage()
+                                // 可见提交前也可能更新同一地址的历史。真正的历史返回在发起时清除恢复资格。
+                                val fallback = currentMobileFallback(view)?.takeIf { it.document.url == url }
+                                invalidatePageKeepingMobileFallback(fallback)
                                 if (url == null || isReload || !adoptVerifiedFragment(view, url)) {
                                     if (committedAddress?.url != url) committedAddress = null
                                     if (finishedSecureAddress?.url != url) finishedSecureAddress = null
                                 }
+                                // 同文档的历史返回可能只有历史回执。在当前文档仍可见时同步其归属档位。
+                                if (!pageLoading && !isReload) applyVisibleBrowserViewport(view)
                                 requestHint(view, clear = true)
                             }
                         }
@@ -2797,6 +2941,7 @@ private fun WebViewStep(
                             val visibleUrl = view.url ?: return
                             if (visibleUrl != url && !isWebAddressFragmentChange(url, visibleUrl)) return
                             if (!hintSession.commitVisible(url)) return
+                            mobileFallback = null
                             modeReload?.visibleMode?.let { mode ->
                                 modeEntry = modePreferences.select(modeEntry, mode)
                                 modeReload = null
@@ -2804,6 +2949,7 @@ private fun WebViewStep(
                             if (visibleUrl == url) {
                                 committedAddress = WebAddressObservation(view, connectionNavigation, url)
                             }
+                            applyVisibleBrowserViewport(view)
                             requestHint(view)
                         }
 
@@ -2814,6 +2960,7 @@ private fun WebViewStep(
                             ) return
                             val openedLegacy = legacyMobileAttempt
                             legacyMobileAttempt = false
+                            if (!pageLoadFailed) mobileFallback = null
                             pageLoading = false
                             zhengfangEntryOrigin = null
                             pendingBack?.let { back ->
@@ -2822,6 +2969,8 @@ private fun WebViewStep(
                             }
                             syncBrowserUserAgentWhenIdle(view)
                             if (view.url == url) {
+                                // 可见提交可能发生在页面补齐 viewport 元数据之前，结束回执再对齐一次。
+                                applyVisibleBrowserViewport(view)
                                 // 证书只取自当前 WebView 的主页面。地址文本本身不能证明连接状态。
                                 if (!adoptVerifiedFragment(view, url)) {
                                     finishedSecureAddress = if (
@@ -2878,11 +3027,15 @@ private fun WebViewStep(
                         }
                     }
                     webView = this
+                    val entryUrl = requestedEntryUrl?.takeIf { ownsBrowser() }?.let {
+                        if (webViewGeneration == 0) automaticMobileModeEntry(it) ?: it else it
+                    }
                     if (ownsBrowser() && entryUrl != null) {
                         browserAddress = entryUrl
                         prepareMainFrameLoad(entryUrl)
                         // 已通过当前学校导航校验。提示仍须等待主文档可见，只发布固定分类信号。
                         if (schoolAdapter != null) hintSession.submitAddress(entryUrl)
+                        rememberMobileFallback(this, requestedEntryUrl, entryUrl)
                         loadUrl(entryUrl)
                     } else if (ownsBrowser() && uiState.webUrl.isNotBlank()) {
                         viewModel.updateResultText(resources.getString(R.string.import_v2_invalid_url))

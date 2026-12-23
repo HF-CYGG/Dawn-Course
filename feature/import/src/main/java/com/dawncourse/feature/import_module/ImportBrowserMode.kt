@@ -1,7 +1,9 @@
 package com.dawncourse.feature.import_module
 
 import android.content.SharedPreferences
+import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 import com.dawncourse.core.domain.model.SchoolCatalogUrls
+import org.json.JSONObject
 import java.net.URI
 import java.net.URISyntaxException
 import java.security.MessageDigest
@@ -11,7 +13,7 @@ private const val TAISHAN_SCHOOL_ID = "taishan-university-of-science-and-technol
 private const val TAISHAN_HTTPS_ORIGIN = "https://jw.tskjxy.edu.cn"
 private val taishanOriginKey = requireNotNull(importBrowserOriginModeKey(TAISHAN_HTTPS_ORIGIN))
 
-/** UA 档位。自动沿用旧版 UA 修正，显式档位使用当前 WebView 的浏览器版本。 */
+/** 浏览档位。自动沿用旧版 UA 修正，显式档位使用当前 WebView 的浏览器版本。 */
 internal enum class ImportBrowserMode(val label: Int) {
     AUTO(R.string.import_browser_mode_auto),
     DESKTOP(R.string.import_browser_mode_desktop),
@@ -33,6 +35,66 @@ internal enum class ImportBrowserMode(val label: Int) {
         fun restore(saved: String?): ImportBrowserMode = entries.firstOrNull { it.name == saved } ?: AUTO
     }
 }
+
+/**
+ * 仅处理已确认的 HTTP(S) 主文档。宽视口设置会遵循网页的 meta，桌面 UA 本身不会覆盖它。
+ * 用 WebView 的默认宽视口补齐窄布局，保留站点的固定宽视口，并在历史文档回用时恢复原值。
+ */
+internal fun importBrowserViewportScript(url: String, mode: ImportBrowserMode): String = """
+    (function (expected, desktop) {
+        if (window.top !== window || !document.head) return;
+        const current = new URL(location.href);
+        current.hash = '';
+        if (current.href !== new URL(expected).href) return;
+
+        const desktopWidth = 980;
+        const wide = 'width=' + desktopWidth;
+        const originals = document.__dawnImportViewport;
+        if (!desktop) {
+            if (!originals) return;
+            for (const [tag, content] of originals) {
+                if (tag.isConnected && tag.content === wide) tag.content = content;
+            }
+            delete document.__dawnImportViewport;
+            return;
+        }
+
+        if (document.documentElement.clientWidth >= desktopWidth) return;
+        const tags = document.head.querySelectorAll('meta[name="viewport" i][content]');
+        const tag = tags[tags.length - 1];
+        if (!tag || tag.content === wide) return;
+        // 仅保留达到桌面目标的固定宽度。手机页也可能用具体数字声明窄视口。
+        const fixedWidth = /(?:^|[;,\s])width\s*=\s*([1-9]\d*(?:\.\d+)?)\s*(?:$|[;,\s])/i.exec(tag.content);
+        if (fixedWidth && Number(fixedWidth[1]) >= desktopWidth) return;
+        const changed = originals || (document.__dawnImportViewport = new Map());
+        changed.set(tag, tag.content);
+        tag.content = wide;
+    })(${JSONObject.quote(url.substringBefore('#'))}, ${mode == ImportBrowserMode.DESKTOP});
+""".trimIndent()
+
+/** 手机档位可直接打开已验证的泰山手机课表。一次导航发生回退时由调用方关闭再次尝试。 */
+internal fun importBrowserMobileModeEntry(
+    mode: ImportBrowserMode,
+    currentUrl: String,
+    entryKey: String?,
+    adapter: SchoolCatalogAdapter?,
+    acceptsZhengfang: Boolean,
+    allowMobileEntry: Boolean = true,
+): String? {
+    if (mode != ImportBrowserMode.MOBILE || !allowMobileEntry) return null
+    val desktop = taishanZhengfangPage(currentUrl) ?: return null
+    if (!allowsTaishanZhengfangMobileControls(adapter, entryKey, acceptsZhengfang)) return null
+    val mobile = TAISHAN_ZHENGFANG_MOBILE_OVERVIEW
+    return mobile.takeIf {
+        desktop == zhengfangV9DesktopEntry(mobile, "1", adapter) ||
+            desktop == zhengfangV9DesktopEntry(mobile, "2", adapter)
+    }
+}
+
+/** 只替换有用户手势的泰山站内 GET。主帧和入口归属仍由 WebView 调用方核对。 */
+internal fun isTaishanMobileEntryLink(method: String, hasGesture: Boolean, isRedirect: Boolean, currentUrl: String?): Boolean =
+    method == "GET" && hasGesture && !isRedirect &&
+        currentUrl?.let(SchoolCatalogUrls::httpsOrigin) == TAISHAN_ZHENGFANG_ORIGIN
 
 /** 偏好中只写入口键和档位，网页会话本身仍保存在当前 WebView。 */
 internal class ImportBrowserModePreferences(private val preferences: SharedPreferences) {

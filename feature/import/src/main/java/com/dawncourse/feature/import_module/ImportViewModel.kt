@@ -29,10 +29,18 @@ import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.core.domain.repository.SchoolCatalogRepository
 import com.dawncourse.core.domain.usecase.GetEduFingerprintCatalogUseCase
 import com.dawncourse.core.domain.util.runSuspendCatching
+import com.dawncourse.feature.import_module.engine.IncompleteQiangZhiWebTimetable
 import com.dawncourse.feature.import_module.engine.QiangZhiApiEngine
 import com.dawncourse.feature.import_module.engine.SmartTimetableCapture
+import com.dawncourse.feature.import_module.engine.SmartTimetableCaptureBlock
+import com.dawncourse.feature.import_module.engine.SmartTimetableRead
+import com.dawncourse.feature.import_module.engine.SmartTimetableSelection
+import com.dawncourse.feature.import_module.engine.hasQiangZhiPersonalRoute
 import com.dawncourse.feature.import_module.engine.matchEduFingerprint
+import com.dawncourse.feature.import_module.engine.preferredSmartProvider
 import com.dawncourse.feature.import_module.engine.readGenericQiangZhiWebTimetable
+import com.dawncourse.feature.import_module.engine.readQiangZhiWebPreviewCourses
+import com.dawncourse.feature.import_module.engine.selectSmartTimetable
 import com.dawncourse.feature.import_module.engine.smartFallbackProviders
 import com.dawncourse.feature.import_module.engine.ParserSelectionPolicy
 import com.dawncourse.feature.import_module.engine.ScriptEngine
@@ -644,13 +652,21 @@ class ImportViewModel @Inject constructor(
             harnessSource = readAsset("runtime/script_host.js"),
             dependencies = catalogParserDependencies(provider.parser).map(::readAsset),
         )
-        return readLocalTimetablePreviewCourses(execution)
+        return if (strictQiangZhiWeb) readQiangZhiWebPreviewCourses(draft.html, execution)
+        else readLocalTimetablePreviewCourses(execution)
     }
 
-    private suspend fun readGenericBuiltIn(html: String, provider: TimetableHtmlProvider): List<ParsedCourse> {
+    private suspend fun readGenericBuiltIn(
+        html: String,
+        provider: TimetableHtmlProvider,
+        smartCapture: SmartTimetableCapture? = null,
+    ): List<ParsedCourse> {
         val draft = LocalTimetableHtml(html, "", provider)
         if (provider != TimetableHtmlProvider.QIANGZHI) return parseBuiltInTimetable(draft, provider)
-        return readGenericQiangZhiWebTimetable(html, qiangZhiApiEngine) { scriptHtml ->
+        return readGenericQiangZhiWebTimetable(
+            html, qiangZhiApiEngine, smart = smartCapture != null,
+            confirmedPersonalRoute = smartCapture?.hasQiangZhiPersonalRoute() == true,
+        ) { scriptHtml ->
             parseBuiltInTimetable(draft.copy(html = scriptHtml), provider, strictQiangZhiWeb = true)
         }
     }
@@ -740,31 +756,60 @@ class ImportViewModel @Inject constructor(
         }
     }
 
-    /** 指纹只决定 APK 解析器的尝试顺序，采集内容留在本次导入。 */
+    /** 使用可见表格证据和本机解析结果，课程仍须经现有核对流程确认。 */
     internal suspend fun parseSmartTimetable(
-        capture: SmartTimetableCapture,
+        read: SmartTimetableRead,
         sameNavigation: () -> Boolean,
         sameCapture: suspend () -> Boolean,
     ) {
-        if (!_uiState.value.canParseSmartTimetable() || capture.localHtml.isBlank() || !sameNavigation()) return
+        if (!_uiState.value.canParseSmartTimetable() || !sameNavigation()) return
         parseVisibleWebTimetable(sameNavigation, sameCapture, "正在本地识别课表") { stillCurrent ->
+            val capture = when (read) {
+                is SmartTimetableCaptureBlock -> {
+                    if (!stillCurrent()) return@parseVisibleWebTimetable false
+                    val message = when (read) {
+                        SmartTimetableCaptureBlock.ZHENGFANG_FRAME -> R.string.import_feedback_smart_zhengfang_frame
+                        SmartTimetableCaptureBlock.FRAME_LIMIT -> R.string.import_feedback_smart_frame_limit
+                    }
+                    updateResultText(application.getString(message))
+                    return@parseVisibleWebTimetable true
+                }
+                is SmartTimetableCapture -> read
+            }
+            if (capture.localHtml.isBlank()) return@parseVisibleWebTimetable false
             val catalog = getEduFingerprintCatalog()
-            val ranked = catalog?.let { matchEduFingerprint(it, capture.probes, capture.isWebVpn) }
-                ?.ranked.orEmpty().map { it.system }
-            for (provider in smartFallbackProviders(ranked)) {
-                if (!sameNavigation()) return@parseVisibleWebTimetable false
-                val courses = runSuspendCatching {
-                    withContext(Dispatchers.IO) { readGenericBuiltIn(capture.localHtml, provider) }
-                }.getOrNull().orEmpty()
-                if (courses.isNotEmpty()) {
-                    return@parseVisibleWebTimetable showCourseReview(
-                        courses, "智能识别课表 · 请核对课程及学期",
-                        suggestTimes = false, isCurrent = stillCurrent,
-                    )
+            val match = catalog?.let { matchEduFingerprint(it, capture.probes, capture.isWebVpn) }
+            val ranked = match?.ranked.orEmpty().map { it.system }
+            val preferred = if (catalog != null && match != null) preferredSmartProvider(catalog, capture, match) else null
+            val result = selectSmartTimetable(smartFallbackProviders(ranked), preferred) { provider ->
+                if (!sameNavigation()) return@selectSmartTimetable emptyList()
+                runSuspendCatching {
+                    withContext(Dispatchers.IO) { readGenericBuiltIn(capture.localHtml, provider, smartCapture = capture) }
+                }.getOrElse {
+                    if (it is IncompleteQiangZhiWebTimetable) throw it
+                    emptyList()
                 }
             }
-            if (!stillCurrent()) return@parseVisibleWebTimetable false
-            throw schoolCaptureError("no_courses")
+            when (result) {
+                is SmartTimetableSelection.Ready -> showCourseReview(
+                    result.courses, "智能识别课表 · 请核对课程及学期",
+                    suggestTimes = false, isCurrent = stillCurrent,
+                )
+                SmartTimetableSelection.Conflict -> {
+                    if (!stillCurrent()) return@parseVisibleWebTimetable false
+                    updateResultText(application.getString(R.string.import_feedback_smart_parser_conflict))
+                    true
+                }
+                SmartTimetableSelection.IncompleteQiangZhi -> {
+                    if (!stillCurrent()) return@parseVisibleWebTimetable false
+                    updateResultText(application.getString(R.string.import_feedback_smart_qiangzhi_incomplete))
+                    true
+                }
+                SmartTimetableSelection.Empty -> {
+                    if (!stillCurrent()) return@parseVisibleWebTimetable false
+                    throw schoolCaptureError("no_courses")
+                }
+            }
         }
     }
 

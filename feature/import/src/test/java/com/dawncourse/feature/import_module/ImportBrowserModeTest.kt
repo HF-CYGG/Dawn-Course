@@ -1,12 +1,14 @@
 package com.dawncourse.feature.import_module
 
 import android.content.SharedPreferences
+import java.io.File
 import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 网页模式保留旧版默认请求和通用入口的隐私隔离。 */
@@ -128,6 +130,99 @@ class ImportBrowserModeTest {
         assertEquals(page, importBrowserModeReloadUrl(page, loading = false, progress = 100))
     }
 
+    @Test
+    fun mobileModeReturnsOnlyFromKnownTaishanDesktopRoutes() {
+        val key = importBrowserOriginModeKey(TAISHAN_ENTRY)
+        fun mobileEntry(url: String, originKey: String? = key, acceptsZhengfang: Boolean = true) =
+            importBrowserMobileModeEntry(ImportBrowserMode.MOBILE, url, originKey, null, acceptsZhengfang)
+        assertEquals(TAISHAN_ZHENGFANG_MOBILE_OVERVIEW, mobileEntry(TAISHAN_DESKTOP))
+        assertEquals(
+            TAISHAN_ZHENGFANG_MOBILE_OVERVIEW,
+            mobileEntry(TAISHAN_DESKTOP.replace("/jwglxt/", "/")),
+        )
+        assertNull(mobileEntry(TAISHAN_DESKTOP, acceptsZhengfang = false))
+        assertNull(mobileEntry(TAISHAN_DESKTOP, importBrowserOriginModeKey("https://other.example.test")))
+        assertNull(mobileEntry(TAISHAN_DESKTOP.replace("jw.tskjxy.edu.cn", "other.example.test")))
+        assertNull(mobileEntry(TAISHAN_ZHENGFANG_MOBILE_OVERVIEW))
+        assertNull(mobileEntry(TAISHAN_DESKTOP.replace("Index.html", "Index.html-extra")))
+    }
+
+    @Test
+    fun restoredMobileOpensFixedMobilePageOnFirstAndRepeatedAddressSubmission() {
+        val key = requireNotNull(importBrowserOriginModeKey(TAISHAN_ENTRY))
+        val otherUrl = "https://other.example.test/login"
+        val otherKey = requireNotNull(importBrowserOriginModeKey(otherUrl))
+        val visit = modePreferences(mutableMapOf(
+            key to ImportBrowserMode.MOBILE.name, otherKey to ImportBrowserMode.DESKTOP.name,
+        ))
+        val initial = visit.initialEntry(null)
+        val first = visit.submitAddress(initial, null, TAISHAN_DESKTOP)
+        val secondDesktop = TAISHAN_DESKTOP.replace("layout=default", "layout=other")
+        val consecutive = visit.submitAddress(first, null, secondDesktop)
+        val other = visit.submitAddress(consecutive, null, otherUrl)
+        assertEquals(ImportBrowserMode.DESKTOP, other.mode)
+        val resubmitted = visit.submitAddress(other, null, secondDesktop)
+
+        val submissions = listOf(first to TAISHAN_DESKTOP, consecutive to secondDesktop, resubmitted to secondDesktop)
+        for ((entry, url) in submissions) {
+            assertEquals(ImportBrowserMode.MOBILE, entry.mode)
+            val target = importBrowserMobileModeEntry(entry.mode, url, entry.key, null, true)
+            assertEquals(TAISHAN_ZHENGFANG_MOBILE_OVERVIEW, target)
+        }
+    }
+
+    @Test
+    fun explicitDesktopAndMobileFallbackKeepTheDesktopNavigation() {
+        val key = requireNotNull(importBrowserOriginModeKey(TAISHAN_ENTRY))
+        val visit = modePreferences(mutableMapOf(key to ImportBrowserMode.MOBILE.name))
+        val entry = visit.submitAddress(visit.initialEntry(null), null, TAISHAN_DESKTOP)
+        assertEquals(ImportBrowserMode.MOBILE, entry.mode)
+        fun target(mode: ImportBrowserMode, allowMobileEntry: Boolean = true) =
+            importBrowserMobileModeEntry(mode, TAISHAN_DESKTOP, entry.key, null, true, allowMobileEntry) ?: TAISHAN_DESKTOP
+
+        assertEquals(TAISHAN_DESKTOP, target(ImportBrowserMode.DESKTOP))
+        assertEquals(TAISHAN_DESKTOP, target(ImportBrowserMode.AUTO))
+        assertEquals(TAISHAN_ZHENGFANG_MOBILE_OVERVIEW, target(entry.mode))
+        assertEquals(TAISHAN_DESKTOP, target(entry.mode, allowMobileEntry = false))
+    }
+
+    @Test
+    fun mobileEntryLinkRequiresAnOrdinarySameOriginGet() {
+        assertTrue(isTaishanMobileEntryLink("GET", hasGesture = true, isRedirect = false, currentUrl = TAISHAN_ENTRY))
+        // 303 后的 GET 可能仍带手势标记，登录链必须继续原导航。
+        assertFalse(isTaishanMobileEntryLink("GET", hasGesture = true, isRedirect = true, currentUrl = TAISHAN_ENTRY))
+        assertFalse(isTaishanMobileEntryLink("GET", hasGesture = false, isRedirect = false, currentUrl = TAISHAN_ENTRY))
+        assertFalse(isTaishanMobileEntryLink("POST", hasGesture = true, isRedirect = false, currentUrl = TAISHAN_ENTRY))
+        assertFalse(isTaishanMobileEntryLink("GET", hasGesture = true, isRedirect = false, currentUrl = "https://sso.example.test/"))
+        assertFalse(isTaishanMobileEntryLink("GET", hasGesture = true, isRedirect = false, currentUrl = null))
+    }
+
+    @Test
+    fun mobileEntryFailuresOnlyOfferExplicitRecovery() {
+        val screen = File("src/main/java/com/dawncourse/feature/import_module/ImportScreen.kt").readText()
+        val redirect = screen.substringAfter("private fun blockZhengfangEntryRedirect(")
+            .substringBefore("private fun prepareHintNavigation(")
+        val failure = screen.substringAfter("override fun onReceivedError(")
+            .substringBefore("override fun onPageStarted(")
+        // 两个 PC 地址可映射同一个手机 URL，错误回执不能发起任何恢复导航。
+        for (callbacks in listOf(redirect, failure)) {
+            assertTrue(callbacks.contains("invalidatePageKeepingMobileFallback(fallback)"))
+            assertFalse(callbacks.contains(".loadUrl("))
+        }
+        val action = screen.substringAfter("fun openOriginalDesktopEntry(").substringBefore("fun setBrowserMode(")
+        val click = screen.substringAfter("if (active && pageLoadFailed && uiState.resultText.isNotBlank())")
+            .substringBefore("Box(Modifier.weight")
+        assertTrue(click.contains("R.string.import_zhengfang_v9_open_personal"))
+        assertTrue(click.contains("openOriginalDesktopEntry(fallback)"))
+        assertEquals(2, Regex("openOriginalDesktopEntry\\(").findAll(screen).count())
+        val load = action.indexOf("browser.loadUrl(original)")
+        val current = action.indexOf("currentMobileFallback(browser) !== fallback")
+        val allowed = action.indexOf("allowedHttpUrl(fallback.originalUrl)")
+        val consumed = action.indexOf("mobileFallback = null")
+        assertTrue(current >= 0 && allowed in (current + 1) until consumed && consumed < load)
+        assertTrue(action.indexOf("allowAutomaticMobileEntry = false") in (consumed + 1) until load)
+    }
+
     /** 仅替换 Android 偏好存储，档位解析、入口绑定和回退均走生产实现。 */
     private fun modePreferences(saved: MutableMap<String, String>): ImportBrowserModePreferences {
         val preferences = Proxy.newProxyInstance(
@@ -168,5 +263,7 @@ class ImportBrowserModeTest {
     private companion object {
         const val TAISHAN_SCHOOL_ID = "taishan-university-of-science-and-technology"
         const val TAISHAN_ENTRY = "https://jw.tskjxy.edu.cn/"
+        const val TAISHAN_DESKTOP =
+            TAISHAN_ENTRY + "jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default#view"
     }
 }

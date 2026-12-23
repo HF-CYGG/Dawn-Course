@@ -464,10 +464,15 @@ class QiangZhiApiEngine @Inject constructor() {
      */
     fun parseHtmlWithJsoup(html: String): List<ParsedCourse> = parseHtmlWithJsoup(html, strictWeb = false)
 
-    /** 手动通用入口的旧版 kbcontent 课表。任一非空课槽不完整时拒绝整个预览。 */
-    internal fun parseLegacyWebTimetable(html: String): List<ParsedCourse> = parseHtmlWithJsoup(html, strictWeb = true)
+    /** 通用网页入口的旧版 kbcontent 课表。任一非空课槽不完整时拒绝整个预览。 */
+    internal fun parseLegacyWebTimetable(html: String, requireSlotEvidence: Boolean = false): List<ParsedCourse> =
+        parseHtmlWithJsoup(html, strictWeb = true, requireSlotEvidence = requireSlotEvidence)
 
-    private fun parseHtmlWithJsoup(html: String, strictWeb: Boolean): List<ParsedCourse> {
+    private fun parseHtmlWithJsoup(
+        html: String,
+        strictWeb: Boolean,
+        requireSlotEvidence: Boolean = false,
+    ): List<ParsedCourse> {
         if (html.isBlank()) return emptyList()
         return try {
             val doc = Jsoup.parse(html)
@@ -487,7 +492,14 @@ class QiangZhiApiEngine @Inject constructor() {
                         parseAndAddCourse(xiaoaiCourses, name, teacher, room, time, day)
                         return
                     }
-                    val course = readLegacyWebCourse(name, teacher, room, time, day)
+                    val course = try {
+                        readLegacyWebCourse(name, teacher, room, time, day)
+                    } catch (failure: IncompleteQiangZhiWebTimetable) {
+                        // 智能探测时，其他教务页可复用 kbcontent。无个人课表路由时由出错课槽的 ID 确认归属。
+                        val section = legacySlotId.matchEntire(element.id())?.groupValues?.get(1)?.toIntOrNull()
+                        if (!requireSlotEvidence || section != null && section in 1..MAX_SECTIONS) throw failure
+                        throw LocalImportException(failure.message.orEmpty())
+                    }
                     val segments = convertXiaoaiCoursesToParsedCourses(listOf(course))
                     if (segments.size > MAX_COURSES - strictCourses.size) {
                         throw LocalImportException("强智课表的课段过多，请缩小范围或改用文件导入")
@@ -598,7 +610,7 @@ class QiangZhiApiEngine @Inject constructor() {
     /** 仅在通用网页的旧版格式中校验所有边界，然后展开受限的教学周和节次。 */
     private fun readLegacyWebCourse(name: String, teacher: String, room: String, time: String, day: Int): XiaoaiCourse {
         if (name.isBlank() || day !in 1..7) {
-            throw LocalImportException("强智课表有课程缺少名称或有效星期，请核对网页或改用文件导入")
+            throw IncompleteQiangZhiWebTimetable("强智课表有课程缺少名称或有效星期，请核对网页或改用文件导入")
         }
         if (time.length > 512) throw invalidWebTime()
         val section = webSection.findAll(time).singleOrNull() ?: throw invalidWebTime()
@@ -630,8 +642,10 @@ class QiangZhiApiEngine @Inject constructor() {
         return start..end
     }
 
-    private fun invalidWebTime() = LocalImportException("强智课表有课程缺少有效周次或节次，或超出范围，请核对网页或改用文件导入")
+    private fun invalidWebTime() =
+        IncompleteQiangZhiWebTimetable("强智课表有课程缺少有效周次或节次，或超出范围，请核对网页或改用文件导入")
 
+    private val legacySlotId = Regex("""td[1-7]([0-9]{1,2})""", RegexOption.IGNORE_CASE)
     private val webSection = Regex("""[\[［（(]\s*([0-9]+)(?:\s*[-至~～—–－]\s*([0-9]+))?\s*节\s*[\]］）)]""")
     private val webWeekRange = Regex("""\s*[\[［（(]?\s*第?\s*([0-9]+)(?:\s*[-至~～—–－]\s*([0-9]+))?\s*周?\s*[\]］）)]?\s*""")
     private val webWeekLabel = Regex("""^\s*周[次数]\s*[:：]?""")

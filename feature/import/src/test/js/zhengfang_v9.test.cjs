@@ -143,7 +143,7 @@ const taishanShort = { ...taishanReview, mobileReview: false,
 
 // 用合成字段还原旧页的跨节占位、五项详情和关闭的查询面板。
 function taishanLegacyFixture({ weekly = false, commonWeek = false, semesterChecked = false,
-    semesterDefault = false } = {}) {
+    semesterDefault = false, captionLabel = '' } = {}) {
     const grid = fixture({ legacy: true });
     const element = (tagName, value, attrs, options = {}) => node(tagName, value, {
         getAttribute: key => attrs[key] ?? null, ...options,
@@ -153,14 +153,15 @@ function taishanLegacyFixture({ weekly = false, commonWeek = false, semesterChec
         [5, 1], [5, 2], [5, 3], [5, 4, 2, 2], [7, 2], [7, 5], [9, 1, 2, 2], [9, 2], [9, 3, 2, 2]];
     const lesson = (day, start, span) => {
         const index = expected.length + 1;
-        const fields = [`合成课程${index}`, '合成班级隐私标记', '合成教室', '合成教师',
-            weekly || commonWeek || index === 1 ? '第 1 周' : '3-6周(双)'];
+        const [label, weeks] = weekly || commonWeek ? ['第 1 周', '1'] :
+            index > 1 ? ['3-6周(双)', '4,6'] : captionLabel ? ['1-5周(单)', '1,3,5'] : ['第 1 周', '1'];
+        const fields = [`合成课程${index}`, '合成班级隐私标记', '合成教室', '合成教师', label];
         const rows = fields.map(value => tr(node('TD', '', { children: [element('P', value, { class: 'weui-grid__label' })] })));
         const body = node('TBODY', '', { rows, children: rows });
         const detail = node('TABLE', '', { rows, tBodies: [body], children: [body] });
         const block = element('DIV', '', { class: 'lesson' }, { children: [detail] });
         blocks.push(block);
-        expected.push({ kcmc: fields[0], xqj: day, zcd: weekly || commonWeek || index === 1 ? '1' : '4,6',
+        expected.push({ kcmc: fields[0], xqj: day, zcd: weeks,
             jcs: Array.from({ length: span }, (_, offset) => start + offset).join(','), xm: fields[3], cdmc: fields[2] });
         return block;
     };
@@ -189,7 +190,8 @@ function taishanLegacyFixture({ weekly = false, commonWeek = false, semesterChec
         return tr(axis, ...slots);
     })];
     const body = node('TBODY', '', { id: 'table_tb', rows, children: rows });
-    const result = node('TABLE', '', { id: 'myTab', rows, tBodies: [body], children: [body] });
+    const caption = captionLabel ? node('CAPTION', captionLabel) : null;
+    const result = node('TABLE', '', { id: 'myTab', rows, caption, tBodies: [body], children: caption ? [caption, body] : [body] });
     const radios = ['1', '2'].map((value, index) => node('INPUT', '', { value,
         checked: index === Number(semesterChecked || semesterDefault), defaultChecked: index === Number(semesterDefault),
     }));
@@ -611,7 +613,7 @@ test('泰山旧版学期网格采集 18 个课段，候选学期必须走移动�
     assert.deepEqual(capture(grid, { ...taishanReview, sameOrigin: false }), { error: 'entry_mismatch' });
     assert.deepEqual(capture(grid, { ...taishanReview, protocol: 'http:' }), { error: 'entry_mismatch' });
     assert.deepEqual(capture(grid, { ...taishanReview, childFrame: true }), { error: 'entry_mismatch' });
-    assert.deepEqual(capture(grid, { ...taishanReview, pageOrigin: origin }), { error: 'schedule_pending' });
+    assert.deepEqual(capture(grid, { ...taishanReview, pageOrigin: origin }), { error: 'semester_unverified' });
     assert.deepEqual(capture(grid, { ...taishanReview, pathname: `/prefix${taishanReview.pathname}` }), { error: 'schedule_pending' });
     assert.equal(capture(fixture({ legacy: true, result: list() }), { ...taishanReview, pageOrigin: origin }).kind, 'zhengfang_v9');
 });
@@ -633,6 +635,41 @@ test('泰山旧版精确路由仍接受单独的严格正文，拒绝与专用�
     const lookup = grid.getElementById;
     grid.getElementById = id => id === 'table1' ? competingBody : lookup(id);
     assert.deepEqual(capture(grid, taishanReview), { error: 'unrecognized_page' });
+});
+
+test('通用旧版同源个人学期网格复用五行详情、跨节占位和移动复核', () => {
+    const options = { ...taishanReview, pageOrigin: origin, nonce: 'fixture-legacy-generic' };
+    const { grid, expected, blocks, result, xqm } = taishanLegacyFixture({ captionLabel: `${termOne} 个人学期课表` });
+    const detailRows = blocks[0].children[0].rows;
+    detailRows[1].hidden = true;
+    const receipt = capture(grid, options);
+    assert.equal(receipt.kind, 'zhengfang_v9_mobile_review');
+    assert.equal(receipt.contentTerm, termOne);
+    assert.deepEqual(JSON.parse(receipt.input), { kbList: expected });
+    assert.deepEqual(parseWithBundledZhengfang(receipt.input), expected.map(course => ({
+        name: course.kcmc, day: course.xqj, weeks: course.zcd.split(',').map(Number),
+        sections: course.jcs.split(',').map(Number), position: course.cdmc, teacher: course.xm,
+    })));
+    assert.doesNotMatch(JSON.stringify(receipt), /合成班级隐私标记/);
+    xqm.childNodes[0].data = '2';
+    assert.deepEqual(capture(grid, options), { error: 'semester_mismatch' });
+    xqm.childNodes[0].data = '';
+    assert.equal(capture(grid, options).contentTerm, termOne);
+    xqm.childNodes[0].data = '1';
+    assert.deepEqual(capture(grid, { ...options, sameOrigin: false }), { error: 'entry_mismatch' });
+    assert.deepEqual(capture(grid, { ...options, pathname: mobilePath }), { error: 'schedule_pending' });
+    assert.deepEqual(capture(grid, { ...options, pathname: '/jwglxt/kbcx/xskbcxMobile_cxQtkbView.html' }),
+        { error: 'other_schedule' });
+    assert.deepEqual(capture(taishanLegacyFixture().grid, options), { error: 'semester_unverified' });
+    assert.deepEqual(capture(taishanLegacyFixture({ captionLabel: `${termOne} 班级课表 全学期` }).grid, options),
+        { error: 'unrecognized_page' });
+    assert.deepEqual(capture(taishanLegacyFixture({ captionLabel: `${termOne} 个人学期课表`, weekly: true }).grid, options),
+        { error: 'week_scope_unverified' });
+    result.getAttribute = key => key === 'aria-rowcount' ? '12' : null;
+    assert.deepEqual(capture(grid, options), { error: 'incomplete_schedule' });
+    result.getAttribute = () => null;
+    detailRows[4].hidden = true;
+    assert.deepEqual(capture(grid, options), { error: 'incomplete_schedule' });
 });
 
 test('旧新版周视图拒绝，只有泰山精确新版学期网格显示课程明细提示', () => {
@@ -726,6 +763,40 @@ test('新版以正文中的学期和周次产生既有 ZF 解析器输入', () =
     assert.equal(reply.contentTerm, termOne);
     assert.deepEqual(parseWithBundledZhengfang(reply.input), [{ name: '示例甲', day: 1, weeks: [1, 3, 5, 7, 10], sections: [1, 2],
         position: '示例室', teacher: '示例师' }]);
+});
+
+test('新版多组 tbody 拒绝明示日期或周次范围冲突，逐课学期和节次仍须完整', () => {
+    const [title, header, first] = list({ span: '1-5周(单)' }).rows;
+    const second = tr(...['示例乙', '星期一', '2-6周(双)', '1-2节', termOne, '示例师乙', '示例室乙']
+        .map(label => node('TD', label)));
+    const caption = node('CAPTION', title.cells[0].textContent);
+    const head = node('THEAD', '', { rows: [header], children: [header] });
+    const bodies = [first, second].map(lesson => node('TBODY', '', { rows: [lesson], children: [lesson] }));
+    const result = node('TABLE', '', { caption, tHead: head, tBodies: bodies, rows: [header, first, second],
+        children: [caption, head, ...bodies] });
+    const document = fixture({ result });
+    const receipt = capture(document);
+    assert.equal(receipt.contentTerm, termOne);
+    assert.deepEqual(parseWithBundledZhengfang(receipt.input), [
+        { name: '示例甲', day: 1, weeks: [1, 3, 5], sections: [1, 2], position: '示例室', teacher: '示例师' },
+        { name: '示例乙', day: 1, weeks: [2, 4, 6], sections: [1, 2], position: '示例室乙', teacher: '示例师乙' },
+    ]);
+    const heading = caption.childNodes[0];
+    heading.data = '2026-2027学年第1学期 个人学期课表';
+    assert.equal(capture(document).input, receipt.input);
+    heading.data += ' 生成于 2026-09-14';
+    assert.equal(capture(document).input, receipt.input);
+    for (const range of ['2026-09-14 至 10-12', '2026年9月14日—10月12日',
+        '2026-09-14 至 2026-10-12', '2026年9月14日—2026年10月12日', '第3-7周', '第3周']) {
+        heading.data = `${termOne} 个人学期课表 全学期 ${range}`;
+        assert.deepEqual(capture(document), { error: 'week_scope_unverified' }, range);
+    }
+    heading.data = title.cells[0].textContent;
+    second.cells[4].childNodes[0].data = termTwo;
+    assert.deepEqual(capture(document), { error: 'semester_mismatch' });
+    second.cells[4].childNodes[0].data = termOne;
+    second.cells[2].hidden = true;
+    assert.deepEqual(capture(document), { error: 'incomplete_schedule' });
 });
 
 test('学期正文中被 CSS 隐藏的第二门课程拒绝整张表', () => {
@@ -993,6 +1064,29 @@ test('正方电脑版多格标题、图例、跨行节次和同格多课只生�
     }
 });
 
+test('电脑版行内教师标签的零 client 尺寸不等同于裁剪', () => {
+    const document = desktopReviewFixture();
+    const reference = capture(document, reviewOptions);
+    const grid = document.getElementById('kbgrid_table_0');
+    const slot = grid.rows.flatMap(row => row.cells).find(cell => cell.id === '2-1');
+    const [course] = slot.querySelectorAll('div.timetable_con');
+    const label = course.querySelectorAll('span[title]').find(field => field.getAttribute('title').trim() === '教师');
+    label.style = { display: 'inline', content: 'normal', overflowX: 'hidden', overflowY: 'hidden' };
+    label.clientWidth = 0;
+    label.clientHeight = 0;
+    assert.equal(capture(document, reviewOptions).input, reference.input);
+
+    const renderedRects = label.getClientRects;
+    label.getClientRects = () => [{ width: 0, height: 20 }];
+    assert.deepEqual(capture(document, reviewOptions), { error: 'incomplete_schedule' });
+    label.getClientRects = renderedRects;
+
+    const parent = label.parentElement;
+    parent.style = { display: 'block', overflowX: 'hidden' };
+    parent.clientWidth = 0;
+    assert.deepEqual(capture(document, reviewOptions), { error: 'incomplete_schedule' });
+});
+
 test('电脑版兼容仍会拒绝学期冲突、非个人、周视图、筛选、真实分页、隐藏课程和异常坐标', () => {
     const scenarios = [
         [{ selected: '2' }, 'semester_mismatch'],
@@ -1027,6 +1121,62 @@ test('电脑版兼容仍会拒绝学期冲突、非个人、周视图、筛选�
     assert.deepEqual(capture(document, { ...reviewOptions, sameOrigin: false }), { error: 'entry_mismatch' });
     assert.deepEqual(capture(document, { ...reviewOptions, desktopReview: false }), { error: 'incomplete_schedule' });
     assert.deepEqual(capture(document, { ...reviewOptions, pathname: mobilePath }), { error: 'not_applicable' });
+});
+
+test('泰山电脑版仅排除同组明确未激活的可见列表', () => {
+    const entry = { ...reviewOptions, pageOrigin: taishanReview.pageOrigin };
+    const paired = ({ gridClass = 'tab-pane fade active in', listClass = 'tab-pane fade', outside = false,
+        expanded = null, gridPressed = null, listPressed = null, duplicate = false,
+        document = desktopReviewFixture() } = {}) => {
+        const grid = document.getElementById('kbgrid_table_0');
+        const list = table(tr(node('TD', '仅备用表显示的合成内容')));
+        list.id = 'kblist_table';
+        const pane = (id, cls, children) => node('DIV', '', { id, children, getAttribute: key => key === 'class' ? cls : null });
+        const gridPane = pane('table1', gridClass, [grid]);
+        const listPane = pane('table2', listClass, outside ? [] : [list]);
+        pane('', 'tab-content', [gridPane, listPane]);
+        if (outside) node('DIV', '', { children: [list] });
+        const gridTab = node('BUTTON', '', { getAttribute: key => key === 'aria-pressed' ? gridPressed : null });
+        const listState = { 'aria-expanded': expanded, 'aria-pressed': listPressed };
+        const listTab = node('BUTTON', '', { getAttribute: key => listState[key] ?? null });
+        const lookup = document.getElementById;
+        document.getElementById = id => ({ table1: gridPane, table2: listPane, kblist_table: list })[id] ?? lookup(id);
+        const query = document.querySelectorAll.bind(document);
+        document.querySelectorAll = selector => {
+            if (selector === '#table1, #table2, #kbgrid_table_0, #kblist_table') {
+                return [gridPane, listPane, grid, list, ...(duplicate ? [node('DIV', '', { id: 'table2' })] : [])];
+            }
+            if (selector.includes('[data-target="#table1"]')) return [gridTab];
+            if (selector.includes('[data-target="#table2"]')) return [listTab];
+            return query(selector);
+        };
+        return document;
+    };
+
+    const reference = capture(desktopReviewFixture(), entry);
+    const ready = capture(paired(), entry);
+    assert.equal(ready.kind, 'zhengfang_v9_desktop_review');
+    assert.equal(ready.contentTerm, termOne);
+    assert.equal(ready.input, reference.input);
+    assert.equal(capture(paired({ gridPressed: 'true', listPressed: 'false' }), entry).input, reference.input);
+
+    for (const layout of [{ listClass: 'tab-pane fade active' },
+        { gridClass: 'tab-pane fade', listClass: 'tab-pane active' }, { outside: true },
+        { expanded: 'true' }, { duplicate: true }, { listClass: 'tab-pane show' },
+        { listPressed: 'true' }, { gridPressed: 'false' }]) {
+        assert.deepEqual(capture(paired(layout), entry), { error: 'desktop_unverified' }, JSON.stringify(layout));
+    }
+    assert.deepEqual(capture(paired(), reviewOptions), { error: 'desktop_unverified' });
+    assert.deepEqual(capture(paired(), { ...entry, pathname: pcPath }), { error: 'desktop_unverified' });
+    const strict = desktop(`${termOne} 个人课表 全学期`, termOne, '1', { inline: true });
+    assert.deepEqual(capture(paired({ document: strict }), entry), { error: 'desktop_unverified' });
+
+    for (const [grid, error] of [[{ emptyStudent: true }, 'unrecognized_page'], [{ weekly: true }, 'week_scope_unverified'],
+        [{ selected: '2' }, 'semester_mismatch'], [{ filter: true }, 'course_filter_active'],
+        [{ pager: 'near' }, 'incomplete_schedule'], [{ hideCourse: true }, 'incomplete_schedule'],
+        [{ wrongSlot: true }, 'incomplete_schedule']]) {
+        assert.deepEqual(capture(paired({ document: desktopReviewFixture(grid) }), entry), { error }, JSON.stringify(grid));
+    }
 });
 
 test('脱敏存档布局保留十九个排课块、同名记录和节次偏移，只排除无时间坐标的其它课程', () => {
@@ -1149,6 +1299,74 @@ test('DOM 或结构化结果标明分页、省略或缺项时不交付任何候�
     }
 });
 
+test('三种布局均区分旁栏分页与指向当前课表的分页', () => {
+    const options = { ...taishanReview, pageOrigin: origin };
+    const layouts = [
+        [fixture({ result: list() }), {}, 'zhengfang_v9'],
+        [taishanLegacyFixture({ captionLabel: `${termOne} 个人学期课表` }).grid, options, 'zhengfang_v9_mobile_review'],
+        [desktop(`${termOne} 个人课表 全学期`, termOne, '1', { inline: true }), reviewOptions, 'zhengfang_v9_desktop_review'],
+    ];
+    for (const [document, entry, kind] of layouts) {
+        const sidebar = node('ASIDE');
+        let href = '/fixture-other?page=2';
+        const next = node('A', '下一页', {
+            getAttribute: key => ({ rel: 'next', href })[key] ?? null,
+            matches: { 'aside, [role="complementary"]': sidebar },
+        });
+        const lookup = document.querySelectorAll.bind(document);
+        document.querySelectorAll = selector => selector.includes('[rel="next"]') ? [next] : lookup(selector);
+        assert.equal(capture(document, entry).kind, kind);
+        href = '?page=2';
+        assert.deepEqual(capture(document, entry), { error: 'incomplete_schedule' });
+        next.hidden = true;
+        assert.deepEqual(capture(document, entry), { error: 'incomplete_schedule' });
+    }
+});
+
+test('手机版旁栏分页和搜索按与课表结果的关联判定', async (suite) => {
+    const old = taishanLegacyFixture({ captionLabel: `${termOne} 个人学期课表` });
+    const modern = fixture({ result: list() });
+    const strict = fixture({ result: list(), legacy: true });
+    const oldEntry = { ...taishanReview, pageOrigin: origin };
+    const layouts = [
+        ['新版 MAIN 面板', modern, modern.getElementById('coursesTable'), {}, 'zhengfang_v9'],
+        ['旧版 #myTab 网格', old.grid, old.result, oldEntry, 'zhengfang_v9_mobile_review'],
+        ['严格旧版 #table1 正文', strict, strict.getElementById('table1'), oldEntry, 'zhengfang_v9'],
+    ];
+    for (const [label, document, root, entry, kind] of layouts) await suite.test(label, () => {
+        const wrap = root.parentElement || node('MAIN', '', { children: [root] });
+        wrap.id = 'fixture-result';
+        const sidebarTarget = node('DIV', '', { id: 'announcements' });
+        const aside = node('ASIDE');
+        const insideSidebar = { 'aside, [role="complementary"]': aside };
+        const lookup = document.getElementById;
+        document.getElementById = key => key === wrap.id ? wrap : key === sidebarTarget.id ? sidebarTarget : lookup(key);
+        const searchAttrs = { type: 'search', 'aria-controls': sidebarTarget.id };
+        const search = node('INPUT', '', { getAttribute: key => searchAttrs[key] ?? null, matches: { ...insideSidebar } });
+        search.matches['[aria-controls]'] = search;
+        const pageAttrs = { 'aria-controls': sidebarTarget.id };
+        const button = node('BUTTON', '下一页', { getAttribute: key => pageAttrs[key] ?? null });
+        const pager = node('NAV', '', { matches: insideSidebar, children: [button], select: { '[aria-controls]': [button] } });
+        const query = document.querySelectorAll.bind(document);
+        document.querySelectorAll = selector => selector.includes('.pagination') ? [pager] :
+            selector.includes('input[type="search"]') ? [search] : query(selector);
+        const independent = capture(document, entry);
+        assert.equal(independent.kind, kind, JSON.stringify(independent));
+
+        pageAttrs['aria-controls'] = `${sidebarTarget.id} ${wrap.id}`;
+        assert.deepEqual(capture(document, entry), { error: 'incomplete_schedule' });
+        pageAttrs['aria-controls'] = sidebarTarget.id;
+        searchAttrs['aria-controls'] = wrap.id;
+        assert.deepEqual(capture(document, entry), { error: 'course_filter_active' });
+        searchAttrs['aria-controls'] = sidebarTarget.id;
+        searchAttrs.name = 'kcmc';
+        assert.deepEqual(capture(document, entry), { error: 'course_filter_active' });
+        delete searchAttrs.name;
+        assert.deepEqual(capture(document, { ...entry, search: '?kcmc=' }), { error: 'course_filter_active' });
+        assert.equal(capture(document, entry).kind, kind);
+    });
+});
+
 /** 合成 DTO 只验证随包投影合同。泰山登录后的响应尚无可核对的样本。 */
 test('新版结构化正文要求个人范围、独立响应学期和逐课时段，未知字段不进入回执', () => {
     const lesson = { kcmc: '示例甲', xm: '示例师', cdmc: '示例室', xqj: '5', zcd: '2-6周(双)', jcs: '3-4',
@@ -1163,6 +1381,7 @@ test('新版结构化正文要求个人范围、独立响应学期和逐课时�
     assert.equal(capture(fixture({ dto: { ...dto, kbList: [] } })).error, 'no_courses');
     assert.equal(capture(fixture({ dto: { ...dto, xqm: '12' } })).error, 'semester_mismatch');
     assert.equal(capture(fixture({ dto: { ...dto, xqm: undefined } })).error, 'semester_unverified');
+    assert.equal(capture(fixture({ dto: { ...dto, kbList: [{ ...lesson, zcd: '' }] } })).error, 'unrecognized_page');
     assert.equal(capture(fixture({ dto: { ...dto, kbList: [{ ...lesson, xnm: '2026', xqm: '12' }] } })).error,
         'semester_mismatch');
     const multibyte = { ...dto, kbList: [{ ...lesson, kcmc: '课'.repeat(120) }] };

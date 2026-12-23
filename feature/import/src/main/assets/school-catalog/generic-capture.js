@@ -1,5 +1,5 @@
 // 通用入口只读取用户已打开的课表，保留内置解析器需要的表格结构和标识。
-(function () {
+(function (observe, onFrameLimit) {
   try {
     const tables = [];
     const inert = document.createElement('template').content.ownerDocument;
@@ -28,7 +28,11 @@
       for (let part = node; part; part = part.parentElement) {
         if (!visible(part, view.getComputedStyle(part), !frame || part === node)) return false;
       }
-      return node.getClientRects().length !== 0;
+      const rects = node.getClientRects();
+      // 框架至少要有一个能绘制内容的盒子。屏幕之外的正面积内容仍可滚动查看。
+      if (!frame) return rects.length !== 0;
+      return node.clientWidth > 0 && node.clientHeight > 0 &&
+        Array.from(rects).some(rect => rect.width > 0 && rect.height > 0);
     }
 
     function charge(length) {
@@ -81,6 +85,7 @@
 
     function collect(doc, depth) {
       if (!doc?.body || !doc.defaultView || depth > 2) return;
+      const projected = observe ? [] : null;
       for (const table of doc.querySelectorAll('table')) {
         if (table.parentElement?.closest('table') || !visiblePath(table)) continue;
         const copy = project(table, doc.defaultView, 0);
@@ -89,10 +94,23 @@
         size += html.length;
         if (size > maxChars || tables.length >= 24) throw new Error('oversized');
         tables.push(html);
+        projected?.push(copy);
       }
-      const frames = [...doc.querySelectorAll('iframe,frame')].slice(0, 8);
-      for (const frame of frames) {
-        if (visiblePath(frame)) collect(frame.contentDocument, depth + 1);
+      // 指纹只观察本次已接纳的投影，并与课表正文共用同一条框架可见性路径。
+      observe?.(doc, projected);
+      if (depth === 2 && !onFrameLimit) return;
+      let frameCount = 0;
+      for (const frame of doc.querySelectorAll('iframe,frame')) {
+        if (!visiblePath(frame)) continue;
+        const child = frame.contentDocument;
+        if (!child) continue;
+        // 上限之外只判断框架是否可访问，不读取其课表或页面信息。
+        if (depth === 2 || frameCount === 8) {
+          onFrameLimit?.();
+          break;
+        }
+        collect(child, depth + 1);
+        frameCount++;
       }
     }
     collect(document, 0);
@@ -100,4 +118,4 @@
   } catch (_) {
     return '';
   }
-})();
+})
