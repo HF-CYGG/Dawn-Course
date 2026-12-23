@@ -1,6 +1,7 @@
 package com.dawncourse.app
 
 import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExperimentalAnimationApi
@@ -32,6 +33,7 @@ import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
+import androidx.navigation.compose.DefaultNavTransitions
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -66,6 +68,12 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
         LocalSyncBackupEdgeTracker provides trackSyncBackupOverlay,
         LocalSyncBackupRootActive provides syncBackupRootActive,
     ) {
+        val pagePopExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
+            when (resolvePagePopTransitionType(initialState.destination.route, targetState.destination.route)) {
+                DawnPageTransitionType.SPATIAL_PUSH -> DawnMotionTokens.pagePushPopExit(reducedMotion, direction)
+                DawnPageTransitionType.MODAL_RISE -> DawnMotionTokens.pageModalPopExit(reducedMotion)
+            }
+        }
         NavHost(
             navController = navController,
             startDestination = "timetable",
@@ -120,9 +128,26 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
                     return@popExit if (reducedMotion) fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS)) else
                         slideOutHorizontally(syncDrawerSpec()) { it * direction.logicalSign }
                 }
-                when (resolvePageTransitionType(initialState.destination.route)) {
-                    DawnPageTransitionType.SPATIAL_PUSH -> DawnMotionTokens.pagePushPopExit(reducedMotion, direction)
-                    DawnPageTransitionType.MODAL_RISE -> DawnMotionTokens.pageModalPopExit(reducedMotion)
+                pagePopExit()
+            },
+            // 课表返回边复用普通返回规格，其他边继续采用系统手势的默认过渡。
+            predictivePopEnterTransition = { swipeEdge ->
+                if (targetState.destination.route == "timetable") {
+                    resolvePagePopEnterTransition(
+                        initialState.destination.route,
+                        targetState.destination.route,
+                        reducedMotion,
+                        direction,
+                    )
+                } else {
+                    DefaultNavTransitions.predictivePopEnterTransition.invoke(this, swipeEdge)
+                }
+            },
+            predictivePopExitTransition = { swipeEdge ->
+                if (targetState.destination.route == "timetable") {
+                    pagePopExit()
+                } else {
+                    DefaultNavTransitions.predictivePopExitTransition.invoke(this, swipeEdge)
                 }
             },
             builder = builder,
@@ -130,7 +155,11 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
     }
 }
 
-/** 按实际返回边选择底页入场，其他页面的几何与遮罩沿用离场页的动效类型。 */
+/** 主课表使用横向返回规格，其余返回边沿用离场页的动效类型。 */
+internal fun resolvePagePopTransitionType(fromRoute: String?, toRoute: String?): DawnPageTransitionType =
+    if (toRoute == "timetable") DawnPageTransitionType.SPATIAL_PUSH else resolvePageTransitionType(fromRoute)
+
+/** 按实际返回边选择底页入场，几何和遮罩使用同一规格。 */
 @OptIn(ExperimentalAnimationApi::class)
 internal fun resolvePagePopEnterTransition(
     fromRoute: String?,
@@ -141,7 +170,7 @@ internal fun resolvePagePopEnterTransition(
     // 仅从设置根页回主课表时让壁纸和网格原位呈现，由设置页的退场逐步露出。
     if (fromRoute == "settings" && toRoute == "timetable") return EnterTransition.None
 
-    val type = resolvePageTransitionType(fromRoute)
+    val type = resolvePagePopTransitionType(fromRoute, toRoute)
     val geometry = when (type) {
         DawnPageTransitionType.SPATIAL_PUSH -> DawnMotionTokens.pagePushPopEnter(reducedMotion, direction)
         DawnPageTransitionType.MODAL_RISE -> DawnMotionTokens.pageModalPopEnter(reducedMotion)

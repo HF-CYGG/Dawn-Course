@@ -16,11 +16,14 @@ import org.junit.Test
 class DawnNavigationMotionContractTest {
     @Test
     fun settingsRootReturnRevealsTimetableInPlace() {
-        for (reducedMotion in listOf(false, true)) {
-            assertEquals(
-                EnterTransition.None,
-                resolvePagePopEnterTransition("settings", "timetable", reducedMotion, LayoutDirection.Ltr),
-            )
+        assertEquals(SPATIAL_PUSH, resolvePagePopTransitionType("settings", "timetable"))
+        for (direction in LayoutDirection.entries) {
+            for (reducedMotion in listOf(false, true)) {
+                assertEquals(
+                    EnterTransition.None,
+                    resolvePagePopEnterTransition("settings", "timetable", reducedMotion, direction),
+                )
+            }
         }
     }
 
@@ -45,14 +48,26 @@ class DawnNavigationMotionContractTest {
     }
 
     @Test
-    fun successiveReturnsUseTheVeilOfEachAnimatedOutgoingPage() {
-        val importType = resolvePageTransitionType("profile_import?targetProfileId=12")
-        val profileType = resolvePageTransitionType("profile_manager")
+    fun modalReturnUsesHorizontalMotionOnlyWhenTheAnimatedTargetIsTimetable() {
+        val profileImport = "profile_import?targetProfileId={targetProfileId}"
+        val modalRoutes = listOf(
+            "import?targetProfileId={targetProfileId}",
+            "course_editor?courseId={courseId}&slotDay={slotDay}&slotWeek={slotWeek}&slotSection={slotSection}",
+            profileImport,
+        )
+        for (route in modalRoutes) {
+            val returnType = resolvePagePopTransitionType(route, "timetable")
+            assertEquals(route, SPATIAL_PUSH, returnType)
+            assertEquals(route, LivePageVeil(0.28f, 280), livePageVeil(returnType, popping = true))
+        }
 
-        assertEquals(LivePageVeil(0.34f, 260), livePageVeil(importType, popping = true))
-        assertEquals(LivePageVeil(0.28f, 280), livePageVeil(profileType, popping = true))
-        assertEquals(LivePageVeil(0.34f, 300), livePageVeil(importType, popping = false))
-        assertEquals(LivePageVeil(0.28f, 280), livePageVeil(profileType, popping = false))
+        val importToProfiles = resolvePagePopTransitionType(profileImport, "profile_manager")
+        val profilesToTimetable = resolvePagePopTransitionType("profile_manager", "timetable")
+        assertEquals(MODAL_RISE, importToProfiles)
+        assertEquals(LivePageVeil(0.34f, 260), livePageVeil(importToProfiles, popping = true))
+        assertEquals(LivePageVeil(0.28f, 280), livePageVeil(profilesToTimetable, popping = true))
+        assertEquals(LivePageVeil(0.34f, 300), livePageVeil(resolvePageTransitionType(profileImport), popping = false))
+        assertEquals(LivePageVeil(0.28f, 280), livePageVeil(resolvePageTransitionType("profile_manager"), popping = false))
     }
 
     @Test
