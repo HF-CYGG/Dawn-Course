@@ -129,6 +129,7 @@ jobs:
           DAWN_KEYSTORE_PASSWORD: ${{ secrets.DAWN_KEYSTORE_PASSWORD }}
           DAWN_KEY_ALIAS: ${{ secrets.DAWN_KEY_ALIAS }}
           DAWN_KEY_PASSWORD: ${{ secrets.DAWN_KEY_PASSWORD }}
+          STATIC_ADAPTERS_PUBLIC_KEY: ${{ vars.STATIC_ADAPTERS_PUBLIC_KEY }}
         run: |
           KEYSTORE_TMP="$(mktemp /tmp/dawn-release-keystore.XXXXXX.jks)"
           trap 'rm -f "$KEYSTORE_TMP"' EXIT

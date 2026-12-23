@@ -11,9 +11,13 @@ import com.dawncourse.core.domain.model.SchoolCatalogStatus
 import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.core.domain.model.ScriptSchoolContext
 import com.google.gson.JsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.net.URI
 
-internal const val STATIC_ADAPTERS_MANIFEST = "scripts-v1.json"
+/** 教务脚本使用独立的固定发布来源，候选 APK 镜像不参与选址。 */
+internal val staticAdaptersRoot = "https://raw.githubusercontent.com/HF-CYGG/Dawn-Course-Adapters/refs/heads/main/".toHttpUrl()
+internal const val STATIC_ADAPTERS_MANIFEST = "index/school_index.sig.json"
+private const val STATIC_ADAPTERS_DIRECTORY = "index/school_index.json"
 private const val MAX_SOURCE_BYTES = 256 * 1024
 private const val TAISHAN_ADAPTER = "tskjxy-web"
 private const val TAISHAN_SCHOOL = "taishan-university-of-science-and-technology"
@@ -23,7 +27,8 @@ private val activeStatuses = setOf(SchoolCatalogStatus.TRIAL, SchoolCatalogStatu
 internal data class StaticAdapterManifest(
     val window: StaticManifestWindow,
     val payload: ByteArray,
-    val directory: StaticAndroidObject,
+    val directory: StaticAdapterObject,
+    val isLegacy: Boolean,
 ) {
     fun identifies(other: StaticAdapterManifest): Boolean = payload.contentEquals(other.payload)
 }
@@ -33,34 +38,48 @@ internal class StaticAdapterManifestCodec(spki: String) {
     private val signature = StaticManifestSignature(spki)
     val enabled: Boolean get() = signature.enabled
 
-    fun decode(envelope: ByteArray): StaticAdapterManifest {
+    fun decode(envelope: ByteArray): StaticAdapterManifest = decodeStored(envelope).also { require(!it.isLegacy) }
+
+    /** 旧格式只在恢复已落盘的签名高水位时被接受。 */
+    fun decodeStored(envelope: ByteArray): StaticAdapterManifest {
         val payload = signature.verify(envelope)
         val root = readCatalogObject(payload, STATIC_MANIFEST_LIMIT, manifestIntegers)
         require(root.keySet() == setOf("schemaVersion", "channel", "revision", "issuedAt", "expiresAt", "resources"))
-        require(root.staticInteger("schemaVersion") == 1L && root.staticString("channel") == "school-adapters")
+        val version = root.staticInteger("schemaVersion")
+        require(version in 1L..2L && root.staticString("channel") == "school-adapters")
         val resources = root.getAsJsonObject("resources")
         require(resources.keySet() == setOf("directory"))
-        return StaticAdapterManifest(root.staticManifestWindow(), payload, resources.getAsJsonObject("directory").staticObject())
+        val descriptor = resources.getAsJsonObject("directory")
+        require(descriptor.keySet() == setOf("path", "size", "sha256"))
+        val directory = if (version == 1L) {
+            descriptor.staticObject().let { StaticAdapterObject(it.path, it) }
+        } else {
+            require(descriptor.staticString("path") == STATIC_ADAPTERS_DIRECTORY)
+            descriptor.adapterObject(STATIC_RESOURCE_LIMIT)
+        }
+        return StaticAdapterManifest(root.staticManifestWindow(), payload, directory, isLegacy = version == 1L)
     }
+}
+
+/** 脚本通道单独约束可请求路径，复用静态对象的长度与摘要校验。 */
+internal data class StaticAdapterObject(val path: String, val integrity: StaticAndroidObject)
+
+private fun JsonObject.adapterObject(limit: Int): StaticAdapterObject {
+    val size = staticInteger("size").also { require(it in 1..limit.toLong()) }
+    val hash = staticString("sha256").also { require(adapterSha256.matches(it)) }
+    return StaticAdapterObject(staticString("path"), StaticAndroidObject(size.toInt(), hash))
 }
 
 /** 静态目录行和脚本对象一对一绑定，实际脚本在采集后按需验证。 */
 internal data class StaticAdapterEntry(
     val adapter: SchoolCatalogAdapter,
     val reference: SchoolCatalogParserRef,
-    val descriptor: StaticAndroidObject,
+    val descriptor: StaticAdapterObject,
 ) {
     fun decodeParser(bytes: ByteArray): SchoolCatalogStaticParser {
-        descriptor.verify(bytes)
-        val root = readCatalogObject(bytes, descriptor.size, scriptIntegers)
-        require(root.keySet() == scriptFields)
-        require(root.staticInteger("schemaVersion") == 1L && root.staticInteger("parserApiVersion") == 1L &&
-            root.staticInteger("runnerContractVersion") == 1L)
-        require(root.staticString("adapterId") == adapter.id && root.staticString("schoolId") == adapter.schoolId &&
-            root.staticString("provider") == adapter.provider && root.staticString("captureKind") == reference.captureKind.wire)
-        val source = root.staticString("source")
-        require(source.isNotBlank() && '\u0000' !in source && '\uFEFF' !in source &&
-            Charsets.UTF_8.newEncoder().canEncode(source) && source.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES)
+        descriptor.integrity.verify(bytes)
+        val source = bytes.decodeToString(throwOnInvalidSequence = true)
+        require(source.isNotBlank() && '\u0000' !in source && '\uFEFF' !in source)
         return SchoolCatalogStaticParser(reference, source)
     }
 }
@@ -73,7 +92,8 @@ internal data class StaticAdapterRelease(
 )
 
 internal fun decodeStaticAdapterRelease(manifest: StaticAdapterManifest, bytes: ByteArray): StaticAdapterRelease {
-    manifest.directory.verify(bytes)
+    require(!manifest.isLegacy)
+    manifest.directory.integrity.verify(bytes)
     val root = readCatalogObject(bytes, STATIC_RESOURCE_LIMIT, directoryIntegers)
     require(root.keySet() == setOf("version", "revision", "schools", "adapters", "parserObjects"))
     require(root.getAsJsonArray("schools").all { it.asJsonObject.keySet() == setOf("id", "name", "aliases") })
@@ -91,10 +111,9 @@ internal fun decodeStaticAdapterRelease(manifest: StaticAdapterManifest, bytes: 
         require(adapter.mode == SchoolCatalogMode.WEB && adapter.status in activeStatuses && adapter.provider == kind.provider)
         require(kind != SchoolCatalogCaptureKind.ZHENGFANG_V9 ||
             (adapter.id == TAISHAN_ADAPTER && adapter.schoolId == TAISHAN_SCHOOL))
-        val descriptor = JsonObject().apply {
-            for (key in listOf("path", "size", "sha256")) add(key, row.get(key))
-        }.staticObject()
-        StaticAdapterEntry(adapter, SchoolCatalogParserRef(directory.revision, descriptor.sha256, kind), descriptor)
+        val descriptor = row.adapterObject(MAX_SOURCE_BYTES)
+        require(parserPath.matches(descriptor.path))
+        StaticAdapterEntry(adapter, SchoolCatalogParserRef(directory.revision, descriptor.integrity.sha256, kind), descriptor)
     }.associateBy { it.adapter.id }
     require(entries.size == adapters.size)
     return StaticAdapterRelease(manifest, directory, entries)
@@ -160,8 +179,8 @@ private fun StaticAdapterEntry.newAdapter(bundled: SchoolCatalogSnapshot): Schoo
 
 private val manifestIntegers = setOf("schemaVersion", "revision", "issuedAt", "expiresAt", "size")
 private val directoryIntegers = setOf("version", "revision", "size")
-private val scriptIntegers = setOf("schemaVersion", "parserApiVersion", "runnerContractVersion")
-private val scriptFields = scriptIntegers + setOf("adapterId", "schoolId", "provider", "captureKind", "source")
+private val adapterSha256 = Regex("[0-9a-f]{64}")
+private val parserPath = Regex("resources/[A-Za-z0-9][A-Za-z0-9_-]{0,79}/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.js")
 private val adapterFields = setOf(
     "id", "schoolId", "name", "studentType", "campus", "provider", "loginUrl", "loginOrigins", "captureOrigins",
     "capturePathPrefixes", "mode", "status", "evidenceUrl", "entryCheckedOn", "parserCheckedOn", "parserScope",

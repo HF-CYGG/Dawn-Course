@@ -49,16 +49,15 @@ class SchoolCatalogRepositoryImpl @Inject constructor(
     private val scriptReader by lazy {
         val scriptKey = BuildConfig.STATIC_ADAPTERS_PUBLIC_KEY.trim()
             .takeUnless { it == BuildConfig.STATIC_ANDROID_MANIFEST_PUBLIC_KEY.trim() }.orEmpty()
-        val roots = staticMirrorRoots(BuildConfig.STATIC_ANDROID_MIRROR_ROOTS)
         StaticAdapterScriptReader(
             codec = StaticAdapterManifestCodec(scriptKey),
-            roots = roots,
+            // 沿用原证明及中断证据文件，迁移后仍需遵守旧签名高水位。
             proofStore = StaticAndroidReleaseStore(context.noBackupFilesDir.resolve("static-adapters-v1.proof"), ::syncAdapterDirectory),
             directoryStore = StaticAndroidReleaseStore(context.noBackupFilesDir.resolve("static-adapters-v1.bundle"), ::syncAdapterDirectory),
             refreshGuard = StaticAdapterRefreshGuard(
-                context.noBackupFilesDir.resolve("static-adapters-v1.refresh"), roots.size, ::syncAdapterDirectory,
+                context.noBackupFilesDir.resolve("static-adapters-v1.refresh"), ::syncAdapterDirectory,
             ),
-            parserCache = context.cacheDir.resolve("static-adapter-parsers-v1"),
+            parserCache = context.cacheDir.resolve("static-adapter-parsers-v2"),
             fetch = StaticAndroidTransport()::get,
         )
     }
