@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.Key
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.SchoolCatalogAdapter
 import com.dawncourse.feature.import_module.catalog.PilotCapturePolicy
@@ -438,6 +441,18 @@ private fun SchoolDirectoryList(
             }
         }
     }
+    val stopBottomFling = remember(schoolListState) {
+        object : NestedScrollConnection {
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                // 展开态的抽屉会带着收到的余速回弹。只截住列表触底后的向上余速。
+                return if (!schoolListState.canScrollForward && available.y < 0f) {
+                    Velocity(x = 0f, y = available.y)
+                } else {
+                    Velocity.Zero
+                }
+            }
+        }
+    }
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextField(
             value = query,
@@ -498,6 +513,7 @@ private fun SchoolDirectoryList(
             Row(Modifier.fillMaxSize()) {
                 LazyColumn(
                     Modifier.weight(1f).fillMaxHeight()
+                        .nestedScroll(stopBottomFling)
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
                             drawContent()
@@ -505,9 +521,12 @@ private fun SchoolDirectoryList(
                                 brush = Brush.verticalGradient(0f to Color.White, 0.86f to Color.White, 1f to Color.Transparent),
                                 blendMode = BlendMode.DstIn,
                             )
-                        }, state = schoolListState,
+                        },
+                    state = schoolListState,
                     contentPadding = PaddingValues(start = 14.dp, end = 4.dp, bottom = 88.dp),
                     userScrollEnabled = active,
+                    // 边缘拉伸会使渐隐遮罩内的学校行在触底时变形回弹。
+                    overscrollEffect = null,
                 ) {
                     if (statusLabel != null) item(key = "directoryStatus") { DirectoryStatus(statusLabel) }
                     if (recent != null) {
