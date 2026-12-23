@@ -11,6 +11,7 @@ import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.DesiredTrigger
 import com.dawncourse.core.domain.model.TriggerUriCodec
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.repository.CourseCalendarRepository
 import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
@@ -154,9 +155,11 @@ class DailySchedulerWorker @AssistedInject constructor(
             markerPending = replayClaim.isPending,
         )
         var triggerReconciled = false
+        var followedClockReconciled = !forceReplay
         var ownershipChanges: MuteScheduleChanges? = null
         var muteSessionRecords: Set<MuteSessionRecord>? = null
         val reconcile: suspend (ActiveTimetableContext?) -> SchedulingSnapshot = { active ->
+            val followedOwner = followedCourseNotification.ownerForScheduleSnapshot()
             val snapshot = readSchedule(active)
             val profileId = snapshot.profileId
             val desired = try {
@@ -212,7 +215,13 @@ class DailySchedulerWorker @AssistedInject constructor(
             // 保留普通提醒对账的优先顺序，并在活动课表门内核实关注的真实课次。
             try {
                 if (active?.semester != null || timetableProfileRepository.get().getActiveContext() == active) {
-                    followedCourseNotification.reconcile(active?.profile?.uuid, snapshot.occurrences, snapshot.now)
+                    val followedResult = followedCourseNotification.reconcile(
+                        active?.profile?.uuid, snapshot.semester?.id, snapshot.occurrences, snapshot.now,
+                        snapshot.calendar, snapshot.deviceZone, snapshot.settings.sectionTimes,
+                        followedOwner, forceReplay,
+                    )
+                    followedClockReconciled = !forceReplay || followedResult == FollowedReconcileResult.DONE
+                    if (!followedClockReconciled) shouldRetry = true
                 } else {
                     // 空学期分支没有选择门，先确认读取期间未切表。
                     shouldRetry = true
@@ -279,7 +288,8 @@ class DailySchedulerWorker @AssistedInject constructor(
         if (!acknowledgeSystemScheduleReplay(
                 journal = replayJournal,
                 claim = replayClaim,
-                triggerReconciled = triggerReconciled,
+                // 等系统卡片显现时保留这一代。由普通 Worker 接管的时钟重放也能在下轮继续。
+                triggerReconciled = triggerReconciled && followedClockReconciled,
             )
         ) {
             // 清理失败只会造成下一次幂等重放；当前 Worker 仍请求 retry，避免把责任静默遗留。
@@ -333,6 +343,8 @@ class DailySchedulerWorker @AssistedInject constructor(
             profileId = active?.profile?.id,
             semester = semester,
             occurrences = occurrences,
+            calendar = calendar,
+            deviceZone = deviceZone,
         )
     }
 
@@ -357,5 +369,7 @@ class DailySchedulerWorker @AssistedInject constructor(
         val profileId: Long?,
         val semester: Semester?,
         val occurrences: List<CourseOccurrence>,
+        val calendar: CourseCalendarPolicy?,
+        val deviceZone: ZoneId,
     )
 }

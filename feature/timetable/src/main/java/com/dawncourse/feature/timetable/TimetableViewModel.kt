@@ -197,7 +197,7 @@ class TimetableViewModel @Inject constructor(
 
     internal fun discardDeleteUndo(batch: TimetableDeleteUndo.Batch) = deleteUndo.discard(batch)
 
-    /** 仅接受用户当前关注请求，且在活动课表范围重新读取正在发生的课次。 */
+    /** 仅接受用户当前关注请求，且在活动课表门内重新读取临上课或进行中的真实课次与作息。 */
     fun followCourse(occurrence: CourseOccurrence) {
         viewModelScope.launch {
             val followed = runSuspendCatching {
@@ -206,10 +206,13 @@ class TimetableViewModel @Inject constructor(
                     if (active.profile.uuid != selected.uuid) return@executeIfActive false
                     val date = occurrence.actualDate
                     val times = settingsRepository.settings.first().sectionTimes
+                    val deviceZone = ZoneId.systemDefault()
+                    val semesterId = occurrence.course.semesterId
+                    val policy = calendarRepository.observePolicy(semesterId).first()
                     val current = calendarRepository.readOccurrences(
-                        occurrence.course.semesterId, date, date, ZoneId.systemDefault(), times,
-                    ).getOrThrow().firstOrNull { it.id == occurrence.id }
-                    current != null && followedCourseNotification.post(active.profile.uuid, current)
+                        semesterId, date, date, deviceZone, times,
+                    ).getOrThrow().singleOrNull { it.id == occurrence.id }
+                    current != null && followedCourseNotification.post(active.profile.uuid, current, policy, deviceZone, times)
                 } == true
             }.getOrDefault(false)
             showNotice(if (followed) TimetableNotice.FOLLOWED else TimetableNotice.FOLLOW_FAILED)

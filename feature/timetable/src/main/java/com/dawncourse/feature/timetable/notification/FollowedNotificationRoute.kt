@@ -1,5 +1,9 @@
 package com.dawncourse.feature.timetable.notification
 
+import java.time.Duration
+import java.time.Instant
+import java.util.Locale
+
 /** 诊断测试请求的协议。真实关注与旧测试入口按设备能力自动决定。 */
 enum class FollowedTestMode {
     /** 沿用正式关注的能力决策。 */
@@ -33,12 +37,18 @@ internal data class FollowedNotificationForm(val android: Boolean, val xiaomi: X
     }
 }
 
-/** 无色结构优先，仅基础 API 36 在结构检查失败后可尝试着色，并以系统复检为准。 */
-internal inline fun validatesAndroidPromotion(
-    isBaseAndroid16: Boolean,
-    uncoloredPromotable: Boolean,
-    validateColorized: () -> Boolean,
-): Boolean = uncoloredPromotable || (isBaseAndroid16 && validateColorized())
+/** 在同一候选上先写入请求并执行平台检查，失败才撤销请求。 */
+internal inline fun validatePromotionCandidate(
+    planned: Boolean,
+    setRequest: (Boolean) -> Unit,
+    checkPlatform: () -> Boolean,
+): Boolean {
+    if (!planned) return false
+    setRequest(true)
+    if (checkPlatform()) return true
+    setRequest(false)
+    return false
+}
 
 /** 应用身份取自本 APK 和显式授权配置，两者必须完全匹配。 */
 internal data class XiaomiFocusIdentity(
@@ -90,6 +100,52 @@ internal data class FollowedNotificationCapabilities(
     )
 }
 
+/** 摘要按 Unicode 码点裁剪，避免截断补充平面的字符。 */
+internal fun String.limitCodePoints(max: Int): String =
+    take(offsetByCodePoints(0, codePointCount(0, length).coerceAtMost(max)))
+
+/** 倒计时独占 Android 摘要，结束阶段显式保留图标。 */
+internal val FollowedCourseStage.usesCountdown: Boolean get() = this == FollowedCourseStage.ENDING
+
+internal fun FollowedCourseStage.shortCriticalText(start: String, anchor: String, change: String): String? =
+    when (this) {
+        FollowedCourseStage.UPCOMING -> start.limitCodePoints(7)
+        FollowedCourseStage.CHANGED_SOON -> change.limitCodePoints(4)
+        FollowedCourseStage.ENDED -> ""
+        FollowedCourseStage.ENDING, FollowedCourseStage.CHANGED_LATER -> null
+        else -> anchor.limitCodePoints(7)
+    }
+
+/** 教室数字后缀前的楼栋代码优先，例如 J2-304 显示 J2。 */
+internal fun classroomShortCode(location: String): String =
+    location.trim().substringBefore('-').substringBefore('–').limitCodePoints(3)
+
+internal fun minutesUntil(now: Instant, deadline: Instant): Long =
+    (Duration.between(now, deadline).toMillis().coerceAtLeast(1L) - 1L) / 60_000L + 1L
+
+internal data class XiaomiIslandSummary(
+    val course: String,
+    val auxiliary: String,
+    val primary: String,
+    val countdown: XiaomiIslandCountdown? = null,
+)
+
+internal data class XiaomiIslandCountdown(val start: Instant, val end: Instant, val now: Instant) {
+    fun fields(label: String): Map<String, Any> {
+        val remaining = Duration.between(now, end).seconds.coerceAtLeast(0L)
+        return mapOf(
+            "digit" to String.format(Locale.ROOT, "%02d:%02d", remaining / 60L, remaining % 60L),
+            "content" to label,
+            "timerInfo" to mapOf(
+                "timerType" to -1,
+                "timerWhen" to end.toEpochMilli(),
+                "timerTotal" to Duration.between(start, end).toMillis(),
+                "timerSystemCurrent" to now.toEpochMilli(),
+            ),
+        )
+    }
+}
+
 /** JSON 数据使用普通集合构造，平台层只负责序列化和添加本地 Icon / Action。 */
 internal object XiaomiFocusTemplate {
     const val PARAM = "miui.focus.param"
@@ -107,11 +163,12 @@ internal object XiaomiFocusTemplate {
         mode: FollowedTestMode,
         title: String,
         stage: String,
-        endTime: String,
         details: String,
         stopLabel: String,
         secondsLeft: Int,
         newSession: Boolean,
+        summary: XiaomiIslandSummary,
+        islandSecondsLeft: Int = secondsLeft,
     ): Map<String, Any>? {
         val protocol = capabilities.form(mode).xiaomi ?: return null
         val approval = when (protocol) {
@@ -138,15 +195,23 @@ internal object XiaomiFocusTemplate {
             params["param_island"] = mapOf(
                 "islandProperty" to 1,
                 "islandOrder" to false,
-                "islandTimeout" to secondsLeft,
-                "bigIslandArea" to mapOf(
-                    "imageTextInfoLeft" to mapOf(
+                "islandTimeout" to islandSecondsLeft,
+                "bigIslandArea" to buildMap<String, Any> {
+                    put("imageTextInfoLeft", mapOf(
                         "type" to 1,
                         "picInfo" to icon,
-                        "textInfo" to mapOf("title" to endTime),
-                    ),
-                    "picInfo" to icon,
-                ),
+                        "textInfo" to mapOf("title" to summary.course.trim().substringBefore(" · ").limitCodePoints(4)),
+                    ))
+                    val countdown = summary.countdown
+                    if (countdown == null) {
+                        put("textInfo", buildMap {
+                            if (summary.auxiliary.isNotBlank()) put("frontTitle", summary.auxiliary)
+                            put("title", summary.primary)
+                        })
+                    } else {
+                        put("sameWidthDigitInfo", countdown.fields(summary.auxiliary))
+                    }
+                },
                 "smallIslandArea" to mapOf("picInfo" to icon),
             )
         }

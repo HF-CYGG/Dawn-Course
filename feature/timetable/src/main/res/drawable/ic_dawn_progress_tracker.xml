@@ -1,0 +1,11 @@
+<!-- Dawn Course 实况进度游标：外环 + 中心实心锚点 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path android:fillColor="#FF0C0E12" android:strokeColor="#FFFFFFFF" android:strokeWidth="2"
+        android:pathData="M8,2a6,6 0 1,0 0,12a6,6 0 1,0 0,-12z"/>
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M8,5.5a2.5,2.5 0 1,0 0,5a2.5,2.5 0 1,0 0,-5z"/>
+</vector>

@@ -135,6 +135,31 @@
     <string name="followed_course_test_title">实况测试</string>
     <string name="followed_course_running">上课中</string>
     <string name="followed_course_ending">即将下课</string>
+    <!-- 实况通知短文案与普通调课提醒。 -->
+    <string name="followed_course_end_action" translatable="false">结束关注</string>
+    <string name="followed_course_upcoming">即将上课</string>
+    <string name="followed_course_ended">已结束</string>
+    <string name="followed_course_changed">教室变更</string>
+    <string name="followed_course_rescheduled">调课通知</string>
+    <string name="followed_course_section">第 %1$d 节</string>
+    <string name="followed_course_section_range">%1$d–%2$d 节</string>
+    <string name="followed_course_period">%1$s–%2$s</string>
+    <string name="followed_course_finished_title">%1$s已结束</string>
+    <string name="followed_course_finished_detail">%1$s 课程结束 · 稍后自动收起</string>
+    <string name="followed_course_change_title">%1$s · %2$s</string>
+    <string name="followed_course_change_place">%1$s → %2$s</string>
+    <string name="followed_course_change_start">%1$s 开课</string>
+    <string name="followed_course_change_later">改至 %1$s</string>
+    <string name="followed_course_place_pending">教室待定</string>
+    <string name="followed_course_change_short">改%1$s</string>
+    <string name="followed_course_change_time_short">调课</string>
+    <string name="followed_course_minutes_to_start">%1$dm后</string>
+    <string name="followed_course_break">%1$dm 大课间</string>
+    <string name="followed_course_end_time">下课</string>
+    <string name="followed_course_time_left">余</string>
+    <string name="followed_course_blocks">%1$d大节</string>
+    <string name="followed_course_am">上午</string>
+    <string name="followed_course_pm">下午</string>
     <string name="followed_course_stop">取消关注</string>
     <string name="followed_course_oem_detail">%1$s · %2$s 下课</string>
     <string name="diagnostics_other_live_test_active">请先结束当前实况测试</string>

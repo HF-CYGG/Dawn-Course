@@ -74,6 +74,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.ExperimentalFoundationApi
 
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.dawncourse.feature.timetable.notification.FollowedCourseTimeline
+import com.dawncourse.feature.timetable.notification.canStartFollowing
 import java.io.Serializable
 import java.time.Instant
 import java.time.LocalDate
@@ -762,16 +764,21 @@ internal fun TimetableScreen(
     // 普通、今日与冲突课次共享同一个课程操作窗口。
     val currentSelectedCourse = selectedCourse
     val occurrence = selectedOccurrence
-    val runningOccurrence by remember(now, occurrence) {
+    val lunch = remember(occurrence, readyState?.calendar, readyState?.fallbackSectionTimes) {
+        if (occurrence == null || readyState == null) null else {
+            FollowedCourseTimeline.resolve(
+                occurrence, readyState.calendar, java.time.ZoneId.systemDefault(), readyState.fallbackSectionTimes,
+            ).lunch
+        }
+    }
+    val followableOccurrence by remember(now, occurrence, lunch) {
         derivedStateOf(structuralEqualityPolicy()) {
             val instant = now.value
-            occurrence?.takeIf {
-                it.startAt?.let { start -> start <= instant } == true && it.endAt?.isAfter(instant) == true
-            }
+            occurrence?.takeIf { it.canStartFollowing(instant) && lunch?.contains(instant) != true }
         }
     }
     if (currentSelectedCourse != null) {
-        val followTarget = runningOccurrence
+        val followTarget = followableOccurrence
         val adjustmentSemester = readyState?.semester
         val access = if (
             adjustmentScope != null && readyState != null && adjustmentSemester != null &&
