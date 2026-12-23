@@ -39,6 +39,7 @@ import com.dawncourse.core.domain.model.WallpaperBlurEffect
 import com.dawncourse.core.domain.model.WallpaperMode
 import com.dawncourse.core.domain.model.WallpaperTextMode
 import com.dawncourse.core.domain.usecase.effectiveTeachingWeekCount
+import com.dawncourse.core.ui.components.TimetableWallpaperFrame
 import com.dawncourse.core.ui.components.withWallpaperTextEdge
 import java.time.LocalDate
 import java.time.ZoneId
@@ -49,23 +50,27 @@ import java.time.temporal.ChronoUnit
  *
  * 调用者只需提供由已验证快照预先计算的布局；此组件没有导航、ViewModel
  * 或数据库入口。它以静态、不可操作的课表画面占位，数据库 Ready 后由应用根整体替换。
+ * @param startupWallpaper 启动期间与实时课表共用的壁纸画面及前景色。
  */
 @Composable
 fun StartupTimetableContent(
     presentation: StartupTimetablePresentation,
     modifier: Modifier = Modifier,
+    startupWallpaper: TimetableWallpaperFrame? = null,
 ) {
     val defaultTextColor = MaterialTheme.colorScheme.onSurface
-    var textColor by remember(presentation.settings.wallpaperUri, defaultTextColor) {
+    var regularTextColor by remember(presentation.settings.wallpaperUri, defaultTextColor) {
         mutableStateOf(defaultTextColor)
     }
+    val textColor = if (startupWallpaper != null) startupWallpaper.foreground ?: defaultTextColor else regularTextColor
     val scrollState = rememberScrollState()
 
     Box(modifier = modifier.fillMaxSize()) {
         TimetableBackground(
             settings = presentation.settings,
             modifier = Modifier.matchParentSize(),
-            onContentColorChanged = { textColor = it },
+            onContentColorChanged = { regularTextColor = it },
+            startupWallpaper = startupWallpaper,
         )
 
         when (presentation.mode) {
@@ -83,6 +88,9 @@ fun StartupTimetableContent(
                     modifier = Modifier.fillMaxSize(),
                     isBeforeSemesterStart = presentation.mode == StartupTimetablePresentationMode.BeforeSemester,
                     daysUntilSemesterStart = presentation.daysUntilSemesterStart,
+                    wallpaperForeground = if (startupWallpaper != null) {
+                        startupWallpaper.foreground ?: Color.Unspecified
+                    } else timetableWallpaperForeground(textColor),
                 )
             }
 

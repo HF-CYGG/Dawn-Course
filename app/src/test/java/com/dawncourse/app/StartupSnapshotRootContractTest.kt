@@ -27,7 +27,7 @@ class StartupSnapshotRootContractTest {
             source.indexOf("val liveUiState ="),
         )
         val finalDecision = source.substring(
-            source.indexOf("val decision = DatabaseStartupUiPolicy.decide("),
+            source.indexOf("val dataDecision = DatabaseStartupUiPolicy.decide("),
             source.indexOf("var automaticRecoveryRestartAttempted"),
         )
 
@@ -57,7 +57,34 @@ class StartupSnapshotRootContractTest {
         assertTrue(projectedSnapshot.contains("withContext(Dispatchers.Default)"))
         assertTrue(projectedSnapshot.contains("toStartupTimetablePresentation("))
         assertTrue(source.contains("it === startupSnapshotRuntime.state.value"))
-        assertTrue(source.contains("SideEffect { keepStartupSplash = decision.keepSplash }"))
+        assertTrue(source.contains("StartupTimetableWallpaper("))
+        assertTrue(source.contains("decision = dataDecision"))
+        assertTrue(source.contains("SideEffect { keepStartupSplash = keepSplash }"))
+    }
+
+    @Test
+    fun `普通启动携带无关参数时仍准备壁纸，只有路由信号跳过`() {
+        val source = File("src/main/java/com/dawncourse/app/MainActivity.kt").readText()
+        val gate = source.substringAfter("val startsAtTimetable =").substringBefore("val currentVersionCode")
+
+        assertTrue(gate.contains("savedInstanceState == null"))
+        assertTrue(gate.contains("Intent.ACTION_MAIN"))
+        assertTrue(gate.contains("intent.data == null"))
+        assertTrue(gate.contains("!intent.hasExplicitNavigationDestination()"))
+        assertFalse(gate.contains("intent.extras"))
+        assertTrue(source.contains("getIntArrayExtra(\"android-support-nav:controller:deepLinkIds\")"))
+    }
+
+    @Test
+    fun `保留快照背景时子树使用该帧提交的课表设置和主题`() {
+        val helper = File("src/main/java/com/dawncourse/app/StartupTimetableWallpaper.kt").readText()
+        val previousFrame = helper.substringAfter("if (display.usePreviousFrame").substringBefore(
+            "content(root, display.keepSplash, frame.takeUnless",
+        )
+        assertTrue(previousFrame.contains("LocalAppSettings provides previous.settings"))
+        assertTrue(previousFrame.contains("MaterialTheme(colorScheme = previous.colors, typography = previous.typography)"))
+        assertTrue(previousFrame.contains("content(root, display.keepSplash, previous.frame, onLiveDrawn)"))
+        assertTrue(helper.contains("root, settings, colors, typography, contrastColor, viewport, frame"))
     }
 
     @Test

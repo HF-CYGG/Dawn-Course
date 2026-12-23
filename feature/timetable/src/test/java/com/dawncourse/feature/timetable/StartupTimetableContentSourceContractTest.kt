@@ -26,7 +26,7 @@ class StartupTimetableContentSourceContractTest {
     }
 
     @Test
-    fun `snapshot content reuses the live timetable background and contrast callback`() {
+    fun `快照课表将启动壁纸和配套前景色用于同一次组合`() {
         val source = File(
             "src/main/java/com/dawncourse/feature/timetable/StartupTimetableContent.kt"
         ).readText()
@@ -34,7 +34,8 @@ class StartupTimetableContentSourceContractTest {
         assertTrue(source.contains("TimetableBackground("))
         listOf(
             "settings = presentation.settings",
-            "onContentColorChanged = { textColor = it }",
+            "startupWallpaper = startupWallpaper",
+            "startupWallpaper.foreground",
             "wallpaperForeground = textColor.takeUnless",
         ).forEach { required ->
             assertTrue("snapshot background must consume $required", source.contains(required))
@@ -49,5 +50,19 @@ class StartupTimetableContentSourceContractTest {
 
         assertTrue(source.contains("StartupTimetablePresentationMode.NoSemester"))
         assertTrue(source.contains("StartupNoSemesterView("))
+    }
+
+    @Test
+    fun `快照和实时的假期页同帧接入壁纸前景，缺图时沿用假期主题`() {
+        val directory = File("src/main/java/com/dawncourse/feature/timetable")
+        listOf("StartupTimetableContent.kt", "TimetableScreen.kt").forEach { fileName ->
+            val holiday = directory.resolve(fileName).readText().substringAfter("HolidayView(").substringBefore("} else")
+            assertTrue(fileName, holiday.contains("startupWallpaper.foreground ?: Color.Unspecified"))
+        }
+        val holidayView = directory.resolve("TimetableComponents.kt").readText().substringAfter("fun HolidayView(")
+        assertTrue(holidayView.contains("wallpaperForeground: Color = Color.Unspecified"))
+        assertTrue(holidayView.contains("val accent = foreground ?: MaterialTheme.colorScheme.primary"))
+        assertTrue(holidayView.contains("foreground ?: MaterialTheme.colorScheme.onSurfaceVariant"))
+        assertTrue(holidayView.contains("style = MaterialTheme.typography.bodyLarge.withWallpaperTextEdge(wallpaperForeground)"))
     }
 }

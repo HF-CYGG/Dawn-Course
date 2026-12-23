@@ -139,6 +139,9 @@ internal class TimetablePageMotion(
         alpha = frame?.alpha ?: 1f
     }
 
+    /** 仅在 Draw 阶段读取当前页的竖向位移，用于驱动前景磨砂玻璃同步采样背后壁纸。 */
+    fun visualOffsetY(today: Boolean): Float = slide?.frame(today)?.offset ?: dragOffset
+
     private fun Slide.frame(today: Boolean): Frame = if (today == outgoingToday) {
         Frame(lerp(leaving.offset, exitOffset, progress), lerp(leaving.alpha, 0f, progress))
     } else {

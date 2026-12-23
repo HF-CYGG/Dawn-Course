@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
@@ -49,7 +50,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.dawncourse.core.domain.model.CourseOccurrence
+import com.dawncourse.core.ui.components.TimetableFrostedBackdrop
 import com.dawncourse.core.ui.components.rememberDawnPressIndication
+import com.dawncourse.core.ui.components.wallpaperFrostedGlass
 import com.dawncourse.core.ui.theme.LocalAppSettings
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.ui.theme.DawnDesignTokens
@@ -114,18 +117,24 @@ internal fun todayTimetableState(
     return TodayTimetableState(active, upcoming, ended, tomorrow)
 }
 
-/** 窄屏可打开今日列表，宽屏直接将此列表放在课表旁。 */
+/**
+ * 窄屏可打开今日列表，宽屏直接将此列表放在课表旁。
+ *
+ * @param wallpaperForeground 外层当前壁纸帧的保护字色，缺图或仍在准备时使用主题实底。
+ */
 @Composable
 internal fun TodayTimetable(
     state: TimetableUiState.Success,
     clock: State<Instant>,
     touchSequence: TimetableTouchSequence,
     onOccurrenceClick: (CourseOccurrence) -> Unit,
+    wallpaperForeground: Color?,
     modifier: Modifier = Modifier,
     onReturnToWeek: (() -> Unit)? = null,
     allowReturnSwipe: Boolean = true,
     pageMotion: TimetablePageMotion? = null,
     pageActive: Boolean = true,
+    frostedBackdrop: TimetableFrostedBackdrop? = null,
 ) {
     val now = clock.value
     val today = now.atZone(state.zone).toLocalDate()
@@ -133,6 +142,15 @@ internal fun TodayTimetable(
         todayTimetableState(state.occurrences, today, now)
     }
     val surfaces = rememberDawnSurfacePalette()
+    // 底色和文字同次切换，取色期间保留实底，避免文字下面提前露出壁纸。
+    val pageBackground = if (wallpaperForeground == null) Modifier.background(surfaces.pageBackground) else Modifier
+    val activeBackdrop = if (wallpaperForeground != null) frostedBackdrop else null
+    val frostedTextColor = activeBackdrop?.foreground ?: wallpaperForeground
+    val readMotionInvalidation = remember(pageMotion) {
+        pageMotion?.let { motion -> { motion.visualOffsetY(today = true); Unit } }
+    }
+    val dateGlassShape = remember { RoundedCornerShape(DawnDesignTokens.RadiusMedium) }
+    val pillGlassShape = remember { RoundedCornerShape(percent = 50) }
     val reducedMotion = LocalReducedMotion.current
     val (overnight, activeToday) = content.active.partition { it.actualDate < today }
     val todayCount = activeToday.size + content.upcoming.size + content.ended.size
@@ -143,7 +161,7 @@ internal fun TodayTimetable(
     var headerHeight by remember { mutableIntStateOf(0) }
     // 用同一个内容区识别标题与列表起手位置，单指资格由外层 Scaffold 提供。
     Column(
-        modifier.background(surfaces.pageBackground).timetableEdgeSwipe(
+        modifier.then(pageBackground).timetableEdgeSwipe(
             direction = TimetableSwipeDirection.Up,
             touchSequence = touchSequence,
             atEdge = { !listState.canScrollForward },
@@ -166,24 +184,46 @@ internal fun TodayTimetable(
                 if (days >= 0 && days < state.totalWeeks.toLong() * 7) (days / 7 + 1).toInt() else null
             }
             val weekday = stringArrayResource(R.array.timetable_weekdays)[today.dayOfWeek.value - 1]
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    stringResource(R.string.today_core_date, today.monthValue, today.dayOfMonth),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge.tabularNumbers(), fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    if (week != null) stringResource(R.string.today_core_subtitle, stringResource(R.string.timetable_week_number, week), weekday, count)
-                    else stringResource(R.string.today_core_subtitle_no_week, weekday, count),
-                    style = MaterialTheme.typography.bodySmall.tabularNumbers(), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (onReturnToWeek != null) FilledTonalButton(
-                onClick = onReturnToWeek, modifier = Modifier.heightIn(min = 48.dp).then(pageFocus),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(if (activeBackdrop != null) 6.dp else 4.dp),
             ) {
-                Icon(Icons.Rounded.CalendarViewWeek, null, Modifier.size(18.dp))
-                Text(stringResource(R.string.today_core_week), Modifier.padding(start = 4.dp), maxLines = 1)
+                TodayFrostedLabel(
+                    backdrop = activeBackdrop,
+                    shape = dateGlassShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    readMotionInvalidation = readMotionInvalidation,
+                ) {
+                    Text(
+                        stringResource(R.string.today_core_date, today.monthValue, today.dayOfMonth),
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge.tabularNumbers(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = frostedTextColor ?: Color.Unspecified,
+                    )
+                }
+                TodayFrostedLabel(
+                    backdrop = activeBackdrop,
+                    shape = pillGlassShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    readMotionInvalidation = readMotionInvalidation,
+                ) {
+                    Text(
+                        if (week != null) stringResource(R.string.today_core_subtitle, stringResource(R.string.timetable_week_number, week), weekday, count)
+                        else stringResource(R.string.today_core_subtitle_no_week, weekday, count),
+                        style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                        color = frostedTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (onReturnToWeek != null) {
+                TodayWeekSwitchButton(
+                    onClick = onReturnToWeek,
+                    backdrop = activeBackdrop,
+                    shape = pillGlassShape,
+                    readMotionInvalidation = readMotionInvalidation,
+                    modifier = pageFocus,
+                )
             }
         }
         LazyColumn(
@@ -201,7 +241,14 @@ internal fun TodayTimetable(
             ) {
                 if (courses.isEmpty()) return
                 item(key = key) {
-                    TodayListHeading(title(), if (reducedMotion) Modifier else Modifier.animateItem())
+                    TodayListHeading(
+                        text = title(),
+                        wallpaperForeground = frostedTextColor,
+                        backdrop = activeBackdrop,
+                        shape = pillGlassShape,
+                        readMotionInvalidation = readMotionInvalidation,
+                        modifier = if (reducedMotion) Modifier else Modifier.animateItem(),
+                    )
                 }
                 // 课次在状态组之间移动时沿用同一键，保留列表锚点与重排动画。
                 items(courses, key = { "occurrence-${it.id.stableKey}" }) { occurrence ->
@@ -241,8 +288,12 @@ internal fun TodayTimetable(
                 if (tomorrow.occurrences.isEmpty()) {
                     item(key = "tomorrow-heading") {
                         TodayListHeading(
-                            stringResource(R.string.timetable_tomorrow_empty),
-                            if (reducedMotion) Modifier else Modifier.animateItem(),
+                            text = stringResource(R.string.timetable_tomorrow_empty),
+                            wallpaperForeground = frostedTextColor,
+                            backdrop = activeBackdrop,
+                            shape = pillGlassShape,
+                            readMotionInvalidation = readMotionInvalidation,
+                            modifier = if (reducedMotion) Modifier else Modifier.animateItem(),
                         )
                     }
                 } else {
@@ -255,15 +306,105 @@ internal fun TodayTimetable(
     }
 }
 
+/** 壁纸就绪时为今日页文字提供磨砂玻璃胶囊容器，无壁纸时直接透传原文字布局。 */
+@Composable
+private fun TodayFrostedLabel(
+    backdrop: TimetableFrostedBackdrop?,
+    shape: RoundedCornerShape,
+    contentPadding: PaddingValues,
+    readMotionInvalidation: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    if (backdrop == null) {
+        Box(modifier) { content() }
+        return
+    }
+    Box(
+        modifier = modifier
+            .wallpaperFrostedGlass(backdrop, shape, readMotionInvalidation)
+            .padding(contentPadding),
+    ) {
+        content()
+    }
+}
+
+/** 返回周课表胶囊按钮：壁纸就绪时与左侧日期胶囊共用磨砂玻璃材质，无壁纸时保留主题色调按钮。 */
+@Composable
+private fun TodayWeekSwitchButton(
+    onClick: () -> Unit,
+    backdrop: TimetableFrostedBackdrop?,
+    shape: RoundedCornerShape,
+    readMotionInvalidation: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    if (backdrop == null) {
+        FilledTonalButton(
+            onClick = onClick,
+            modifier = modifier.heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Icon(Icons.Rounded.CalendarViewWeek, null, Modifier.size(18.dp))
+            Text(stringResource(R.string.today_core_week), Modifier.padding(start = 4.dp), maxLines = 1)
+        }
+        return
+    }
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .wallpaperFrostedGlass(backdrop, shape, readMotionInvalidation)
+            .clickable(
+                interactionSource = interaction,
+                indication = rememberDawnPressIndication(inScrollableContainer = false),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Rounded.CalendarViewWeek,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = backdrop.foreground,
+        )
+        Text(
+            text = stringResource(R.string.today_core_week),
+            modifier = Modifier.padding(start = 6.dp),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            color = backdrop.foreground,
+            maxLines = 1,
+        )
+    }
+}
+
 /** 使用统一的文字样式和语义标记显示列表分组标题。 */
 @Composable
-private fun TodayListHeading(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        modifier = modifier.padding(top = 12.dp).semantics { heading() },
-        style = MaterialTheme.typography.labelLarge.tabularNumbers(),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun TodayListHeading(
+    text: String,
+    wallpaperForeground: Color?,
+    backdrop: TimetableFrostedBackdrop?,
+    shape: RoundedCornerShape,
+    readMotionInvalidation: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    TodayFrostedLabel(
+        backdrop = backdrop,
+        shape = shape,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        readMotionInvalidation = readMotionInvalidation,
+        modifier = modifier.padding(top = 12.dp),
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.labelLarge.tabularNumbers(),
+            color = wallpaperForeground ?: MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 /** 显示实际时间和课程语义色，点击仍进入原有课次详情。 */

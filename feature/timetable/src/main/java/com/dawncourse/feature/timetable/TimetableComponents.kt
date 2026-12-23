@@ -1212,13 +1212,17 @@ private fun buildNonCurrentCourseColor(rawColor: Color): Color {
  *
  * @param modifier 修饰符
  * @param isBeforeSemesterStart 是否处于开学前
+ * @param wallpaperForeground 已选定的壁纸保护前景色，未指定时沿用假期页主题配色。
  */
 @Composable
 fun HolidayView(
     modifier: Modifier = Modifier,
     isBeforeSemesterStart: Boolean,
-    daysUntilSemesterStart: Long? = null
+    daysUntilSemesterStart: Long? = null,
+    wallpaperForeground: Color = Color.Unspecified,
 ) {
+    val foreground = wallpaperForeground.takeUnless { it == Color.Unspecified }
+    val accent = foreground ?: MaterialTheme.colorScheme.primary
     // 提示文案：区分“开学前”与“学期结束”
     val titleText = stringResource(
         if (isBeforeSemesterStart) R.string.timetable_holiday_before_title else R.string.timetable_holiday_after_title,
@@ -1255,7 +1259,7 @@ fun HolidayView(
                     .size(120.dp)
                     .padding(bottom = 24.dp)
                     .alpha(0.8f),
-                tint = MaterialTheme.colorScheme.primary
+                tint = accent
             )
             
             Text(
@@ -1263,16 +1267,16 @@ fun HolidayView(
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp
-                ),
-                color = MaterialTheme.colorScheme.primary
+                ).withWallpaperTextEdge(wallpaperForeground),
+                color = accent
             )
             
             Spacer(modifier = Modifier.height(8.dp))
             
             Text(
                 text = descText,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge.withWallpaperTextEdge(wallpaperForeground),
+                color = foreground ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 32.dp)
             )

@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -44,9 +43,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.dawncourse.core.domain.model.AppThemeMode
 import com.dawncourse.core.ui.theme.DawnMotionTokens
-import com.dawncourse.core.ui.theme.DawnTheme
 import com.dawncourse.core.ui.theme.LocalReducedMotion
 import com.dawncourse.core.domain.repository.ScheduleSnapshotRepository
 import com.dawncourse.core.domain.repository.ScheduleRevisionClaim
@@ -287,6 +284,11 @@ class MainActivity : ComponentActivity() {
 
         splashScreen.setKeepOnScreenCondition { keepStartupSplash }
 
+        // 恢复栈和外部入口可能直接进入别的目的地，沿用原有首屏策略。
+        val startsAtTimetable = savedInstanceState == null &&
+            (intent.action == null || intent.action == Intent.ACTION_MAIN) && intent.data == null &&
+            !intent.hasExplicitNavigationDestination()
+
         // 与当前 APK 同一构建变体生成，免除启动主线程的 PackageManager IPC。
         val currentVersionCode = BuildConfig.VERSION_CODE.toLong()
 
@@ -319,14 +321,21 @@ class MainActivity : ComponentActivity() {
             }
             // 在构造 ViewModel 后再读即时状态，避免生命周期暂停时缓存的 Ready 覆盖恢复态。
             @SuppressLint("StateFlowValueCalledInComposition")
-            val decision = DatabaseStartupUiPolicy.decide(
+            val dataDecision = DatabaseStartupUiPolicy.decide(
                 databaseState = databaseStartupRuntime.state.value,
                 snapshotState = snapshotState,
                 liveRootReady = (liveUiState as? MainUiState.Success)?.timetable != null,
                 liveRootFailed = liveUiState is MainUiState.Error,
             )
-            SideEffect { keepStartupSplash = decision.keepSplash }
             var automaticRecoveryRestartAttempted by rememberSaveable { mutableStateOf(false) }
+            StartupTimetableWallpaper(
+                decision = dataDecision,
+                snapshotSettings = projection?.presentation?.settings,
+                currentSnapshot = (snapshotState as? StartupSnapshotRuntimeState.Available)?.snapshot,
+                liveSettings = (liveUiState as? MainUiState.Success)?.settings,
+                enabled = startsAtTimetable,
+            ) { decision, keepSplash, startupWallpaper, onLiveWallpaperDrawn ->
+            SideEffect { keepStartupSplash = keepSplash }
             when (decision) {
                 is DatabaseStartupUiDecision.Recovery -> {
                     val startupState = decision.state
@@ -354,19 +363,12 @@ class MainActivity : ComponentActivity() {
                 )
                 is DatabaseStartupUiDecision.Snapshot -> {
                     val presentation = requireNotNull(projection).presentation
-                    val snapshotSettings = presentation.settings
-                    val snapshotDarkTheme = when (snapshotSettings.themeMode) {
-                        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-                        AppThemeMode.LIGHT -> false
-                        AppThemeMode.DARK -> true
-                    }
-                    DawnTheme(appSettings = snapshotSettings, darkTheme = snapshotDarkTheme) {
-                        DawnFeedbackHost(feedback) {
-                            StartupTimetableContent(
-                                presentation = presentation,
-                                modifier = Modifier.onFirstStartupDraw("Dawn#FirstSnapshotTimetableDraw"),
-                            )
-                        }
+                    DawnFeedbackHost(feedback) {
+                        StartupTimetableContent(
+                            presentation = presentation,
+                            modifier = Modifier.onFirstStartupDraw("Dawn#FirstSnapshotTimetableDraw"),
+                            startupWallpaper = startupWallpaper,
+                        )
                     }
                 }
                 DatabaseStartupUiDecision.LiveRoot -> {
@@ -648,6 +650,7 @@ class MainActivity : ComponentActivity() {
                 val settings = successState.settings
                 val scheduleRevision = successState.scheduleRevision
                 val currentTimetable by rememberUpdatedState(requireNotNull(successState.timetable))
+                val currentStartupWallpaper by rememberUpdatedState(startupWallpaper)
                 val currentTimetableContext by rememberUpdatedState(successState.activeTimetableContext)
                 val activeSectionTimes by rememberUpdatedState(settings.sectionTimes)
                 SideEffect { timetableActions?.updateActiveTimetable(successState.activeTimetableContext) }
@@ -772,17 +775,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // 计算是否应使用深色模式
-                val darkTheme = when (settings.themeMode) {
-                    AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-                    AppThemeMode.LIGHT -> false
-                    AppThemeMode.DARK -> true
-                }
-
                 val liveContent: @Composable () -> Unit = {
                     Box(
                         modifier = Modifier.fillMaxSize().onFirstStartupDraw("Dawn#FirstLiveRootDraw") {
                             liveRootDrawn = true
+                            onLiveWallpaperDrawn()
                         },
                     ) {
                         // 静音恢复要求立即决策时，更新抽屉和胶囊都让出显示位置。
@@ -953,6 +950,7 @@ class MainActivity : ComponentActivity() {
                                     viewModel = timetableViewModel,
                                     uiState = currentTimetable,
                                     clock = viewModel.timetableClock,
+                                    startupWallpaper = currentStartupWallpaper,
                                     onSettingsClick = {
                                         navController.navigate("settings")
                                     },
@@ -1500,9 +1498,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                DawnTheme(appSettings = settings, darkTheme = darkTheme) {
-                    DawnFeedbackHost(feedback, liveContent)
-                }
+                DawnFeedbackHost(feedback, liveContent)
                 }
                 else -> {
                 // 加载中，显示空白（被 Splash Screen 遮挡）
@@ -1511,6 +1507,7 @@ class MainActivity : ComponentActivity() {
             }
                 }
                 is DatabaseStartupUiDecision.Splash -> Box(modifier = Modifier.fillMaxSize())
+            }
             }
         }
     }
@@ -1525,6 +1522,10 @@ private enum class UpdateFocusEntry {
     /** 根内容的后台更新胶囊。 */
     LivePill,
 }
+
+/** Navigation 在默认 Action 的 Intent 中也可通过显式目的地 ID 恢复深链。 */
+private fun Intent.hasExplicitNavigationDestination(): Boolean =
+    getIntArrayExtra("android-support-nav:controller:deepLinkIds")?.isNotEmpty() == true
 
 /** 更新抽屉只缩放导航页面，根级胶囊与其他窗口使用原有坐标。 */
 @Composable

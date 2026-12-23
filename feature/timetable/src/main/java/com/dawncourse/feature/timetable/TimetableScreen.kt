@@ -43,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.BackHandler
@@ -57,6 +58,12 @@ import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.ui.components.DawnInlineBanner
+import com.dawncourse.core.ui.components.DrawTimetableWallpaper
+import com.dawncourse.core.ui.components.TimetableWallpaperFrame
+import com.dawncourse.core.ui.components.rememberTimetableWallpaperFrame
+import com.dawncourse.core.ui.components.WallpaperBackdropOrigin
+import com.dawncourse.core.ui.components.rememberTimetableFrostedBackdrop
+import com.dawncourse.core.ui.components.trackWallpaperBackdropRoot
 import com.dawncourse.core.ui.feedback.DawnToastHandle
 import com.dawncourse.core.ui.feedback.FeedbackKind
 import com.dawncourse.core.ui.feedback.LocalDawnFeedback
@@ -94,6 +101,7 @@ private class TimetableWeekRequest(private var week: Int?) : Serializable {
  * @param onAddClick 添加课程点击回调
  * @param onImportClick 导入课程点击回调
  * @param onCourseClick 课程点击回调 (用于编辑)
+ * @param startupWallpaper 适用于当前启动视口的共享壁纸和前景色，缺省时由页面加载。
  */
 @Composable
 fun TimetableRoute(
@@ -111,6 +119,7 @@ fun TimetableRoute(
     onShareClick: (() -> Unit)? = null,
     onReceiveClick: (() -> Unit)? = null,
     onDesktopReceiveAvailability: ((Boolean?) -> Unit)? = null,
+    startupWallpaper: TimetableWallpaperFrame? = null,
 ) {
     val now = clock.collectAsStateWithLifecycle()
     val boundProvider by viewModel.boundProvider.collectAsStateWithLifecycle()
@@ -119,6 +128,7 @@ fun TimetableRoute(
     TimetableScreen(
         uiState = uiState,
         now = now,
+        startupWallpaper = startupWallpaper,
         onAddClick = onAddClick,
         onImportClick = onImportClick,
         onShareClick = onShareClick,
@@ -246,6 +256,7 @@ internal fun TimetableScreen(
     onShareClick: (() -> Unit)? = null,
     onReceiveClick: (() -> Unit)? = null,
     onDesktopReceiveAvailability: ((Boolean?) -> Unit)? = null,
+    startupWallpaper: TimetableWallpaperFrame? = null,
 ) {
     val readyState = uiState as? TimetableUiState.Success
     val noActiveSemester = readyState != null && readyState.semester == null
@@ -292,9 +303,12 @@ internal fun TimetableScreen(
     
     val settings = LocalAppSettings.current
     val defaultTextColor = MaterialTheme.colorScheme.onSurface
-    var timetableTextColor by remember(settings.wallpaperUri, defaultTextColor) {
+    var regularTextColor by remember(settings.wallpaperUri, defaultTextColor) {
         mutableStateOf(defaultTextColor)
     }
+    val timetableTextColor = if (startupWallpaper != null) {
+        startupWallpaper.foreground ?: defaultTextColor
+    } else regularTextColor
     val wallpaperForeground = timetableWallpaperForeground(timetableTextColor)
 
     val firstContentDraw = remember { AtomicBoolean(true) }
@@ -352,7 +366,8 @@ internal fun TimetableScreen(
         }
     }
     
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val backdropOrigin = remember { WallpaperBackdropOrigin() }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().trackWallpaperBackdropRoot(backdropOrigin)) {
         val wide = maxWidth >= 840.dp
         val semesterId = readyState?.semester?.id
         val profileUuid = readyState?.activeProfileUuid
@@ -399,12 +414,20 @@ internal fun TimetableScreen(
         } else null
         BackHandler(enabled = todayListVisible) { switchPage(false) }
 
-        // 1. 背景图 (沉浸式) - 使用独立组件以优化性能
-        TimetableBackground(
+        // 此课表根填满导航视口，壁纸按同一像素约束准备，今日列表与背景共用本次组合的帧。
+        val wallpaperFrame = startupWallpaper ?: rememberTimetableWallpaperFrame(
             settings = settings,
-            modifier = Modifier.matchParentSize(),
-            onContentColorChanged = { timetableTextColor = it },
+            viewport = IntSize(constraints.maxWidth, constraints.maxHeight),
         )
+        if (startupWallpaper == null) {
+            val foreground = wallpaperFrame.foreground
+            LaunchedEffect(foreground, defaultTextColor) {
+                regularTextColor = foreground ?: defaultTextColor
+            }
+        }
+        DrawTimetableWallpaper(wallpaperFrame, Modifier.matchParentSize())
+        val todayWallpaperForeground = wallpaperFrame.protectedForeground
+        val frostedBackdrop = rememberTimetableFrostedBackdrop(wallpaperFrame, backdropOrigin)
 
         // 2. 内容层 (Scaffold)
         // 关键：Scaffold 背景设为透明，否则会挡住下面的壁纸
@@ -486,6 +509,8 @@ internal fun TimetableScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     pageMotion = pageMotion,
                                     pageActive = todayListVisible,
+                                    frostedBackdrop = frostedBackdrop,
+                                    wallpaperForeground = todayWallpaperForeground,
                                 )
                             }
                         }
@@ -566,7 +591,10 @@ internal fun TimetableScreen(
                                             onSwipe = openToday,
                                         ),
                                         isBeforeSemesterStart = week == 0,
-                                        daysUntilSemesterStart = daysUntilSemesterStart
+                                        daysUntilSemesterStart = daysUntilSemesterStart,
+                                        wallpaperForeground = if (startupWallpaper != null) {
+                                            startupWallpaper.foreground ?: Color.Unspecified
+                                        } else wallpaperForeground,
                                     )
                                 } else {
                                     val weekDates = remember(firstDisplayedDate, week, settings.showWeekend) {
@@ -715,12 +743,15 @@ internal fun TimetableScreen(
                         clock = now,
                         touchSequence = touchSequence,
                         onOccurrenceClick = selectOccurrence, modifier = Modifier.weight(0.48f),
+                        frostedBackdrop = frostedBackdrop,
+                        wallpaperForeground = todayWallpaperForeground,
                     )
                 }
                 if (openToday != null && pageMotion != null && !reducedMotion) {
                     TimetableWeekPullHint(
                         motion = pageMotion,
                         hasWallpaper = !settings.wallpaperUri.isNullOrBlank(),
+                        frostedBackdrop = frostedBackdrop,
                         modifier = Modifier.matchParentSize(),
                     )
                 }
