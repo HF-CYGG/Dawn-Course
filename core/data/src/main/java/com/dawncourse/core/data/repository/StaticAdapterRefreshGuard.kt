@@ -24,7 +24,7 @@ internal class StaticAdapterRefreshGuard(
             require(floor >= 0)
             val receivedAt = Instant.ofEpochSecond(input.readLong())
             val count = input.readInt()
-            require(count in 0..(if (legacy) MAX_LEGACY_ENVELOPES else 1))
+            require(count in 0..(if (legacy) MAX_LEGACY_ENVELOPES else MAX_MIRROR_ENVELOPES))
             val envelopes = List(count) {
                 val size = input.readInt()
                 require(size in 1..STATIC_MANIFEST_LIMIT)
@@ -39,7 +39,7 @@ internal class StaticAdapterRefreshGuard(
         DataOutputStream(stream.buffered()).apply {
             writeLong(if (attempt == null) CLEARED else RAW_SOURCE)
             if (attempt != null) {
-                require(!attempt.legacy && attempt.envelopes.size <= 1)
+                require(!attempt.legacy && attempt.envelopes.size <= MAX_MIRROR_ENVELOPES)
                 writeLong(attempt.blockedThrough)
                 writeLong(attempt.receivedAt.epochSecond)
                 writeInt(attempt.envelopes.size)
@@ -72,5 +72,7 @@ internal class StaticAdapterRefreshGuard(
         const val RAW_SOURCE = -2L
         // 旧配置来自一个 BuildConfig 字符串常量，即使使用最短 HTTPS 根也达不到此数量。
         const val MAX_LEGACY_ENVELOPES = 8192
+        // 多镜像并发刷新时保留各站原始信封，供中断重启后复核同修订分歧。
+        const val MAX_MIRROR_ENVELOPES = 16
     }
 }

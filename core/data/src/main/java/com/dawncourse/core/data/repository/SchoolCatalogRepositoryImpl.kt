@@ -59,6 +59,7 @@ class SchoolCatalogRepositoryImpl @Inject constructor(
             ),
             parserCache = context.cacheDir.resolve("static-adapter-parsers-v2"),
             fetch = StaticAndroidTransport()::get,
+            roots = staticAdapterMirrorRoots,
         )
     }
 

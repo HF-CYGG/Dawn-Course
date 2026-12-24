@@ -5,6 +5,9 @@ import com.dawncourse.core.domain.model.SchoolCatalogParserRef
 import com.dawncourse.core.domain.model.SchoolCatalogRefreshIssue
 import com.dawncourse.core.domain.model.SchoolCatalogSnapshot
 import com.dawncourse.core.domain.model.SchoolCatalogStaticParser
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl
@@ -26,6 +29,7 @@ internal class StaticAdapterScriptReader(
     private val fetch: suspend (HttpUrl, Int) -> ByteArray,
     private val clock: Clock = Clock.systemUTC(),
     private val writeProof: (ByteArray) -> Unit = { proofStore.write(it, emptyList()) },
+    private val roots: List<HttpUrl> = listOf(staticAdaptersRoot),
 ) {
     private val lock = Mutex()
     private var loaded = false
@@ -121,25 +125,40 @@ internal class StaticAdapterScriptReader(
         // 无法持久化刷新中标记时，不发起任何清单请求。
         if (!writeGuard(start)) return SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE
         blockedThrough = guardFloor
-        val response = staticAttempt {
-            val url = requireNotNull(staticAdaptersRoot.resolve(STATIC_ADAPTERS_MANIFEST))
-            fetch(url, STATIC_MANIFEST_LIMIT).also { require(it.size in 1..STATIC_MANIFEST_LIMIT) }
+        val responses = coroutineScope {
+            roots.map { root ->
+                async {
+                    root to staticAttempt {
+                        val url = staticAdapterRequestUrl(root, STATIC_ADAPTERS_MANIFEST)
+                        fetch(url, STATIC_MANIFEST_LIMIT).also { require(it.size in 1..STATIC_MANIFEST_LIMIT) }
+                    }
+                }
+            }.awaitAll()
         }
-        val received = start.copy(receivedAt = clock.instant(), envelopes = listOfNotNull(response.getOrNull()))
+        val successful = responses.mapNotNull { (root, result) -> result.getOrNull()?.let { root to it } }
+        val received = start.copy(receivedAt = clock.instant(), envelopes = successful.map { it.second })
         // 验签前保留原信封。即使提交 proof 或记录分歧时磁盘失效，冷启也能重建已观察的证据。
         if (received.envelopes.isNotEmpty() && !writeGuard(received)) return SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE
-        val decoded = response.mapCatching { decodeIssued(it, received.receivedAt) }
-        val next = decoded.getOrNull()
+        val decodedPairs = successful.map { (root, bytes) ->
+            root to staticAttempt { decodeIssued(bytes, received.receivedAt) }
+        }
+        val validPairs = decodedPairs.mapNotNull { (root, result) -> result.getOrNull()?.let { root to it } }
+        val highestRevision = validPairs.maxOfOrNull { it.second.revision }
+        val winningPairs = if (highestRevision != null) validPairs.filter { it.second.revision == highestRevision } else emptyList()
+        val peers = winningPairs.map { it.second }
+        val next = peers.firstOrNull()
         if (next == null || next.revision < (observed?.window?.revision ?: 0L)) {
             val hasHigherProof = (observed?.window?.revision ?: 0L) > (inheritedBlock ?: 0L)
             if ((inheritedBlock == null || hasHigherProof) && !clearGuard()) return SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE
-            return when (decoded.exceptionOrNull()) {
-                is IOException -> SchoolCatalogRefreshIssue.NETWORK
-                is InvalidCatalogSignature -> SchoolCatalogRefreshIssue.INVALID_SIGNATURE
+            val allErrors = responses.mapNotNull { it.second.exceptionOrNull() } +
+                decodedPairs.mapNotNull { it.second.exceptionOrNull() }
+            return when {
+                allErrors.any { it is InvalidCatalogSignature } -> SchoolCatalogRefreshIssue.INVALID_SIGNATURE
+                allErrors.isNotEmpty() && allErrors.all { it is IOException } -> SchoolCatalogRefreshIssue.NETWORK
                 else -> SchoolCatalogRefreshIssue.INVALID_UPDATE
             }
         }
-        if (hasConflict(next)) {
+        if (hasConflict(next, peers)) {
             // 保留冲突原信封。下一次请求前会把该修订写入刷新标记的拒绝下限。
             blockedThrough = maxOf(guardFloor, next.revision)
             return SchoolCatalogRefreshIssue.INVALID_UPDATE
@@ -153,8 +172,9 @@ internal class StaticAdapterScriptReader(
         if (!manifest.window.isCurrent(clock.instant())) return SchoolCatalogRefreshIssue.INVALID_UPDATE
         if (snapshot != null) return null
 
+        val orderedObjectRoots = (winningPairs.map { it.first } + roots).distinct()
         val loaded = staticAttempt {
-            val bytes = fetchObject(manifest.directory)
+            val bytes = fetchObject(manifest.directory, orderedObjectRoots)
             bytes to decodeStaticAdapterRelease(manifest, bytes)
         }
         val (bytes, release) = loaded.getOrNull() ?: return if (loaded.exceptionOrNull() is IOException) {
@@ -168,9 +188,22 @@ internal class StaticAdapterScriptReader(
         return null
     }
 
-    /** Raw 分支可能在两次请求之间变化，调用方必须在使用字节之前核验摘要。 */
-    private suspend fun fetchObject(descriptor: StaticAdapterObject): ByteArray =
-        fetch(requireNotNull(staticAdaptersRoot.resolve(descriptor.path)), descriptor.integrity.size)
+    /** Raw 分支可能在两次请求之间变化，按镜像顺序回退并立即核验字节摘要。 */
+    private suspend fun fetchObject(
+        descriptor: StaticAdapterObject,
+        preferredRoots: List<HttpUrl> = roots,
+    ): ByteArray {
+        var lastFailure: Exception? = null
+        for (root in preferredRoots) {
+            val attempt = staticAttempt {
+                val url = staticAdapterRequestUrl(root, descriptor.path)
+                fetch(url, descriptor.integrity.size).also(descriptor.integrity::verify)
+            }
+            attempt.getOrNull()?.let { return it }
+            lastFailure = attempt.exceptionOrNull() as? Exception
+        }
+        throw lastFailure ?: IOException("静态脚本对象不可用")
+    }
 
     private fun decodeIssued(envelope: ByteArray, receivedAt: Instant, legacy: Boolean = false): SignedEnvelope {
         val manifest = if (legacy) {

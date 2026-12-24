@@ -595,6 +595,69 @@ class StaticAdapterDistributionTest {
         }
     }
 
+    @Test
+    fun `三镜像并发拉取在 GitHub 不可达时由 CNB 和 GitCode 容灾并检测同修订冲突`() = runBlocking {
+        val release = publication(21)
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val multiReader = StaticAdapterScriptReader(
+            codec = codec,
+            proofStore = StaticAndroidReleaseStore(files.root.resolve("multi.proof")),
+            directoryStore = StaticAndroidReleaseStore(files.root.resolve("multi.bundle")),
+            refreshGuard = StaticAdapterRefreshGuard(files.root.resolve("multi.refresh")) {},
+            parserCache = files.root.resolve("multi-cache"),
+            fetch = { url, _ ->
+                requested += url.toString()
+                when (url.host) {
+                    "raw.githubusercontent.com" -> throw IOException("GitHub 不可达")
+                    "cnb.cool" -> {
+                        if (url.encodedPath.endsWith("/$PARSER_PATH")) throw IOException("CNB 对象暂缺")
+                        release.files[url.encodedPath.substringAfter("/-/git/raw/main/")] ?: throw IOException()
+                    }
+                    "api.gitcode.com" -> {
+                        assertEquals("main", url.queryParameter("ref"))
+                        val rel = url.encodedPath.substringAfter("/raw/")
+                        release.files[rel] ?: throw IOException()
+                    }
+                    else -> throw IOException()
+                }
+            },
+            clock = Clock.fixed(issued, ZoneOffset.UTC),
+            roots = staticAdapterMirrorRoots,
+        )
+        val initialRead = multiReader.read(refresh = true)
+        val committed = requireNotNull(initialRead.release) {
+            "issue=${initialRead.issue} requested=$requested"
+        }
+        val catalog = projectStaticAdapterDirectory(emptyCatalog, emptyCatalog, committed)
+        val adapter = catalog.adapters.single()
+        val ref = requireNotNull(adapter.requiredStaticParser)
+        assertEquals(source, multiReader.readParser(adapter, emptyCatalog, ref)?.source)
+        assertTrue(requested.any { it.startsWith("https://cnb.cool/") && it.endsWith(STATIC_ADAPTERS_MANIFEST) })
+        assertTrue(requested.any { it.startsWith("https://api.gitcode.com/") && it.contains("?ref=main") })
+
+        // 同修订但不同载荷必须触发冲突拒绝，不能覆盖高水位。
+        val conflicting = publication(21, row = adapter(host = "other.example.edu"))
+        val conflictReader = StaticAdapterScriptReader(
+            codec = codec,
+            proofStore = StaticAndroidReleaseStore(files.root.resolve("conflict.proof")),
+            directoryStore = StaticAndroidReleaseStore(files.root.resolve("conflict.bundle")),
+            refreshGuard = StaticAdapterRefreshGuard(files.root.resolve("conflict.refresh")) {},
+            parserCache = files.root.resolve("conflict-cache"),
+            fetch = { url, _ ->
+                when (url.host) {
+                    "cnb.cool" -> release.envelope
+                    "api.gitcode.com" -> conflicting.envelope
+                    else -> throw IOException()
+                }
+            },
+            clock = Clock.fixed(issued, ZoneOffset.UTC),
+            roots = staticAdapterMirrorRoots,
+        )
+        val conflictResult = conflictReader.read(refresh = true)
+        assertNull(conflictResult.release)
+        assertEquals(SchoolCatalogRefreshIssue.INVALID_UPDATE, conflictResult.issue)
+    }
+
     private companion object {
         val keys = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val codec = StaticAdapterManifestCodec(Base64.getEncoder().encodeToString(keys.public.encoded))

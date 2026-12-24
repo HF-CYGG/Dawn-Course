@@ -11,11 +11,30 @@ import com.dawncourse.core.domain.model.SchoolCatalogStatus
 import com.dawncourse.core.domain.model.SchoolCatalogUrls
 import com.dawncourse.core.domain.model.ScriptSchoolContext
 import com.google.gson.JsonObject
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.net.URI
 
 /** 教务脚本使用独立的固定发布来源，候选 APK 镜像不参与选址。 */
 internal val staticAdaptersRoot = "https://raw.githubusercontent.com/HF-CYGG/Dawn-Course-Adapters/refs/heads/main/".toHttpUrl()
+
+/** 教务脚本多镜像匿名源（按国内优先顺序：CNB → GitCode API → GitHub Raw）。 */
+internal val staticAdapterMirrorRoots: List<HttpUrl> = listOf(
+    "https://cnb.cool/HF-CYGG/Dawn-Course-Adapters/-/git/raw/main/".toHttpUrl(),
+    "https://api.gitcode.com/api/v5/repos/yyh163/Dawn-Course-Adapters/raw/".toHttpUrl(),
+    staticAdaptersRoot,
+)
+
+private val adapterGitCodeApiRoot = Regex("/api/v5/repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/raw/")
+
+/** 构造教务脚本请求地址；仅 GitCode Raw API 的固定路径附加 `?ref=main`。 */
+internal fun staticAdapterRequestUrl(root: HttpUrl, path: String): HttpUrl {
+    val url = requireNotNull(root.resolve(path))
+    return if (root.host == "api.gitcode.com" && root.port == 443 && adapterGitCodeApiRoot.matches(root.encodedPath)) {
+        url.newBuilder().addQueryParameter("ref", "main").build()
+    } else url
+}
+
 internal const val STATIC_ADAPTERS_MANIFEST = "index/school_index.sig.json"
 private const val STATIC_ADAPTERS_DIRECTORY = "index/school_index.json"
 private const val MAX_SOURCE_BYTES = 256 * 1024
