@@ -1,0 +1,208 @@
+name: Sync Android APK Release Mirrors
+
+on:
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
+      sync_legacy:
+        type: boolean
+        default: false
+      rollout_percent:
+        type: string
+        default: '100'
+      auto_activate:
+        type: string
+        default: 'true'
+    secrets:
+      CNB_REPO:
+        required: false
+      CNB_TOKEN:
+        required: false
+      GITCODE_REPO:
+        required: false
+      GITCODE_TOKEN:
+        required: false
+      APP_RELEASE_SYNC_URL:
+        required: false
+      APP_RELEASE_SYNC_TOKEN:
+        required: false
+      SERVER_REPO_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已发布的 GitHub Release 标签（仅补同步官方 APK）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    if: >-
+      github.repository == 'HF-CYGG/Dawn-Course' && github.event.repository.default_branch == 'main' &&
+      (github.event_name == 'release' ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected) ||
+       (github.event_name == 'push' && github.ref == format('refs/tags/{0}', inputs.tag) &&
+        startsWith(github.workflow_ref, 'HF-CYGG/Dawn-Course/.github/workflows/android-release.yml@refs/tags/')))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: android-release-mirrors-${{ inputs.tag || github.event.release.tag_name }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Resolve trusted release helpers commit
+        id: trusted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq 'select(.protected == true) | .commit.sha')
+          if [[ ! "$commit" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "镜像作业要求主仓默认 main 处于保护状态" >&2
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout release helpers
+        uses: actions/checkout@v4
+        with:
+          # 按上一阶段解析的受保护 main 提交加载工具，发布标签只作为源数据。
+          ref: ${{ steps.trusted.outputs.commit }}
+          persist-credentials: false
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install APK verification tool
+        run: sdkmanager "build-tools;36.0.0"
+
+      - name: Fetch official GitHub Release and original APKs
+        id: official
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          BUILD_COMMIT: ${{ github.event_name == 'release' && github.sha || inputs.commit }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9][a-zA-Z0-9._-]*$ ]]; then
+            echo "无效的 APK 发布标签" >&2
+            exit 1
+          fi
+          # 只从同仓正式 Release 和 Git Tag 取证，手动补同步也不读取流水线 artifacts。
+          source_repo="$RUNNER_TEMP/dawn-official-git"
+          git init --bare --template= --object-format=sha1 "$source_repo"
+          # 独立对象库只获取当前 Tag 的完整可达历史，空镜像仓也能接收原始引用。
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+            git -C "$source_repo" -c http.followRedirects=false fetch --no-tags --no-recurse-submodules -- \
+              "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$TAG:refs/dawn-release/source"
+          RELEASE_COMMIT=$(git -C "$source_repo" rev-parse --verify 'refs/dawn-release/source^{commit}')
+          if [ -n "$BUILD_COMMIT" ] && [ "$RELEASE_COMMIT" != "$BUILD_COMMIT" ]; then
+            echo "GitHub 发布标签已经移动，无法同步本次构建" >&2
+            exit 1
+          fi
+
+          mkdir "$RUNNER_TEMP/official-apks"
+          release_json="$RUNNER_TEMP/official-apks-release.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$release_json"
+          channel=$(jq -er --arg tag "$TAG" '
+            select(.tag_name == $tag and .draft == false and .published_at != null)
+            | if .prerelease then "beta" else "stable" end
+          ' "$release_json")
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/official-apks" \
+            --pattern "DawnCourse-$TAG-*.apk" --pattern 'Dawn.Course.apk' \
+            --pattern 'checksums.sha256' --pattern 'version.json'
+
+          echo "commit=$RELEASE_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Verify official APKs and synchronize domestic mirrors
+        id: mirror
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          RELEASE_COMMIT: ${{ steps.official.outputs.commit }}
+          WRITE_LEGACY: ${{ inputs.sync_legacy == true && 'true' || 'false' }}
+          CNB_REPO: ${{ secrets.CNB_REPO }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          GITCODE_REPO: ${{ secrets.GITCODE_REPO }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          GITCODE_GIT_USERNAME: ${{ vars.GITCODE_GIT_USERNAME }}
+        run: |
+          node scripts/release/publish-mirrors.mjs \
+            --tag "$TAG" \
+            --release-json "$RUNNER_TEMP/official-apks-release.json" \
+            --input-dir "$RUNNER_TEMP/official-apks" \
+            --output-dir "$RUNNER_TEMP/legacy-mirror" \
+            --source-git-dir "$RUNNER_TEMP/dawn-official-git" \
+            --apksigner "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" \
+            --write-legacy "$WRITE_LEGACY"
+
+      - name: Sync verified legacy metadata to backend
+        id: backend
+        if: ${{ inputs.sync_legacy == true }}
+        env:
+          APP_RELEASE_SYNC_URL: ${{ secrets.APP_RELEASE_SYNC_URL }}
+          APP_RELEASE_SYNC_TOKEN: ${{ secrets.APP_RELEASE_SYNC_TOKEN }}
+          ROLLOUT_PERCENT: ${{ inputs.rollout_percent }}
+          AUTO_ACTIVATE: ${{ inputs.auto_activate }}
+        run: |
+          node scripts/release/publish-mirrors.mjs \
+            --sync-version-json "$RUNNER_TEMP/legacy-mirror/version.json" \
+            --rollout-percent "$ROLLOUT_PERCENT" --auto-activate "$AUTO_ACTIVATE"
+
+      - name: Sync legacy version.json to fallback repository (stable only)
+        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.backend.outputs.allow_fallback == 'true' && steps.official.outputs.channel == 'stable' }}
+        env:
+          SERVER_REPO_TOKEN: ${{ secrets.SERVER_REPO_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$SERVER_REPO_TOKEN" ]; then
+            echo "未配置 SERVER_REPO_TOKEN，跳过兜底仓库同步"
+            exit 0
+          fi
+          # 认证头仅用于 clone 和 push，Git 远端地址中不保存令牌。
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$SERVER_REPO_TOKEN" | base64 -w0)"
+          unset SERVER_REPO_TOKEN
+          git_with_fallback_auth() {
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/HF-CYGG/DawnCourse-server.git.extraheader GIT_CONFIG_VALUE_0="$auth_header" \
+              GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false git "$@"
+          }
+          repo_dir=$(mktemp -d "$RUNNER_TEMP/dawn-server-repo.XXXXXX")
+          git_with_fallback_auth clone https://github.com/HF-CYGG/DawnCourse-server.git "$repo_dir"
+          cp "$RUNNER_TEMP/legacy-mirror/version.json" "$repo_dir/version.json"
+          cp "$RUNNER_TEMP/legacy-mirror/version.json" "$repo_dir/html/version.json"
+          cd "$repo_dir"
+          node --test scripts/version-contract.test.mjs
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "dawn-release-bot"
+            git config user.email "release-bot@users.noreply.github.com"
+            git add version.json html/version.json
+            git commit -m "chore(release): sync app version.json for ${TAG}"
+            git_with_fallback_auth push origin main
+          fi
+
+      - name: Report domestic mirror failures
+        if: ${{ !cancelled() && steps.mirror.outputs.mirrors_incomplete == 'true' }}
+        run: |
+          echo "至少一个已配置的国内镜像未完成全部 APK 验活，已保留通过验活的线路" >&2
+          exit 1
