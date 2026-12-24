@@ -38,7 +38,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '已发布的 GitHub Release 标签（仅补同步官方 APK）'
+        description: '已发布的 GitHub Release 标签（补同步标题、正文及全部附件）'
         required: true
         type: string
 
@@ -48,15 +48,19 @@ permissions:
 jobs:
   mirror:
     if: >-
-      github.repository == 'HF-CYGG/Dawn-Course' && github.event.repository.default_branch == 'main' &&
+      github.repository == 'HF-CYGG/Dawn-Course' &&
+      (github.event.repository.default_branch == 'main' || github.event_name == 'schedule') &&
       (github.event_name == 'release' ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected) ||
+       (github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.tag != '' &&
+        github.workflow_ref == 'HF-CYGG/Dawn-Course/.github/workflows/android-release-reconcile.yml@refs/heads/main') ||
        (github.event_name == 'push' && github.ref == format('refs/tags/{0}', inputs.tag) &&
         startsWith(github.workflow_ref, 'HF-CYGG/Dawn-Course/.github/workflows/android-release.yml@refs/tags/')))
     runs-on: ubuntu-latest
     concurrency:
       group: android-release-mirrors-${{ inputs.tag || github.event.release.tag_name }}
       cancel-in-progress: false
+      queue: max
     defaults:
       run:
         shell: bash
@@ -103,15 +107,16 @@ jobs:
       - name: Install APK verification tool
         run: sdkmanager "build-tools;36.0.0"
 
-      - name: Fetch official GitHub Release and original APKs
+      - name: Fetch official GitHub Release and all original assets
         id: official
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
           BUILD_COMMIT: ${{ github.event_name == 'release' && github.sha || inputs.commit }}
+          AUTO_LATEST: ${{ (github.event_name == 'release' || github.event_name == 'schedule') && 'true' || 'false' }}
         run: |
-          if [[ ! "$TAG" =~ ^v[0-9][a-zA-Z0-9._-]*$ ]]; then
-            echo "无效的 APK 发布标签" >&2
+          if ! git check-ref-format "refs/tags/$TAG" || [[ "$TAG" =~ [[:cntrl:][:space:]] ]]; then
+            echo "无效的发布标签" >&2
             exit 1
           fi
           # 只从同仓正式 Release 和 Git Tag 取证，手动补同步也不读取流水线 artifacts。
@@ -127,17 +132,21 @@ jobs:
             exit 1
           fi
 
-          mkdir "$RUNNER_TEMP/official-apks"
           release_json="$RUNNER_TEMP/official-apks-release.json"
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$release_json"
+          node scripts/release/publish-mirrors.mjs --tag="$TAG" \
+            --fetch-release-json "$release_json" --input-dir "$RUNNER_TEMP/official-apks" --auto-latest="$AUTO_LATEST"
           channel=$(jq -er --arg tag "$TAG" '
             select(.tag_name == $tag and .draft == false and .published_at != null)
             | if .prerelease then "beta" else "stable" end
           ' "$release_json")
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/official-apks" \
-            --pattern "DawnCourse-$TAG-*.apk" --pattern 'Dawn.Course.apk' \
-            --pattern 'checksums.sha256' --pattern 'version.json'
-
+          # 下载后复核原始 Tag 对象，避免标签在准备期间移动。
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+            git -C "$source_repo" -c http.followRedirects=false fetch --no-tags --no-recurse-submodules -- \
+              "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$TAG:refs/dawn-release/recheck"
+          if [ "$(git -C "$source_repo" rev-parse refs/dawn-release/source)" != "$(git -C "$source_repo" rev-parse refs/dawn-release/recheck)" ]; then
+            echo "GitHub 发布标签在下载期间已变化" >&2
+            exit 1
+          fi
           echo "commit=$RELEASE_COMMIT" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
@@ -154,7 +163,7 @@ jobs:
           GITCODE_GIT_USERNAME: ${{ vars.GITCODE_GIT_USERNAME }}
         run: |
           node scripts/release/publish-mirrors.mjs \
-            --tag "$TAG" \
+            --tag="$TAG" \
             --release-json "$RUNNER_TEMP/official-apks-release.json" \
             --input-dir "$RUNNER_TEMP/official-apks" \
             --output-dir "$RUNNER_TEMP/legacy-mirror" \
@@ -210,5 +219,5 @@ jobs:
       - name: Report domestic mirror failures
         if: ${{ !cancelled() && steps.mirror.outputs.mirrors_incomplete == 'true' }}
         run: |
-          echo "至少一个已配置的国内镜像未完成全部 APK 验活，已保留通过验活的线路" >&2
+          echo "至少一个已配置的国内镜像未完成全部附件验活，已保留通过验活的线路" >&2
           exit 1
