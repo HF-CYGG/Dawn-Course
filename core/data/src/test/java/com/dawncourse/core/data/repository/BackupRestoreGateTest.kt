@@ -226,6 +226,63 @@ class BackupRestoreGateTest {
     }
 
     @Test
+    fun legacyBackupRestoreCollapsesCampusPrefixAndEnrichedTeacherDuplicatesSafely() = runBlocking {
+        val profile = TimetableProfile(
+            id = 1L,
+            uuid = "42687a1b-fcb3-46b0-b095-8d52ba548ef8",
+            name = "默认课表",
+            activeSemesterId = 5L,
+        )
+        val cleanLab = course(id = 134L, semesterId = 5L, name = "单片机应用技术★").copy(
+            teacher = "刘敏",
+            location = "本部 S1--301传感器与工程测试实验室",
+            dayOfWeek = 2,
+            startSection = 3,
+            startWeek = 5,
+            endWeek = 8,
+        )
+        val dirtyLab = cleanLab.copy(
+            id = 120L, // 即便脏行 ID 更小，仍保留干净记录。
+            teacher = "刘敏 教学班:单片机应用技术-0002 教学班组成:24-2 考核方式:未安排 课程学时组成:讲课:32",
+            location = "S1--301传感器与工程测试实验室",
+        )
+        val otherCampus = course(id = 200L, semesterId = 5L, name = "信号与系统").copy(
+            teacher = "赵老师",
+            location = "望江校区 综合教学楼A201",
+            dayOfWeek = 3,
+            startSection = 1,
+        )
+        val otherCampusShort = otherCampus.copy(id = 201L, location = "综合教学楼A201")
+        // 含自定义简称保护的记录不参与折叠。
+        val protectedA = course(id = 300L, semesterId = 5L, name = "工程伦理").copy(
+            teacher = "钱老师",
+            location = "南校区 B101",
+            dayOfWeek = 5,
+            startSection = 1,
+        )
+        val protectedB = protectedA.copy(id = 301L, location = "B101")
+
+        var committedCourses: List<Course>? = null
+        val result = BackupRestoreGate.validateThenCommit(
+            validPayload(
+                version = 4,
+                settings = AppSettings(courseShortNames = mapOf(301L to "伦理")),
+                semesters = listOf(semester(id = 5L, profileId = 1L)),
+                courses = listOf(dirtyLab, cleanLab, otherCampus, otherCampusShort, protectedA, protectedB),
+                selectedSemesterId = null,
+                profiles = listOf(profile),
+                sourceBindings = emptyList(),
+                activeProfileId = 1L,
+            ),
+        ) { validated ->
+            committedCourses = validated.courses
+        }
+
+        assertTrue(result.isSuccess)
+        assertEquals(setOf(134L, 200L, 300L, 301L), committedCourses?.map(Course::id)?.toSet())
+    }
+
+    @Test
     fun v5JsonRoundTripPreservesCourseWithCalendarOverrideAndRejectsCrossSemesterReference() {
         val date = java.time.LocalDate.parse("2026-09-07")
         val profile = TimetableProfile(7L, "d8b80996-3127-4a4f-a348-ae9110805f56", "主课表", 11L)

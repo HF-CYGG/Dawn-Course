@@ -9,6 +9,7 @@ import com.dawncourse.core.domain.model.SemesterCalendarPolicy
 import com.dawncourse.core.domain.model.SyncSourceBinding
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.WebDavBackup
+import com.dawncourse.core.domain.model.collapseEquivalentCourses
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -174,6 +175,7 @@ internal object BackupPayloadValidator {
             name?.trim()?.takeIf { id in rawCourseById && it.isNotEmpty() }?.let { id to it }
         }.toMap()
         val deduplicatedCourses = collapseUnlinkedCopies(courses, calendarCourseIds + courseShortNames.keys)
+            .collapseEquivalentCourses(calendarCourseIds + courseShortNames.keys)
         val courseById = deduplicatedCourses.associateBy { it.id }
         deduplicatedCourses.asSequence()
             .filter { course -> course.originId > 0L }

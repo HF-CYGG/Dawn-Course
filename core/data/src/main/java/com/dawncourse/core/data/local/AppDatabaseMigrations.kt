@@ -205,8 +205,24 @@ object AppDatabaseMigrations {
         }
     }
 
-    val ALL: Array<Migration> =
-        arrayOf(MIGRATION_3_5, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_8, MIGRATION_7_8, MIGRATION_8_9)
+    /**
+     * v9 与 v10 表结构相同，升级保留课程原始行及其 ID。
+     * Room 迁移无法读取 DataStore 中按课程 ID 保存的简称。历史副本可带有更完整的地点，
+     * 也可能参与导入撤销，因此交给能读取保护信息的课次投影按既有规则去重。
+     */
+    val MIGRATION_9_10 = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) = Unit
+    }
+
+    val ALL: Array<Migration> = arrayOf(
+        MIGRATION_3_5,
+        MIGRATION_4_5,
+        MIGRATION_5_6,
+        MIGRATION_6_8,
+        MIGRATION_7_8,
+        MIGRATION_8_9,
+        MIGRATION_9_10,
+    )
 
     private fun ordinaryUnreferenced(alias: String): String =
         """

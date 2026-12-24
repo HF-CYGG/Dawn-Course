@@ -52,5 +52,28 @@ class ImportCommitResultCountingTest {
                 assertEquals(null, changes.single().before)
             }
         }
+
+        val labOriginal = Course(
+            id = 6,
+            name = "单片机应用技术★",
+            teacher = "刘敏",
+            location = "本部 S1--301传感器与工程测试实验室",
+            dayOfWeek = 4,
+            startSection = 7,
+            duration = 2,
+            startWeek = 1,
+            endWeek = 16,
+        )
+        val labWithoutCampus = labOriginal.copy(id = 0, location = "S1--301传感器与工程测试实验室", color = "#6E5849")
+        val otherCampusOriginal = labOriginal.copy(id = 7, location = "望江校区 综合教学楼B座301")
+        val otherCampusPlain = otherCampusOriginal.copy(id = 0, location = "综合教学楼B座301")
+        for (mode in ImportApplyMode.entries) {
+            assertTrue(
+                planImportCourses(listOf(labOriginal), listOf(labWithoutCampus).asImportCandidates(1), mode, emptySet()).isEmpty(),
+            )
+            assertTrue(
+                planImportCourses(listOf(otherCampusOriginal), listOf(otherCampusPlain).asImportCandidates(1), mode, emptySet()).isEmpty(),
+            )
+        }
     }
 }

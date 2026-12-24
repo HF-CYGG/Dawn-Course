@@ -358,7 +358,7 @@ class AppDatabaseMigrationTest {
         database.openHelper.writableDatabase.apply {
             query("PRAGMA user_version").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(9, cursor.getInt(0))
+                assertEquals(10, cursor.getInt(0))
             }
             query("SELECT id, activeSemesterId FROM timetable_profiles").use { cursor ->
                 assertEquals(1, cursor.count)
@@ -446,6 +446,67 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migrate9To10_preservesCourseIdsOriginalFieldsAndUndoState() {
+        val tables = mapOf(
+            "courses" to "id",
+            "course_calendar_policies" to "semesterId",
+            "import_batches" to "id",
+            "schedule_changes" to "profileUuid, semesterId",
+        )
+        fun snapshot(db: SupportSQLiteDatabase) = tables.mapValues { (table, order) ->
+            db.query("SELECT * FROM $table ORDER BY $order").use { cursor ->
+                buildList<List<String?>> {
+                    while (cursor.moveToNext()) add(List(cursor.columnCount, cursor::getString))
+                }
+            }
+        }
+
+        val before = helper.createDatabase(DEDUPE_V9_DATABASE, 9).use { db ->
+            db.execSQL("INSERT INTO timetable_profiles VALUES (1, 'uuid-1', '默认课表', 5, 0, 0, 0)")
+            db.execSQL(
+                "INSERT INTO semesters VALUES " +
+                    "(5, 1, '导入学期', 1788134400000, 20), (6, 1, '带撤销批次学期', 1788134400000, 20)",
+            )
+            db.execSQL(
+                """
+                INSERT INTO courses (
+                    id, semesterId, name, teacher, location, dayOfWeek, startSection, duration,
+                    startWeek, endWeek, weekType, color, isModified, note, originId, locallyEdited
+                ) VALUES
+                    (120, 5, '单片机应用技术★', '刘敏 教学班:0002 教学班组成:24-2 考核方式:未安排', 'S1--301传感器与工程测试实验室', 2, 3, 2, 5, 8, 0, '', 0, '', 0, 0),
+                    (134, 5, '单片机应用技术★', '刘敏', '本部 S1--301传感器与工程测试实验室', 2, 3, 2, 5, 8, 0, '', 0, '', 0, 0),
+                    (140, 5, '自动控制原理', '周老师', '综合楼301', 3, 1, 2, 1, 16, 0, '', 0, '', 0, 0),
+                    (141, 5, '自动控制原理', '周老师', '望江校区 综合楼301', 3, 1, 2, 1, 16, 0, '', 0, '', 0, 0),
+                    (150, 5, '多校区冲突课', '乙', '本部 J3-413', 4, 1, 2, 1, 16, 0, '', 0, '', 0, 0),
+                    (151, 5, '多校区冲突课', '乙', '南校区 J3-413', 4, 1, 2, 1, 16, 0, '', 0, '', 0, 0),
+                    (152, 5, '多校区冲突课', '乙', 'J3-413', 4, 1, 2, 1, 16, 0, '', 0, '', 0, 0),
+                    (160, 5, '单次调课保护', '丙', '东校区 A101', 5, 1, 2, 1, 16, 0, '', 0, '', 0, 0),
+                    (161, 5, '单次调课保护', '丙', 'A101', 5, 1, 2, 1, 16, 0, '', 0, '', 0, 0),
+                    (170, 6, '批次保护课', '丁', '本部 B201', 1, 1, 2, 1, 16, 0, '', 0, '', 0, 0),
+                    (171, 6, '批次保护课', '丁', 'B201', 1, 1, 2, 1, 16, 0, '', 0, '', 0, 0),
+                    (180, 5, '手动修改的课', '戊', '本部 C301', 5, 3, 2, 2, 12, 0, '#112233', 1, '保留备注', 180, 1)
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT INTO course_calendar_policies (semesterId, payload) VALUES (
+                    5,
+                    '{"occurrenceOverrides":[{"id":"adj-1","courseId":161,"originalDate":"2026-09-11","actualDate":"2026-09-12","cancelled":false,"additional":false}]}'
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("INSERT INTO import_batches (id, semesterId, payload) VALUES ('batch-1', 6, '{}')")
+            snapshot(db)
+        }
+
+        helper.runMigrationsAndValidate(DEDUPE_V9_DATABASE, 10, true, *AppDatabaseMigrations.ALL).use { db ->
+            // ID 120 可由独立的简称设置引用，ID 141 持有更完整地点。
+            // 同时验证导入撤销所依赖的课程内容、批次和修订未被升级改写。
+            assertEquals(before, snapshot(db))
+        }
+    }
+
     private fun seedV6OrV7(db: SupportSQLiteDatabase) {
         db.execSQL("INSERT INTO timetable_profiles VALUES (1, 'uuid-1', '主课表', 5, 0, 0, 0), (2, 'uuid-2', '另一课表', 6, 0, 1, 0)")
         db.execSQL("INSERT INTO semesters VALUES (5, 1, '2026 春季', 1700000000000, 20), (6, 2, '2026 春季', 1700000000000, 20)")
@@ -512,6 +573,7 @@ class AppDatabaseMigrationTest {
         const val PROFILE_V6_DATABASE = "app-database-profile-v6-test"
         const val DEDUPE_V6_DATABASE = "app-database-dedupe-v6-test"
         const val DEDUPE_V7_DATABASE = "app-database-existing-v7-test"
+        const val DEDUPE_V9_DATABASE = "app-database-dedupe-v9-test"
         val TEST_DATABASE_NAMES = listOf(
             TEST_DATABASE,
             COMPATIBILITY_DATABASE,
@@ -520,6 +582,7 @@ class AppDatabaseMigrationTest {
             PROFILE_V6_DATABASE,
             DEDUPE_V6_DATABASE,
             DEDUPE_V7_DATABASE,
+            DEDUPE_V9_DATABASE,
         )
         const val APP_DATABASE_CLASS_NAME = "com.dawncourse.core.data.local.AppDatabase"
         const val HISTORICAL_SEQUENCE_HIGH_WATER = 1_000L

@@ -47,7 +47,7 @@ import com.dawncourse.core.data.local.entity.TimetableProfileEntity
         EduSyncRunEntity::class,
         EduSyncSourceEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

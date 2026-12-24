@@ -31,24 +31,74 @@ class WeekOccurrenceLayoutTest {
     fun weekTwelveCollapsesRoomAliasesButKeepsRealConflictsInSeparateLanes() = runBlocking {
         val lab = course(21, 1, 1).copy(teacher = "甲", location = "本部 J1-402A 机房", color = "#112233")
         val room = course(23, 1, 2).copy(teacher = "乙", location = "本部 J3-413")
+        val namedLab = course(29, 2, 1).copy(
+            name = "单片机应用技术★",
+            teacher = "刘敏",
+            location = "本部 S1--301传感器与工程测试实验室",
+            color = "#2E6F40",
+        )
+        val otherCampus = course(33, 2, 2).copy(
+            name = "自动控制原理",
+            teacher = "周老师",
+            location = "望江校区 综合教学楼B座301",
+        )
         val sources = listOf(
             lab.copy(id = 22, location = "J1-402A机房", color = "#445566"), lab,
             room, room.copy(id = 24, location = "J3-413"),
-            room.copy(id = 25, location = "南校区 J3-413"), room.copy(id = 26, location = "J3-414"),
+            room.copy(id = 26, location = "J3-414"),
             room.copy(id = 27, location = "J3-413", teacher = "丙"),
             room.copy(id = 28, location = "J3-413", semesterId = semester.id + 1),
+            // 脏教师行 ID 更小时，仍优先保留干净代表行。
+            namedLab.copy(
+                id = 18,
+                location = "S1--301 传感器与工程测试实验室",
+                teacher = "刘敏 教学班:单片机-0002 教学班组成:24-2 考核方式:未安排",
+                color = "#6E5849",
+            ),
+            namedLab,
+            namedLab.copy(id = 32, location = "本部S1--301传感器与工程测试实验室"),
+            otherCampus,
+            otherCampus.copy(id = 34, location = "综合教学楼B座301"),
         )
         val day = monday.plusWeeks(11)
+        val tuesday = day.plusDays(1)
         val policy = CourseCalendarPolicy()
         val live = projectTimetable(resolve, semester, "profile", sources, policy, times, zone) as TimetableUiState.Success
-        val grid = layoutWeekOccurrences(listOf(day), live.occurrences, emptyList(), policy, times, zone, 3, 60f)
+        val grid = layoutWeekOccurrences(listOf(day, tuesday), live.occurrences, emptyList(), policy, times, zone, 3, 60f)
 
         assertEquals(sources, live.courses)
-        assertEquals(setOf(21L, 23L, 25L, 26L, 27L), grid.items.map { it.course.id }.toSet())
+        assertEquals(setOf(21L, 23L, 26L, 27L, 29L, 32L, 33L), grid.items.map { it.course.id }.toSet())
         val labCard = grid.items.single { it.course.id == lab.id }
         assertEquals(lab, labCard.course)
         assertEquals(1, labCard.laneCount)
-        assertTrue(grid.items.filter { it.course.id != lab.id }.all { it.laneCount == 4 })
+        assertTrue(grid.items.filter { it.safeDayOfWeek == 1 && it.course.id != lab.id }.all { it.laneCount == 3 })
+        assertEquals(setOf(29L, 32L, 33L), grid.items.filter { it.safeDayOfWeek == 2 }.map { it.course.id }.toSet())
+    }
+
+    @Test
+    fun plainRoomCannotBridgeTwoDistinctCampusPrefixes() {
+        val eastCampus = course(21, 1, 1).copy(teacher = "乙", location = "东校区 J3-413")
+        val southCampus = eastCampus.copy(id = 22, location = "南校区 J3-413")
+        val plainRoom = eastCampus.copy(id = 23, location = "J3-413")
+        val mainCampus = eastCampus.copy(id = 24, location = "本部 J3-413")
+        val day = monday.plusWeeks(11)
+
+        // 两个明确不同分校区同时出现时，彼此不合并，且裸教室名不能桥接任一分校区。
+        assertEquals(
+            setOf(21L, 22L),
+            resolve(semester, listOf(eastCampus, southCampus), day, day, zone, times).map { it.course.id }.toSet(),
+        )
+        assertEquals(
+            setOf(21L, 22L, 23L),
+            resolve(semester, listOf(eastCampus, southCampus, plainRoom), day, day, zone, times)
+                .map { it.course.id }.toSet(),
+        )
+        // 历史默认主校区 "本部 " 与裸教室确定性折叠，而分校区 "南校区 " 保持独立。
+        assertEquals(
+            setOf(22L, 23L),
+            resolve(semester, listOf(mainCampus, plainRoom, southCampus), day, day, zone, times)
+                .map { it.course.id }.toSet(),
+        )
     }
 
     @Test
