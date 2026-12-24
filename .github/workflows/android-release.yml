@@ -42,17 +42,33 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
-    name: Build, Sign, Verify & Multi-Mirror Publish
+    name: Build, Sign & Publish Official GitHub Release
+    if: >-
+      github.repository == 'HF-CYGG/Dawn-Course' && github.event.repository.default_branch == 'main' &&
+      (github.event_name == 'push' || (github.ref == 'refs/heads/main' && github.ref_protected))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      commit: ${{ steps.meta.outputs.commit }}
+    concurrency:
+      group: android-release-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          persist-credentials: false
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -89,26 +105,39 @@ jobs:
         id: meta
         env:
           INPUT_TAG: ${{ inputs.tag }}
-          KEYSTORE_B64: ${{ secrets.DAWN_KEYSTORE_BASE64 }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          if [[ ! "$TAG" =~ ^v[0-9][a-zA-Z0-9._-]*$ ]]; then
+            echo "发布标签必须以 v 和数字开头，并使用文件名安全字符" >&2
+            exit 1
+          fi
+          # 手动触发和重跑都要求工作区源码与发布标签指向同一个提交。
+          RELEASE_COMMIT=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          if [ "$(git rev-parse HEAD)" != "$RELEASE_COMMIT" ]; then
+            echo "检出的源码与发布标签不一致" >&2
+            exit 1
+          fi
+          # 自动 Tag 入口只给已进入受保护 main 的版本调用同提交的复用工作流。
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .protected)" != true ] ||
+             ! git merge-base --is-ancestor "$RELEASE_COMMIT" refs/remotes/origin/main; then
+            echo "发布提交必须属于受保护的默认 main" >&2
+            exit 1
+          fi
           VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]//g')
           VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
           if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
             echo "无法从 app/build.gradle.kts 解析 versionCode/versionName" >&2
             exit 1
           fi
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "缺少必需 Secret: DAWN_KEYSTORE_BASE64（正式签名证书 Base64）" >&2
-            exit 1
-          fi
           CHANNEL="stable"
           PRERELEASE="false"
-          if echo "$TAG" | grep -qiE '-(alpha|beta|rc)'; then
+          if printf '%s\n' "$TAG" | grep -qiE '[-_](alpha|beta|rc)'; then
             CHANNEL="beta"
             PRERELEASE="true"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "commit=${RELEASE_COMMIT}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
@@ -129,8 +158,15 @@ jobs:
           DAWN_KEYSTORE_PASSWORD: ${{ secrets.DAWN_KEYSTORE_PASSWORD }}
           DAWN_KEY_ALIAS: ${{ secrets.DAWN_KEY_ALIAS }}
           DAWN_KEY_PASSWORD: ${{ secrets.DAWN_KEY_PASSWORD }}
+          STATIC_ANDROID_MANIFEST_PUBLIC_KEY: ${{ vars.STATIC_ANDROID_MANIFEST_PUBLIC_KEY }}
+          STATIC_ANDROID_MIRROR_ROOTS: ${{ vars.STATIC_ANDROID_MIRROR_ROOTS }}
           STATIC_ADAPTERS_PUBLIC_KEY: ${{ vars.STATIC_ADAPTERS_PUBLIC_KEY }}
         run: |
+          if [ -z "$DAWN_KEYSTORE_BASE64" ] || [ -z "$DAWN_KEYSTORE_PASSWORD" ] ||
+             [ -z "$DAWN_KEY_ALIAS" ] || [ -z "$DAWN_KEY_PASSWORD" ]; then
+            echo "缺少正式签名材料、密码或签名别名配置" >&2
+            exit 1
+          fi
           KEYSTORE_TMP="$(mktemp /tmp/dawn-release-keystore.XXXXXX.jks)"
           trap 'rm -f "$KEYSTORE_TMP"' EXIT
           printf "%s" "$DAWN_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_TMP"
@@ -140,18 +176,15 @@ jobs:
             --build-cache --max-workers=4 \
             -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
 
-          # 验证所有生成的正式包均通过 apksigner 验签
-          APKSIGNER="$(find "${ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
-          for apk in app/build/outputs/apk/release/*.apk; do
-            echo "Verifying signature: $apk"
-            "$APKSIGNER" verify --verbose "$apk"
-          done
-
-      - name: Prepare canonical filenames & checksums
+      - name: Prepare official APKs, verify signatures & write checksums
         run: |
           node -e '
-            import("./scripts/release/publish-mirrors.mjs").then(({ prepareReleaseArtifacts }) => {
+            import("./scripts/release/publish-mirrors.mjs").then(({ prepareReleaseArtifacts, verifyReleaseApkSignatures }) => {
               const list = prepareReleaseArtifacts("app/build/outputs/apk/release", "dist-release", process.env.TAG);
+              if (list.map(({ abi }) => abi).sort().join(",") !== "arm64-v8a,armeabi-v7a,universal") {
+                throw new Error("APK 产物 ABI 与正式发布配置不一致");
+              }
+              verifyReleaseApkSignatures(list, `${process.env.ANDROID_SDK_ROOT}/build-tools/36.0.0/apksigner`);
               console.log("Prepared:", list.map(i => i.fileName));
             });
           '
@@ -175,67 +208,70 @@ jobs:
             fi
           fi
 
-      - name: Publish GitHub Release (Global & Obtainium fallback)
+      - name: Publish official GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "Dawn Course ${{ steps.meta.outputs.tag }}"
           body_path: dist-release/release-notes.md
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          overwrite_files: false
+          fail_on_unmatched_files: true
           files: |
             dist-release/*.apk
             dist-release/checksums.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Mirror to CNB & GitCode, verify public links, and sync backend
+      - name: Verify GitHub APKs and prepare legacy version.json
         env:
-          CNB_REPO: ${{ secrets.CNB_REPO }}
-          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-          GITCODE_REPO: ${{ secrets.GITCODE_REPO }}
-          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
-          APP_RELEASE_SYNC_URL: ${{ secrets.APP_RELEASE_SYNC_URL }}
-          APP_RELEASE_SYNC_TOKEN: ${{ secrets.APP_RELEASE_SYNC_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          RELEASE_CHANNEL: ${{ steps.meta.outputs.channel }}
+          UPDATE_TYPE: ${{ inputs.update_type || 'standard' }}
+          MIN_SUPPORTED_VERSION_CODE: ${{ inputs.min_supported_version_code || '0' }}
           APP_DOWNLOAD_PAGE_URL: ${{ secrets.APP_DOWNLOAD_PAGE_URL }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/dawn-release.json"
           node scripts/release/publish-mirrors.mjs \
+            --github-release-json "$RUNNER_TEMP/dawn-release.json" \
             --input-dir dist-release \
             --output-dir dist-release \
-            --tag "${{ steps.meta.outputs.tag }}" \
-            --version-code "${{ steps.meta.outputs.version_code }}" \
-            --version-name "${{ steps.meta.outputs.tag }}" \
-            --channel "${{ steps.meta.outputs.channel }}" \
-            --update-type "${{ inputs.update_type || 'standard' }}" \
+            --tag "$TAG" \
+            --version-code "$RELEASE_VERSION_CODE" \
+            --version-name "$TAG" \
+            --channel "$RELEASE_CHANNEL" \
+            --update-type "$UPDATE_TYPE" \
             --notes-file dist-release/release-notes.md \
-            --min-supported-version-code "${{ inputs.min_supported_version_code || '0' }}" \
-            --rollout-percent "${{ inputs.rollout_percent || '100' }}" \
-            --auto-activate "${{ inputs.auto_activate != false && 'true' || 'false' }}"
+            --min-supported-version-code "$MIN_SUPPORTED_VERSION_CODE"
 
       - name: Attach verified version.json to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          files: |
-            dist-release/version.json
+          fail_on_unmatched_files: true
+          files: dist-release/version.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Sync version.json to DawnCourse-server fallback repo (stable only)
-        if: ${{ steps.meta.outputs.channel == 'stable' && secrets.SERVER_REPO_TOKEN != '' }}
-        env:
-          SERVER_REPO_TOKEN: ${{ secrets.SERVER_REPO_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
-        run: |
-          git clone "https://x-access-token:${SERVER_REPO_TOKEN}@github.com/HF-CYGG/DawnCourse-server.git" /tmp/dawn-server-repo
-          cp dist-release/version.json /tmp/dawn-server-repo/version.json
-          cp dist-release/version.json /tmp/dawn-server-repo/html/version.json
-          cd /tmp/dawn-server-repo
-          node --test scripts/version-contract.test.mjs
-          if [ -n "$(git status --porcelain)" ]; then
-            git config user.name "dawn-release-bot"
-            git config user.email "release-bot@users.noreply.github.com"
-            git add version.json html/version.json
-            git commit -m "chore(release): sync app version.json for ${TAG}"
-            git push origin main
-          fi
+  mirrors:
+    name: Sync published GitHub APKs to domestic mirrors
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android-release-mirrors.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+      commit: ${{ needs.release.outputs.commit }}
+      rollout_percent: ${{ inputs.rollout_percent || '100' }}
+      auto_activate: ${{ (github.event_name == 'push' || inputs.auto_activate == true) && 'true' || 'false' }}
+      sync_legacy: true
+    secrets:
+      CNB_REPO: ${{ secrets.CNB_REPO }}
+      CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+      GITCODE_REPO: ${{ secrets.GITCODE_REPO }}
+      GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+      APP_RELEASE_SYNC_URL: ${{ secrets.APP_RELEASE_SYNC_URL }}
+      APP_RELEASE_SYNC_TOKEN: ${{ secrets.APP_RELEASE_SYNC_TOKEN }}
+      SERVER_REPO_TOKEN: ${{ secrets.SERVER_REPO_TOKEN }}

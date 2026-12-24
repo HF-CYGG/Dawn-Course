@@ -3,19 +3,24 @@
  * 文件说明：Dawn Course 方案 A（CNB + GitCode + GitHub）多源自动分发、匿名直链验活与元数据同步脚本。
  *
  * 零第三方依赖（仅使用 Node.js 20+ 内置 API），由 GitHub Actions `android-release.yml` 调用，也可本地演练。
- * 核心职责：
- * 1. 收集正式签名的 universal / arm64-v8a / armeabi-v7a APK，重命名为无空格规范文件名并计算 SHA-256 与字节大小；
- * 2. 并行/顺序推送附件至腾讯云 CNB（国内主源）与 GitCode（国内备源）；
- * 3. 对 CNB / GitCode / GitHub 全部候选公开直链执行真实匿名下载验活（校验 HTTP 200/206、ZIP 文件头与完整 SHA-256）；
- * 4. 输出 100% 兼容 1.0.6.x 老客户端的 version.json 清单，并可选自动推送至自建运维后端 `/api/v1/ci/app-releases/sync`。
+ * 正式发布生成 GitHub 旧版清单。国内镜像只消费已发布的 GitHub 正式附件，逐个核对官方摘要、证书和匿名整包下载。
+ * 自建运维后端由独立入口同步，签名静态候选清单由既有候选发布流程处理。
  */
 
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const COMPATIBLE_UPDATE_TYPES = new Set(["standard", "bugfix", "security", "feature", "major"]);
+const RELEASE_ABIS = ["universal", "arm64-v8a", "armeabi-v7a"];
+// Git 已确认标签后，Release API 的读视图仍可能暂未看到该标签。
+const TAG_API_RECHECK_DELAYS_MS = [0, 5000, 15000, 40000];
+const OFFICIAL_TAG_REF = "refs/dawn-release/source";
+// 与项目正式签名规则一致。限制 apksigner 通过时接受的唯一证书。
+const RELEASE_CERT_SHA256 = "1d4403d318dd5b8b6c2685b5afb069fb430c6753eba0db9b855d4a9bbbc24de5";
 
 /** 计算本地文件 SHA-256（小写 64 位十六进制）与文件大小。 */
 export function hashFileSha256(filePath) {
@@ -31,6 +36,9 @@ export function hashFileSha256(filePath) {
 /** 识别 Gradle 分包产物对应的架构标签（universal / arm64-v8a / armeabi-v7a）。 */
 export function detectApkAbi(fileName) {
   const lower = String(fileName || "").toLowerCase();
+  if (lower.startsWith("dawncourse-")) {
+    return [...RELEASE_ABIS, "x86_64", "x86"].find((abi) => lower.endsWith(`-${abi}.apk`)) || "universal";
+  }
   if (lower.includes("arm64-v8a")) return "arm64-v8a";
   if (lower.includes("armeabi-v7a")) return "armeabi-v7a";
   if (lower.includes("x86_64")) return "x86_64";
@@ -59,10 +67,12 @@ export function prepareReleaseArtifacts(inputDir, outputDir, tag) {
     const srcPath = path.join(inputDir, name);
     if (!fs.statSync(srcPath).isFile()) continue;
     const abi = detectApkAbi(name);
-    if (seenAbis.has(abi)) continue;
-    seenAbis.add(abi);
-
     const canonicalName = buildCanonicalApkName(tag, abi);
+    if (seenAbis.has(abi)) throw new Error(`APK ABI 重复（${abi}）`);
+    if (name.startsWith("DawnCourse-") && name !== canonicalName) {
+      throw new Error("已规范化的 APK 文件名与目标发布标签不一致");
+    }
+    seenAbis.add(abi);
     const destPath = path.join(outputDir, canonicalName);
     if (path.resolve(srcPath) !== path.resolve(destPath)) {
       fs.copyFileSync(srcPath, destPath);
@@ -79,7 +89,7 @@ export function prepareReleaseArtifacts(inputDir, outputDir, tag) {
 
 /**
  * 匿名验活公开下载直链：
- * 1. 验证 HTTP 200；
+ * 1. 验证 HTTP 200 或 206；
  * 2. 验证前 4 字节为合法 ZIP/APK 头（识破 Gitee/代理登录拦截 HTML 页）；
  * 3. 流式计算完整响应 SHA-256，必须与本地签名产物 100% 一致。
  */
@@ -94,7 +104,8 @@ export async function verifyPublicApkUrl(url, expectedSha256, timeoutMs = 45000)
       headers: { "User-Agent": "DawnCourse-ReleaseGate/2.0" },
       signal: controller.signal
     });
-    if (!response.ok || !response.body) {
+    if (![200, 206].includes(response.status) || !response.body) {
+      await response.body?.cancel();
       return { ok: false, url, status: response.status, latencyMs: Date.now() - startedAt, reason: `HTTP ${response.status}` };
     }
     const hash = crypto.createHash("sha256");
@@ -142,162 +153,333 @@ export async function verifyPublicApkUrl(url, expectedSha256, timeoutMs = 45000)
       latencyMs: Date.now() - startedAt,
       reason: ""
     };
-  } catch (error) {
+  } catch {
     return {
       ok: false,
       url,
       status: 0,
       latencyMs: Date.now() - startedAt,
-      reason: error instanceof Error ? error.message : String(error)
+      reason: "匿名下载请求失败或超时"
     };
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** 推送 Release 与 APK 附件至腾讯云 CNB（cnb.cool）。 */
-async function uploadToCnb({ repo, token, tag, title, body, prerelease, artifacts }) {
-  const apiBase = (process.env.CNB_API_BASE || "https://api.cnb.cool").replace(/\/+$/, "");
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    Accept: "application/json",
-    "Content-Type": "application/json"
-  };
-
-  // 1. 创建或获取目标 Tag 对应的 Release
-  let releaseId = "";
-  const createRes = await fetch(`${apiBase}/${repo}/-/releases`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      tag_name: tag,
-      name: title || `Release ${tag}`,
-      body: body || "",
-      prerelease: Boolean(prerelease),
-      draft: false
-    })
-  });
-  if (createRes.ok) {
-    const created = await createRes.json();
-    releaseId = String(created.id || created.release_id || "");
-  } else {
-    const lookupRes = await fetch(`${apiBase}/${repo}/-/releases/tags/${encodeURIComponent(tag)}`, {
-      method: "GET",
-      headers
-    });
-    if (!lookupRes.ok) {
-      throw new Error(`CNB 创建/查询 Release 失败：HTTP ${createRes.status} / ${lookupRes.status}`);
-    }
-    const existing = await lookupRes.json();
-    releaseId = String(existing.id || existing.release_id || "");
+/** 确认远端端点使用 HTTPS，拒绝带用户信息的 URL。 */
+function httpsUrl(value, operation, base) {
+  const url = typeof value === "string" && value && URL.canParse(value, base) ? new URL(value, base) : null;
+  if (!url || url.protocol !== "https:" || url.username || url.password) {
+    throw new Error(`${operation}返回了无效的 HTTPS 地址`);
   }
-  if (!releaseId) {
-    throw new Error("CNB Release 响应中未找到 release id");
-  }
-
-  // 2. 逐个申请预签名上传地址并直传 APK
-  const uploadedUrls = new Map();
-  for (const item of artifacts) {
-    const initRes = await fetch(`${apiBase}/${repo}/-/releases/${encodeURIComponent(releaseId)}/asset-upload-url`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        asset_name: item.fileName,
-        size: item.fileSize,
-        overwrite: true
-      })
-    });
-    if (!initRes.ok) {
-      throw new Error(`CNB 获取附件上传链接失败 (${item.fileName})：HTTP ${initRes.status}`);
-    }
-    const initData = await initRes.json();
-    const uploadUrl = String(initData.upload_url || initData.url || "");
-    const verifyUrl = String(initData.verify_url || "");
-    if (!uploadUrl) {
-      throw new Error(`CNB 返回空 upload_url (${item.fileName})`);
-    }
-    const fileBuf = fs.readFileSync(item.filePath);
-    const putRes = await fetch(uploadUrl, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/vnd.android.package-archive",
-        "Content-Length": String(fileBuf.length)
-      },
-      body: fileBuf
-    });
-    if (!putRes.ok) {
-      throw new Error(`CNB 上传附件失败 (${item.fileName})：HTTP ${putRes.status}`);
-    }
-    if (verifyUrl) {
-      const confirmRes = await fetch(verifyUrl, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
-      });
-      if (!confirmRes.ok) {
-        throw new Error(`CNB 确认附件上传失败 (${item.fileName})：HTTP ${confirmRes.status}`);
-      }
-    }
-    uploadedUrls.set(item.abi, `https://cnb.cool/${repo}/-/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(item.fileName)}`);
-  }
-  return uploadedUrls;
+  return url;
 }
 
-/** 推送 Release 与 APK 附件至 GitCode（gitcode.com）。 */
-async function uploadToGitCode({ repo, token, tag, title, body, prerelease, artifacts }) {
-  const apiBase = (process.env.GITCODE_API_BASE || "https://api.gitcode.com/api/v5").replace(/\/+$/, "");
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    Accept: "application/json",
-    "Content-Type": "application/json"
+/** 从仓库标识构造路径，防止仓库配置改变 API 主机或路径层级。 */
+function repoPath(repo) {
+  const segments = repo.split("/");
+  if (segments.length < 2 || segments.some((part) => !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(part))) {
+    throw new Error("仓库标识必须使用 owner/repo 格式");
+  }
+  return segments.join("/");
+}
+
+/** 镜像 Git endpoint 仅由固定站点主机及已检查的仓库路径构造。 */
+function mirrorGitEndpoint(provider, repo) {
+  const repository = repoPath(repo);
+  if (repository.toLowerCase().endsWith(".git")) throw new Error("镜像仓库标识不应包含 .git 后缀");
+  if (provider === "cnb") return `https://cnb.cool/${repository}.git`;
+  if (provider === "gitcode" && repository.split("/").length === 2) return `https://gitcode.com/${repository}.git`;
+  throw new Error("国内镜像 Git 主机或仓库标识无效");
+}
+
+/**
+ * 确认镜像 Tag 指向官方提交，缺失时原样推送当前 Release 的一个 Tag。
+ * 来源仓必须有官方 Tag 原始对象及完整历史。目标 Tag 竞态冲突时复查提交，不覆盖现存 Tag。
+ */
+export function ensureMirrorTag({ provider, repo, token, gitUsername, tag, commit, sourceDir }, execute = spawnSync) {
+  requireReleaseTag(tag);
+  if (!sourceDir || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("缺少官方 Tag 的 Git 源或提交");
+  const endpoint = mirrorGitEndpoint(provider, repo);
+  const username = provider === "cnb" ? "cnb" : gitUsername?.trim() || repo.split("/")[0];
+  if (!/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(username) || !token) throw new Error("镜像 Git 凭据未配置");
+  const env = {
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ALLOW_PROTOCOL: "https"
+  };
+  const runGit = (args, gitEnv = env) =>
+    execute("git", args, { cwd: sourceDir, env: gitEnv, encoding: "utf8", timeout: 180000 });
+  const shallow = runGit(["rev-parse", "--is-shallow-repository"]);
+  const source = runGit(["rev-parse", "--verify", `${OFFICIAL_TAG_REF}^{commit}`]);
+  if (shallow.status !== 0 || shallow.stdout?.trim() !== "false" || source.status !== 0 || source.stdout?.trim() !== commit) {
+    throw new Error("Git 源为浅仓或官方 Tag 已变更，停止镜像同步");
+  }
+
+  // SAFETY: 认证头只存在于精确 HTTPS 仓库请求的 Git 子进程环境，禁止跟随重定向。
+  const authEnv = {
+    ...env,
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: `http.${endpoint}.extraHeader`,
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`${username}:${token}`).toString("base64")}`,
+    GIT_CONFIG_KEY_1: "http.followRedirects",
+    GIT_CONFIG_VALUE_1: "false"
+  };
+  const tagRef = `refs/tags/${tag}`;
+  const peeledRef = `${tagRef}^{}`;
+  const readMirrorCommit = () => {
+    const result = runGit(["ls-remote", "--", endpoint, tagRef, peeledRef], authEnv);
+    if (result.status !== 0) throw new Error("无法读取目标 Git 仓的 Tag，请核对仓库地址和 Git 权限");
+    const refs = new Map();
+    for (const line of result.stdout.trim().split("\n")) {
+      const [sha, ref] = line.trim().split("\t");
+      if (ref !== tagRef && ref !== peeledRef) continue;
+      if (!/^[a-f0-9]{40}$/.test(sha) || refs.has(ref)) throw new Error("镜像 Git Tag 返回的对象无效");
+      refs.set(ref, sha);
+    }
+    if (refs.has(peeledRef) && !refs.has(tagRef)) throw new Error("镜像 Git Tag 缺少原始对象");
+    return refs.get(peeledRef) ?? refs.get(tagRef);
+  };
+  const existing = readMirrorCommit();
+  if (existing === commit) return;
+  if (existing) throw new Error("镜像仓同名 Tag 指向其他提交");
+
+  const push = runGit(["push", "--no-follow-tags", "--recurse-submodules=no", "--", endpoint, `${OFFICIAL_TAG_REF}:${tagRef}`], authEnv);
+  const confirmed = readMirrorCommit();
+  if (confirmed === commit) return;
+  if (confirmed) throw new Error("镜像仓同名 Tag 指向其他提交");
+  if (push.status !== 0) throw new Error("镜像 Git 拒绝写入此 Tag，请核对令牌、标签保护和空仓策略");
+  throw new Error("镜像 Git 推送后未能确认目标 Tag");
+}
+
+/** 请求使用凭据的端点；错误只包含固定操作和状态，避免响应体、回调链接或令牌进入日志。 */
+async function releaseRequest(url, operation, options = {}, timeoutMs = 30000) {
+  try {
+    return await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+  } catch {
+    throw new Error(`${operation}请求失败或超时`);
+  }
+}
+
+/** 读取供应商 JSON，屏蔽解析错误中可能出现的原始内容。 */
+async function releaseJson(response, operation) {
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`${operation}失败（HTTP ${response.status}）`);
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new Error(`${operation}返回了无效的 JSON`);
+  }
+}
+
+/** 优先复用目标 Tag 的 Release；创建冲突后通过同一标签重新查询。 */
+async function resolveMirrorRelease({ url, lookupUrl, headers, form, provider }) {
+  const lookup = `${provider} 查询 Release`;
+  const existing = await releaseRequest(lookupUrl, lookup, { headers });
+  if (existing.status !== 404) return releaseJson(existing, lookup);
+  await existing.body?.cancel();
+
+  const create = `${provider} 创建 Release`;
+  const created = await releaseRequest(url, create, { method: "POST", headers, body: JSON.stringify(form) });
+  if (created.ok) return releaseJson(created, create);
+  if ([400, 409, 422].includes(created.status)) {
+    await created.body?.cancel();
+    return releaseJson(await releaseRequest(lookupUrl, lookup, { headers }), lookup);
+  }
+  return releaseJson(created, create);
+}
+
+/** 按标签回读原始标题和说明，避免复用旧 Release 时误报一致。 */
+async function verifyMirrorReleaseText({ lookupUrl, headers, provider, tag, expectedTitle, expectedBody }) {
+  const operation = `${provider} 回读 Release`;
+  const release = await releaseJson(await releaseRequest(lookupUrl, operation, { headers }), operation);
+  const sameText = (actual, expected) => typeof actual === "string" && typeof expected === "string"
+    && actual.replace(/\r\n/g, "\n") === expected.replace(/\r\n/g, "\n");
+  if (release?.tag_name !== tag || !sameText(release.name, expectedTitle) || !sameText(release.body, expectedBody)) {
+    throw new Error(`${provider} Release 标题或说明与 GitHub 不一致`);
+  }
+  console.log(`[verify] ${provider} Release 标题和说明一致`);
+}
+
+/** 上传同一份官方 APK。预签名请求只使用该上传地址所需的头。 */
+async function putApk(url, item, headers, provider) {
+  const operation = `${provider} 上传 ${item.fileName}`;
+  const response = await releaseRequest(httpsUrl(url, operation), operation, {
+    method: "PUT",
+    headers: { ...headers, "Content-Length": String(item.fileSize) },
+    body: fs.readFileSync(item.filePath)
+  }, 180000);
+  await response.body?.cancel();
+  if (!response.ok) throw new Error(`${operation}失败（HTTP ${response.status}）`);
+}
+
+/** 通过公开直链核对整包。只重试发布传播和临时网络故障。 */
+async function probeApk(url, item, attempts = 3) {
+  let result;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    result = await verifyPublicApkUrl(url, item.sha256);
+    if (result.ok || ![0, 404, 408, 429, 500, 502, 503, 504].includes(result.status)) break;
+    if (attempt < attempts) await delay(2000);
+  }
+  return result;
+}
+
+/** 独立验活每个 ABI，避免后一个附件失败时丢弃已经可用的链接。 */
+async function publishMirrorAssets({ provider, release, artifacts, downloadUrl, upload }) {
+  const existing = new Set((release.assets ?? []).map(({ name }) => name));
+  const verified = new Map();
+  for (const item of artifacts) {
+    const url = downloadUrl(item);
+    if (existing.has(item.fileName) && (await probeApk(url, item, 1)).ok) {
+      verified.set(item.abi, url);
+      continue;
+    }
+    try {
+      await upload(item);
+    } catch (error) {
+      console.warn(`[release] ${provider} ${item.fileName}：${error.message}`);
+    }
+    // 上传超时或返回冲突时，公开附件仍可能已经写入。只以完整字节校验为准。
+    const result = await probeApk(url, item);
+    if (result.ok) {
+      verified.set(item.abi, url);
+    } else {
+      console.warn(`[verify] ${provider} ${item.fileName}：${result.reason}`);
+    }
+  }
+  return verified;
+}
+
+/** 等待 Release API 看见 Git 已确认的 Tag。权限错误与提交冲突立即退出。 */
+async function waitForTagApi(check, missingMessage) {
+  for (const waitMs of TAG_API_RECHECK_DELAYS_MS) {
+    if (waitMs) await delay(waitMs);
+    if (await check()) return;
+  }
+  throw new Error(missingMessage);
+}
+
+/** 向 CNB 写入目标标签的 APK，并返回通过匿名整包校验的直链。 */
+export async function uploadToCnb({ repo, token, tag, commit, title, body, expectedTitle = title, expectedBody = body, prerelease, updateLatest, artifacts }) {
+  const provider = "CNB";
+  const base = httpsUrl(process.env.CNB_API_BASE || "https://api.cnb.cool", provider).href.replace(/\/+$/, "");
+  const repository = repoPath(repo);
+  const api = `${base}/${repository}/-`;
+  const tagPath = encodeURIComponent(tag);
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json" };
+  const findTag = async () => {
+    const operation = "CNB 核对镜像 Tag";
+    const response = await releaseRequest(`${api}/git/tags/${tagPath}`, operation, { headers });
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return false;
+    }
+    const remoteTag = await releaseJson(response, operation);
+    if (remoteTag?.name !== tag || remoteTag.commit?.sha !== commit) {
+      throw new Error("CNB 镜像 Tag 未指向 GitHub 正式发布提交");
+    }
+    return true;
   };
 
-  // 1. 创建或复用 Release
-  const createRes = await fetch(`${apiBase}/repos/${repo}/releases`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      tag_name: tag,
-      name: title || `Release ${tag}`,
-      body: body || "",
-      prerelease: Boolean(prerelease),
-      draft: false
-    })
-  });
-  if (!createRes.ok && createRes.status !== 409 && createRes.status !== 422) {
-    throw new Error(`GitCode 创建 Release 失败：HTTP ${createRes.status}`);
-  }
+  await waitForTagApi(findTag, "CNB API 尚未读到 Git 已确认的 Tag，可按同一 Tag 补跑");
 
-  // 2. 获取预签名 upload_url 并 PUT 上传二进制附件
-  const uploadedUrls = new Map();
-  for (const item of artifacts) {
-    const signRes = await fetch(
-      `${apiBase}/repos/${repo}/releases/${encodeURIComponent(tag)}/upload_url?file_name=${encodeURIComponent(item.fileName)}`,
-      { method: "GET", headers }
-    );
-    if (!signRes.ok) {
-      throw new Error(`GitCode 获取附件 upload_url 失败 (${item.fileName})：HTTP ${signRes.status}`);
-    }
-    const signData = await signRes.json();
-    const uploadUrl = String(signData.url || signData.upload_url || "");
-    if (!uploadUrl) {
-      throw new Error(`GitCode 返回空 upload_url (${item.fileName})`);
-    }
-    const extraHeaders = typeof signData.headers === "object" && signData.headers ? signData.headers : {};
-    const fileBuf = fs.readFileSync(item.filePath);
-    const putRes = await fetch(uploadUrl, {
-      method: "PUT",
-      headers: {
-        ...extraHeaders,
-        "Content-Length": String(fileBuf.length)
-      },
-      body: fileBuf
-    });
-    if (!putRes.ok) {
-      throw new Error(`GitCode 上传附件失败 (${item.fileName})：HTTP ${putRes.status}`);
-    }
-    uploadedUrls.set(item.abi, `https://gitcode.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(item.fileName)}`);
+  const release = await resolveMirrorRelease({
+    url: `${api}/releases`,
+    lookupUrl: `${api}/releases/tags/${tagPath}`,
+    headers,
+    form: {
+      tag_name: tag, target_commitish: commit, name: title, body, prerelease, draft: false,
+      ...(!updateLatest ? { make_latest: "false" } : {})
+    },
+    provider
+  });
+  if (release?.tag_name !== tag || !release.id || release.draft) {
+    throw new Error("CNB 未返回目标 Tag 的已发布 Release");
   }
-  return uploadedUrls;
+  await verifyMirrorReleaseText({ lookupUrl: `${api}/releases/tags/${tagPath}`, headers, provider, tag, expectedTitle, expectedBody });
+  const releaseUrl = `${api}/releases/${encodeURIComponent(release.id)}`;
+  return publishMirrorAssets({
+    provider, release, artifacts,
+    downloadUrl: (item) => `https://cnb.cool/${repository}/-/releases/download/${tagPath}/${encodeURIComponent(item.fileName)}`,
+    upload: async (item) => {
+      const sign = "CNB 获取附件上传地址";
+      const signed = await releaseJson(await releaseRequest(`${releaseUrl}/asset-upload-url`, sign, {
+        method: "POST", headers, body: JSON.stringify({ asset_name: item.fileName, size: item.fileSize, overwrite: true })
+      }), sign);
+      const confirm = httpsUrl(signed?.verify_url, "CNB 获取附件确认地址", base);
+      const confirmPrefix = new URL(`${releaseUrl}/asset-upload-confirmation/`);
+      // SAFETY: 确认 URL 由服务端返回，访问令牌只能发给本次 Release 对应的 CNB API。
+      if (confirm.origin !== confirmPrefix.origin || !confirm.pathname.startsWith(confirmPrefix.pathname)) {
+        throw new Error("CNB 附件确认地址不属于目标 Release");
+      }
+      await putApk(signed.upload_url, item, { "Content-Type": "application/vnd.android.package-archive" }, provider);
+      const response = await releaseRequest(confirm, "CNB 确认附件上传", { method: "POST", headers });
+      await response.body?.cancel();
+      if (!response.ok) throw new Error(`CNB 确认附件上传失败（HTTP ${response.status}）`);
+    }
+  });
+}
+
+/** 确认 GitCode API 已读到精确同步的 Tag，避免在默认分支隐式创建标签。 */
+async function findGitCodeTag(api, headers, tag, commit) {
+  const operation = "GitCode 查询镜像 Tag";
+  for (let page = 1; ; page += 1) {
+    const url = `${api}/tags?page=${page}&per_page=100`;
+    const tags = await releaseJson(await releaseRequest(url, operation, { headers }), operation);
+    if (!Array.isArray(tags)) throw new Error("GitCode Tag 列表格式无效");
+    const match = tags.find((entry) => entry.name === tag);
+    if (match) {
+      if (match.commit?.sha !== commit) throw new Error("GitCode 镜像 Tag 未指向 GitHub 正式发布提交");
+      return true;
+    }
+    if (tags.length < 100) return false;
+  }
+}
+
+/** 向 GitCode 写入已同步标签的 APK，并返回通过匿名整包校验的直链。 */
+export async function uploadToGitCode({ repo, token, tag, commit, title, body, expectedTitle = title, expectedBody = body, prerelease, updateLatest, artifacts }) {
+  const provider = "GitCode";
+  const base = httpsUrl(process.env.GITCODE_API_BASE || "https://api.gitcode.com/api/v5", provider).href.replace(/\/+$/, "");
+  const api = `${base}/repos/${repoPath(repo)}`;
+  const tagPath = encodeURIComponent(tag);
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json" };
+  await waitForTagApi(() => findGitCodeTag(api, headers, tag, commit),
+    "GitCode API 尚未读到 Git 已确认的 Tag，可按同一 Tag 补跑");
+  const status = prerelease ? "pre" : updateLatest ? "latest" : undefined;
+  const release = await resolveMirrorRelease({
+    url: `${api}/releases`,
+    lookupUrl: `${api}/releases/tags/${tagPath}`,
+    headers,
+    form: { tag_name: tag, target_commitish: commit, name: title, body, release_status: status },
+    provider
+  });
+  if (release?.tag_name !== tag) throw new Error("GitCode 未返回目标 Tag 的 Release");
+  await verifyMirrorReleaseText({ lookupUrl: `${api}/releases/tags/${tagPath}`, headers, provider, tag, expectedTitle, expectedBody });
+
+  const releaseUrl = `${api}/releases/${tagPath}`;
+  return publishMirrorAssets({
+    provider, release, artifacts,
+    downloadUrl: (item) => `${releaseUrl}/attach_files/${encodeURIComponent(item.fileName)}/download`,
+    upload: async (item) => {
+      const sign = "GitCode 获取附件上传地址";
+      const signUrl = `${releaseUrl}/upload_url?file_name=${encodeURIComponent(item.fileName)}`;
+      const signed = await releaseJson(await releaseRequest(signUrl, sign, { headers }), sign);
+      const requiredHeaders = ["content-type", "x-obs-meta-project-id", "x-obs-acl", "x-obs-callback"];
+      const signedHeaders = Object.entries(signed?.headers ?? {});
+      const uploadHeaders = {};
+      for (const name of requiredHeaders) {
+        const value = signedHeaders.find(([key]) => key.toLowerCase() === name)?.[1];
+        if (typeof value !== "string" || !value) throw new Error("GitCode 上传地址缺少必需的对象存储请求头");
+        uploadHeaders[name] = value;
+      }
+      await putApk(signed.url, item, uploadHeaders, provider);
+    }
+  });
 }
 
 /** 构造向后兼容 1.0.6.x 老客户端与新版多源客户端的完整 version.json 载荷。 */
@@ -316,7 +498,7 @@ export function buildReleaseManifest({
   verifiedMirrorsByAbi
 }) {
   const safeType = COMPATIBLE_UPDATE_TYPES.has(updateType) ? updateType : "standard";
-  const universalArtifact = artifacts.find((item) => item.abi === "universal") || artifacts[0];
+  const universalArtifact = artifacts.find((item) => item.abi === "universal");
   if (!universalArtifact) {
     throw new Error("未找到 universal APK 产物");
   }
@@ -373,184 +555,280 @@ function parseCliArgs(argv) {
   return opts;
 }
 
-async function runCli() {
-  const args = parseCliArgs(process.argv.slice(2));
-  const inputDir = args["input-dir"] || "app/build/outputs/apk/release";
-  const outputDir = args["output-dir"] || "dist-release";
-  const tag = args.tag || process.env.RELEASE_TAG || "";
-  const versionCode = Number(args["version-code"] || process.env.VERSION_CODE || 0);
-  const versionName = args["version-name"] || process.env.VERSION_NAME || tag;
-  const channel = (args.channel || (tag.includes("-beta") ? "beta" : "stable")).toLowerCase();
-  const updateType = args["update-type"] || "standard";
-  const title = args.title || `Dawn Course ${versionName}`;
-  const updateContent = args.notes || (args["notes-file"] && fs.existsSync(args["notes-file"]) ? fs.readFileSync(args["notes-file"], "utf8") : "");
-  const forceUpdate = args["force-update"] === "true";
-  const minSupportedVersionCode = Number(args["min-supported-version-code"] || 0);
-  const rolloutPercent = Math.max(1, Math.min(100, Number(args["rollout-percent"] || 100)));
-  const autoActivate = args["auto-activate"] !== "false";
-  const downloadPageUrl = process.env.APP_DOWNLOAD_PAGE_URL || "https://yyh163.xyz/download";
-  const githubRepo = args["github-repo"] || process.env.GITHUB_REPOSITORY || "";
-  const skipVerify = args["skip-verify"] === "true";
+/** 核对发布标签，确保引用与附件路径使用同一个安全名称。 */
+function requireReleaseTag(tag) {
+  if (!/^v[0-9][a-zA-Z0-9._-]*$/.test(tag)) throw new Error("无效的 APK 发布标签");
+}
 
-  if (!tag || !versionCode) {
-    throw new Error("必须传入 --tag 与 --version-code");
-  }
-
-  const artifacts = prepareReleaseArtifacts(inputDir, outputDir, tag);
-  if (!artifacts.length) {
-    throw new Error(`在 ${inputDir} 未找到任何 .apk 产物`);
-  }
-  console.log(`[release] 已规范化 ${artifacts.length} 个 APK 产物：`, artifacts.map((a) => `${a.fileName} (${a.fileSize}B)`));
-
-  // 按方案 A 国内优先级收集候选直链：1. CNB -> 2. GitCode -> 3. GitHub
-  const candidateMirrorsByAbi = new Map();
-  for (const item of artifacts) candidateMirrorsByAbi.set(item.abi, []);
-
-  // 1. 腾讯云 CNB（国内主力）
-  const cnbRepo = (process.env.CNB_REPO || "").trim();
-  const cnbToken = (process.env.CNB_TOKEN || "").trim();
-  if (cnbRepo && cnbToken) {
-    try {
-      const map = await uploadToCnb({
-        repo: cnbRepo,
-        token: cnbToken,
-        tag,
-        title,
-        body: updateContent,
-        prerelease: channel === "beta",
-        artifacts
-      });
-      for (const [abi, url] of map.entries()) {
-        candidateMirrorsByAbi.get(abi)?.push({ label: "CNB 国内高速", url, provider: "cnb", priority: 10 });
-      }
-      console.log(`[release] CNB 同步完成 (${cnbRepo})`);
-    } catch (error) {
-      console.warn(`[release] WARN: CNB 同步失败，将继续尝试其他源：${error instanceof Error ? error.message : String(error)}`);
-    }
-  } else {
-    console.log("[release] 未配置 CNB_REPO / CNB_TOKEN，跳过 CNB 推送");
-  }
-
-  // 2. GitCode（国内备源）
-  const gitcodeRepo = (process.env.GITCODE_REPO || "").trim();
-  const gitcodeToken = (process.env.GITCODE_TOKEN || "").trim();
-  if (gitcodeRepo && gitcodeToken) {
-    try {
-      const map = await uploadToGitCode({
-        repo: gitcodeRepo,
-        token: gitcodeToken,
-        tag,
-        title,
-        body: updateContent,
-        prerelease: channel === "beta",
-        artifacts
-      });
-      for (const [abi, url] of map.entries()) {
-        candidateMirrorsByAbi.get(abi)?.push({ label: "GitCode 国内备用", url, provider: "gitcode", priority: 20 });
-      }
-      console.log(`[release] GitCode 同步完成 (${gitcodeRepo})`);
-    } catch (error) {
-      console.warn(`[release] WARN: GitCode 同步失败，将继续尝试其他源：${error instanceof Error ? error.message : String(error)}`);
-    }
-  } else {
-    console.log("[release] 未配置 GITCODE_REPO / GITCODE_TOKEN，跳过 GitCode 推送");
-  }
-
-  // 3. GitHub Releases（由前一步 action-gh-release 上传）
-  if (githubRepo) {
-    for (const item of artifacts) {
-      candidateMirrorsByAbi.get(item.abi)?.push({
-        label: "GitHub Releases",
-        url: `https://github.com/${githubRepo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(item.fileName)}`,
-        provider: "github",
-        priority: 30
-      });
-    }
-  }
-
-  // 上线前公开直链匿名验活门禁
-  const verifiedMirrorsByAbi = new Map();
+/** 使用项目正式签名证书核对 APK；签名异常中止当前批次。 */
+export function verifyReleaseApkSignatures(artifacts, apksigner) {
+  if (!apksigner) throw new Error("必须指定 Android SDK apksigner");
   for (const item of artifacts) {
-    const candidates = candidateMirrorsByAbi.get(item.abi) || [];
-    const passed = [];
-    for (const mirror of candidates) {
-      if (skipVerify) {
-        passed.push(mirror);
-        continue;
-      }
-      const probe = await verifyPublicApkUrl(mirror.url, item.sha256);
-      if (probe.ok) {
-        console.log(`[verify] PASS ${item.abi} | ${mirror.provider} | ${probe.latencyMs}ms | ${mirror.url}`);
-        passed.push(mirror);
-      } else {
-        console.warn(`[verify] FAIL ${item.abi} | ${mirror.provider} | ${probe.reason} | ${mirror.url}`);
-      }
+    const result = spawnSync(apksigner, ["verify", "--print-certs", item.filePath], {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" }
+    });
+    const certs = [...(result.stdout ?? "").matchAll(/^Signer #\d+ certificate SHA-256 digest: ([a-f\d]+)\s*$/gim)];
+    if (result.status !== 0 || certs.length !== 1 || certs[0][1].toLowerCase() !== RELEASE_CERT_SHA256) {
+      throw new Error(`APK 签名验证失败或与项目正式证书不一致（${item.fileName}）`);
     }
-    verifiedMirrorsByAbi.set(item.abi, passed);
+  }
+}
+
+/** 核对下载文件与 GitHub Releases API 提供的资产状态、大小及 SHA-256。 */
+function verifyOfficialAsset(asset, inputDir, fileName) {
+  if (asset?.state !== "uploaded" || !/^sha256:[a-f0-9]{64}$/i.test(asset.digest ?? "")) {
+    throw new Error(`GitHub 缺少已上传资产的有效 SHA-256（${fileName}）`);
+  }
+  const filePath = path.join(inputDir, fileName);
+  const { sha256, fileSize } = hashFileSha256(filePath);
+  if (asset.size !== fileSize || asset.digest.toLowerCase() !== `sha256:${sha256}`) {
+    throw new Error(`下载资产与 GitHub Release 的长度或 SHA-256 不一致（${fileName}）`);
+  }
+  return { fileName, filePath, sha256, fileSize };
+}
+
+/**
+ * 读取已公开 Release 的真实 APK，不重命名或写入文件。
+ * 规范发布需要三个 ABI 及随包的校验清单。已知历史单包形式依赖官方资产摘要。
+ */
+export function verifyOfficialReleaseArtifacts(release, inputDir, tag) {
+  requireReleaseTag(tag);
+  if (release?.tag_name !== tag || release.draft !== false || !release.published_at || !Array.isArray(release.assets)) {
+    throw new Error("GitHub 未返回目标 Tag 的已发布 Release");
+  }
+  const assets = new Map(release.assets.map((asset) => [asset.name, asset]));
+  const apks = release.assets.filter(({ name }) => /\.apk$/i.test(name));
+  if (apks.length === 1 && apks[0].name === "Dawn.Course.apk") {
+    return { legacy: true, artifacts: [{ ...verifyOfficialAsset(apks[0], inputDir, apks[0].name), abi: "universal" }] };
   }
 
-  const manifest = buildReleaseManifest({
+  const checksumName = "checksums.sha256";
+  const checksumFile = verifyOfficialAsset(assets.get(checksumName), inputDir, checksumName);
+  const artifacts = RELEASE_ABIS.map((abi) => {
+    const fileName = buildCanonicalApkName(tag, abi);
+    return { ...verifyOfficialAsset(assets.get(fileName), inputDir, fileName), abi };
+  });
+  const expectedEntries = artifacts.map(({ sha256, fileName }) => `${sha256}  ${fileName}`).sort().join("\n");
+  const actualEntries = fs.readFileSync(checksumFile.filePath, "utf8").trimEnd().split(/\r?\n/).sort().join("\n");
+  if (apks.length !== artifacts.length || actualEntries !== expectedEntries) {
+    throw new Error("GitHub Release 的 APK 列表或 checksums.sha256 与规范产物不一致");
+  }
+  return { legacy: false, artifacts };
+}
+
+/** 校验 GitHub 正式链接，任一 APK 未通过则不写入旧版元数据。 */
+async function verifyGithubMirrors(artifacts, tag) {
+  const repo = repoPath(process.env.GITHUB_REPOSITORY ?? "");
+  const mirrorsByAbi = new Map();
+  for (const item of artifacts) {
+    const url = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(item.fileName)}`;
+    const result = await probeApk(url, item);
+    if (!result.ok) throw new Error(`GitHub ${item.fileName} 未通过匿名验活：${result.reason}`);
+    mirrorsByAbi.set(item.abi, [{ label: "GitHub Releases", url, provider: "github", priority: 30 }]);
+  }
+  return mirrorsByAbi;
+}
+
+/** 生成旧版 JSON 的唯一写入入口，供后续独立 GitHub 附件或旧版后台同步。 */
+function writeLegacyManifest(outputDir, manifest) {
+  fs.mkdirSync(outputDir, { recursive: true });
+  fs.writeFileSync(path.join(outputDir, "version.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  console.log("[release] 已生成通过整包校验的 version.json");
+}
+
+/** 根据官方已上传附件生成 GitHub 自身的旧版清单。 */
+async function writeGithubManifest(args, inputDir, outputDir, tag) {
+  const versionCode = Number(args["version-code"] || process.env.VERSION_CODE);
+  if (!Number.isSafeInteger(versionCode) || versionCode <= 0) throw new Error("必须提供有效的 --version-code");
+  const release = JSON.parse(fs.readFileSync(args["github-release-json"], "utf8"));
+  const { legacy, artifacts } = verifyOfficialReleaseArtifacts(release, inputDir, tag);
+  if (legacy || (release.prerelease ? "beta" : "stable") !== args.channel) {
+    throw new Error("GitHub 正式 Release 的 APK 类型或发布通道与当前构建不一致");
+  }
+  const verifiedMirrorsByAbi = await verifyGithubMirrors(artifacts, tag);
+  const versionName = args["version-name"] || process.env.VERSION_NAME || tag;
+
+  writeLegacyManifest(outputDir, buildReleaseManifest({
     versionCode,
     versionName,
-    channel,
-    updateType,
-    title,
-    updateContent,
-    releaseDate: new Date().toISOString().slice(0, 10),
-    forceUpdate,
-    minSupportedVersionCode,
-    downloadPageUrl,
+    channel: args.channel,
+    updateType: args["update-type"] || "standard",
+    title: args.title || `Dawn Course ${versionName}`,
+    updateContent: args["notes-file"] ? fs.readFileSync(args["notes-file"], "utf8") : "",
+    forceUpdate: args["force-update"] === "true",
+    minSupportedVersionCode: args["min-supported-version-code"],
+    downloadPageUrl: process.env.APP_DOWNLOAD_PAGE_URL,
     artifacts,
     verifiedMirrorsByAbi
-  });
+  }));
+}
 
-  const manifestPath = path.join(outputDir, "version.json");
-  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-  console.log(`[release] 已生成验活后的 version.json -> ${manifestPath}`);
-
-  // 4. 自动同步至自建 Dawn Course 运维后端（入库 + 触发静态兜底刷新）
-  const syncUrl = (process.env.APP_RELEASE_SYNC_URL || "").trim();
-  const syncToken = (process.env.APP_RELEASE_SYNC_TOKEN || "").trim();
-  if (syncUrl && syncToken) {
-    const res = await fetch(syncUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${syncToken}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        versionCode: manifest.versionCode,
-        versionName: manifest.versionName,
-        channel: manifest.channel,
-        updateType: manifest.type,
-        title: manifest.title,
-        updateContent: manifest.updateContent,
-        releaseDate: manifest.date,
-        forceUpdate: manifest.forceUpdate,
-        minSupportedVersionCode: manifest.minSupportedVersionCode,
-        downloadPageUrl: manifest.downloadPageUrl,
-        universalSha256: manifest.sha256,
-        universalFileSize: manifest.fileSize,
-        mirrors: manifest.mirrors,
-        abiPackages: manifest.abiPackages,
-        rolloutPercent,
-        autoActivate
-      })
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      throw new Error(`同步自建运维后端失败：HTTP ${res.status} ${text}`);
+/** 核对正式 Release 中旧版元数据对包的绑定，后续只更新通过验活的下载线路。 */
+function readOfficialLegacyManifest(release, inputDir, tag, artifacts) {
+  const fileName = "version.json";
+  const asset = release.assets.find((entry) => entry.name === fileName);
+  const version = JSON.parse(fs.readFileSync(verifyOfficialAsset(asset, inputDir, fileName).filePath, "utf8"));
+  if (version.versionName !== tag || version.channel !== (release.prerelease ? "beta" : "stable") ||
+      !Number.isSafeInteger(version.versionCode) || version.versionCode <= 0) {
+    throw new Error("GitHub 旧版元数据与正式 Release 的版本或通道不一致");
+  }
+  for (const item of artifacts) {
+    const metadata = item.abi === "universal" ? version : version.abiPackages?.[item.abi];
+    if (metadata?.sha256?.toLowerCase() !== item.sha256 || metadata?.fileSize !== item.fileSize) {
+      throw new Error(`GitHub 旧版元数据与官方 APK 不一致（${item.fileName}）`);
     }
-    console.log(`[release] 已成功同步到自建运维后端 (${syncUrl})`);
+  }
+  return version;
+}
+
+/** 镜像官方 Release 的原始附件；仅自动调用为旧版 API 产生更新后的元数据。 */
+async function mirrorOfficialRelease(args, inputDir, outputDir, tag) {
+  const release = JSON.parse(fs.readFileSync(args["release-json"], "utf8"));
+  const { legacy, artifacts } = verifyOfficialReleaseArtifacts(release, inputDir, tag);
+  const writeLegacy = args["write-legacy"] === "true";
+  if (writeLegacy && legacy) throw new Error("历史单包回填不支持生成旧版元数据");
+  verifyReleaseApkSignatures(artifacts, args.apksigner);
+  const commit = process.env.RELEASE_COMMIT || "";
+  if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error("缺少 GitHub 正式发布标签的提交 SHA");
+
+  const version = writeLegacy ? readOfficialLegacyManifest(release, inputDir, tag, artifacts) : null;
+  const verifiedMirrorsByAbi = await verifyGithubMirrors(artifacts, tag);
+  const providers = [
+    { label: "CNB 国内高速", provider: "cnb", priority: 10, repo: process.env.CNB_REPO, token: process.env.CNB_TOKEN, upload: uploadToCnb },
+    { label: "GitCode 国内备用", provider: "gitcode", priority: 20, repo: process.env.GITCODE_REPO, token: process.env.GITCODE_TOKEN, upload: uploadToGitCode }
+  ];
+
+  let mirrored = 0;
+  let incomplete = false;
+  for (const { label, provider, priority, repo, token, upload } of providers) {
+    if (!repo?.trim() || !token?.trim()) {
+      if (repo?.trim() || token?.trim()) {
+        incomplete = true;
+        console.warn(`[release] ${provider} 仓库或令牌配置不完整`);
+      } else {
+        console.log(`[release] 未配置 ${provider}，跳过该镜像`);
+      }
+      continue;
+    }
+    try {
+      ensureMirrorTag({
+        provider, repo: repo.trim(), token: token.trim(), tag, commit,
+        sourceDir: args["source-git-dir"], gitUsername: process.env.GITCODE_GIT_USERNAME
+      });
+      const links = await upload({
+        repo: repo.trim(), token: token.trim(), tag, commit, artifacts,
+        title: release.name || `Dawn Course ${tag}`, body: release.body || "",
+        expectedTitle: release.name, expectedBody: release.body,
+        prerelease: release.prerelease, updateLatest: writeLegacy
+      });
+      mirrored += links.size;
+      if (links.size !== artifacts.length) {
+        incomplete = true;
+        console.warn(`[release] ${provider} 通过验活的 APK ${links.size}/${artifacts.length}`);
+      }
+      for (const [abi, url] of links) {
+        verifiedMirrorsByAbi.get(abi).push({ label, url, provider, priority });
+        console.log(`[verify] ${provider} ${abi} 通过整包验活`);
+      }
+    } catch (error) {
+      incomplete = true;
+      console.warn(`[release] ${provider} 同步失败：${error.message}`);
+    }
+  }
+
+  if (!mirrored) {
+    if (!writeLegacy) throw new Error("没有可用的国内镜像附件");
+    console.warn("[release] 国内镜像均不可用，旧版元数据继续使用 GitHub");
+  }
+  if (version) {
+    for (const links of verifiedMirrorsByAbi.values()) links.sort((a, b) => a.priority - b.priority);
+    writeLegacyManifest(outputDir, buildReleaseManifest({
+      ...version, releaseDate: version.date, updateType: version.type, artifacts, verifiedMirrorsByAbi
+    }));
+  }
+  if (incomplete) {
+    // 先让工作流安全同步已验活的旧版清单，再单独报告镜像不完整。
+    if (process.env.GITHUB_OUTPUT) {
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, "mirrors_incomplete=true\n", "utf8");
+    } else {
+      process.exitCode = 1;
+    }
+  }
+}
+
+/** 同步已验活的旧版清单，返回是否允许更新面向全量用户的静态兜底。 */
+export async function syncLegacyManifest(filePath, args) {
+  const rolloutPercent = Math.max(1, Math.min(100, Number(args["rollout-percent"] || 100)));
+  const autoActivate = args["auto-activate"] !== "false";
+  const requestsFullActivation = autoActivate && rolloutPercent === 100;
+  const syncUrl = process.env.APP_RELEASE_SYNC_URL?.trim();
+  const syncToken = process.env.APP_RELEASE_SYNC_TOKEN?.trim();
+  if (!syncUrl && !syncToken) {
+    console.log("[release] 未配置自建运维后端同步");
+    return requestsFullActivation;
+  }
+  if (!syncUrl || !syncToken) throw new Error("自建运维后端同步配置不完整");
+
+  const manifest = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  const operation = "同步自建运维后端";
+  const response = await releaseRequest(httpsUrl(syncUrl, operation), operation, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${syncToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      versionCode: manifest.versionCode,
+      versionName: manifest.versionName,
+      channel: manifest.channel,
+      updateType: manifest.type,
+      title: manifest.title,
+      updateContent: manifest.updateContent,
+      releaseDate: manifest.date,
+      forceUpdate: manifest.forceUpdate,
+      minSupportedVersionCode: manifest.minSupportedVersionCode,
+      downloadPageUrl: manifest.downloadPageUrl,
+      universalSha256: manifest.sha256,
+      universalFileSize: manifest.fileSize,
+      mirrors: manifest.mirrors,
+      abiPackages: manifest.abiPackages,
+      rolloutPercent,
+      autoActivate
+    })
+  });
+  const result = await releaseJson(response, operation);
+  const saved = result?.data?.release;
+  if (result?.code !== 0 || saved?.channel !== manifest.channel || saved?.versionCode !== manifest.versionCode ||
+      !["draft", "canary", "active"].includes(saved?.status)) {
+    throw new Error("自建运维后端未确认本次版本的同步状态");
+  }
+  console.log("[release] 已同步自建运维后端");
+  return requestsFullActivation && saved.status === "active" && saved.rolloutPercent === 100;
+}
+
+async function runCli() {
+  const args = parseCliArgs(process.argv.slice(2));
+  if (args["sync-version-json"]) {
+    const allowFallback = await syncLegacyManifest(args["sync-version-json"], args);
+    if (process.env.GITHUB_OUTPUT) {
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, `allow_fallback=${allowFallback}\n`, "utf8");
+    }
+    return;
+  }
+
+  const tag = args.tag || process.env.RELEASE_TAG || "";
+  requireReleaseTag(tag);
+  const inputDir = args["input-dir"] || "app/build/outputs/apk/release";
+  const outputDir = args["output-dir"] || "dist-release";
+  if (args["release-json"]) {
+    await mirrorOfficialRelease(args, inputDir, outputDir, tag);
   } else {
-    console.log("[release] 未配置 APP_RELEASE_SYNC_URL / APP_RELEASE_SYNC_TOKEN，跳过自建运维后端同步");
+    await writeGithubManifest(args, inputDir, outputDir, tag);
   }
 }
 
 const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isEntrypoint) {
   runCli().catch((error) => {
-    console.error(`[release] ERROR: ${error instanceof Error ? error.stack || error.message : String(error)}`);
-    process.exit(1);
+    console.error(`[release] ERROR: ${error.message}`);
+    process.exitCode = 1;
   });
 }
