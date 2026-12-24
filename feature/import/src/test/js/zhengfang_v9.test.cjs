@@ -1048,6 +1048,67 @@ function desktopReviewFixture({ split = true, external = false, picker = '', dis
 
 const reviewOptions = { pathname: '/jwglxt' + pcPath, school: true, desktopReview: true };
 
+test('泰山电脑版主网格零面积外框仅允许完整星期轴复核', () => {
+    const options = { ...reviewOptions, pageOrigin: taishanReview.pageOrigin };
+    const document = desktopReviewFixture();
+    const grid = document.getElementById('kbgrid_table_0');
+    const before = capture(document, options);
+    assert.equal(before.kind, 'zhengfang_v9_desktop_review');
+    assert.equal(before.contentTerm, termOne);
+    const originalRects = grid.getClientRects;
+    grid.getClientRects = () => [{ width: 0, height: 0 }, { width: 0, height: 0 }];
+    const after = capture(document, options);
+    assert.equal(after.kind, 'zhengfang_v9_desktop_review');
+    assert.equal(after.contentTerm, before.contentTerm);
+    assert.deepEqual(JSON.parse(after.input).kbList, JSON.parse(before.input).kbList);
+
+    for (const rects of [[], [{ width: 0, height: 20 }], [{ width: 100, height: 0 }],
+        [{ width: 0, height: 0 }, { width: 0, height: 20 }]]) {
+        grid.getClientRects = () => rects;
+        assert.notEqual(capture(document, options).kind, 'zhengfang_v9_desktop_review');
+    }
+    let reads = 0;
+    grid.getClientRects = () => ++reads <= 4 ? [{ width: 0, height: 0 }] : [];
+    assert.deepEqual(capture(document, options), { error: 'incomplete_schedule' });
+    assert.equal(reads, 5);
+    grid.getClientRects = () => [{ width: 0, height: 0 }];
+    for (const [part, style] of [[grid, { display: 'none' }], [grid.parentElement, { opacity: '0' }],
+        [grid.parentElement, { clipPath: 'inset(100%)' }]]) {
+        part.style = style;
+        assert.notEqual(capture(document, options).kind, 'zhengfang_v9_desktop_review');
+        part.style = {};
+    }
+    const row = grid.rows[grid.rows.length - 1];
+    row.hidden = true;
+    assert.deepEqual(capture(document, options), { error: 'incomplete_schedule' });
+    row.hidden = false;
+    const cell = grid.rows.flatMap(item => item.cells).find(item => item.id === '2-1');
+    cell.hidden = true;
+    assert.deepEqual(capture(document, options), { error: 'incomplete_schedule' });
+    cell.hidden = false;
+    assert.deepEqual(capture(document, { ...options, sameOrigin: false }), { error: 'entry_mismatch' });
+    assert.deepEqual(capture(document, { ...options, desktopReview: false }), { error: 'incomplete_schedule' });
+    assert.deepEqual(capture(document, reviewOptions), { error: 'incomplete_schedule' });
+    assert.deepEqual(capture(document, { ...options, pathname: pcPath }), { error: 'incomplete_schedule' });
+    grid.getClientRects = originalRects;
+    assert.deepEqual(JSON.parse(capture(document, options).input).kbList, JSON.parse(before.input).kbList);
+
+    for (const [fixtureOptions, error] of [[{ weekly: true }, 'week_scope_unverified'],
+        [{ filter: true }, 'course_filter_active'], [{ pager: 'near' }, 'incomplete_schedule'],
+        [{ selected: '2' }, 'semester_mismatch'], [{ hideCourse: true }, 'incomplete_schedule']]) {
+        const sample = desktopReviewFixture(fixtureOptions);
+        sample.getElementById('kbgrid_table_0').getClientRects = () => [{ width: 0, height: 0 }];
+        assert.deepEqual(capture(sample, options), { error });
+    }
+    const strict = desktop(`${termOne} 个人课表 全学期`, termOne, '1', { inline: true });
+    assert.equal(capture(strict, options).kind, 'zhengfang_v9_desktop_review');
+    strict.getElementById('kbgrid_table_0').getClientRects = () => [{ width: 0, height: 0 }];
+    assert.deepEqual(capture(strict, options), { error: 'incomplete_schedule' });
+    const otherTable = list();
+    otherTable.getClientRects = () => [{ width: 0, height: 0 }];
+    assert.deepEqual(capture(fixture({ result: otherTable })), { error: 'incomplete_schedule' });
+});
+
 test('正方电脑版多格标题、图例、跨行节次和同格多课只生成本地复核，随包解析器保留实际字段', () => {
     for (const options of [{}, { split: false, picker: 'chosen', singlePeriods: true },
         { external: true, picker: 'bootstrap' }, { queryHeading: true, studentLabel: false },

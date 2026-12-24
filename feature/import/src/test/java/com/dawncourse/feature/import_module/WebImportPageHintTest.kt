@@ -239,14 +239,15 @@ class WebImportPageHintTest {
         val screen = root.resolve("ImportScreen.kt").readText()
         val request = screen.substringAfter("fun requestExtraction(").substringBefore("fun acceptExtraction(")
         val dismiss = screen.substringAfter("fun dismissExtraction(").substringBefore("fun captureReadOrigin(")
-        val accept = screen.substringAfter("fun acceptExtraction(").substringBefore("val reviewRequest =")
+        val accept = screen.substringAfter("fun acceptExtraction(").substringBefore("val extraction = requestedExtraction")
         val document = screen.substringAfter("fun currentDocument(").substringBefore("fun currentDiagnostic(")
         val navigation = screen.substringAfter("fun invalidatePage()").substringBefore("fun launchBrowserCapture(")
-        val school = screen.substringAfter("val extraction = requestedExtraction").substringBefore("if (active && showGenericFallback)")
+        val school = screen.substringAfter("fun extractSchoolTimetable(request: ExtractionRequest)").substringBefore("fun requestExtraction(")
         val generic = screen.substringAfter("fun extractTimetable(request: ExtractionRequest)").substringBefore("val canOpenPersonal")
 
         assertTrue(request.indexOf("!canReadDocument(document) || requestedExtraction != null") in
-            0 until request.indexOf("requestedExtraction = ExtractionRequest("))
+            0 until request.indexOf("val request = ExtractionRequest("))
+        assertTrue(request.contains("extractSchoolTimetable(request)"))
         assertTrue(dismiss.indexOf("if (requestedExtraction !== request) return") in
             0 until dismiss.indexOf("requestedExtraction = null"))
         val identityCheck = accept.indexOf("if (requestedExtraction !== request) return false")
@@ -258,15 +259,14 @@ class WebImportPageHintTest {
         assertTrue(document.contains("document.view.url == document.url && !pageLoadFailed"))
         assertTrue(navigation.contains("requestedExtraction = null"))
 
-        assertTrue(school.contains("DawnActionDialog("))
+        assertFalse(school.contains("DawnActionDialog("))
         assertFalse(school.contains("DawnConfirmDialog("))
-        assertTrue(school.indexOf("if (!acceptExtraction(extraction)) return@read") in
+        assertTrue(school.indexOf("!canReadDocument(document)") in
             0 until school.indexOf("launchBrowserCapture(currentWebView)"))
-        assertTrue(school.contains("queryModern = extraction.queryModern"))
+        assertTrue(school.contains("queryModern = request.queryModern"))
         assertTrue(generic.indexOf("if (!acceptExtraction(request)) return") in
             0 until generic.indexOf("launchBrowserCapture(current)"))
         assertTrue(generic.contains("DawnConfirmDialog("))
-        assertTrue(school.contains("onDismissRequest = { dismissExtraction(extraction) }"))
         assertTrue(generic.contains("onDismissRequest = { dismissExtraction(extraction) }"))
         assertTrue(generic.contains("onConfirm = { extractTimetable(extraction) }"))
         assertTrue(generic.contains("queryModern = request.queryModern"))
@@ -293,10 +293,8 @@ class WebImportPageHintTest {
         val dockEnabled = screen.substringAfter("val extractionEnabled =").substringBefore("val extractFocusRequester")
         val diagnostic = screen.substringAfter("diagnosticDocument?.takeIf").substringBefore("val pagePalette")
         val retry = diagnostic.substringAfter("onRetry =").substringBefore("extraActions =")
-        val accept = screen.substringAfter("fun acceptExtraction(").substringBefore("val reviewRequest =")
+        val accept = screen.substringAfter("fun acceptExtraction(").substringBefore("val extraction = requestedExtraction")
 
-        assertTrue(school.contains("TextButton(onClick = { dismissExtraction(extraction) }"))
-        assertTrue(school.contains("onDismissRequest = { dismissExtraction(extraction) }"))
         assertTrue(generic.contains("onDismissRequest = { dismissExtraction(extraction) }"))
         assertTrue(back.contains("dismissExtraction(it)"))
         assertTrue(dismiss.contains("!request.fromDiagnosticRetry && currentDocument(request.document) && !dockHidden"))

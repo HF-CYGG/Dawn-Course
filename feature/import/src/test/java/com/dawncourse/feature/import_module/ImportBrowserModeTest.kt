@@ -11,14 +11,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 网页模式保留旧版默认请求和通用入口的隐私隔离。 */
+/** 网页模式默认使用手机版，并保留显式切换与通用入口的隐私隔离。 */
 class ImportBrowserModeTest {
     @Test
     fun explicitModesUseWebViewVersionAndMobileModeWorksOnTablets() {
         val tablet = "Mozilla/5.0 (Linux; Android 15; Example; wv) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Safari/537.36"
-        assertEquals(ImportBrowserMode.AUTO, ImportBrowserMode.restore(null))
-        assertEquals(ImportBrowserMode.AUTO, ImportBrowserMode.restore("removed_mode"))
+        assertEquals(ImportBrowserMode.MOBILE, ImportBrowserMode.restore(null))
+        assertEquals(ImportBrowserMode.MOBILE, ImportBrowserMode.restore("removed_mode"))
+        assertEquals(ImportBrowserMode.AUTO, ImportBrowserMode.restore("AUTO"))
         assertEquals(tablet.replace("wv", ""), ImportBrowserMode.AUTO.userAgent(tablet))
         assertEquals(
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
@@ -32,11 +33,11 @@ class ImportBrowserModeTest {
     }
 
     @Test
-    fun taishanFirstSchoolAndTypedEntriesDefaultToMobileAtTheOfficialOrigin() {
+    fun allSchoolAndTypedEntriesDefaultToMobileWithoutWritingPreferences() {
         val saved = mutableMapOf<String, String>()
         val visit = modePreferences(saved)
         val initial = visit.initialEntry(TAISHAN_SCHOOL_ID)
-        assertEquals(ImportBrowserMode.AUTO, initial.mode)
+        assertEquals(ImportBrowserMode.MOBILE, initial.mode)
 
         val school = visit.submitAddress(initial, TAISHAN_SCHOOL_ID, TAISHAN_ENTRY)
         assertEquals(ImportBrowserMode.MOBILE, school.mode)
@@ -46,11 +47,18 @@ class ImportBrowserModeTest {
         val typed = visit.submitAddress(visit.initialEntry(null), null, "https://JW.TSKJXY.EDU.CN:443/jwglxt/")
         assertEquals(ImportBrowserMode.MOBILE, typed.mode)
         assertEquals(typed, modePreferences(saved).restore(typed))
+
+        val otherSchool = visit.initialEntry("fixture")
+        assertEquals(ImportBrowserMode.MOBILE, otherSchool.mode)
+        assertEquals(otherSchool, visit.submitAddress(otherSchool, "fixture", "https://edu.example.test/login"))
+
+        val generic = visit.submitAddress(visit.initialEntry(null), null, "https://edu.example.test/login")
+        assertEquals(ImportBrowserMode.MOBILE, generic.mode)
         assertEquals(emptyMap<String, String>(), saved)
     }
 
     @Test
-    fun taishanExplicitAutoBeforeTypingAndSavedModesTakePrecedence() {
+    fun explicitModeBeforeTypingAndSavedModesTakePrecedenceOverMobileDefault() {
         val saved = mutableMapOf<String, String>()
         val visit = modePreferences(saved)
         val unboundAuto = visit.select(visit.initialEntry(null), ImportBrowserMode.AUTO)
@@ -72,7 +80,7 @@ class ImportBrowserModeTest {
     }
 
     @Test
-    fun lookalikeOriginsAndOtherSchoolEntriesKeepTheirOwnDefaults() {
+    fun lookalikeOriginsAndOtherSchoolEntriesAlsoDefaultToMobile() {
         val visit = modePreferences(mutableMapOf())
         for (url in listOf(
             "http://jw.tskjxy.edu.cn/",
@@ -81,15 +89,16 @@ class ImportBrowserModeTest {
             "https://login.jw.tskjxy.edu.cn/",
             "https://jw.tskjxy.edu.cn@other.example.test/",
         )) {
-            assertEquals(ImportBrowserMode.AUTO, visit.submitAddress(visit.initialEntry(null), null, url).mode)
+            assertEquals(ImportBrowserMode.MOBILE, visit.submitAddress(visit.initialEntry(null), null, url).mode)
         }
 
         val sso = visit.submitAddress(
             visit.initialEntry(TAISHAN_SCHOOL_ID), TAISHAN_SCHOOL_ID, "https://sso.example.test/login",
         )
-        assertEquals(ImportBrowserMode.AUTO, sso.mode)
+        assertEquals(ImportBrowserMode.MOBILE, sso.mode)
         assertEquals(sso, visit.submitAddress(sso, TAISHAN_SCHOOL_ID, TAISHAN_ENTRY))
         val otherSchool = visit.initialEntry("fixture")
+        assertEquals(ImportBrowserMode.MOBILE, otherSchool.mode)
         assertEquals(otherSchool, visit.submitAddress(otherSchool, "fixture", TAISHAN_ENTRY))
     }
 

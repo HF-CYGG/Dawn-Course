@@ -1346,7 +1346,13 @@
     if (table.tagName !== 'TABLE') return fail(desktop ? 'desktop_unverified' : 'unrecognized_page');
     if (!table.rows.length) return fail('schedule_pending');
     if (table.rows.length > MAX_ROWS + 2) return fail('capture_too_large');
-    if (!hasRenderedArea(table) || !rowsMatchDeclaration(table) ||
+    const tableHasArea = hasRenderedArea(table);
+    // 泰山主网格的外框可能只有零宽零高矩形，仍须逐行、逐格复核且不得进入通用路径。
+    const frameRects = !tableHasArea && desktopCompatibility && taishanDesktopRoute &&
+      table === root && table === desktopGrid && visible(table) ? [...table.getClientRects()] : [];
+    const zeroTaishanGridFrame = frameRects.length > 0 &&
+      frameRects.every(rect => rect.width === 0 && rect.height === 0);
+    if ((!tableHasArea && !zeroTaishanGridFrame) || !rowsMatchDeclaration(table) ||
         [...table.rows].some(row => {
           const [cell] = row.cells;
           const emptyEnd = desktopCompatibility && visible(row) && (!cell ||
@@ -1366,6 +1372,7 @@
           (/^[0-9]{1,2}$/.test(weekLabel.trim()) && Number(weekLabel) > 0)) return fail('week_scope_unverified');
       const reviewed = reviewDesktopGrid(table);
       if (reviewed !== null) return reviewed;
+      if (zeroTaishanGridFrame) return fail('incomplete_schedule');
       if (hasVisibleList) return fail('desktop_unverified');
       // 无星期轴的既有严格布局保留原作用域与逐课学期校验。
       if (hasFilter) return fail('course_filter_active');

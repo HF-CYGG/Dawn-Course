@@ -91,7 +91,7 @@ class ImportBrowserModePreferencesTest {
         val nextVisit = reopen()
         assertEquals(ImportBrowserMode.DESKTOP, nextVisit.read(school))
         assertEquals(ImportBrowserMode.MOBILE, nextVisit.read(generic))
-        assertEquals(ImportBrowserMode.AUTO, nextVisit.read(redirect))
+        assertEquals(ImportBrowserMode.MOBILE, nextVisit.read(redirect))
 
         nextVisit.write(school, ImportBrowserMode.AUTO)
         assertEquals(ImportBrowserMode.AUTO, reopen().read(school))

@@ -9,11 +9,7 @@ import java.net.URISyntaxException
 import java.security.MessageDigest
 import java.util.Locale
 
-private const val TAISHAN_SCHOOL_ID = "taishan-university-of-science-and-technology"
-private const val TAISHAN_HTTPS_ORIGIN = "https://jw.tskjxy.edu.cn"
-private val taishanOriginKey = requireNotNull(importBrowserOriginModeKey(TAISHAN_HTTPS_ORIGIN))
-
-/** 浏览档位。自动沿用旧版 UA 修正，显式档位使用当前 WebView 的浏览器版本。 */
+/** 浏览档位。默认手机版，自动档位沿用旧版 UA 修正，显式档位使用当前 WebView 的浏览器版本。 */
 internal enum class ImportBrowserMode(val label: Int) {
     AUTO(R.string.import_browser_mode_auto),
     DESKTOP(R.string.import_browser_mode_desktop),
@@ -31,8 +27,8 @@ internal enum class ImportBrowserMode(val label: Int) {
     }
 
     companion object {
-        /** 无记录或任意旧值都回到原有行为。 */
-        fun restore(saved: String?): ImportBrowserMode = entries.firstOrNull { it.name == saved } ?: AUTO
+        /** 无记录或任意旧值均默认使用手机版；用户显式保存的 AUTO 或 DESKTOP 仍按记录还原。 */
+        fun restore(saved: String?): ImportBrowserMode = entries.firstOrNull { it.name == saved } ?: MOBILE
     }
 }
 
@@ -98,14 +94,8 @@ internal fun isTaishanMobileEntryLink(method: String, hasGesture: Boolean, isRed
 
 /** 偏好中只写入口键和档位，网页会话本身仍保存在当前 WebView。 */
 internal class ImportBrowserModePreferences(private val preferences: SharedPreferences) {
-    fun read(entry: String?): ImportBrowserMode = readWithDefault(entry, originDefault(entry))
-
-    private fun originDefault(entry: String?): ImportBrowserMode =
-        if (entry == taishanOriginKey) ImportBrowserMode.MOBILE else ImportBrowserMode.AUTO
-
-    private fun readWithDefault(entry: String?, defaultMode: ImportBrowserMode): ImportBrowserMode {
-        // 已存的 AUTO 和旧版未知值保留原有语义，仅缺少记录时应用入口默认值。
-        val saved = entry?.let { preferences.getString(it, null) } ?: return defaultMode
+    fun read(entry: String?): ImportBrowserMode {
+        val saved = entry?.let { preferences.getString(it, null) }
         return ImportBrowserMode.restore(saved)
     }
 
@@ -120,16 +110,7 @@ internal class ImportBrowserModePreferences(private val preferences: SharedPrefe
 
     /** 仅由初始入口和地址栏提交调用。站内跳转、SSO 与重定向沿用当前入口。 */
     fun submitAddress(entry: ImportBrowserModeEntry, schoolId: String?, url: String): ImportBrowserModeEntry {
-        if (schoolId != null) {
-            if (schoolId != TAISHAN_SCHOOL_ID || entry.key != "school:$schoolId" || entry.schoolEntryDefault != null) {
-                return entry
-            }
-            // 校目录的偏好键仍按学校保存，首次请求的默认档位须同时核对实际登录来源。
-            val defaultMode = if (SchoolCatalogUrls.httpsOrigin(url) == TAISHAN_HTTPS_ORIGIN) {
-                ImportBrowserMode.MOBILE
-            } else ImportBrowserMode.AUTO
-            return restore(entry.copy(schoolEntryDefault = defaultMode))
-        }
+        if (schoolId != null) return entry
         val key = importBrowserOriginModeKey(url)
         if (key == entry.key) return entry
         if (key != null && entry.selectedBeforeAddress) {
@@ -145,9 +126,7 @@ internal class ImportBrowserModePreferences(private val preferences: SharedPrefe
     }
 
     fun restore(entry: ImportBrowserModeEntry): ImportBrowserModeEntry =
-        entry.key?.let { key ->
-            entry.copy(mode = readWithDefault(key, entry.schoolEntryDefault ?: originDefault(key)))
-        } ?: entry
+        entry.key?.let { key -> entry.copy(mode = read(key)) } ?: entry
 }
 
 /** 当前入口及已生效的档位。首次输入地址前的选择只绑定到首个可识别的入口。 */
@@ -155,8 +134,6 @@ internal data class ImportBrowserModeEntry(
     val key: String?,
     val mode: ImportBrowserMode,
     val selectedBeforeAddress: Boolean = false,
-    /** 由泰山目录的首地址确定。未绑定时为空，随后沿用同一会话的入口默认档位。 */
-    val schoolEntryDefault: ImportBrowserMode? = null,
 )
 
 /** 用本次 WebView 的快照下标和地址识别历史条目，两个入口可以到达同一个 SSO 页面。 */

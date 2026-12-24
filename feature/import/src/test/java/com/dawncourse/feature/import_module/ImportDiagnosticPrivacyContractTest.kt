@@ -16,7 +16,7 @@ class ImportDiagnosticPrivacyContractTest {
         val dialog = sourceFile("SchoolDirectoryDialog.kt")
         val viewModel = sourceFile("ImportViewModel.kt")
         val capture = screen.substringAfter("fun extractTimetable(request: ExtractionRequest)").substringBefore("val canOpenPersonal")
-        val eligibility = screen.substringAfter("fun requestExtraction(").substringBefore("val reviewRequest =")
+        val eligibility = screen.substringAfter("fun requestExtraction(").substringBefore("fun acceptExtraction(")
         val parser = viewModel.substringAfter("internal suspend fun parseSmartTimetable(")
             .substringBefore("private fun showLocalFileFailure(")
         val genericChoice = dialog.substringAfter("fun GenericTimetableDialog(").substringBefore("private fun SchoolAdapterChoice(")
@@ -29,7 +29,7 @@ class ImportDiagnosticPrivacyContractTest {
             .substringBefore("val script = withContext")
         assertTrue(zhengfang.contains("readZhengfang(current, sameNavigation, queryModern = request.queryModern)"))
         assertTrue(zhengfang.contains("R.string.import_browser_zhengfang_week_view"))
-        assertTrue(zhengfang.contains("ZhengfangReviewRequest(request.document, PendingZhengfangReview.Generic(it))"))
+        assertTrue(zhengfang.contains("onReview = { previewZhengfang(current, it, sameNavigation) }"))
         assertTrue(zhengfang.contains("onLocalPreview = { previewZhengfang(current, it, sameNavigation) }"))
         assertTrue(zhengfang.contains("if (handledZhengfang) return@launchBrowserCapture"))
         assertTrue(capture.indexOf("if (handledZhengfang) return@launchBrowserCapture") <
@@ -41,23 +41,14 @@ class ImportDiagnosticPrivacyContractTest {
     }
 
     @Test
-    fun zhengfangConfirmationRechecksTheBrowserAndOnlyUsesTheMergeReview() {
+    fun zhengfangExtractionPreviewsDirectlyAndOnlyUsesTheMergeReview() {
         val screen = sourceFile("ImportScreen.kt")
         val model = sourceFile("ImportViewModel.kt")
-        val confirmation = screen.substringAfter("val reviewRequest = pendingZhengfangReview")
-            .substringBefore("val extraction = requestedExtraction")
-        assertTrue(confirmation.contains("pendingZhengfangReview !== reviewRequest || !canReadDocument(reviewRequest.document)"))
-        val recheck = confirmation.indexOf("recheckZhengfang(current, zhengfangReview.capture, sameNavigation)")
-        assertTrue(recheck >= 0 && confirmation.indexOf("previewZhengfang(current, zhengfangReview.capture, sameNavigation)") > recheck)
-        val schoolRecheck = confirmation.indexOf("recheckSchoolSchedule(current, zhengfangReview.capture")
-        assertTrue(schoolRecheck >= 0 && confirmation.indexOf("previewSchoolSchedule(current, zhengfangReview.capture") > schoolRecheck)
-        assertTrue(confirmation.contains("if (!matches)"))
-        assertTrue(confirmation.contains("R.string.import_zhengfang_v9_mobile_review_body"))
-        assertTrue(confirmation.contains("if (mobileReview) R.string.import_zhengfang_v9_mobile_review_action"))
-        val schoolRead = screen.substringAfter("val extraction = requestedExtraction").substringBefore("if (active && showGenericFallback)")
-        val verifyAdapter = schoolRead.indexOf("viewModel.verifySchoolCapture(schoolAdapter, stillOnPage)")
+        val schoolRead = screen.substringAfter("fun extractSchoolTimetable(request: ExtractionRequest)")
+            .substringBefore("fun requestExtraction(")
+        val verifyAdapter = schoolRead.indexOf("viewModel.verifySchoolCapture(adapter, stillOnPage)")
         assertTrue(verifyAdapter >= 0 && schoolRead.indexOf("captureSchoolSchedule(") > verifyAdapter)
-        assertTrue(schoolRead.contains("extraction.document, PendingZhengfangReview.School(capture, confirmed)"))
+        assertTrue(schoolRead.contains("previewSchoolSchedule(currentWebView, capture, resolvedTerm, stillOnPage)"))
         assertTrue(screen.contains("viewModel.parseSelectedSchool(capture, confirmedTerm, isCurrent)"))
         assertTrue(screen.contains("if (capture.requiresVisibleRecheck) recheckSchoolSchedule"))
         assertTrue(screen.contains("viewModel.parseZhengfangMobileTimetable(capture, isCurrent) { recheckZhengfang"))

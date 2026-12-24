@@ -174,7 +174,7 @@ internal suspend fun handleZhengfangWebExtract(
     read: suspend () -> ZhengfangMobilePageCapture,
     isCurrent: () -> Boolean,
     onBlocked: (ZhengfangMobilePageCapture.NeedsAttention) -> Unit,
-    onReview: (ZhengfangMobilePageCapture.Ready) -> Unit,
+    onReview: suspend (ZhengfangMobilePageCapture.Ready) -> Unit,
     onLocalPreview: suspend (ZhengfangMobilePageCapture.Ready) -> Unit,
 ): Boolean {
     val result = read()
@@ -424,10 +424,11 @@ internal suspend fun captureSchoolSchedule(
             webView, target, desktopAllowed = true,
             desktopReviewAllowed = allowsSchoolZhengfangDesktopReview(adapter, target),
             mobileReviewAllowed = allowsTaishanZhengfangMobileReview(adapter, null, target), current = ::current,
-            modernQueryTerm = confirmedTerm.takeIf {
-                queryModern && findTimetableTerms(confirmedTerm).singleOrNull() == confirmedTerm &&
-                    allowsTaishanZhengfangModernQuery(adapter, null, target)
-            },
+            modernQueryTerm = if (
+                queryModern &&
+                allowsTaishanZhengfangModernQuery(adapter, null, target) &&
+                (confirmedTerm.isEmpty() || findTimetableTerms(confirmedTerm).singleOrNull() == confirmedTerm)
+            ) confirmedTerm else null,
         )
         if (!current()) return@withContext Result.failure(schoolCaptureError("entry_mismatch"))
         return@withContext decodeSchoolScheduleCapture(
@@ -529,7 +530,7 @@ internal fun decodeSchoolScheduleCapture(
         } catch (failure: SchoolCatalogImportException) {
             throw zhengfangSchoolError(failure.errorCode)
         }
-        if (ready.contentTerm != confirmedTerm) throw zhengfangSchoolError("semester_mismatch")
+        if (confirmedTerm.isNotEmpty() && ready.contentTerm != confirmedTerm) throw zhengfangSchoolError("semester_mismatch")
         return@runCatching SchoolScheduleCapture(
             adapter, target, ready.input, SchoolScheduleCapture.Kind.ZHENGFANG_V9, ready.contentTerm, ready.revision,
             reviewKind = ready.reviewKind,
@@ -542,7 +543,7 @@ internal fun decodeSchoolScheduleCapture(
     }
     val contentTerm = envelope.opt("contentTerm") as? String ?: throw schoolCaptureError("semester_unverified")
     if (findTimetableTerms(contentTerm).singleOrNull() != contentTerm) throw schoolCaptureError("semester_unverified")
-    if (contentTerm != confirmedTerm) throw schoolCaptureError("semester_mismatch")
+    if (confirmedTerm.isNotEmpty() && contentTerm != confirmedTerm) throw schoolCaptureError("semester_mismatch")
     val kind = when (envelope.optString("kind")) {
         "pilot_json" -> {
             if (!PilotCapturePolicy.isSupported(adapter) ||

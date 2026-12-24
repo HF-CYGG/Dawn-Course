@@ -2057,6 +2057,55 @@ private fun WebViewStep(
     fun canReadDocument(document: ImportBrowserDocument): Boolean =
         currentDocument(document) && !capturingSchool && !isLoading && !viewModel.uiState.value.isLoading
 
+    fun extractSchoolTimetable(request: ExtractionRequest) {
+        val adapter = schoolAdapter ?: return
+        val document = request.document
+        if (!canReadDocument(document) ||
+            (request.fromDiagnosticRetry && diagnosticDocument !== document) ||
+            !SchoolCapturePolicy.canCapture(adapter, document.url) ||
+            request.queryModern != canQueryModernOn(document.url)
+        ) return
+        if (request.fromDiagnosticRetry) diagnosticDocument = null
+        noTimetableFound = false
+        val currentWebView = document.view
+        val mobileDetailsRequiredMessage = resources.getString(R.string.import_zhengfang_v9_mobile_details_required)
+        val mobileQueryFailedMessage = resources.getString(R.string.import_zhengfang_v9_mobile_query_failed)
+        val mobileGridMismatchMessage = resources.getString(R.string.import_zhengfang_v9_mobile_grid_mismatch)
+        launchBrowserCapture(currentWebView) { stillOnPage ->
+            val result = runSuspendCatching {
+                val parser = viewModel.verifySchoolCapture(adapter, stillOnPage)
+                if (!stillOnPage()) return@runSuspendCatching null
+                captureSchoolSchedule(
+                    currentWebView, adapter, semesterConfirmed = true, confirmedTerm = "",
+                    queryModern = request.queryModern,
+                    sameNavigation = stillOnPage,
+                    staticParser = parser,
+                ).getOrThrow()
+            }
+            if (!stillOnPage()) return@launchBrowserCapture
+            result.fold(
+                onSuccess = { capture ->
+                    if (capture != null) {
+                        // 暂时跳过“核对网页学期”和“核对手机版学期课表”二次弹窗，直接以页面识别学期进入预览。
+                        val resolvedTerm = capture.academicTerm.orEmpty()
+                        previewSchoolSchedule(currentWebView, capture, resolvedTerm, stillOnPage)
+                    }
+                },
+                onFailure = { error ->
+                    val catalogError = error as? SchoolCatalogImportException
+                    val message = when (catalogError?.errorCode) {
+                        "week_scope_unverified" -> resources.getString(R.string.import_browser_zhengfang_week_view)
+                        "mobile_details_required" -> mobileDetailsRequiredMessage
+                        "mobile_query_failed" -> mobileQueryFailedMessage
+                        "mobile_grid_mismatch" -> mobileGridMismatchMessage
+                        else -> catalogError?.message ?: resources.getString(R.string.import_v2_school_capture_failed)
+                    }
+                    viewModel.updateResultText(message)
+                },
+            )
+        }
+    }
+
     fun requestExtraction(document: ImportBrowserDocument, fromDiagnosticRetry: Boolean = false): Boolean {
         if (!canReadDocument(document) || requestedExtraction != null || pendingZhengfangReview != null) return false
         if (schoolAdapter != null && !SchoolCapturePolicy.canCapture(schoolAdapter, document.url)) {
@@ -2065,9 +2114,14 @@ private fun WebViewStep(
         }
         if (allowedHttpUrl(document.url) == null || (schoolAdapter == null && genericProvider == null && !smart)) return false
         pendingExtractionFocus = null
-        requestedExtraction = ExtractionRequest(
+        val request = ExtractionRequest(
             document, queryModern = canQueryModernOn(document.url), fromDiagnosticRetry = fromDiagnosticRetry,
         )
+        if (schoolAdapter != null) {
+            extractSchoolTimetable(request)
+            return true
+        }
+        requestedExtraction = request
         return true
     }
 
@@ -2086,123 +2140,7 @@ private fun WebViewStep(
         return true
     }
 
-    val reviewRequest = pendingZhengfangReview
-    if (active && reviewRequest != null && currentDocument(reviewRequest.document)) {
-        val zhengfangReview = reviewRequest.review
-        val mobileReview = zhengfangReview.reviewKind == ZhengfangReviewKind.MOBILE
-        val action = if (mobileReview) R.string.import_zhengfang_v9_mobile_review_action
-            else R.string.import_zhengfang_v9_desktop_review_action
-        val body = if (mobileReview) R.string.import_zhengfang_v9_mobile_review_body else R.string.import_zhengfang_v9_desktop_review_body
-        DawnConfirmDialog(
-            onDismissRequest = { if (pendingZhengfangReview === reviewRequest) pendingZhengfangReview = null },
-            title = stringResource(
-                if (mobileReview) R.string.import_zhengfang_v9_mobile_review_title else R.string.import_zhengfang_v9_desktop_review_title,
-            ),
-            message = stringResource(body, zhengfangReview.contentTerm),
-            confirmText = stringResource(action),
-            cancelText = stringResource(R.string.import_v2_cancel),
-            closeOnAction = false,
-            onConfirm = review@{
-                if (pendingZhengfangReview !== reviewRequest || !canReadDocument(reviewRequest.document)) return@review
-                val current = reviewRequest.document.view
-                pendingZhengfangReview = null
-                launchBrowserCapture(current) { sameNavigation ->
-                    val matches = when (zhengfangReview) {
-                        is PendingZhengfangReview.Generic ->
-                            recheckZhengfang(current, zhengfangReview.capture, sameNavigation)
-                        is PendingZhengfangReview.School ->
-                            recheckSchoolSchedule(current, zhengfangReview.capture, zhengfangReview.contentTerm, sameNavigation)
-                    }
-                    if (!matches) {
-                        if (sameNavigation()) {
-                            viewModel.updateResultText(resources.getString(R.string.import_zhengfang_v9_changed))
-                        }
-                        return@launchBrowserCapture
-                    }
-                    when (zhengfangReview) {
-                        is PendingZhengfangReview.Generic ->
-                            previewZhengfang(current, zhengfangReview.capture, sameNavigation)
-                        is PendingZhengfangReview.School ->
-                            previewSchoolSchedule(current, zhengfangReview.capture, zhengfangReview.contentTerm, sameNavigation)
-                    }
-                }
-            },
-        )
-    }
     val extraction = requestedExtraction
-    if (active && extraction != null && currentDocument(extraction.document) && schoolAdapter != null) key(extraction) {
-        var termInput by remember { mutableStateOf("") }
-        val term = findTimetableTerms(termInput).singleOrNull()
-        val mobileDetailsRequiredMessage = stringResource(R.string.import_zhengfang_v9_mobile_details_required)
-        val mobileQueryFailedMessage = stringResource(R.string.import_zhengfang_v9_mobile_query_failed)
-        val mobileGridMismatchMessage = stringResource(R.string.import_zhengfang_v9_mobile_grid_mismatch)
-        DawnActionDialog(
-            onDismissRequest = { dismissExtraction(extraction) },
-            title = stringResource(R.string.import_v2_term_title),
-            actions = { available ->
-                TextButton(onClick = { dismissExtraction(extraction) }, enabled = available) {
-                    Text(stringResource(R.string.import_v2_cancel))
-                }
-                Button(enabled = available && term != null, onClick = read@{
-                    val confirmed = term ?: return@read
-                    if (!acceptExtraction(extraction)) return@read
-                    val currentWebView = extraction.document.view
-                    launchBrowserCapture(currentWebView) { stillOnPage ->
-                        val result = runSuspendCatching {
-                            val parser = viewModel.verifySchoolCapture(schoolAdapter, stillOnPage)
-                            if (!stillOnPage()) return@runSuspendCatching null
-                            captureSchoolSchedule(
-                                currentWebView, schoolAdapter, semesterConfirmed = true, confirmedTerm = confirmed,
-                                queryModern = extraction.queryModern,
-                                sameNavigation = stillOnPage,
-                                staticParser = parser,
-                            ).getOrThrow()
-                        }
-                        if (!stillOnPage()) return@launchBrowserCapture
-                        result.fold(
-                            onSuccess = { capture ->
-                                if (capture != null) {
-                                    if (capture.reviewKind != null) {
-                                        pendingZhengfangReview = ZhengfangReviewRequest(
-                                            extraction.document, PendingZhengfangReview.School(capture, confirmed),
-                                        )
-                                    } else previewSchoolSchedule(currentWebView, capture, confirmed, stillOnPage)
-                                }
-                            },
-                            onFailure = { error ->
-                                val catalogError = error as? SchoolCatalogImportException
-                                val message = when (catalogError?.errorCode) {
-                                    "week_scope_unverified" -> resources.getString(R.string.import_browser_zhengfang_week_view)
-                                    "mobile_details_required" -> mobileDetailsRequiredMessage
-                                    "mobile_query_failed" -> mobileQueryFailedMessage
-                                    "mobile_grid_mismatch" -> mobileGridMismatchMessage
-                                    else -> catalogError?.message ?: resources.getString(R.string.import_v2_school_capture_failed)
-                                }
-                                viewModel.updateResultText(message)
-                            },
-                        )
-                    }
-                }) {
-                    Text(stringResource(
-                        if (extraction.queryModern) R.string.import_zhengfang_v9_mobile_query else R.string.import_v2_read_schedule,
-                    ))
-                }
-            },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.import_v2_term_instruction))
-                if (extraction.queryModern) Text(stringResource(R.string.import_zhengfang_v9_mobile_query_instruction))
-                OutlinedTextField(
-                    value = termInput,
-                    onValueChange = { termInput = it.take(32) },
-                    label = { Text(stringResource(R.string.import_v2_term_label)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(DawnDesignTokens.RadiusMedium),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
     if (active && showGenericFallback) {
         GenericTimetableDialog(
             onDismiss = { showGenericFallback = false },
@@ -2232,9 +2170,7 @@ private fun WebViewStep(
                         } else blocked.message
                         viewModel.updateResultText(resources.getString(message))
                     },
-                    onReview = {
-                        pendingZhengfangReview = ZhengfangReviewRequest(request.document, PendingZhengfangReview.Generic(it))
-                    },
+                    onReview = { previewZhengfang(current, it, sameNavigation) },
                     onLocalPreview = { previewZhengfang(current, it, sameNavigation) },
                 )
                 if (handledZhengfang) return@launchBrowserCapture
