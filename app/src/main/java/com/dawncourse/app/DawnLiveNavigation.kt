@@ -33,7 +33,6 @@ import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
-import androidx.navigation.compose.DefaultNavTransitions
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -133,18 +132,21 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
                 }
                 pagePopExit()
             },
-            predictivePopEnterTransition = { swipeEdge ->
-                if (usesPagePopForPredictiveBack()) {
-                    pagePopEnter()
+            predictivePopEnterTransition = {
+                if (isSyncBackupEduEdge(targetState, initialState)) {
+                    if (reducedMotion) EnterTransition.None else
+                        slideInHorizontally(syncDrawerSpec()) { -syncDrawerParallax(it) * direction.logicalSign } +
+                            fadeIn(syncDrawerSpec(), initialAlpha = 0.48f)
                 } else {
-                    DefaultNavTransitions.predictivePopEnterTransition.invoke(this, swipeEdge)
+                    pagePopEnter()
                 }
             },
-            predictivePopExitTransition = { swipeEdge ->
-                if (usesPagePopForPredictiveBack()) {
-                    pagePopExit()
+            predictivePopExitTransition = {
+                if (isSyncBackupEduEdge(targetState, initialState)) {
+                    if (reducedMotion) fadeOut(tween(DawnMotionTokens.DURATION_REDUCED_MS)) else
+                        slideOutHorizontally(syncDrawerSpec()) { it * direction.logicalSign }
                 } else {
-                    DefaultNavTransitions.predictivePopExitTransition.invoke(this, swipeEdge)
+                    pagePopExit()
                 }
             },
             builder = builder,
@@ -152,36 +154,16 @@ internal fun DawnLiveNavHost(navController: NavHostController, builder: NavGraph
     }
 }
 
-/** 从实际退场的闹钟条目读取打开来源，手势取消时仍使用同一条目。 */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.usesPagePopForPredictiveBack(): Boolean {
-    val fromRoute = initialState.destination.route
-    return usesPagePopForPredictiveBack(
-        fromRoute,
-        targetState.destination.route,
-        smartAlarmFromSettingsHome = fromRoute == SMART_ALARM_ROUTE &&
-            initialState.arguments?.getBoolean(SMART_ALARM_FROM_SETTINGS_HOME_ARG) == true,
-    )
-}
-
-/** 回主课表及三个首页入口回设置时，预测返回复用普通返回规格。 */
+/** 全应用所有页面预测返回均复用普通右滑退出规格，保持一致的手势反馈。 */
 internal fun usesPagePopForPredictiveBack(
     fromRoute: String?,
     toRoute: String?,
     smartAlarmFromSettingsHome: Boolean = false,
-): Boolean =
-    when (toRoute) {
-        "timetable" -> true
-        "settings" -> when (fromRoute) {
-            SMART_ALARM_ROUTE -> smartAlarmFromSettingsHome
-            "collaborate_hub" -> true
-            else -> fromRoute?.substringBefore('?') == "transfer_hub"
-        }
-        else -> false
-    }
+): Boolean = true
 
-/** 主课表使用横向返回规格，其余返回边沿用离场页的动效类型。 */
+/** 全应用所有页面退出均统一为横向右滑退出规格。 */
 internal fun resolvePagePopTransitionType(fromRoute: String?, toRoute: String?): DawnPageTransitionType =
-    if (toRoute == "timetable") DawnPageTransitionType.SPATIAL_PUSH else resolvePageTransitionType(fromRoute)
+    DawnPageTransitionType.SPATIAL_PUSH
 
 /** 按实际返回边选择底页入场，几何和遮罩使用同一规格。 */
 @OptIn(ExperimentalAnimationApi::class)
@@ -191,8 +173,8 @@ internal fun resolvePagePopEnterTransition(
     reducedMotion: Boolean,
     direction: LayoutDirection,
 ): EnterTransition {
-    // 仅从设置根页回主课表时让壁纸和网格原位呈现，由设置页的退场逐步露出。
-    if (fromRoute == "settings" && toRoute == "timetable") return EnterTransition.None
+    // 所有页面返回主课表时均让壁纸和网格原位呈现，由离场页统一向右滑出逐步露出。
+    if (toRoute == "timetable") return EnterTransition.None
 
     val type = resolvePagePopTransitionType(fromRoute, toRoute)
     val geometry = when (type) {

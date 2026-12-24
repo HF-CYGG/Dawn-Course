@@ -16,15 +16,34 @@ import org.junit.Test
 /** 覆盖实际导航边的动效、模态路由及未知路由的回退。 */
 class DawnNavigationMotionContractTest {
     @Test
-    fun settingsRootReturnRevealsTimetableInPlace() {
-        assertTrue(usesPagePopForPredictiveBack("settings", "timetable"))
-        assertEquals(SPATIAL_PUSH, resolvePagePopTransitionType("settings", "timetable"))
-        for (direction in LayoutDirection.entries) {
-            for (reducedMotion in listOf(false, true)) {
-                assertEquals(
-                    EnterTransition.None,
-                    resolvePagePopEnterTransition("settings", "timetable", reducedMotion, direction),
-                )
+    fun allPagesReturnToTimetableWithUnifiedHorizontalExitAndInPlaceReveal() {
+        val fromRoutes = listOf(
+            "settings",
+            "settings?section=appearance",
+            "dawn_tools",
+            "edu_sync_center",
+            "edu_sync_center?fromSyncBackup=true",
+            "profile_manager",
+            "import?targetProfileId={targetProfileId}",
+            "profile_import?targetProfileId={targetProfileId}",
+            "course_editor?courseId={courseId}&slotDay={slotDay}&slotWeek={slotWeek}&slotSection={slotSection}",
+            TIMETABLE_SEND_ROUTE,
+            TIMETABLE_RECEIVE_ROUTE,
+            "zf_sync?provider={provider}",
+            "shared_timetable/{requestId}",
+            "transfer_preview/{requestId}",
+        )
+        for (fromRoute in fromRoutes) {
+            assertTrue(fromRoute, usesPagePopForPredictiveBack(fromRoute, "timetable"))
+            assertEquals(fromRoute, SPATIAL_PUSH, resolvePagePopTransitionType(fromRoute, "timetable"))
+            for (direction in LayoutDirection.entries) {
+                for (reducedMotion in listOf(false, true)) {
+                    assertEquals(
+                        "$fromRoute → timetable ($direction, reduced=$reducedMotion)",
+                        EnterTransition.None,
+                        resolvePagePopEnterTransition(fromRoute, "timetable", reducedMotion, direction),
+                    )
+                }
             }
         }
     }
@@ -44,13 +63,25 @@ class DawnNavigationMotionContractTest {
     }
 
     @Test
-    fun smartAlarmReusesOrdinaryMotionOnlyFromSettingsHome() {
-        assertEquals("smart_alarm", SMART_ALARM_ROUTE)
-        assertTrue(usesPagePopForPredictiveBack(SMART_ALARM_ROUTE, "settings", smartAlarmFromSettingsHome = true))
-        assertFalse(usesPagePopForPredictiveBack(SMART_ALARM_ROUTE, "settings", smartAlarmFromSettingsHome = false))
-        assertFalse(usesPagePopForPredictiveBack(SMART_ALARM_ROUTE, "settings"))
-        assertFalse(usesPagePopForPredictiveBack(SMART_ALARM_ROUTE, "dawn_tools", smartAlarmFromSettingsHome = true))
-        assertEquals(SPATIAL_PUSH, resolvePagePopTransitionType(SMART_ALARM_ROUTE, "settings"))
+    fun allEdgesReuseUnifiedHorizontalPredictiveAndOrdinaryExit() {
+        val edges = listOf(
+            "profile_manager" to "settings",
+            "reminder_diagnostics" to "settings",
+            "edu_sync_center?fromSyncBackup={fromSyncBackup}" to "settings",
+            "smart_alarm" to "settings",
+            "transfer_hub?profileId={profileId}" to "dawn_tools",
+            "collaborate_hub" to "dawn_tools",
+            "smart_alarm" to "dawn_tools",
+            "transfer_hub?profileId=12" to "profile_manager",
+            "profile_import?targetProfileId={targetProfileId}" to "profile_manager",
+            "availability_send" to "collaborate_hub",
+            "availability_receive" to "collaborate_hub",
+            "transfer_preview/{requestId}" to "transfer_hub?profileId={profileId}",
+        )
+        for ((fromRoute, toRoute) in edges) {
+            assertTrue("$fromRoute → $toRoute", usesPagePopForPredictiveBack(fromRoute, toRoute))
+            assertEquals("$fromRoute → $toRoute", SPATIAL_PUSH, resolvePagePopTransitionType(fromRoute, toRoute))
+        }
     }
 
     @Test
@@ -75,46 +106,7 @@ class DawnNavigationMotionContractTest {
     }
 
     @Test
-    fun unrelatedEdgesKeepDefaultPredictiveMotion() {
-        val edges = listOf(
-            "transfer_hub?profileId={profileId}" to "dawn_tools",
-            "collaborate_hub" to "dawn_tools",
-            "smart_alarm" to "dawn_tools",
-            "transfer_hub?profileId=12" to "profile_manager",
-            "profile_manager" to "settings",
-            "reminder_diagnostics" to "settings",
-            "edu_sync_center?fromSyncBackup={fromSyncBackup}" to "settings",
-            "availability_send" to "collaborate_hub",
-            "availability_receive" to "collaborate_hub",
-            "transfer_preview/{requestId}" to "transfer_hub?profileId={profileId}",
-        )
-        for ((fromRoute, toRoute) in edges) {
-            assertFalse("$fromRoute → $toRoute", usesPagePopForPredictiveBack(fromRoute, toRoute))
-        }
-    }
-
-    @Test
-    fun adjacentReturnsKeepTheirDestinationEntrance() {
-        val edges = listOf(
-            "settings" to "profile_manager",
-            "profile_manager" to "settings",
-            "profile_manager" to "timetable",
-            "course_editor?courseId={courseId}" to "timetable",
-            "timetable" to "settings",
-            "settings?section=appearance" to "timetable",
-        )
-
-        for ((fromRoute, toRoute) in edges) {
-            assertNotEquals(
-                "$fromRoute → $toRoute",
-                EnterTransition.None,
-                resolvePagePopEnterTransition(fromRoute, toRoute, reducedMotion = false, direction = LayoutDirection.Ltr),
-            )
-        }
-    }
-
-    @Test
-    fun modalReturnUsesHorizontalMotionOnlyWhenTheAnimatedTargetIsTimetable() {
+    fun modalReturnUsesUnifiedHorizontalMotionForEveryDestination() {
         val profileImport = "profile_import?targetProfileId={targetProfileId}"
         val modalRoutes = listOf(
             "import?targetProfileId={targetProfileId}",
@@ -130,8 +122,8 @@ class DawnNavigationMotionContractTest {
 
         val importToProfiles = resolvePagePopTransitionType(profileImport, "profile_manager")
         val profilesToTimetable = resolvePagePopTransitionType("profile_manager", "timetable")
-        assertEquals(MODAL_RISE, importToProfiles)
-        assertEquals(LivePageVeil(0.34f, 260), livePageVeil(importToProfiles, popping = true))
+        assertEquals(SPATIAL_PUSH, importToProfiles)
+        assertEquals(LivePageVeil(0.28f, 280), livePageVeil(importToProfiles, popping = true))
         assertEquals(LivePageVeil(0.28f, 280), livePageVeil(profilesToTimetable, popping = true))
         assertEquals(LivePageVeil(0.34f, 300), livePageVeil(resolvePageTransitionType(profileImport), popping = false))
         assertEquals(LivePageVeil(0.28f, 280), livePageVeil(resolvePageTransitionType("profile_manager"), popping = false))

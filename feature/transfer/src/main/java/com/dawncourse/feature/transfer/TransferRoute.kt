@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -428,14 +429,18 @@ fun TransferRoute(
         }
     }
 
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
     AnimatedContent(
         targetState = activeTransport,
         modifier = modifier.fillMaxSize(),
         transitionSpec = {
-            DawnMotionTokens.cardStepTransform(
-                forward = targetState != null,
-                reducedMotion = reducedMotion,
-            )
+            if (targetState != null) {
+                DawnMotionTokens.pagePushEnter(reducedMotion, layoutDirection) togetherWith
+                    DawnMotionTokens.pagePushExit(reducedMotion, layoutDirection)
+            } else {
+                DawnMotionTokens.pagePushPopEnter(reducedMotion, layoutDirection) togetherWith
+                    DawnMotionTokens.pagePushPopExit(reducedMotion, layoutDirection)
+            }
         },
         label = "transferTransportTransition",
     ) { session ->
@@ -496,10 +501,13 @@ fun TransferRoute(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentKey = { it?.let { share -> share.packageId to share.digest } },
                         transitionSpec = {
-                            DawnMotionTokens.cardStepTransform(
-                                forward = targetState != null,
-                                reducedMotion = reducedMotion,
-                            )
+                            if (targetState != null) {
+                                DawnMotionTokens.pagePushEnter(reducedMotion, layoutDirection) togetherWith
+                                    DawnMotionTokens.pagePushExit(reducedMotion, layoutDirection)
+                            } else {
+                                DawnMotionTokens.pagePushPopEnter(reducedMotion, layoutDirection) togetherWith
+                                    DawnMotionTokens.pagePushPopExit(reducedMotion, layoutDirection)
+                            }
                         },
                         label = "transferPreviewTransition",
                     ) { displayedPreview ->
