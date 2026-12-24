@@ -1,0 +1,132 @@
+name: Sync Main Code Mirrors
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一时间只同步一个快照；待执行的旧运行可以由新运行替换。
+concurrency:
+  group: main-code-mirrors
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: >-
+      github.server_url == 'https://github.com' &&
+      github.repository == 'HF-CYGG/Dawn-Course' &&
+      github.event.repository.default_branch == 'main' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - name: 确认受保护的官方 main 快照
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! repo=$(gh api repos/HF-CYGG/Dawn-Course 2>/dev/null) ||
+             ! jq -e '.private == false and .default_branch == "main"' <<< "$repo" >/dev/null; then
+            echo '无法确认公开主仓及其默认 main，请检查 GitHub 仓库状态和读取权限' >&2
+            exit 1
+          fi
+          if ! branch=$(gh api repos/HF-CYGG/Dawn-Course/branches/main 2>/dev/null) ||
+             ! commit=$(jq -er 'select(.protected == true) | .commit.sha | select(type == "string" and test("^[0-9a-f]{40}$"))' <<< "$branch"); then
+            echo '无法确认受保护 main 的提交，请检查分支保护和读取权限' >&2
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  mirror:
+    needs: resolve
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [cnb, gitcode]
+    steps:
+      - name: 同步并核对主分支
+        env:
+          SITE: ${{ matrix.site }}
+          SOURCE_COMMIT: ${{ needs.resolve.outputs.commit }}
+          CNB_REPO: ${{ matrix.site == 'cnb' && secrets.CNB_REPO || '' }}
+          CNB_TOKEN: ${{ matrix.site == 'cnb' && secrets.CNB_TOKEN || '' }}
+          GITCODE_REPO: ${{ matrix.site == 'gitcode' && secrets.GITCODE_REPO || '' }}
+          GITCODE_TOKEN: ${{ matrix.site == 'gitcode' && secrets.GITCODE_TOKEN || '' }}
+          GITCODE_GIT_USERNAME: ${{ matrix.site == 'gitcode' && vars.GITCODE_GIT_USERNAME || '' }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const { spawnSync } = require('node:child_process');
+          const { mkdtempSync } = require('node:fs');
+          const { join } = require('node:path');
+          class MirrorError extends Error {}
+
+          try {
+            const site = process.env.SITE;
+            const commit = process.env.SOURCE_COMMIT;
+            const repo = site === 'cnb' ? process.env.CNB_REPO : process.env.GITCODE_REPO;
+            const token = site === 'cnb' ? process.env.CNB_TOKEN : process.env.GITCODE_TOKEN;
+            if (!['cnb', 'gitcode'].includes(site) || !/^[0-9a-f]{40}$/.test(commit || '')) {
+              throw new MirrorError('镜像站点或官方提交无效');
+            }
+            const segments = (repo || '').split('/');
+            if (segments.length < 2 || (site === 'gitcode' && segments.length !== 2) ||
+                segments.some((part) => !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(part)) ||
+                repo.toLowerCase().endsWith('.git')) {
+              throw new MirrorError('镜像仓库标识无效，请检查对应站点的仓库配置');
+            }
+            const username = site === 'cnb' ? 'cnb' : (process.env.GITCODE_GIT_USERNAME || '').trim() || segments[0];
+            if (!token || !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(username)) {
+              throw new MirrorError('镜像凭据未配置或 Git 用户名无效，请检查对应站点配置');
+            }
+            const endpoint = `https://${site === 'cnb' ? 'cnb.cool' : 'gitcode.com'}/${repo}.git`;
+            const source = 'https://github.com/HF-CYGG/Dawn-Course.git';
+            const gitDir = mkdtempSync(join(process.env.RUNNER_TEMP, 'main-mirror-'));
+            const env = {
+              PATH: process.env.PATH,
+              HOME: '/dev/null',
+              GIT_CONFIG_NOSYSTEM: '1',
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_TERMINAL_PROMPT: '0',
+              GIT_ALLOW_PROTOCOL: 'https',
+              GIT_CONFIG_COUNT: '1',
+              GIT_CONFIG_KEY_0: 'http.followRedirects',
+              GIT_CONFIG_VALUE_0: 'false'
+            };
+            // SAFETY: 凭据只注入目标 HTTPS 仓库的 Git 子进程环境，不输出 Git 原始日志。
+            const authEnv = {
+              ...env,
+              GIT_CONFIG_COUNT: '2',
+              GIT_CONFIG_KEY_1: `http.${endpoint}.extraHeader`,
+              GIT_CONFIG_VALUE_1: `Authorization: Basic ${Buffer.from(`${username}:${token}`).toString('base64')}`
+            };
+            const git = (args, operation, gitEnv = env) => {
+              const result = spawnSync('git', args, { env: gitEnv, encoding: 'utf8', timeout: 180000, maxBuffer: 1024 * 1024 });
+              if (result.status !== 0) throw new MirrorError(operation);
+              return result.stdout.trim();
+            };
+            git(['init', '--bare', '--template=', '--object-format=sha1', gitDir], '无法初始化本地裸对象库');
+            const run = (args, operation, gitEnv) => git(['-C', gitDir, ...args], operation, gitEnv);
+            // 只拉取共同快照的完整历史；历史 gitlink 不得触发检出或子模块操作。
+            run(['fetch', '--no-tags', '--no-recurse-submodules', '--', source, commit], '无法从 GitHub 获取官方提交及完整历史');
+            const fetched = run(['rev-parse', '--verify', 'FETCH_HEAD^{commit}'], '无法确认 GitHub 获取的提交');
+            const shallow = run(['rev-parse', '--is-shallow-repository'], '无法确认 Git 历史完整性');
+            if (fetched !== commit || shallow !== 'false') throw new MirrorError('获取的官方提交或历史与共同快照不符');
+            run(['push', '--no-follow-tags', '--recurse-submodules=no', '--', endpoint, `${commit}:refs/heads/main`],
+              '镜像 main 推送失败，请检查权限、分支保护及目标历史是否分叉', authEnv);
+            const remote = run(['ls-remote', '--exit-code', '--', endpoint, 'refs/heads/main'],
+              '无法读取镜像 main，请检查仓库地址和 Git 权限', authEnv);
+            if (remote !== `${commit}\trefs/heads/main`) throw new MirrorError('镜像 main 与共同快照不一致，请检查外部写入');
+            console.log('镜像 main 已与共同快照一致');
+          } catch (error) {
+            console.error(error instanceof MirrorError ? error.message : '镜像同步失败，请检查运行环境');
+            process.exitCode = 1;
+          }
+          NODE

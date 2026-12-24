@@ -1,0 +1,103 @@
+name: Reconcile Android Release Mirrors
+
+on:
+  schedule:
+    - cron: '37 */4 * * *'
+
+permissions:
+  contents: read
+
+# 一次只枚举并处理一批 Release；各 Tag 仍由可复用流程单独串行。
+concurrency:
+  group: android-release-reconcile
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: >-
+      github.event_name == 'schedule' && github.server_url == 'https://github.com' &&
+      github.repository == 'HF-CYGG/Dawn-Course' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    outputs:
+      tags: ${{ steps.releases.outputs.tags }}
+      count: ${{ steps.releases.outputs.count }}
+    steps:
+      - name: 枚举最近 48 小时的公开 Release
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh api repos/HF-CYGG/Dawn-Course 2>/dev/null |
+               jq -e '.private == false and .default_branch == "main"' >/dev/null ||
+             ! gh api repos/HF-CYGG/Dawn-Course/branches/main 2>/dev/null |
+               jq -e '.protected == true' >/dev/null; then
+            echo '无法确认公开主仓及受保护的默认 main' >&2
+            exit 1
+          fi
+
+          # 只输出合格 Tag，不输出 Release 正文或原始 API 响应。
+          if ! tags=$(gh api --paginate --slurp 'repos/HF-CYGG/Dawn-Course/releases?per_page=100' 2>/dev/null | node -e '
+            const { spawnSync } = require("node:child_process");
+            let input = "";
+            process.stdin.setEncoding("utf8");
+            process.stdin.on("data", (chunk) => { input += chunk; });
+            process.stdin.on("end", () => {
+              try {
+                const pages = JSON.parse(input);
+                if (!Array.isArray(pages) || pages.some((page) => !Array.isArray(page))) throw new Error();
+                const now = Date.now();
+                const tags = new Set();
+                for (const release of pages.flat()) {
+                  const tag = release?.tag_name;
+                  const published = Date.parse(release?.published_at);
+                  if (release?.draft !== false || !Number.isFinite(published) ||
+                      published < now - 48 * 60 * 60 * 1000 || published > now ||
+                      typeof tag !== "string" || !tag || /[\x00-\x20\x7f]/.test(tag)) continue;
+                  const check = spawnSync("git", ["check-ref-format", `refs/tags/${tag}`], { stdio: "ignore" });
+                  if (check.error) throw new Error();
+                  if (check.status === 0) tags.add(tag);
+                }
+                if (tags.size > 256) {
+                  console.error("48 小时内的有效 Release 超过矩阵上限，请人工处理后重试");
+                  process.exitCode = 1;
+                  return;
+                }
+                const output = JSON.stringify([...tags]);
+                if (Buffer.byteLength(output, "utf16le") > 900000) throw new Error();
+                process.stdout.write(output);
+              } catch {
+                console.error("无法解析或校验 Release 列表，请检查 GitHub API 和运行环境");
+                process.exitCode = 1;
+              }
+            });
+          '); then
+            echo '无法获取或处理完整 Release 列表' >&2
+            exit 1
+          fi
+          count=$(jq -r 'length' <<< "$tags")
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+  mirror:
+    needs: resolve
+    if: >-
+      github.event_name == 'schedule' && github.server_url == 'https://github.com' &&
+      github.repository == 'HF-CYGG/Dawn-Course' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.resolve.outputs.count != '0'
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.resolve.outputs.tags) }}
+    uses: ./.github/workflows/android-release-mirrors.yml
+    with:
+      tag: ${{ matrix.tag }}
+      commit: ''
+    secrets:
+      CNB_REPO: ${{ secrets.CNB_REPO }}
+      CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+      GITCODE_REPO: ${{ secrets.GITCODE_REPO }}
+      GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
