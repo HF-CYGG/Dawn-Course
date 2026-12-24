@@ -26,16 +26,31 @@ const isId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,79}$/.
 const recordPattern = /^(?:shiguang|qingyu)\/(?:resources|qingyu_only)\/[A-Za-z0-9_-]{1,80}\/[A-Za-z0-9_-]{1,80}$/;
 
 function readLocal(root, segments, limit) {
-    let filename = root;
-    for (const segment of segments) {
-        filename = path.join(filename, segment);
-        assert(!fs.lstatSync(filename).isSymbolicLink(), '候选文件不能使用链接');
+    assert(segments.length > 0, '候选文件路径无效');
+    let current = root;
+    for (const segment of segments.slice(0, -1)) {
+        current = path.join(current, segment);
+        assert(!fs.lstatSync(current).isSymbolicLink(), '候选文件不能使用链接');
     }
-    const stat = fs.statSync(filename);
-    assert(stat.isFile() && stat.size <= limit, '候选文件大小或类型不符');
-    const bytes = fs.readFileSync(filename);
-    assert(bytes.length <= limit, '候选文件大小不符');
-    return bytes;
+    const filename = path.join(current, segments[segments.length - 1]);
+    // 单一文件描述符原子打开并基于 fd 核验类型与上限，消除先查后读的文件系统竞态。
+    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    const fd = fs.openSync(filename, openFlags);
+    try {
+        const stat = fs.fstatSync(fd);
+        assert(stat.isFile() && stat.size <= limit, '候选文件大小或类型不符');
+        const buffer = Buffer.alloc(limit + 1);
+        let count = 0;
+        while (count <= limit) {
+            const read = fs.readSync(fd, buffer, count, buffer.length - count, null);
+            if (!read) break;
+            count += read;
+        }
+        assert(count <= limit, '候选文件大小不符');
+        return buffer.subarray(0, count);
+    } finally {
+        fs.closeSync(fd);
+    }
 }
 
 /** 只读取编译期允许的数字。即使输入内容存在浏览器调用，原始脚本也从不执行。 */
@@ -125,9 +140,18 @@ function assessCandidates(candidateRoot, readParser) {
         if (row.entryDisposition === 'entry-url-review') assessment.reason = 'ENTRY_ORIGIN_UNVERIFIED';
         if (row.upstreamSchoolId === 'CUG' && row.upstreamAdapterId === 'CUG_01') assessment.reason = 'LOOPBACK_ONLY';
         if (recordId === `${row.source}/resources/MKU/MKU_01`) {
+            const mkuOrigin = 'https://jwgl.mku.edu.cn';
             const target = adapterIds.map(id => adapters.get(id)).find(adapter =>
                 adapter.schoolId === 'minnan-university-of-science-and-technology' && adapter.mode === 'web' &&
-                adapter.loginUrl === 'https://jwgl.mku.edu.cn/' && adapter.loginOrigins.includes('https://jwgl.mku.edu.cn'));
+                adapter.loginUrl === `${mkuOrigin}/` && Array.isArray(adapter.loginOrigins) &&
+                adapter.loginOrigins.some(origin => {
+                    if (typeof origin !== 'string') return false;
+                    try {
+                        return new URL(origin).origin === mkuOrigin && origin === mkuOrigin;
+                    } catch {
+                        return false;
+                    }
+                }));
             const asset = inventory.assets[`${row.source}/${mkuAsset}`];
             if (!target || row.schoolId !== target.schoolId || row.scriptPath !== mkuAsset || row.timeSchemesPath != null) {
                 assessment.reason = 'CAPTURE_IDENTITY_CHANGED';

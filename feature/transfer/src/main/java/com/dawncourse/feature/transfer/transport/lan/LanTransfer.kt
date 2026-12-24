@@ -68,7 +68,7 @@ internal suspend fun sendLan(context: Context, payload: TransferPayload, status:
         withLanLinks(context) { links ->
             val link = links.current().firstOrNull() ?: throw LanException(LanFailure.NO_LINK)
             val random = SecureRandom()
-            val tls = LanTlsIdentity(random)
+            val tls = LanTlsIdentity(random, link.address)
             val bytes = payload.copyBytes()
             try {
                 val digest = LanWire.sha256(bytes)

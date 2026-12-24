@@ -13,9 +13,26 @@ const tokenPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function readHolder(gate) {
     assert(fs.lstatSync(gate).isDirectory(), '暂存锁没有可核实的持有者');
     const file = path.join(gate, holderName);
-    const stat = fs.lstatSync(file);
-    assert(stat.isFile() && stat.size <= 256, '暂存锁的持有者记录无效');
-    const holder = readDocument(fs.readFileSync(file));
+    // 通过单一文件描述符原子校验普通文件及上限，避免 lstat 后再读取的竞态窗口。
+    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    const fd = fs.openSync(file, openFlags);
+    let raw;
+    try {
+        const stat = fs.fstatSync(fd);
+        assert(stat.isFile() && stat.size <= 256, '暂存锁的持有者记录无效');
+        const buffer = Buffer.alloc(257);
+        let count = 0;
+        while (count <= 256) {
+            const read = fs.readSync(fd, buffer, count, buffer.length - count, null);
+            if (!read) break;
+            count += read;
+        }
+        assert(count <= 256, '暂存锁的持有者记录无效');
+        raw = buffer.subarray(0, count);
+    } finally {
+        fs.closeSync(fd);
+    }
+    const holder = readDocument(raw);
     assert(Object.keys(holder).length === 2 && Number.isSafeInteger(holder.pid) && holder.pid > 0 && holder.pid <= 2147483647 &&
         typeof holder.token === 'string' && tokenPattern.test(holder.token), '暂存锁的持有者记录无效');
     return holder;

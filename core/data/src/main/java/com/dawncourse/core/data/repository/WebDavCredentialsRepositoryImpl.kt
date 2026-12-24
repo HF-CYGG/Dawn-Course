@@ -22,6 +22,14 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
+ * WebDAV 凭据加密存储抽象，隔离 Android Keystore 加密实现与纯 JVM 单元测试。
+ */
+internal interface WebDavCredentialsStore {
+    fun read(): WebDavCredentials?
+    fun write(value: WebDavCredentials?): Boolean
+}
+
+/**
  * WebDAV 账号仓库实现
  *
  * 使用 EncryptedSharedPreferences 将 WebDAV 的服务器地址、账号与密码加密存储，
@@ -29,24 +37,17 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 @Singleton
 class WebDavCredentialsRepositoryImpl internal constructor(
-    openPreferences: () -> SharedPreferences,
+    openStore: () -> WebDavCredentialsStore,
 ) : WebDavCredentialsRepository {
 
     @Inject
     constructor(@ApplicationContext context: Context) : this(
-        openPreferences = { openEncryptedPreferences(context) },
+        openStore = { EncryptedWebDavCredentialsStore(context) },
     )
-
-    /** 服务器地址键 */
-    private val keyServerUrl = "dc_webdav.server_url"
-    /** 账号键 */
-    private val keyUsername = "dc_webdav.username"
-    /** 密码键 */
-    private val keyPassword = "dc_webdav.password"
 
     /** 读取、保存和清除共用一把锁。加密存储只在持锁的 IO 路径打开。 */
     private val mutex = Mutex()
-    private val preferences by lazy(LazyThreadSafetyMode.NONE, openPreferences)
+    private val store by lazy(LazyThreadSafetyMode.NONE, openStore)
     private var credentialsLoaded = false
 
     /** 仅发布从存储首次读到或已同步提交的账号。 */
@@ -54,20 +55,10 @@ class WebDavCredentialsRepositoryImpl internal constructor(
     /** 对外只读 Flow，首次订阅先加载旧账号。 */
     override val credentials: Flow<WebDavCredentials?> = _credentials.onStart { getCredentials() }
 
-    /**
-     * 从加密存储中读取账号信息
-     */
-    private fun readCredentials(): WebDavCredentials? {
-        val url = preferences.getString(keyServerUrl, null) ?: return null
-        val username = preferences.getString(keyUsername, null) ?: return null
-        val password = preferences.getString(keyPassword, null) ?: return null
-        return WebDavCredentials(serverUrl = url, username = username, password = password)
-    }
-
     /** 只在第一次成功读取后固定进程内基准，初始化失败仍允许后续读取重试。 */
     private fun loadCredentialsLocked() {
         if (!credentialsLoaded) {
-            _credentials.value = readCredentials()
+            _credentials.value = store.read()
             credentialsLoaded = true
         }
     }
@@ -100,46 +91,65 @@ class WebDavCredentialsRepositoryImpl internal constructor(
     /** 同一临界区内提交并更新读流，任何未确认写入都不能改变仓库对外状态。 */
     private suspend fun replaceCredentials(value: WebDavCredentials?) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val editor = runSuspendCatching {
+            val committed = runSuspendCatching {
                 loadCredentialsLocked()
-                editCredentials(value)
+                store.write(value)
             }.getOrElse { throw IOException("WebDAV 凭据存储不可用") }
 
-            if (runSuspendCatching { editor.commit() }.getOrNull() != true) {
+            if (!committed) {
                 // commit 可能已经改变进程内缓存。尽力恢复旧值，硬故障时仍以已确认快照对外提供读取。
-                runSuspendCatching { editCredentials(_credentials.value).commit() }
+                runSuspendCatching { store.write(_credentials.value) }
                 throw IOException("WebDAV 凭据写盘未确认")
             }
             _credentials.value = value
         }
     }
 
-    /** 三个字段始终一起写入或清除。 */
-    private fun editCredentials(value: WebDavCredentials?): SharedPreferences.Editor {
-        val editor = preferences.edit()
-        return if (value == null) {
-            editor.clear()
-        } else {
-            editor.putString(keyServerUrl, value.serverUrl)
-                .putString(keyUsername, value.username)
-                .putString(keyPassword, value.password)
+    /** 基于 EncryptedSharedPreferences 的生产实现，密钥托管于 Android Keystore。 */
+    private class EncryptedWebDavCredentialsStore(
+        context: Context,
+    ) : WebDavCredentialsStore {
+        private val preferences: EncryptedSharedPreferences by lazy(LazyThreadSafetyMode.NONE) {
+            EncryptedSharedPreferences.create(
+                context,
+                PREFS_NAME,
+                MasterKey.Builder(context)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build(),
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            ) as EncryptedSharedPreferences
+        }
+
+        override fun read(): WebDavCredentials? {
+            val url = preferences.getString(KEY_SERVER_URL, null) ?: return null
+            val username = preferences.getString(KEY_USERNAME, null) ?: return null
+            val password = preferences.getString(KEY_PASSWORD, null) ?: return null
+            return WebDavCredentials(serverUrl = url, username = username, password = password)
+        }
+
+        override fun write(value: WebDavCredentials?): Boolean {
+            val editor = preferences.edit()
+            return if (value == null) {
+                editor.clear().commit()
+            } else {
+                editor.putString(KEY_SERVER_URL, value.serverUrl)
+                    .putString(KEY_USERNAME, value.username)
+                    .putString(KEY_PASSWORD, value.password)
+                    .commit()
+            }
         }
     }
 
     private companion object {
         /** SharedPreferences 文件名 */
         const val PREFS_NAME = "dc_webdav_credentials"
-
-        /** 获取原加密文件的 SharedPreferences 实例。 */
-        fun openEncryptedPreferences(context: Context): SharedPreferences = EncryptedSharedPreferences.create(
-            context,
-            PREFS_NAME,
-            MasterKey.Builder(context)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build(),
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        /** 服务器地址键 */
+        const val KEY_SERVER_URL = "dc_webdav.server_url"
+        /** 账号键 */
+        const val KEY_USERNAME = "dc_webdav.username"
+        /** 密码键 */
+        const val KEY_PASSWORD = "dc_webdav.password"
     }
 }
 

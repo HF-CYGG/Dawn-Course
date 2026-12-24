@@ -576,4 +576,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { prepareRelease, feedPath, manifestPath, bundlePath, readFeed, signer };
+module.exports = { prepareRelease, feedPath, manifestPath, bundlePath, readFeed, signer, decodeDocument, stagePath };

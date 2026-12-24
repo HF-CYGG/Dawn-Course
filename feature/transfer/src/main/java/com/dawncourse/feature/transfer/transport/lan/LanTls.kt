@@ -1,6 +1,7 @@
 package com.dawncourse.feature.transfer.transport.lan
 
 import java.math.BigInteger
+import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -23,7 +24,11 @@ import javax.net.ssl.X509TrustManager
 import javax.security.auth.x500.X500Principal
 
 /** 每次展示配对码都使用新的内存密钥和证书，进程退出时也不会留下密钥库条目。 */
-internal class LanTlsIdentity(random: SecureRandom, now: Instant = Instant.now()) {
+internal class LanTlsIdentity(
+    random: SecureRandom,
+    address: InetAddress = InetAddress.getLoopbackAddress(),
+    now: Instant = Instant.now(),
+) {
     val fingerprint: ByteArray
     val context: SSLContext
 
@@ -31,7 +36,7 @@ internal class LanTlsIdentity(random: SecureRandom, now: Instant = Instant.now()
         val key = KeyPairGenerator.getInstance("EC").apply {
             initialize(ECGenParameterSpec("secp256r1"), random)
         }.generateKeyPair()
-        val certificate = lanCertificate(key.public.encoded, now, random) { body ->
+        val certificate = lanCertificate(key.public.encoded, address, now, random) { body ->
             Signature.getInstance("SHA256withECDSA").run {
                 initSign(key.private, random)
                 update(body)
@@ -78,6 +83,10 @@ internal fun lanTlsSocket(context: SSLContext, raw: Socket, client: Boolean): SS
     try {
         socket.useClientMode = client
         socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+        // 启用 HTTPS 端点识别算法，与 SHA-256 指纹固定共同校验证书 IP SAN。
+        val sslParams = socket.sslParameters
+        sslParams.endpointIdentificationAlgorithm = "HTTPS"
+        socket.sslParameters = sslParams
         return socket
     } catch (failure: Exception) {
         runCatching { socket.close() }
@@ -85,9 +94,10 @@ internal fun lanTlsSocket(context: SSLContext, raw: Socket, client: Boolean): SS
     }
 }
 
-/** 仅编码自签名 X.509 v1 证书的固定结构。密钥、名称解析、验签与 TLS 均由平台实现。 */
+/** 仅编码自签名 X.509 v3 证书的固定结构，携带绑定 IP 的 SAN 扩展。 */
 private fun lanCertificate(
     publicKey: ByteArray,
+    address: InetAddress,
     now: Instant,
     random: SecureRandom,
     sign: (ByteArray) -> ByteArray,
@@ -95,10 +105,16 @@ private fun lanCertificate(
     // ecdsa-with-SHA256 的 AlgorithmIdentifier 不携带参数。
     val algorithm = byteArrayOf(0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86.toByte(), 0x48,
         0xce.toByte(), 0x3d, 0x04, 0x03, 0x02)
+    // X.509 v3 版本号：context-specific [0] EXPLICIT INTEGER 2。
+    val versionV3 = der(0xa0, der(0x02, byteArrayOf(0x02)))
     val name = X500Principal("CN=Dawn LAN").encoded
     val serial = BigInteger(127, random).setBit(126).toByteArray()
     val validity = der(0x30, derTime(now.minusSeconds(600)) + derTime(now.plusSeconds(600)))
-    val body = der(0x30, der(0x02, serial) + algorithm + name + validity + name + publicKey)
+    // SubjectAltName 扩展（OID 2.5.29.17），写入绑定地址对应的 IP SAN 供 HTTPS 端点识别核验。
+    val sanOid = byteArrayOf(0x06, 0x03, 0x55, 0x1d, 0x11)
+    val sanValue = der(0x04, der(0x30, der(0x87, address.address)))
+    val extensions = der(0xa3, der(0x30, der(0x30, sanOid + sanValue)))
+    val body = der(0x30, versionV3 + der(0x02, serial) + algorithm + name + validity + name + publicKey + extensions)
     val certificate = der(0x30, body + algorithm + der(0x03, byteArrayOf(0) + sign(body)))
     return CertificateFactory.getInstance("X.509").generateCertificate(certificate.inputStream()) as X509Certificate
 }

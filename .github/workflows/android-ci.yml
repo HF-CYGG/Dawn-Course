@@ -71,6 +71,7 @@ jobs:
         repository: HF-CYGG/DawnCourse-server
         ref: main
         path: server
+        token: ${{ secrets.SERVER_REPO_TOKEN }}
         persist-credentials: false
     - name: Record server commit
       run: git -C server rev-parse HEAD

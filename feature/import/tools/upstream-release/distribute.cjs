@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { fixedOrigin } = require('./automatic-candidates.cjs');
-const { prepareRelease, feedPath, manifestPath, bundlePath, readFeed, signer } = require('./release.cjs');
+const { prepareRelease, feedPath, manifestPath, bundlePath, readFeed, signer, decodeDocument, stagePath } = require('./release.cjs');
 const { readDocument } = require('./schema.cjs');
 
 const payloadLimit = 2 * 1024 * 1024;
@@ -40,8 +40,9 @@ function readStage(out, relative) {
 }
 
 function writeStage(out, relative, bytes) {
-    const target = path.join(out, relative);
+    const target = stagePath(out, relative);
     fs.mkdirSync(path.dirname(target), { recursive: true });
+    // 写入前已由 stagePath 校验目录段无穿越与软链，避免落盘到暂存树之外。
     fs.writeFileSync(target, bytes, { flag: 'wx' });
 }
 
@@ -91,10 +92,24 @@ async function seedStage(out, seal, transport) {
     const ids = activeReleaseIds(catalog);
     const manifest = await request(manifestPath, payloadLimit, {}, transport);
     assert(manifest.bytes || ids.length === 0 && manifest.status === 404, '现行签名审计清单读取失败');
-    if (manifest.bytes) writeStage(out, manifestPath, manifest.bytes);
+    if (manifest.bytes) {
+        const manifestDoc = decodeDocument(manifest.bytes, seal);
+        assert(Array.isArray(manifestDoc.scripts), '现行签名审计清单无效');
+        writeStage(out, manifestPath, manifest.bytes);
+    }
     for (const id of ids) {
         const bundle = await request(bundlePath(id), payloadLimit, {}, transport);
         assert(bundle.bytes, '现行目录引用包读取失败');
+        const bundleDoc = decodeDocument(bundle.bytes, seal, 'bundle');
+        assert(bundleDoc.releaseId === id && typeof bundleDoc.script?.content === 'string' &&
+            bundleDoc.script.alg === 'rsa-sha256', '现行目录引用包签名或元数据无效');
+        const scriptBytes = Buffer.from(bundleDoc.script.content);
+        const scriptSha256 = crypto.createHash('sha256').update(scriptBytes).digest('hex');
+        assert(scriptSha256 === bundleDoc.script.sha256, '现行目录引用包脚本摘要无效');
+        seal.verify(scriptBytes, bundleDoc.script.signature);
+        const matchingAdapters = catalog.adapters.filter(row => row.captureRecipe && row.releaseId === id);
+        assert(matchingAdapters.length > 0 && matchingAdapters.every(row => row.sha256 === scriptSha256),
+            '现行目录引用包与目录摘要不一致');
         writeStage(out, bundlePath(id), bundle.bytes);
     }
     writeStage(out, feedPath, feed.bytes);

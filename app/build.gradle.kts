@@ -219,6 +219,17 @@ baselineProfile {
     saveInSrc = true
 }
 
+private object BaselineProfilePolicy {
+    /** release Profile 的最小门禁：必须含生产 Dawn 规则，且不能含 benchmark-only 规则。 */
+    fun isValidReleaseProfile(rules: Iterable<String>): Boolean {
+        val dawnCourseRulePrefix = "Lcom/dawncourse/"
+        val benchmarkRulePrefix = "Lcom/dawncourse/app/benchmark/"
+        return rules.any { rule ->
+            rule.contains(dawnCourseRulePrefix) && !rule.contains(benchmarkRulePrefix)
+        } && rules.none { rule -> rule.contains(benchmarkRulePrefix) }
+    }
+}
+
 tasks.register("verifyBaselineProfileRulePolicyFixtures") {
     group = "verification"
     description = "使用代表性规则集合验证 release Profile 门禁的实际输入行为。"
@@ -228,16 +239,16 @@ tasks.register("verifyBaselineProfileRulePolicyFixtures") {
         val benchmarkRule = "HLcom/dawncourse/app/benchmark/BenchmarkSeedProvider;->call()V"
         val dawnAndFrameworkRules = listOf(dawnRule, frameworkRule)
 
-        check(!isValidReleaseProfile(emptyList())) {
+        check(!BaselineProfilePolicy.isValidReleaseProfile(emptyList())) {
             "release Profile 门禁错误接受空规则集合。"
         }
-        check(!isValidReleaseProfile(listOf(benchmarkRule))) {
+        check(!BaselineProfilePolicy.isValidReleaseProfile(listOf(benchmarkRule))) {
             "release Profile 门禁错误接受仅含 benchmark-only 规则的集合。"
         }
-        check(isValidReleaseProfile(dawnAndFrameworkRules)) {
+        check(BaselineProfilePolicy.isValidReleaseProfile(dawnAndFrameworkRules)) {
             "release Profile 门禁错误拒绝 Dawn Course 与框架规则组成的 Profile。"
         }
-        check(!isValidReleaseProfile(dawnAndFrameworkRules + benchmarkRule)) {
+        check(!BaselineProfilePolicy.isValidReleaseProfile(dawnAndFrameworkRules + benchmarkRule)) {
             "release Profile 门禁错误接受含 benchmark-only 规则的 Profile。"
         }
     }
@@ -247,7 +258,7 @@ tasks.register("verifyGeneratedBaselineProfileSource") {
     group = "verification"
     description = "确认生成规则进入 release Profile 合并输入，并验证测试组件隔离。"
     dependsOn(
-        // 门禁自身的规则策略必须先被夹具钉住，否则下面的 isValidReleaseProfile 可以静默漂移。
+        // 门禁自身的规则策略必须先被夹具钉住，否则下面的 BaselineProfilePolicy.isValidReleaseProfile 可以静默漂移。
         "verifyBaselineProfileRulePolicyFixtures",
         "mergeReleaseArtProfile",
         "mergeReleaseStartupProfile",
@@ -255,10 +266,20 @@ tasks.register("verifyGeneratedBaselineProfileSource") {
         "processNonMinifiedReleaseManifestForPackage",
         "processReleaseManifestForPackage"
     )
+    // 配置阶段捕获目录引用，避免 Configuration Cache 反序列化脚本对象。
+    val profileDirectory = layout.projectDirectory
+        .dir("src/release/generated/baselineProfiles")
+        .asFile
+    val mergedArtProfileRoot = layout.buildDirectory
+        .dir("intermediates/merged_art_profile/release")
+        .get().asFile
+    val mergedStartupProfileRoot = layout.buildDirectory
+        .dir("intermediates/merged_startup_profile/release")
+        .get().asFile
+    val packagedManifestRoot = layout.buildDirectory
+        .dir("intermediates/packaged_manifests")
+        .get().asFile
     doLast {
-        val profileDirectory = layout.projectDirectory
-            .dir("src/release/generated/baselineProfiles")
-            .asFile
         val baselineProfile = profileDirectory.resolve("baseline-prof.txt")
         val startupProfile = profileDirectory.resolve("startup-prof.txt")
         // AGP 会把 src/release/generated/baselineProfiles 下的文本规则并入 release 的
@@ -267,12 +288,6 @@ tasks.register("verifyGeneratedBaselineProfileSource") {
         // 而不是 baselineprofile 插件「生成」链路的 intermediates/baselineprofiles 目录——
         // 后者仅在连设备生成 Profile 时才产出，clean 状态下的 assembleRelease 不会创建它，
         // 之前正是因此让本门禁在 CI 上误报失败。
-        val mergedArtProfileRoot = layout.buildDirectory
-            .dir("intermediates/merged_art_profile/release")
-            .get().asFile
-        val mergedStartupProfileRoot = layout.buildDirectory
-            .dir("intermediates/merged_startup_profile/release")
-            .get().asFile
         fun locateMergedProfile(root: File, fileName: String): File {
             val matches = root.walkTopDown()
                 .filter { it.isFile && it.name == fileName }
@@ -293,7 +308,7 @@ tasks.register("verifyGeneratedBaselineProfileSource") {
             }
             val rules = profile.readLines().filter(String::isNotBlank)
             check(rules.isNotEmpty()) { "生成 Profile 没有规则：${profile.name}" }
-            check(isValidReleaseProfile(rules)) {
+            check(BaselineProfilePolicy.isValidReleaseProfile(rules)) {
                 "生成 Profile 必须包含 Dawn Course 的生产规则，且不得泄漏 benchmark-only 规则：" +
                     profile.name
             }
@@ -310,9 +325,6 @@ tasks.register("verifyGeneratedBaselineProfileSource") {
             }
         }
 
-        val packagedManifestRoot = layout.buildDirectory
-            .dir("intermediates/packaged_manifests")
-            .get().asFile
         fun packagedManifest(variant: String): File =
             packagedManifestRoot.walkTopDown()
                 .filter { it.isFile && it.name == "AndroidManifest.xml" }
@@ -333,21 +345,13 @@ tasks.register("verifyGeneratedBaselineProfileSource") {
     }
 }
 
-/** release Profile 的最小门禁：必须含生产 Dawn 规则，且不能含 benchmark-only 规则。 */
-fun isValidReleaseProfile(rules: Iterable<String>): Boolean {
-    val dawnCourseRulePrefix = "Lcom/dawncourse/"
-    val benchmarkRulePrefix = "Lcom/dawncourse/app/benchmark/"
-    return rules.any { rule ->
-        rule.contains(dawnCourseRulePrefix) && !rule.contains(benchmarkRulePrefix)
-    } && rules.none { rule -> rule.contains(benchmarkRulePrefix) }
-}
-
 tasks.register("verifyPackagedReleaseBaselineProfile") {
     group = "verification"
     description = "确认真实 minified release APK 嵌入本次生成的 Baseline/Startup Profile。"
     dependsOn("assembleRelease", "verifyGeneratedBaselineProfileSource")
+    val releaseApkDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
     doLast {
-        val releaseApk = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+        val releaseApk = releaseApkDir
             .listFiles { file -> file.extension == "apk" }
             ?.singleOrNull()
             ?: error("应恰好生成一个 release APK。")
@@ -368,18 +372,22 @@ tasks.register("verifyPackagedBenchmarkBaselineProfile") {
     group = "verification"
     description = "核对统一对照使用的 benchmark APK 已消费应用 Baseline/Startup Profile。"
     dependsOn("assembleBenchmark", "mergeBenchmarkArtProfile", "mergeBenchmarkStartupProfile")
+    val source = layout.projectDirectory.dir("src/release/generated/baselineProfiles").asFile
+    val mergedArtDir = layout.buildDirectory.dir("intermediates/merged_art_profile/benchmark").get().asFile
+    val mergedStartupDir = layout.buildDirectory.dir("intermediates/merged_startup_profile/benchmark").get().asFile
+    val benchmarkApkDir = layout.buildDirectory.dir("outputs/apk/benchmark").get().asFile
+    val benchmarkManifestDir = layout.buildDirectory.dir("intermediates/packaged_manifests/benchmark").get().asFile
     doLast {
-        val source = layout.projectDirectory.dir("src/release/generated/baselineProfiles").asFile
-        val mergedProfiles = mapOf("baseline-prof.txt" to "merged_art_profile", "startup-prof.txt" to "merged_startup_profile")
+        val mergedProfiles = mapOf("baseline-prof.txt" to mergedArtDir, "startup-prof.txt" to mergedStartupDir)
         mergedProfiles.forEach { (name, directory) ->
             val rules = source.resolve(name).readLines().filter(String::isNotBlank)
-            check(isValidReleaseProfile(rules)) { "benchmark $name 缺少应用规则或包含测试代码规则" }
-            val merged = layout.buildDirectory.dir("intermediates/$directory/benchmark").get().asFile
+            check(BaselineProfilePolicy.isValidReleaseProfile(rules)) { "benchmark $name 缺少应用规则或包含测试代码规则" }
+            val merged = directory
                 .walkTopDown().single { it.isFile && it.name == name }
                 .readLines().toHashSet()
             check(merged.containsAll(rules)) { "benchmark 合并输出未消费应用生成的 $name" }
         }
-        val apk = layout.buildDirectory.dir("outputs/apk/benchmark").get().asFile
+        val apk = benchmarkApkDir
             .listFiles { file -> file.extension == "apk" }?.singleOrNull()
             ?: error("性能对照需要唯一的 minified benchmark APK")
         ZipFile(apk).use { zip ->
@@ -387,7 +395,7 @@ tasks.register("verifyPackagedBenchmarkBaselineProfile") {
                 check(zip.getEntry(path)?.size?.let { it > 0L } == true) { "benchmark APK 缺少非空的 $path" }
             }
         }
-        val manifest = layout.buildDirectory.dir("intermediates/packaged_manifests/benchmark").get().asFile
+        val manifest = benchmarkManifestDir
             .walkTopDown().single { it.isFile && it.name == "AndroidManifest.xml" }.readText()
         val benchmarkId = "com.dawncourse.app.macrobenchmark"
         check(manifest.contains("package=\"$benchmarkId\"") && manifest.contains("authorities=\"$benchmarkId.benchmark\"") &&
@@ -418,39 +426,39 @@ tasks.register("generateAndVerifyBaselineProfile") {
 
 // PowerShell 7 consistently reads the UTF-8 QA scripts on Windows/Linux runners.
 val releaseSmokePowerShell = "pwsh"
+val releaseSmokeApkPath = layout.buildDirectory.file("outputs/apk/release/app-release.apk").get().asFile.absolutePath
+val sizeBudgetScriptPath = rootProject.file("scripts/qa/verify-apk-size-budget.ps1").absolutePath
+val sizeBudgetBaselinePath = rootProject.file("scripts/qa/release-smoke-size-baseline.json").absolutePath
+val nativePageSizeScriptPath = rootProject.file("scripts/qa/verify-native-page-size.ps1").absolutePath
 
 tasks.register<Exec>("verifyReleaseSmokeSizeBudget") {
     group = "verification"
     description = "用仓库内固定、可审计的 releaseSmoke 基线校验通用 APK 体积预算。"
     dependsOn("assembleRelease")
-    doFirst {
-        commandLine(
-            releaseSmokePowerShell,
-            "-NoProfile",
-            "-File",
-            rootProject.file("scripts/qa/verify-apk-size-budget.ps1").absolutePath,
-            "-ApkPath",
-            layout.buildDirectory.file("outputs/apk/release/app-release.apk").get().asFile.absolutePath,
-            "-BaselineManifestPath",
-            rootProject.file("scripts/qa/release-smoke-size-baseline.json").absolutePath
-        )
-    }
+    commandLine(
+        releaseSmokePowerShell,
+        "-NoProfile",
+        "-File",
+        sizeBudgetScriptPath,
+        "-ApkPath",
+        releaseSmokeApkPath,
+        "-BaselineManifestPath",
+        sizeBudgetBaselinePath
+    )
 }
 
 tasks.register<Exec>("verifyReleaseSmokeNativePackaging") {
     group = "verification"
     description = "校验 releaseSmoke 的四 ABI、SQLCipher/QuickJS 库矩阵及 16 KB ZIP/ELF 对齐。"
     dependsOn("assembleRelease")
-    doFirst {
-        commandLine(
-            releaseSmokePowerShell,
-            "-NoProfile",
-            "-File",
-            rootProject.file("scripts/qa/verify-native-page-size.ps1").absolutePath,
-            "-ApkPath",
-            layout.buildDirectory.file("outputs/apk/release/app-release.apk").get().asFile.absolutePath
-        )
-    }
+    commandLine(
+        releaseSmokePowerShell,
+        "-NoProfile",
+        "-File",
+        nativePageSizeScriptPath,
+        "-ApkPath",
+        releaseSmokeApkPath
+    )
 }
 
 tasks.matching {
@@ -464,7 +472,8 @@ tasks.matching {
 tasks.register("releaseSmoke") {
     group = "verification"
     description = "使用 debug 签名构建与正式 release 等价的 minified 本地冒烟 APK；产物禁止分发。"
-    if (releaseSmokeEnabled.get()) {
+    val isReleaseSmokeEnabled = releaseSmokeEnabled.get()
+    if (isReleaseSmokeEnabled) {
         dependsOn(
             "verifyGeneratedBaselineProfile",
             "verifyReleaseSmokeSizeBudget",
@@ -472,7 +481,7 @@ tasks.register("releaseSmoke") {
         )
     }
     doLast {
-        check(releaseSmokeEnabled.get()) {
+        check(isReleaseSmokeEnabled) {
             "releaseSmoke 必须显式传入 -Pdawn.releaseSmoke=true；正式 release 不允许降级签名。"
         }
     }
