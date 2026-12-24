@@ -84,22 +84,38 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: false
+          cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+
+      - name: Restore Gradle Build Cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-release-${{ github.sha }}
+          restore-keys: |
+            gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-
+            gradle-build-cache-v2-${{ runner.os }}-
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Cache Android SDK & NDK
         uses: actions/cache@v4
         with:
           path: |
             ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37.2
-            ${{ env.ANDROID_SDK_ROOT }}/build-tools/36.0.0
             ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
-          key: android-sdk-p37.2-bt36.0.0-ndk27.2.12479018
+          key: android-sdk-p37.2-ndk27.2.12479018-v2
 
       - name: Install Android SDK & NDK
-        run: sdkmanager --channel=3 "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018"
+        run: |
+          if [ ! -d "$ANDROID_SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$ANDROID_SDK_ROOT/build-tools/36.0.0" ] || [ ! -d "$ANDROID_SDK_ROOT/ndk/27.2.12479018" ]; then
+            sdkmanager --channel=3 "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018"
+          else
+            echo "Android SDK platform 37.2、build-tools 36.0.0 与 NDK 27.2.12479018 已命中缓存/预装，跳过安装。"
+          fi
 
       - name: Extract release metadata & validate Secrets
         id: meta
