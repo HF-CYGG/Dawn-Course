@@ -1,5 +1,8 @@
 # CodeQL 安全扫描工作流（v4 版）
-# 说明：升级到 v4，保留 Android 项目必需的手动构建（build-mode: manual）
+# 说明：
+# 1. 按语言精准门控：未修改 Kotlin/Java 时跳过 java-kotlin，未修改 JS/TS 时跳过 javascript-typescript；
+# 2. 仅编译源码（跳过 DEX/资源/APK 打包），保留 --no-build-cache 确保 CodeQL 完整追踪 kotlinc/javac；
+# 3. 直接复用 runner 预装的 platforms/android-37.2 与 build-tools/36.0.0，跳过 setup-android 与重复缓存。
 
 name: "CodeQL"
 
@@ -23,7 +26,7 @@ on:
       - 'deps.txt'
       - 'scripts/**'
   schedule:
-    - cron: "0 2 * * 1"   # 每周一 02:00 例行扫描
+    - cron: "0 2 * * 1"   # 每周一 02:00 例行全量扫描
 
 # 新推送取消尚未结束的旧扫描。
 concurrency:
@@ -35,21 +38,63 @@ permissions:
   security-events: write
 
 jobs:
-  analyze:
-    name: Analyze (${{ matrix.language }})
-    if: github.event_name == 'pull_request' || !contains(github.event.head_commit.message, 'Merge pull request')
+  changes:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        language: ["java-kotlin", "javascript-typescript"]
+    outputs:
+      java_kotlin: ${{ steps.detect.outputs.java_kotlin }}
+      js_ts: ${{ steps.detect.outputs.js_ts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Detect changed languages
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          java_kotlin=false
+          js_ts=false
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            java_kotlin=true
+            js_ts=true
+          elif ! CHANGED=$(git diff --name-only HEAD^1 HEAD 2>/dev/null) || [ -z "$CHANGED" ]; then
+            java_kotlin=true
+            js_ts=true
+          else
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                .github/workflows/codeql.yml|.github/codeql/*)
+                  java_kotlin=true
+                  js_ts=true
+                  ;;
+                *.kt|*.kts|*.java|gradle/*|gradle.properties|gradlew)
+                  java_kotlin=true
+                  ;;
+                *.js|*.cjs|*.mjs|*.ts|*.tsx)
+                  js_ts=true
+                  ;;
+              esac
+            done <<< "$CHANGED"
+          fi
+          echo "java_kotlin=$java_kotlin" >> "$GITHUB_OUTPUT"
+          echo "js_ts=$js_ts" >> "$GITHUB_OUTPUT"
+          echo "Summary: java_kotlin=$java_kotlin js_ts=$js_ts"
 
+  analyze-java-kotlin:
+    name: Analyze (java-kotlin)
+    needs: changes
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'pull_request' ||
+       !contains(github.event.head_commit.message, 'Merge pull request')) &&
+      needs.changes.outputs.java_kotlin == 'true'
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        if: matrix.language == 'java-kotlin'
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
@@ -57,30 +102,68 @@ jobs:
 
       # 仅用于依赖/wrapper 缓存（构建缓存对 CodeQL 反而有害，见下方 --no-build-cache）。
       - name: Set up Gradle
-        if: matrix.language == 'java-kotlin'
         uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: true
+          gradle-home-cache-excludes: caches/build-cache-1
+
+      - name: Ensure Android SDK platform and build-tools
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          sdkmanager_bin="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -f "$SDK_ROOT/licenses/android-sdk-preview-license" ]; then
+            yes | "$sdkmanager_bin" --licenses >/dev/null || true
+          fi
+          if [ ! -d "$SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+            "$sdkmanager_bin" --channel=3 "platforms;android-37.2" "build-tools;36.0.0"
+          else
+            echo "Android SDK platform 37.2 与 build-tools 36.0.0 已预装就绪，跳过下载。"
+          fi
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
-          languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.language == 'java-kotlin' && 'manual' || 'none' }}
+          languages: java-kotlin
+          build-mode: manual
           config-file: ./.github/codeql/codeql-config.yml
 
-      - name: Build (Android)
-        if: matrix.language == 'java-kotlin'
-        # 必须禁用 Gradle 构建缓存：CodeQL 的 manual 抽取靠 trace 包裹真实的 kotlinc/
-        # javac 调用，一旦编译任务命中构建缓存（FROM-CACHE）就不会真正执行，数据库为空、
-        # 分析报 "no source code seen"。依赖缓存（setup-gradle）不受影响。
+      - name: Build (Android compile only)
+        # 必须禁用 Gradle 构建缓存：CodeQL 的 manual 抽取靠 trace 包裹真实的 kotlinc/javac 调用；
+        # 仅执行编译目标跳过 DEX/资源/APK 打包，同时补齐独立的 :feature:organization 模块覆盖。
         run: >-
-          ./gradlew :app:assembleDebug
-          --no-build-cache --max-workers=4
+          ./gradlew :app:compileDebugKotlin :app:compileDebugJavaWithJavac :feature:organization:compileDebugKotlin
+          --no-build-cache --configuration-cache --configuration-cache-problems=warn --max-workers=4
           -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
         with:
-          category: ${{ matrix.language }}
+          category: java-kotlin
+          upload: true
+
+  analyze-js-ts:
+    name: Analyze (javascript-typescript)
+    needs: changes
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'pull_request' ||
+       !contains(github.event.head_commit.message, 'Merge pull request')) &&
+      needs.changes.outputs.js_ts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: javascript-typescript
           upload: true
