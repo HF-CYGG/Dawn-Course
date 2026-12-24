@@ -1,6 +1,10 @@
 package com.dawncourse.core.data.repository
 
 import com.dawncourse.core.domain.model.SchoolCatalogRefreshIssue
+import com.dawncourse.core.domain.repository.StaticUpdateAttemptDiagnostic
+import com.dawncourse.core.domain.repository.StaticUpdateFailureReason
+import com.dawncourse.core.domain.repository.StaticUpdateFailureStage
+import com.dawncourse.core.domain.repository.StaticUpdateMirrorId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -11,7 +15,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Clock
+import javax.net.ssl.SSLException
 import kotlin.time.TimeSource
 
 /** 单进程内串行刷新和提交，读取者可以复用已提交的有效快照。 */
@@ -29,6 +36,7 @@ internal class StaticAndroidReleaseReader(
     private var head: StaticAndroidRelease? = null
     private var lastRefresh: TimeSource.Monotonic.ValueTimeMark? = null
     private var refreshIssue: SchoolCatalogRefreshIssue? = null
+    private var lastDiagnostics: List<StaticUpdateAttemptDiagnostic> = emptyList()
     val enabled: Boolean get() = codec.enabled && roots.isNotEmpty()
 
     suspend fun read(
@@ -47,7 +55,19 @@ internal class StaticAndroidReleaseReader(
             }
             loaded = true
         }
-        if (cacheUnreadable) return StaticAndroidRead(null, SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE)
+        if (cacheUnreadable) {
+            return StaticAndroidRead(
+                release = null,
+                issue = SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE,
+                diagnostics = listOf(
+                    StaticUpdateAttemptDiagnostic(
+                        mirror = StaticUpdateMirrorId.OTHER,
+                        stage = StaticUpdateFailureStage.CACHE_UNAVAILABLE,
+                        reason = StaticUpdateFailureReason.CACHE_UNAVAILABLE,
+                    ),
+                ),
+            )
+        }
         val refreshDelayMinutes = if (refreshIssue == null) 15L else 1L
         if (refresh || (automatic && lastRefresh?.elapsedNow()?.inWholeMinutes?.let { it >= refreshDelayMinutes } != false)) {
             refreshIssue = refreshRelease(prioritizeUpdateMirrors && refresh)
@@ -56,12 +76,15 @@ internal class StaticAndroidReleaseReader(
         val usable = head?.takeIf { release ->
             release.isCurrent(clock.instant()) && staticAttempt { verifyRelease(release) }.isSuccess
         }
-        StaticAndroidRead(usable, refreshIssue.takeIf { refresh || automatic })
+        val activeIssue = refreshIssue.takeIf { refresh || automatic }
+        val activeDiagnostics = if (usable == null || activeIssue != null) lastDiagnostics else emptyList()
+        StaticAndroidRead(usable, activeIssue, activeDiagnostics)
     }
 
     private suspend fun refreshRelease(prioritizeUpdateMirrors: Boolean): SchoolCatalogRefreshIssue? {
         val orderedRoots = if (prioritizeUpdateMirrors) roots.sortedBy(::updateMirrorPriority) else roots
-        suspend fun fetchCandidate(root: HttpUrl): Result<Candidate> = staticAttempt {
+        val diagnostics = mutableListOf<StaticUpdateAttemptDiagnostic>()
+        suspend fun fetchCandidate(root: HttpUrl): Pair<HttpUrl, Result<Candidate>> = root to staticAttempt {
             val envelope = fetch(staticAndroidRequestUrl(root, STATIC_MANIFEST_NAME), STATIC_MANIFEST_LIMIT)
             Candidate(root, envelope, codec.decode(envelope))
         }
@@ -71,29 +94,70 @@ internal class StaticAndroidReleaseReader(
         } else {
             coroutineScope { orderedRoots.map { root -> async { fetchCandidate(root) } }.awaitAll() }
         }
-        var issue = if (fetched.all { it.exceptionOrNull() is IOException }) {
+        for ((root, result) in fetched) {
+            val error = result.exceptionOrNull() ?: continue
+            val stage = if (error is IOException) {
+                StaticUpdateFailureStage.MANIFEST_FETCH
+            } else {
+                StaticUpdateFailureStage.MANIFEST_VERIFY
+            }
+            diagnostics += classifyFetchFailure(mirrorIdFor(root), stage, error)
+        }
+        var issue = if (fetched.all { it.second.exceptionOrNull() is IOException }) {
             SchoolCatalogRefreshIssue.NETWORK
         } else SchoolCatalogRefreshIssue.INVALID_UPDATE
-        val candidates = fetched.mapNotNull(Result<Candidate>::getOrNull)
+        val candidates = fetched.mapNotNull { it.second.getOrNull() }
             .groupBy { it.manifest.revision }.toSortedMap(reverseOrder())
         for ((revision, mirrors) in candidates) {
             val candidate = mirrors.first()
             val manifest = candidate.manifest
             val previous = head
-            if (!manifest.isCurrent(clock.instant()) ||
-                mirrors.any { !it.manifest.payload.contentEquals(manifest.payload) } ||
+            val primaryMirror = mirrorIdFor(candidate.root)
+            if (!manifest.isCurrent(clock.instant())) {
+                diagnostics += StaticUpdateAttemptDiagnostic(
+                    mirror = primaryMirror,
+                    stage = StaticUpdateFailureStage.MANIFEST_EXPIRED,
+                    reason = StaticUpdateFailureReason.EXPIRED,
+                )
+                continue
+            }
+            if (mirrors.any { !it.manifest.payload.contentEquals(manifest.payload) } ||
                 (previous != null && revision < previous.manifest.revision)
-            ) continue
+            ) {
+                diagnostics += StaticUpdateAttemptDiagnostic(
+                    mirror = primaryMirror,
+                    stage = StaticUpdateFailureStage.MANIFEST_VERIFY,
+                    reason = StaticUpdateFailureReason.ROLLBACK_OR_INCONSISTENT,
+                )
+                continue
+            }
             if (revision == previous?.manifest?.revision) {
                 if (manifest.payload.contentEquals(previous.manifest.payload) &&
                     previous.isCurrent(clock.instant()) && staticAttempt { verifyRelease(previous) }.isSuccess
-                ) return null
+                ) {
+                    lastDiagnostics = emptyList()
+                    return null
+                }
+                diagnostics += StaticUpdateAttemptDiagnostic(
+                    mirror = primaryMirror,
+                    stage = StaticUpdateFailureStage.MANIFEST_VERIFY,
+                    reason = StaticUpdateFailureReason.ROLLBACK_OR_INCONSISTENT,
+                )
                 continue
             }
+            var stage = StaticUpdateFailureStage.RELEASE_VERIFY
+            var failedMirror = primaryMirror
             val attempt = staticAttempt {
                 if (previous != null) requireForwardApkFloor(previous.manifest, manifest)
                 val objectRoots = (mirrors.map { it.root } + orderedRoots).distinct()
-                val objects = manifest.resources.map { descriptor -> fetchStaticObject(descriptor, objectRoots, fetch) }
+                stage = StaticUpdateFailureStage.OBJECT_FETCH
+                val objects = manifest.resources.map { descriptor ->
+                    fetchStaticObject(descriptor, objectRoots, fetch) { root ->
+                        failedMirror = mirrorIdFor(root)
+                    }
+                }
+                stage = StaticUpdateFailureStage.RELEASE_VERIFY
+                failedMirror = primaryMirror
                 val decoded = decodeStaticResources(manifest, objects)
                 require(decoded.isCurrent(clock.instant()))
                 verifyRelease(decoded)
@@ -102,13 +166,25 @@ internal class StaticAndroidReleaseReader(
                 try {
                     store.write(candidate.envelope, objects)
                 } catch (_: IOException) {
+                    lastDiagnostics = diagnostics + StaticUpdateAttemptDiagnostic(
+                        mirror = StaticUpdateMirrorId.OTHER,
+                        stage = StaticUpdateFailureStage.CACHE_UNAVAILABLE,
+                        reason = StaticUpdateFailureReason.CACHE_UNAVAILABLE,
+                    )
                     return SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE
                 }
                 head = decoded
             }
-            if (attempt.isSuccess) return null
-            if (attempt.exceptionOrNull() is IOException) issue = SchoolCatalogRefreshIssue.NETWORK
+            if (attempt.isSuccess) {
+                lastDiagnostics = emptyList()
+                return null
+            }
+            attempt.exceptionOrNull()?.let { error ->
+                diagnostics += classifyFetchFailure(failedMirror, stage, error)
+                if (error is IOException) issue = SchoolCatalogRefreshIssue.NETWORK
+            }
         }
+        lastDiagnostics = diagnostics
         return issue
     }
 
@@ -124,7 +200,69 @@ private fun updateMirrorPriority(root: HttpUrl): Int = when (root.host) {
     else -> 3
 }
 
-internal data class StaticAndroidRead(val release: StaticAndroidRelease?, val issue: SchoolCatalogRefreshIssue?)
+/** 将镜像主机映射为受控平台标识，不向诊断文本泄露原始 URL。 */
+private fun mirrorIdFor(root: HttpUrl): StaticUpdateMirrorId = when (root.host) {
+    "cnb.cool" -> StaticUpdateMirrorId.CNB
+    "gitcode.com", "raw.gitcode.com", "api.gitcode.com",
+    "atomgit.com", "raw.atomgit.com", "api.atomgit.com" -> StaticUpdateMirrorId.GITCODE
+    "raw.githubusercontent.com", "github.com", "api.github.com" -> StaticUpdateMirrorId.GITHUB
+    else -> StaticUpdateMirrorId.OTHER
+}
+
+/** 将底层异常收敛为受控枚举与 HTTP 状态码。 */
+private fun classifyFetchFailure(
+    mirror: StaticUpdateMirrorId,
+    stage: StaticUpdateFailureStage,
+    error: Throwable,
+): StaticUpdateAttemptDiagnostic = when (error) {
+    is StaticHttpStatusException -> StaticUpdateAttemptDiagnostic(
+        mirror = mirror,
+        stage = stage,
+        reason = StaticUpdateFailureReason.HTTP_ERROR,
+        httpStatus = error.statusCode.takeIf { it in 100..599 },
+    )
+    is StaticResponseEmptyException -> StaticUpdateAttemptDiagnostic(
+        mirror = mirror,
+        stage = stage,
+        reason = StaticUpdateFailureReason.RESPONSE_EMPTY,
+    )
+    is StaticResponseTooLargeException -> StaticUpdateAttemptDiagnostic(
+        mirror = mirror,
+        stage = stage,
+        reason = StaticUpdateFailureReason.RESPONSE_TOO_LARGE,
+    )
+    is SocketTimeoutException -> StaticUpdateAttemptDiagnostic(
+        mirror = mirror,
+        stage = stage,
+        reason = StaticUpdateFailureReason.TIMEOUT,
+    )
+    is UnknownHostException -> StaticUpdateAttemptDiagnostic(
+        mirror = mirror,
+        stage = stage,
+        reason = StaticUpdateFailureReason.DNS_ERROR,
+    )
+    is SSLException -> StaticUpdateAttemptDiagnostic(
+        mirror = mirror,
+        stage = stage,
+        reason = StaticUpdateFailureReason.TLS_ERROR,
+    )
+    is IOException -> StaticUpdateAttemptDiagnostic(
+        mirror = mirror,
+        stage = stage,
+        reason = StaticUpdateFailureReason.NETWORK_IO,
+    )
+    else -> StaticUpdateAttemptDiagnostic(
+        mirror = mirror,
+        stage = stage,
+        reason = StaticUpdateFailureReason.SIGNATURE_OR_FORMAT,
+    )
+}
+
+internal data class StaticAndroidRead(
+    val release: StaticAndroidRelease?,
+    val issue: SchoolCatalogRefreshIssue?,
+    val diagnostics: List<StaticUpdateAttemptDiagnostic> = emptyList(),
+)
 
 /** 读取旧原信封即可恢复下限，过期只影响使用权限。 */
 private fun requireForwardApkFloor(previous: StaticAndroidManifest, next: StaticAndroidManifest) {
@@ -158,6 +296,7 @@ internal suspend fun fetchStaticObject(
     descriptor: StaticAndroidObject,
     roots: List<HttpUrl>,
     fetch: suspend (HttpUrl, Int) -> ByteArray,
+    onAttemptFailure: (HttpUrl) -> Unit = {},
 ): ByteArray {
     var lastFailure: Exception? = null
     for (root in roots) {
@@ -166,6 +305,7 @@ internal suspend fun fetchStaticObject(
             fetch(url, descriptor.size).also(descriptor::verify)
         }
         attempt.getOrNull()?.let { return it }
+        onAttemptFailure(root)
         lastFailure = attempt.exceptionOrNull() as? Exception
     }
     throw lastFailure ?: IOException("静态对象不可用")

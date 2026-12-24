@@ -27,6 +27,8 @@
 -keep interface com.dawncourse.feature.update.UpdateApi { *; }
 -keep class com.dawncourse.feature.update.UpdateInfo { *; }
 -keep class com.dawncourse.feature.update.UpdateType { *; }
+-keep class com.dawncourse.feature.update.UpdateMirror { *; }
+-keep class com.dawncourse.feature.update.UpdateAbiPackage { *; }
 
 # Keep generic signatures for Retrofit
 -keepattributes Signature

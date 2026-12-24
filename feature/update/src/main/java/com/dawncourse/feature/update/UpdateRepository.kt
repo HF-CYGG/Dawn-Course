@@ -1,6 +1,10 @@
 package com.dawncourse.feature.update
 
 import com.dawncourse.core.domain.repository.StaticAndroidUpdateSource
+import com.dawncourse.core.domain.repository.StaticAndroidUpdateUnavailableException
+import com.dawncourse.core.domain.repository.StaticUpdateFailureReason
+import com.dawncourse.core.domain.repository.StaticUpdateFailureStage
+import com.dawncourse.core.domain.repository.StaticUpdateMirrorId
 import com.dawncourse.core.domain.util.runSuspendCatching
 import com.google.gson.Gson
 import dagger.Lazy
@@ -43,9 +47,57 @@ class UpdateRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            Result.failure(UpdateCheckException("检查更新失败，请稍后重试", cause = failure))
+            val details = if (failure is StaticAndroidUpdateUnavailableException) {
+                failure.toEndpointDiagnostics()
+            } else {
+                emptyList()
+            }
+            Result.failure(UpdateCheckException("检查更新失败，请稍后重试", debugDetails = details, cause = failure))
         }
     }
+
+    /** 将静态更新源的受控尝试记录转换为格式化器可消费的节点诊断，不携带任何地址或原文。 */
+    private fun StaticAndroidUpdateUnavailableException.toEndpointDiagnostics(): List<UpdateEndpointRequestException> =
+        attempts.map { attempt ->
+            val label = when (attempt.mirror) {
+                StaticUpdateMirrorId.CNB -> "CNB 镜像"
+                StaticUpdateMirrorId.GITCODE -> "GitCode 镜像"
+                StaticUpdateMirrorId.GITHUB -> "GitHub 镜像"
+                StaticUpdateMirrorId.OTHER -> "静态镜像"
+            }
+            val stage = when (attempt.stage) {
+                StaticUpdateFailureStage.MANIFEST_FETCH ->
+                    if (attempt.reason == StaticUpdateFailureReason.HTTP_ERROR) "static_manifest_http" else "static_manifest_fetch"
+                StaticUpdateFailureStage.MANIFEST_VERIFY -> "static_manifest_verify"
+                StaticUpdateFailureStage.MANIFEST_EXPIRED -> "static_manifest_expired"
+                StaticUpdateFailureStage.OBJECT_FETCH ->
+                    if (attempt.reason == StaticUpdateFailureReason.HTTP_ERROR) "static_object_http" else "static_object_fetch"
+                StaticUpdateFailureStage.RELEASE_VERIFY -> "static_release_verify"
+                StaticUpdateFailureStage.CACHE_UNAVAILABLE -> "static_cache"
+            }
+            val reasonText = when (attempt.reason) {
+                StaticUpdateFailureReason.HTTP_ERROR ->
+                    attempt.httpStatus?.takeIf { it in 100..599 }?.let { "HTTP $it" } ?: "HTTP 响应"
+                StaticUpdateFailureReason.TIMEOUT -> "连接或读取超时"
+                StaticUpdateFailureReason.DNS_ERROR -> "域名解析"
+                StaticUpdateFailureReason.TLS_ERROR -> "TLS 连接"
+                StaticUpdateFailureReason.NETWORK_IO -> "网络读写"
+                StaticUpdateFailureReason.RESPONSE_EMPTY -> "响应为空"
+                StaticUpdateFailureReason.RESPONSE_TOO_LARGE -> "响应超限"
+                StaticUpdateFailureReason.SIGNATURE_OR_FORMAT -> "签名或格式校验"
+                StaticUpdateFailureReason.EXPIRED -> "清单已过期"
+                StaticUpdateFailureReason.ROLLBACK_OR_INCONSISTENT -> "版本不一致或回退"
+                StaticUpdateFailureReason.CACHE_UNAVAILABLE -> "本地缓存不可用"
+                StaticUpdateFailureReason.UNKNOWN -> "未知异常"
+            }
+            UpdateEndpointRequestException(
+                endpointLabel = label,
+                endpointUrl = "",
+                stage = stage,
+                detail = reasonText,
+                httpStatus = attempt.httpStatus,
+            )
+        }
 
     private suspend fun readTrustedUpdate(refresh: Boolean): UpdateInfo? =
         source.get().readUpdate(refresh).getOrThrow()?.let { json -> gson.fromJson(json, UpdateInfo::class.java) }

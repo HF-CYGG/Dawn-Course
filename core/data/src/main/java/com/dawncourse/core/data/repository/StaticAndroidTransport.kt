@@ -11,6 +11,15 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
+/** 远端返回非 200 HTTP 状态码时保留受控状态值，避免向上传递完整地址或响应正文。 */
+internal class StaticHttpStatusException(val statusCode: Int) : IOException("静态对象 HTTP 响应异常")
+
+/** 远端响应体为空。 */
+internal class StaticResponseEmptyException : IOException("静态对象响应为空")
+
+/** 远端响应体超出安全字节上限。 */
+internal class StaticResponseTooLargeException : IOException("静态对象超过大小上限")
+
 /** 公开 GET 传输，禁止重定向、认证重试和 Cookie。 */
 internal class StaticAndroidTransport {
     private val client by lazy {
@@ -33,9 +42,9 @@ internal class StaticAndroidTransport {
             override fun onResponse(call: Call, response: Response) {
                 val bytes = runCatching {
                     response.use {
-                        if (it.code != 200) throw IOException("静态对象 HTTP 响应异常")
-                        val body = it.body ?: throw IOException("静态对象响应为空")
-                        require(body.contentLength() <= limit)
+                        if (it.code != 200) throw StaticHttpStatusException(it.code)
+                        val body = it.body ?: throw StaticResponseEmptyException()
+                        if (body.contentLength() > limit) throw StaticResponseTooLargeException()
                         body.byteStream().readCatalogBytes(limit)
                     }
                 }

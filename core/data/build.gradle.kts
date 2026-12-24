@@ -22,10 +22,11 @@ android {
             .replace("\n", "\\n")
         buildConfigField("String", "SCRIPT_VERIFY_PUBLIC_KEY", "\"$scriptVerifyPublicKey\"")
 
-        // 静态分发只把公开的 SPKI 公钥和匿名镜像地址写入 APK。
+        // 静态分发只把公开的 SPKI 公钥和匿名镜像地址写入 APK；CI 环境变量优先覆盖本地 gradle.properties。
         for (name in listOf("STATIC_ANDROID_MANIFEST_PUBLIC_KEY", "STATIC_ANDROID_MIRROR_ROOTS", "STATIC_ADAPTERS_PUBLIC_KEY")) {
-            val value = providers.gradleProperty(name).orElse(providers.environmentVariable(name))
-                .orElse("").get()
+            val envValue = providers.environmentVariable(name).map(String::trim).filter(String::isNotEmpty)
+            val propValue = providers.gradleProperty(name).map(String::trim).filter(String::isNotEmpty)
+            val value = envValue.orElse(propValue).orElse("").get()
                 .replace("\\", "\\\\")
                 .replace("\"", "\\\"")
                 .replace("\r", "\\r")

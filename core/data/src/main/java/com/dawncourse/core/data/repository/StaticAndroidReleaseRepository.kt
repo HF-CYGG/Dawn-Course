@@ -3,9 +3,11 @@ package com.dawncourse.core.data.repository
 import android.content.Context
 import com.dawncourse.core.data.BuildConfig
 import com.dawncourse.core.domain.model.SchoolCatalogMode
+import com.dawncourse.core.domain.model.SchoolCatalogRefreshIssue
 import com.dawncourse.core.domain.model.SchoolCatalogStatus
 import com.dawncourse.core.domain.repository.SchoolAdapterRuleRepository
 import com.dawncourse.core.domain.repository.StaticAndroidUpdateSource
+import com.dawncourse.core.domain.repository.StaticAndroidUpdateUnavailableException
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -64,7 +66,12 @@ class StaticAndroidReleaseRepository @Inject constructor(
     override suspend fun readUpdate(refresh: Boolean): Result<String?> = withContext(Dispatchers.IO) {
         val current = reader.read(refresh = refresh, prioritizeUpdateMirrors = true)
         if (reader.enabled && current.release == null) {
-            Result.failure(IllegalStateException("暂无可用的签名更新清单"))
+            Result.failure(
+                StaticAndroidUpdateUnavailableException(
+                    attempts = current.diagnostics,
+                    cacheUnavailable = current.issue == SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE,
+                ),
+            )
         } else {
             Result.success(current.release?.manifest?.updateJson)
         }

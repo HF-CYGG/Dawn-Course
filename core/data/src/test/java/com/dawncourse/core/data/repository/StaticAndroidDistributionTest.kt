@@ -1,6 +1,11 @@
 package com.dawncourse.core.data.repository
 
 import com.dawncourse.core.domain.model.SchoolCatalogRefreshIssue
+import com.dawncourse.core.domain.repository.StaticUpdateAttemptDiagnostic
+import com.dawncourse.core.domain.repository.StaticUpdateFailureReason
+import com.dawncourse.core.domain.repository.StaticUpdateFailureStage
+import com.dawncourse.core.domain.repository.StaticUpdateMirrorId
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -547,6 +552,51 @@ class StaticAndroidDistributionTest {
         """{"id":"$id","schoolId":"school","name":"测试入口","studentType":"本科","provider":"ZF","mode":"web","status":"verified",
             "loginUrl":"$login","loginOrigins":["${login.removeSuffix("/login")}"],"captureOrigins":["${login.removeSuffix("/login")}"],
             "capturePathPrefixes":[],"supports":[]}"""
+
+    @Test
+    fun `多镜像失败时保留逐站 HTTP 状态超时与验签诊断`() = runBlocking {
+        val configured = staticMirrorRoots(
+            "https://cnb.cool/example/repo/-/git/raw/candidate-static/," +
+                "https://raw.gitcode.com/example/repo/raw/candidate-static/," +
+                "https://raw.githubusercontent.com/example/repo/refs/heads/candidate-static/",
+        )
+        val reader = StaticAndroidReleaseReader(
+            codec,
+            configured,
+            StaticAndroidReleaseStore(files.root.resolve("diagnostics")),
+            fetch = { url, _ ->
+                when (url.host) {
+                    "cnb.cool" -> throw StaticHttpStatusException(404)
+                    "api.gitcode.com" -> throw SocketTimeoutException("read timeout")
+                    else -> """{"payload":"bad","signature":"bad"}""".toByteArray()
+                }
+            },
+            clock = clock,
+        )
+        val read = reader.read(refresh = true, prioritizeUpdateMirrors = true)
+        assertNull(read.release)
+        assertEquals(
+            listOf(
+                StaticUpdateAttemptDiagnostic(
+                    StaticUpdateMirrorId.CNB,
+                    StaticUpdateFailureStage.MANIFEST_FETCH,
+                    StaticUpdateFailureReason.HTTP_ERROR,
+                    httpStatus = 404,
+                ),
+                StaticUpdateAttemptDiagnostic(
+                    StaticUpdateMirrorId.GITCODE,
+                    StaticUpdateFailureStage.MANIFEST_FETCH,
+                    StaticUpdateFailureReason.TIMEOUT,
+                ),
+                StaticUpdateAttemptDiagnostic(
+                    StaticUpdateMirrorId.GITHUB,
+                    StaticUpdateFailureStage.MANIFEST_VERIFY,
+                    StaticUpdateFailureReason.SIGNATURE_OR_FORMAT,
+                ),
+            ),
+            read.diagnostics,
+        )
+    }
 
     private data class Fixture(val envelope: ByteArray, val paths: List<String>, val objects: Map<String, ByteArray>) {
         fun get(url: HttpUrl): ByteArray = objects.entries.firstOrNull { url.encodedPath.endsWith("/${it.key}") }?.value
