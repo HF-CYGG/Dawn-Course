@@ -349,7 +349,10 @@ test("补同步作业仅使用已发布 Release 的原始 APK", () => {
   assert.match(mirrorWorkflow, /--pattern 'Dawn\.Course\.apk'/);
   assert.doesNotMatch(mirrorWorkflow, /actions\/download-artifact/);
   assert.match(mirrorWorkflow, /github\.ref == 'refs\/heads\/main' && github\.ref_protected/);
-  assert.match(mirrorWorkflow, /ref: \$\{\{ steps\.trusted\.outputs\.commit \}\}/);
+  assert.match(mirrorWorkflow, /if \[\[ ! "\$commit" =~ \^\[a-f0-9\]\{40\}\$ \]\]/);
+  assert.match(mirrorWorkflow, /TRUSTED_COMMIT: \$\{\{ steps\.trusted\.outputs\.commit \}\}/);
+  assert.match(mirrorWorkflow, /gh api -H 'Accept: application\/vnd\.github\.raw\+json' \\\s+"repos\/HF-CYGG\/Dawn-Course\/contents\/scripts\/release\/publish-mirrors\.mjs\?ref=\$TRUSTED_COMMIT" \\\s+> scripts\/release\/publish-mirrors\.mjs/);
+  assert.doesNotMatch(mirrorWorkflow, /actions\/checkout@/);
   assert.match(mirrorWorkflow, /BUILD_COMMIT: \$\{\{ github\.event_name == 'release' && github\.sha \|\| inputs\.commit \}\}/);
   assert.match(mirrorWorkflow, /git init --bare --template= --object-format=sha1/);
   assert.match(mirrorWorkflow, /refs\/tags\/\$TAG:refs\/dawn-release\/source/);
