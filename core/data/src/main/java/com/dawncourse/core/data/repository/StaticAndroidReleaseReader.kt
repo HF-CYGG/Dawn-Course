@@ -31,7 +31,11 @@ internal class StaticAndroidReleaseReader(
     private var refreshIssue: SchoolCatalogRefreshIssue? = null
     val enabled: Boolean get() = codec.enabled && roots.isNotEmpty()
 
-    suspend fun read(refresh: Boolean = false, automatic: Boolean = false): StaticAndroidRead = lock.withLock {
+    suspend fun read(
+        refresh: Boolean = false,
+        automatic: Boolean = false,
+        prioritizeUpdateMirrors: Boolean = false,
+    ): StaticAndroidRead = lock.withLock {
         if (!enabled) return StaticAndroidRead(null, null)
         if (!loaded) {
             head = try {
@@ -46,7 +50,7 @@ internal class StaticAndroidReleaseReader(
         if (cacheUnreadable) return StaticAndroidRead(null, SchoolCatalogRefreshIssue.CACHE_UNAVAILABLE)
         val refreshDelayMinutes = if (refreshIssue == null) 15L else 1L
         if (refresh || (automatic && lastRefresh?.elapsedNow()?.inWholeMinutes?.let { it >= refreshDelayMinutes } != false)) {
-            refreshIssue = refreshRelease()
+            refreshIssue = refreshRelease(prioritizeUpdateMirrors && refresh)
             lastRefresh = TimeSource.Monotonic.markNow()
         }
         val usable = head?.takeIf { release ->
@@ -55,16 +59,17 @@ internal class StaticAndroidReleaseReader(
         StaticAndroidRead(usable, refreshIssue.takeIf { refresh || automatic })
     }
 
-    private suspend fun refreshRelease(): SchoolCatalogRefreshIssue? {
-        val fetched = coroutineScope {
-            roots.map { root ->
-                async {
-                    staticAttempt {
-                        val envelope = fetch(root.newBuilder().addPathSegment(STATIC_MANIFEST_NAME).build(), STATIC_MANIFEST_LIMIT)
-                        Candidate(root, envelope, codec.decode(envelope))
-                    }
-                }
-            }.awaitAll()
+    private suspend fun refreshRelease(prioritizeUpdateMirrors: Boolean): SchoolCatalogRefreshIssue? {
+        val orderedRoots = if (prioritizeUpdateMirrors) roots.sortedBy(::updateMirrorPriority) else roots
+        suspend fun fetchCandidate(root: HttpUrl): Result<Candidate> = staticAttempt {
+            val envelope = fetch(staticAndroidRequestUrl(root, STATIC_MANIFEST_NAME), STATIC_MANIFEST_LIMIT)
+            Candidate(root, envelope, codec.decode(envelope))
+        }
+        // 更新检查必须询问全部镜像，避免优先站点滞后时遗漏更高修订。
+        val fetched = if (prioritizeUpdateMirrors) {
+            orderedRoots.map { fetchCandidate(it) }
+        } else {
+            coroutineScope { orderedRoots.map { root -> async { fetchCandidate(root) } }.awaitAll() }
         }
         var issue = if (fetched.all { it.exceptionOrNull() is IOException }) {
             SchoolCatalogRefreshIssue.NETWORK
@@ -87,8 +92,8 @@ internal class StaticAndroidReleaseReader(
             }
             val attempt = staticAttempt {
                 if (previous != null) requireForwardApkFloor(previous.manifest, manifest)
-                val orderedRoots = (mirrors.map { it.root } + roots).distinct()
-                val objects = manifest.resources.map { descriptor -> fetchStaticObject(descriptor, orderedRoots, fetch) }
+                val objectRoots = (mirrors.map { it.root } + orderedRoots).distinct()
+                val objects = manifest.resources.map { descriptor -> fetchStaticObject(descriptor, objectRoots, fetch) }
                 val decoded = decodeStaticResources(manifest, objects)
                 require(decoded.isCurrent(clock.instant()))
                 verifyRelease(decoded)
@@ -108,6 +113,15 @@ internal class StaticAndroidReleaseReader(
     }
 
     private data class Candidate(val root: HttpUrl, val envelope: ByteArray, val manifest: StaticAndroidManifest)
+}
+
+/** 仅对已配置的公开主机排序，同组和其他站点保留配置顺序。 */
+private fun updateMirrorPriority(root: HttpUrl): Int = when (root.host) {
+    "cnb.cool" -> 0
+    "gitcode.com", "raw.gitcode.com", "api.gitcode.com",
+    "atomgit.com", "raw.atomgit.com", "api.atomgit.com" -> 1
+    "raw.githubusercontent.com", "github.com", "api.github.com" -> 2
+    else -> 3
 }
 
 internal data class StaticAndroidRead(val release: StaticAndroidRelease?, val issue: SchoolCatalogRefreshIssue?)
@@ -148,7 +162,7 @@ internal suspend fun fetchStaticObject(
     var lastFailure: Exception? = null
     for (root in roots) {
         val attempt = staticAttempt {
-            val url = requireNotNull(root.resolve(descriptor.path))
+            val url = staticAndroidRequestUrl(root, descriptor.path)
             fetch(url, descriptor.size).also(descriptor::verify)
         }
         attempt.getOrNull()?.let { return it }

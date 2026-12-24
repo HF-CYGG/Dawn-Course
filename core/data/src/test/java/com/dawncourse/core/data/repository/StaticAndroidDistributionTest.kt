@@ -1,7 +1,11 @@
 package com.dawncourse.core.data.repository
 
 import com.dawncourse.core.domain.model.SchoolCatalogRefreshIssue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import okhttp3.HttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,6 +36,173 @@ class StaticAndroidDistributionTest {
     private val clock = MutableClock(activeTime)
     private val roots = listOf("https://older.example/releases/", "https://newer.example/mirror/").map {
         requireNotNull(parseStaticAndroidUrl(it))
+    }
+
+    @Test
+    fun `GitCode 官方根仅在清单和对象请求中附加固定分支`() = runBlocking {
+        val candidate = release(39)
+        val cases = listOf(
+            "https://raw.gitcode.com/yyh163/Dawn-Course-Adapters/raw/candidate-static/" to
+                "https://api.gitcode.com/api/v5/repos/yyh163/Dawn-Course-Adapters/raw/",
+            "https://api.gitcode.com/api/v5/repos/yyh163/Dawn-Course-Adapters/raw/" to
+                "https://api.gitcode.com/api/v5/repos/yyh163/Dawn-Course-Adapters/raw/",
+            "https://cnb.cool/example/repo/-/git/raw/main/" to "https://cnb.cool/example/repo/-/git/raw/main/",
+            "https://raw.githubusercontent.com/example/repo/main/" to "https://raw.githubusercontent.com/example/repo/main/",
+            "https://raw.atomgit.com/example/repo/main/" to "https://raw.atomgit.com/example/repo/main/",
+            "https://mirror.example/releases/" to "https://mirror.example/releases/",
+            "https://api.gitcode.com:8443/api/v5/repos/owner/repo/raw/" to
+                "https://api.gitcode.com:8443/api/v5/repos/owner/repo/raw/",
+        )
+        cases.forEachIndexed { index, (configured, expectedRoot) ->
+            val requested = mutableListOf<String>()
+            val reader = StaticAndroidReleaseReader(
+                codec, staticMirrorRoots(configured), StaticAndroidReleaseStore(files.root.resolve("gitcode-$index")),
+                fetch = { url, _ -> requested.add(url.toString()); candidate.get(url) }, clock = clock,
+            )
+            assertEquals(39L, reader.read(refresh = true).release?.manifest?.revision)
+            val query = if (expectedRoot.startsWith("https://api.gitcode.com/api/v5/repos/")) "?ref=candidate-static" else ""
+            assertEquals((listOf(STATIC_MANIFEST_NAME) + candidate.paths).map { "$expectedRoot$it$query" }, requested)
+        }
+    }
+
+    @Test
+    fun `GitCode 根不得通过 URL 规范化绕过配置限制`() {
+        val roots = listOf(
+            "https://api.gitcode.com/api/v5/repos/owner/repo/raw/?ref=other",
+            "https://user@api.gitcode.com/api/v5/repos/owner/repo/raw/",
+            "https://api.gitcode.com/api/v5/repos/owner/repo/raw/#fragment",
+            "https://api.gitcode.com/extra/../api/v5/repos/owner/repo/raw/",
+            "https://api.gitcode.com/extra/%2e%2e/api/v5/repos/owner/repo/raw/",
+            "https://raw.gitcode.com/extra/../owner/repo/raw/candidate-static/",
+        )
+        assertTrue(roots.all { staticMirrorRoots(it).isEmpty() })
+        val unchanged = staticMirrorRoots("https://api.gitcode.com/api/v5/repos/owner/repo/raw/other/").single()
+        assertNull(staticAndroidRequestUrl(unchanged, STATIC_MANIFEST_NAME).query)
+    }
+
+    @Test
+    fun `GitCode 对象不可用时按原顺序回退到其他镜像`() = runBlocking {
+        val configured = staticMirrorRoots(
+            "https://raw.gitcode.com/owner/repo/raw/candidate-static/,https://mirror.example/releases/",
+        )
+        val candidate = release(38)
+        val objectRequests = mutableListOf<String>()
+        val reader = StaticAndroidReleaseReader(
+            codec, configured, StaticAndroidReleaseStore(files.root.resolve("gitcode-fallback")),
+            fetch = { url, _ ->
+                if (url.encodedPath.contains("/objects/")) {
+                    objectRequests.add(url.toString())
+                    if (url.host == "api.gitcode.com") throw IOException("测试对象返回 404")
+                }
+                candidate.get(url)
+            }, clock = clock,
+        )
+        assertEquals(38L, reader.read(refresh = true).release?.manifest?.revision)
+        assertEquals(candidate.paths.flatMap { path ->
+            listOf(
+                "https://api.gitcode.com/api/v5/repos/owner/repo/raw/$path?ref=candidate-static",
+                "https://mirror.example/releases/$path",
+            )
+        }, objectRequests)
+    }
+
+    @Test
+    fun `更新刷新按站点顺序逐一询问并在首站失败后选择最高修订`() = runBlocking {
+        val configured = staticMirrorRoots(
+            "https://unknown.example/release/,https://github.com/release/,https://gitcode.com/release/," +
+                "https://cnb.cool/release/,https://other.example/release/",
+        )
+        val older = release(40)
+        val newer = release(41)
+        val requested = mutableListOf<String>()
+        val events = mutableListOf<String>()
+        val reader = StaticAndroidReleaseReader(codec, configured, StaticAndroidReleaseStore(files.root.resolve("priority")),
+            fetch = { url, _ ->
+                if (url.encodedPath.endsWith(STATIC_MANIFEST_NAME)) {
+                    requested.add(url.host)
+                    events.add("start:${url.host}")
+                    yield()
+                    events.add("end:${url.host}")
+                    if (url.host == "cnb.cool") throw IOException("测试站点不可用")
+                }
+                (if (url.host == "gitcode.com") older else newer).get(url)
+            }, clock = clock)
+
+        assertEquals(41L, reader.read(refresh = true, prioritizeUpdateMirrors = true).release?.manifest?.revision)
+        assertEquals(listOf("cnb.cool", "gitcode.com", "github.com", "unknown.example", "other.example"), requested)
+        assertEquals(requested.flatMap { listOf("start:$it", "end:$it") }, events)
+    }
+
+    @Test
+    fun `更新刷新保留同组配置顺序并在优先站点滞后时选择更高修订`() = runBlocking {
+        val configured = staticMirrorRoots(
+            "https://api.github.com/r/,https://raw.atomgit.com/r/,https://raw.gitcode.com/r/," +
+                "https://cnb.cool/r/,https://github.com/r/,https://atomgit.com/r/,https://api.gitcode.com/r/," +
+                "https://gitcode.com/r/,https://api.atomgit.com/r/,https://raw.githubusercontent.com/r/," +
+                "https://fake-cnb.cool/r/,http://invalid.example/r/",
+        )
+        val older = release(42)
+        val newer = release(43)
+        val requested = mutableListOf<String>()
+        val reader = StaticAndroidReleaseReader(codec, configured, StaticAndroidReleaseStore(files.root.resolve("lagging")),
+            fetch = { url, _ ->
+                if (url.encodedPath.endsWith(STATIC_MANIFEST_NAME)) requested.add(url.host)
+                (if (url.host == "cnb.cool") older else newer).get(url)
+            }, clock = clock)
+
+        assertEquals(43L, reader.read(refresh = true, prioritizeUpdateMirrors = true).release?.manifest?.revision)
+        assertEquals(listOf(
+            "cnb.cool", "raw.atomgit.com", "raw.gitcode.com", "atomgit.com", "api.gitcode.com",
+            "gitcode.com", "api.atomgit.com", "api.github.com", "github.com", "raw.githubusercontent.com", "fake-cnb.cool",
+        ), requested)
+    }
+
+    @Test
+    fun `同修订对象按更新站点顺序回退`() = runBlocking {
+        val configured = staticMirrorRoots("https://github.com/r/,https://gitcode.com/r/,https://cnb.cool/r/")
+        val candidate = release(44)
+        val objectRequests = mutableListOf<String>()
+        val reader = StaticAndroidReleaseReader(codec, configured, StaticAndroidReleaseStore(files.root.resolve("objects")),
+            fetch = { url, _ ->
+                if (url.encodedPath.contains("/objects/")) {
+                    objectRequests.add(url.host)
+                    if (url.host == "cnb.cool") throw IOException("测试对象不可用")
+                }
+                candidate.get(url)
+            }, clock = clock)
+
+        assertEquals(44L, reader.read(refresh = true, prioritizeUpdateMirrors = true).release?.manifest?.revision)
+        assertEquals(List(candidate.paths.size) { listOf("cnb.cool", "gitcode.com") }.flatten(), objectRequests)
+    }
+
+    @Test
+    fun `目录刷新继续并发请求并按配置顺序选择同修订来源`() = runBlocking {
+        val configured = staticMirrorRoots("https://github.com/r/,https://gitcode.com/r/,https://cnb.cool/r/")
+        val candidate = release(45)
+        val allStarted = CompletableDeferred<Unit>()
+        val releaseRequests = CompletableDeferred<Unit>()
+        val requested = mutableListOf<String>()
+        val objectRequests = mutableListOf<String>()
+        val reader = StaticAndroidReleaseReader(codec, configured, StaticAndroidReleaseStore(files.root.resolve("directory")),
+            fetch = { url, _ ->
+                if (url.encodedPath.endsWith(STATIC_MANIFEST_NAME)) {
+                    requested.add(url.host)
+                    if (requested.size == configured.size) allStarted.complete(Unit)
+                    releaseRequests.await()
+                } else {
+                    objectRequests.add(url.host)
+                }
+                candidate.get(url)
+            }, clock = clock)
+
+        withTimeout(5_000) {
+            val pending = async { reader.read(refresh = true) }
+            allStarted.await()
+            assertEquals(configured.map { it.host }, requested)
+            releaseRequests.complete(Unit)
+            assertEquals(45L, pending.await().release?.manifest?.revision)
+        }
+        assertEquals(List(candidate.paths.size) { "github.com" }, objectRequests)
     }
 
     @Test

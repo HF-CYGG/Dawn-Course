@@ -5,6 +5,7 @@
 package com.dawncourse.feature.update
 
 import okhttp3.ConnectionSpec
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,6 +13,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdateNetworkPolicyTest {
+
+    @Test
+    fun `构建配置保留三个内建镜像跳转来源并按既有规则解析`() {
+        val entries = BuildConfig.STATIC_ANDROID_APK_REDIRECT_ORIGINS.split(',')
+        assertTrue(entries.all { it.isNotBlank() && it == it.trim() })
+        assertEquals(entries.size, entries.distinct().size)
+
+        val origins = parseApprovedApkRedirectOrigins(BuildConfig.STATIC_ANDROID_APK_REDIRECT_ORIGINS)
+        assertTrue("https://release-assets.githubusercontent.com".toHttpUrl() in origins)
+        assertTrue("https://asset.cnb.cool".toHttpUrl() in origins)
+        assertTrue("https://file-cdn.gitcode.com".toHttpUrl() in origins)
+    }
 
     @Test
     fun `更新连接策略只允许 TLS`() {

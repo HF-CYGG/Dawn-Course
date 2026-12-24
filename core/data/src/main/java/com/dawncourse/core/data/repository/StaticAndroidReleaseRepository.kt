@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import java.io.File
+import java.net.URI
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -61,7 +62,7 @@ class StaticAndroidReleaseRepository @Inject constructor(
 
     /** 实现静态更新契约。故障文案不包含镜像地址或内部诊断数据。 */
     override suspend fun readUpdate(refresh: Boolean): Result<String?> = withContext(Dispatchers.IO) {
-        val current = reader.read(refresh)
+        val current = reader.read(refresh = refresh, prioritizeUpdateMirrors = true)
         if (reader.enabled && current.release == null) {
             Result.failure(IllegalStateException("暂无可用的签名更新清单"))
         } else {
@@ -80,8 +81,32 @@ class StaticAndroidReleaseRepository @Inject constructor(
 /** 逗号分隔的镜像根独立校验，规范化尾部斜线供固定对象路径解析。 */
 internal fun staticMirrorRoots(config: String): List<HttpUrl> =
     config.split(',').mapNotNull { item ->
-        parseStaticAndroidUrl(item.trim().trimEnd('/') + "/")
+        val value = item.trim().trimEnd('/') + "/"
+        val root = parseStaticAndroidUrl(value) ?: return@mapNotNull null
+        val legacy = root.host == "raw.gitcode.com" && root.port == 443 &&
+            gitCodeLegacyRoot.matches(root.encodedPath)
+        val api = root.host == "api.gitcode.com" && root.port == 443 &&
+            gitCodeApiRoot.matches(root.encodedPath)
+        // 对平台根先核对原始路径，避免点段或编码被 URL 解析器规范化后冒充严格路径。
+        if ((legacy || api) && URI(value).rawPath != root.encodedPath) return@mapNotNull null
+        if (legacy) {
+            val match = requireNotNull(gitCodeLegacyRoot.matchEntire(root.encodedPath))
+            root.newBuilder().host("api.gitcode.com")
+                .encodedPath("/api/v5/repos/${match.groupValues[1]}/${match.groupValues[2]}/raw/")
+                .build()
+        } else root
     }.distinct()
+
+private val gitCodeLegacyRoot = Regex("/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/raw/candidate-static/")
+private val gitCodeApiRoot = Regex("/api/v5/repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/raw/")
+
+/** 只有官方 Raw API 的固定根可在请求时附加候选分支，配置根始终不带查询参数。 */
+internal fun staticAndroidRequestUrl(root: HttpUrl, path: String): HttpUrl {
+    val url = requireNotNull(root.resolve(path))
+    return if (root.host == "api.gitcode.com" && root.port == 443 && gitCodeApiRoot.matches(root.encodedPath)) {
+        url.newBuilder().addQueryParameter("ref", "candidate-static").build()
+    } else url
+}
 
 /** 目录、规则和 APK 检查通过 Hilt 共享同一个缓存实例。 */
 @Module
