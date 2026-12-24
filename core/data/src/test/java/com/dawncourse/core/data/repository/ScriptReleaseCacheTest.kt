@@ -51,6 +51,22 @@ class ScriptReleaseCacheTest {
     }
 
     @Test
+    fun `没有可回退版本时隔离 active 且后台下载不能恢复同一版本`() {
+        val root = Files.createTempDirectory("script-cache").toFile()
+        val cache = ScriptReleaseCache(root)
+        val key = "parser/parsers/zhengfang.js/school/school-a"
+        val bad = release(key, "rel-1", "broken")
+        assertTrue(cache.stageIfUsable(bad))
+        assertTrue(cache.activate(key, bad.releaseId))
+
+        assertTrue(cache.disqualifyActive(key, bad.releaseId, "schema_invalid"))
+        val reopened = ScriptReleaseCache(root)
+        assertNull(reopened.readActive(key))
+        assertFalse(reopened.stageIfUsable(bad))
+        assertTrue(reopened.stageIfUsable(release(key, "rel-2", "next")))
+    }
+
+    @Test
     fun `不同 scriptKey 使用独立 active`() {
         val cache = ScriptReleaseCache(Files.createTempDirectory("script-cache").toFile())
         val systemKey = "parser/parsers/zhengfang.js/system/ZF"

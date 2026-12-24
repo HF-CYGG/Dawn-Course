@@ -75,7 +75,9 @@ data class LastSyncInfo(
     val timestamp: Long = 0L,
     val success: Boolean = false,
     val message: String = "",
-    val provider: SyncProviderType? = null
+    val provider: SyncProviderType? = null,
+    /** 上次确认的当前 WebDAV 对象摘要。独立于最近同步来源，且不进入备份。 */
+    val knownWebDavRevision: String? = null,
 )
 
 /**

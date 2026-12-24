@@ -1,4 +1,5 @@
 /**
+ * @version 4
  * 泰山科技学院/强智教务系统 解析脚本 (Regex 实现版)
  * 对应 docs/泰山科技学院教务系统脚本开发文档.md 的逻辑
  * 
@@ -7,6 +8,10 @@
 
 function scheduleHtmlParser(html) {
     // 尝试使用新正方/强智逻辑解析 (Based on ID/Class)
+    var jsonCourses = parseZhengfangKbList(html);
+    if (jsonCourses !== null) return JSON.stringify(dedupeIdenticalLessons(jsonCourses));
+    var projection = parseTimetableProjection(html);
+    if (projection !== null) return JSON.stringify(projection);
     var courses = parseNewZhengfang(html);
     
     // 如果没有找到课程，尝试使用旧正方逻辑解析 (Based on Text/Table Structure)
@@ -14,8 +19,60 @@ function scheduleHtmlParser(html) {
         courses = parseOldZhengfang(html);
     }
     
-    courses = dedupeCourses(courses);
+    courses = dedupeIdenticalLessons(courses);
+    // 诊断用来源标记（grid/list）在对外返回前剥掉，避免污染下游 schema 校验与落库
+    for (var si = 0; si < courses.length; si++) {
+        if (courses[si] && courses[si]._src !== undefined) delete courses[si]._src;
+    }
     return JSON.stringify(courses);
+}
+
+function parseZhengfangKbList(html) {
+    if (!/^\s*[{[]/.test(html)) return null;
+    var payload;
+    try {
+        payload = JSON.parse(html);
+    } catch (_) {
+        return null;
+    }
+    // 只识别根对象自己的 kbList，不从任意嵌套字段、脚本或文本猜测。
+    if (!payload || Array.isArray(payload) || !Array.isArray(payload.kbList)) return [];
+    var courses = [];
+    for (var i = 0; i < payload.kbList.length; i++) {
+        var row = payload.kbList[i];
+        if (!row || typeof row !== "object" || Array.isArray(row) || typeof row.kcmc !== "string") continue;
+        var name = row.kcmc.trim();
+        var day = /^[1-7]$/.test(zhengfangTimeField(row.xqj)) ? Number(row.xqj) : 0;
+        var sections = timetableSections(zhengfangTimeField(row.jcs));
+        var weeks = parseExplicitWeeks(zhengfangTimeField(row.zcd));
+        if (!name) continue;
+        if (!day || !sections.length || !weeks.length) {
+            reportDropped(!day ? "no_day" : !sections.length ? "no_sections" : "no_weeks");
+            continue;
+        }
+        if (row.xm != null && typeof row.xm !== "string") continue;
+        if (row.cdmc != null && typeof row.cdmc !== "string") continue;
+        courses.push({
+            name: name, day: day, sections: sections, weeks: weeks,
+            teacher: (row.xm || "").trim(), position: (row.cdmc || "").trim()
+        });
+    }
+    return courses;
+}
+
+function zhengfangTimeField(value) {
+    return typeof value === "string" || Number.isInteger(value) ? String(value).trim() : "";
+}
+
+// 列表的带标签字段可能是纯文本，保留同一字段中的多位教师和完整地点。
+function extractZhengfangField(blockHtml, labels) {
+    for (var i = 0; i < labels.length; i++) {
+        var titled = extractTextByTitle(blockHtml, labels[i]);
+        if (titled) return titled;
+    }
+    var pattern = new RegExp("(?:^|>)\\s*(?:" + labels.join("|") + ")\\s*[:：]\\s*([^<]+)");
+    var match = pattern.exec(blockHtml);
+    return match ? stripTags(match[1]) : "";
 }
 
 function cleanTeacherText(text) {
@@ -56,14 +113,11 @@ function parseNewZhengfang(html) {
 
             name = extractName(blockHtml);
 
-            teacher = extractTextByTitle(blockHtml, "教师");
-            if (!teacher) teacher = extractTextByTitle(blockHtml, "任课教师");
+            teacher = extractZhengfangField(blockHtml, ["教师", "任课教师"]);
             if (teacher) {
                 teacher = cleanTeacherName(teacher);
             }
-            location = extractTextByTitle(blockHtml, "上课地点");
-            if (!location) location = extractTextByTitle(blockHtml, "教室");
-            if (!location) location = extractTextByTitle(blockHtml, "校区/上课地点");
+            location = extractZhengfangField(blockHtml, ["上课地点", "教室", "校区/上课地点"]);
             if (location) {
                 location = location.replace(/上课地点\s*[:：]?\s*/g, "").replace(/教室\s*[:：]?\s*/g, "").replace('泰山科技学院', '').trim();
             }
@@ -126,7 +180,8 @@ function parseNewZhengfang(html) {
                         position: location,
                         day: day,
                         weeks: weeks,
-                        sections: sections
+                        sections: sections,
+                        _src: 'grid'
                     });
                 } else if (weeks.length === 0) {
                     reportDropped("no_weeks");
@@ -139,6 +194,8 @@ function parseNewZhengfang(html) {
         }
     }
 
+    // 网格可能只解析出部分课程，列表视图仍需参与补全；两侧重复项统一交给
+    // scheduleHtmlParser 返回前按课程、时段、教师和地点收敛。
     var listRegex = /<tr[^>]*>[\s\S]*?<td[^>]*id=["']?jc_(\d+)-(\d+)-(\d+)["']?[^>]*>[\s\S]*?<\/td>\s*<td[^>]*>([\s\S]*?)<\/td>[\s\S]*?<\/tr>/gi;
     var listMatch;
     while ((listMatch = listRegex.exec(html)) !== null) {
@@ -148,8 +205,7 @@ function parseNewZhengfang(html) {
         var listBlockHtml = listMatch[4];
         var listName = extractName(listBlockHtml);
         var listText = normalizeText(listBlockHtml);
-        var listTeacher = extractTextByTitle(listBlockHtml, "教师");
-        if (!listTeacher) listTeacher = extractTextByTitle(listBlockHtml, "任课教师");
+        var listTeacher = extractZhengfangField(listBlockHtml, ["教师", "任课教师"]);
         if (listTeacher) {
             listTeacher = cleanTeacherName(listTeacher);
         } else {
@@ -158,9 +214,7 @@ function parseNewZhengfang(html) {
                 listTeacher = cleanTeacherName(listTeacherMatch[1].trim());
             }
         }
-        var listLocation = extractTextByTitle(listBlockHtml, "上课地点");
-        if (!listLocation) listLocation = extractTextByTitle(listBlockHtml, "教室");
-        if (!listLocation) listLocation = extractTextByTitle(listBlockHtml, "校区/上课地点");
+        var listLocation = extractZhengfangField(listBlockHtml, ["上课地点", "教室", "校区/上课地点"]);
         if (listLocation) {
             listLocation = listLocation.replace(/上课地点\s*[:：]?\s*/g, "").replace(/教室\s*[:：]?\s*/g, "").replace('泰山科技学院', '').trim();
         }
@@ -193,7 +247,8 @@ function parseNewZhengfang(html) {
                     position: listLocation,
                     day: listDay,
                     weeks: listWeeks,
-                    sections: listSections
+                    sections: listSections,
+                    _src: 'list'
                 });
             } else if (listDay <= 0) {
                 reportDropped("no_day");
@@ -462,26 +517,8 @@ function extractSectionsStr(text) {
     return "";
 }
 
-function dedupeCourses(courses) {
-    var map = {};
-    var result = [];
-    for (var i = 0; i < courses.length; i++) {
-        var course = courses[i];
-        var key = [
-            course.name || "",
-            course.teacher || "",
-            course.position || "",
-            course.day || "",
-            (course.weeks || []).join("_"),
-            (course.sections || []).join("_")
-        ].join("|");
-        if (!map[key]) {
-            map[key] = true;
-            result.push(course);
-        }
-    }
-    return result;
-}
+// 注意：dedupeCourses 已移除本地副本，改用 common_parser_utils.js 中归一化去重键
+// （name|day|weeks|sections，teacher/position 归一化后合并）的唯一实现。
 
 // 注意：parseWeeks 已移除本地副本，改用 common_parser_utils.js 中经 issue #109
 // 加固过的版本（正确处理单周 "9周"、节次粘连 "9周(1-2节)"、"第9周"、写反的区间等）。

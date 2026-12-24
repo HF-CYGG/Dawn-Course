@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="school_parser_generic">Built-in generic parser</string>
+    <string name="school_parser_shiguang">ShiGuang</string>
+    <string name="school_parser_qingyu">Qingyu</string>
+    <string name="school_repository_all">All repositories</string>
+    <string name="school_parser_review_source">%1$s · %2$s · %3$s · Verify courses and term</string>
+</resources>

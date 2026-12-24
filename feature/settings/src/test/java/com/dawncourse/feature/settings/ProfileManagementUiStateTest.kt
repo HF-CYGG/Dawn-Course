@@ -1,6 +1,9 @@
 package com.dawncourse.feature.settings
 
 import com.dawncourse.core.domain.model.ProfileCreationRequest
+import com.dawncourse.core.domain.model.ProfileDeletionImpact
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.model.ScopeRevision
 import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
@@ -87,16 +90,24 @@ class ProfileManagementUiStateTest {
             profiles = listOf(ProfileRowUiModel(id = 1L, name = "唯一课表", isActive = true)),
             dialog = ProfileManagementDialog.DeletePreviewLoading(profileId = 1L),
         )
+        val profileUuid = "00000000-0000-0000-0000-000000000001"
         val confirmable = blocked.copy(
             profiles = blocked.profiles + ProfileRowUiModel(id = 2L, name = "备用课表"),
             dialog = ProfileManagementDialog.DeleteConfirmation(
-                impact = ProfileDeletionImpactUiModel(
+                impact = ProfileDeletionImpact(
                     profileId = 1L,
+                    profileUuid = profileUuid,
                     profileName = "唯一课表",
                     semesterCount = 2,
                     courseCount = 18,
                     sourceBindingCount = 1,
                     credentialCount = 1,
+                    isActive = true,
+                    remainingProfileCount = 1,
+                    semesterRevisions = mapOf(
+                        ScheduleScope(profileUuid, 1L) to ScopeRevision("first-term", 3L),
+                        ScheduleScope(profileUuid, 2L) to ScopeRevision("second-term", 6L),
+                    ),
                 ),
             ),
         )

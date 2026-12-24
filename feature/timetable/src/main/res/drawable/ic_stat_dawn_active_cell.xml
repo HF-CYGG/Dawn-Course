@@ -1,0 +1,17 @@
+<!-- Dawn Course 2.0 专属单色通知图标：晨格 Active Cell -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 左上/左下/右下：空心课表网格 -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9"
+        android:pathData="M4.8,3h3.9c1,0 1.8,0.8 1.8,1.8v3.9c0,1 -0.8,1.8 -1.8,1.8H4.8C3.8,10.5 3,9.7 3,8.7V4.8C3,3.8 3.8,3 4.8,3z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9"
+        android:pathData="M4.8,13.5h3.9c1,0 1.8,0.8 1.8,1.8v3.9c0,1 -0.8,1.8 -1.8,1.8H4.8C3.8,21 3,20.2 3,19.2v-3.9C3,14.3 3.8,13.5 4.8,13.5z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9"
+        android:pathData="M15.3,13.5h3.9c1,0 1.8,0.8 1.8,1.8v3.9c0,1 -0.8,1.8 -1.8,1.8h-3.9c-1,0 -1.8,-0.8 -1.8,-1.8v-3.9C13.5,14.3 14.3,13.5 15.3,13.5z"/>
+    <!-- 右上：当前实况激活课次 -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M15.3,3h3.9c1,0 1.8,0.8 1.8,1.8v3.9c0,1 -0.8,1.8 -1.8,1.8h-3.9c-1,0 -1.8,-0.8 -1.8,-1.8V4.8C13.5,3.8 14.3,3 15.3,3z"/>
+</vector>

@@ -1,6 +1,7 @@
 package com.dawncourse.core.domain.repository
 
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrenceOverride
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -15,6 +16,30 @@ interface CourseRepository {
         data object Success : AtomicSaveResult()
         data class Rejected(val message: String) : AtomicSaveResult()
     }
+
+    /** Room 已提交的编辑回执。简称重试据此核对课表、旧主键和全部实际保存行。 */
+    data class SavedCourseEdit(
+        val profileId: Long,
+        val profileUuid: String,
+        val original: Course,
+        val persisted: List<Course>,
+    )
+
+    sealed interface ScopedEditResult {
+        data class Saved(val receipt: SavedCourseEdit) : ScopedEditResult
+        data class Rejected(val message: String) : ScopedEditResult
+
+        /** 提交点发现用户尚未确认的重叠，返回当前冲突供重新确认。 */
+        data class ConflictsChanged(val conflicts: List<Course>) : ScopedEditResult
+    }
+
+    /** 删除事务返回的实际课程与关联课次规则，可用于原子撤销。 */
+    data class DeletedCoursesSnapshot(
+        val courses: List<Course>,
+        val occurrenceOverrides: List<CourseOccurrenceOverride>,
+        /** 通过目标课表的稳定身份抵御备份还原后的数值 ID 重用。 */
+        val profileUuid: String,
+    )
     /**
      * 获取所有课程列表
      *
@@ -62,26 +87,44 @@ interface CourseRepository {
     /**
      * 在活动 Profile 选择锁与同一 Room transaction 中复核目标作用域并保存课程。
      * Profile 或活动学期已变化时不得写入旧课表。
+     * [approvedConflicts] 为调用方展示并确认的冲突快照。省略时沿用既有保存语义。
      */
     suspend fun saveCoursesIfScopeActive(
         profileId: Long,
         semesterId: Long,
         courses: List<Course>,
         editingCourseId: Long,
+        approvedConflicts: Set<Course>? = null,
     ): AtomicSaveResult
 
-    /** 在活动作用域锁和同一事务内删除一组课程。 */
+    /**
+     * 在 Room 提交点核对原课程与已确认的冲突快照，并返回插入或更新后的真实主键。
+     * [approvedConflicts] 为空集合时只接受没有新增冲突的候选课程。
+     */
+    suspend fun saveCourseEditIfScopeActive(
+        profileId: Long,
+        profileUuid: String,
+        original: Course,
+        courses: List<Course>,
+        approvedConflicts: Set<Course>,
+    ): ScopedEditResult
+
+    /** 在同一业务门禁内验证提交回执并一次性更新简称。写入失败由调用方按回执重试。 */
+    suspend fun saveCourseEditShortName(receipt: SavedCourseEdit, shortName: String)
+
+    /** 在活动作用域内核对课表身份后删除课程和所属课次规则，取消继续传播。 */
     suspend fun deleteCoursesIfScopeActive(
         profileId: Long,
         semesterId: Long,
+        expectedProfileUuid: String,
         courseIds: Set<Long>,
-    ): AtomicSaveResult
+    ): Result<DeletedCoursesSnapshot>
 
-    /** 在活动作用域锁和同一事务内恢复刚删除的一组课程。 */
+    /** 在活动作用域内恢复课程并将其课次规则合入当前策略。 */
     suspend fun restoreCoursesIfScopeActive(
         profileId: Long,
         semesterId: Long,
-        courses: List<Course>,
+        snapshot: DeletedCoursesSnapshot,
     ): AtomicSaveResult
 
     /** 只在活动学期内原子撤销一个调课课程族，绝不跨 Profile 查询 originId。 */
@@ -89,6 +132,8 @@ interface CourseRepository {
         profileId: Long,
         semesterId: Long,
         originId: Long,
+        expectedProfileUuid: String? = null,
+        expectedCourse: Course? = null,
     ): AtomicSaveResult
     
     /**

@@ -1,0 +1,7 @@
+{
+  "schoolId": "taishan-university-of-science-and-technology",
+  "slots": [
+    { "day": 1, "start": 1, "end": 2, "startWeek": 1, "endWeek": 8, "weekType": 0 },
+    { "day": 7, "start": 5, "end": 6, "startWeek": 2, "endWeek": 10, "weekType": 2 }
+  ]
+}

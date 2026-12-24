@@ -20,9 +20,16 @@ class BackupRepositoryValidationContractTest {
     fun bothExportsResolveActiveProfileWithoutLegacySemesterSelection() {
         val local = source("LocalBackupRepositoryImpl.kt")
         val webDav = source("WebDavSyncRepositoryImpl.kt")
+        val localExport = local.substringAfter("override suspend fun exportToUri(", "")
+            .substringBefore("override suspend fun importFromUri(")
+        val upload = webDav.substringAfter("override suspend fun uploadBackup(", "")
+            .substringBefore("override suspend fun downloadBackup(")
 
-        assertTrue(local.contains("backupSnapshotBuilder.build()"))
-        assertTrue(webDav.contains("backupSnapshotBuilder.build()"))
+        assertTrue(localExport.contains("val snapshot = backupSnapshotBuilder.build()"))
+        assertTrue(localExport.contains("activeProfileId = snapshot.activeProfileId"))
+        assertTrue(webDav.contains("snapshotBuilder::build"))
+        assertTrue(upload.contains("val snapshot = buildSnapshot()"))
+        assertTrue(upload.contains("activeProfileId = snapshot.activeProfileId"))
         val builder = source("BackupSnapshotBuilder.kt")
         assertTrue(builder.contains("profileSelectionCoordinator.withResolvedActiveContext"))
         assertTrue(!builder.contains("withResolvedSelectionForExport"))

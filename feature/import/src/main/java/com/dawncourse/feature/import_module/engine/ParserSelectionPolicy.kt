@@ -1,6 +1,7 @@
 package com.dawncourse.feature.import_module.engine
 
 import com.dawncourse.core.domain.model.RemoteScriptDescriptor
+import com.dawncourse.core.domain.model.SchoolSystemType
 import com.dawncourse.core.domain.model.ScriptDependency
 
 /**
@@ -33,6 +34,29 @@ object ParserSelectionPolicy {
 
     /** manifest 不可用时的内置兜底解析器列表（保证离线可用） */
     val FALLBACK_PARSERS: List<String> = listOf("qiangzhi.js", "zhengfang.js", "kingosoft.js")
+
+    /** 智能入口逐系统取候选，空列表交给调用方执行离线兜底。 */
+    internal fun smartCandidates(
+        candidates: List<RemoteScriptDescriptor>,
+        system: SchoolSystemType,
+        parserApi: Int,
+        runnerContract: Int,
+    ): List<RemoteScriptDescriptor> {
+        if (system == SchoolSystemType.UNKNOWN) return emptyList()
+        return candidates.asSequence()
+            .filter { candidate ->
+                candidate.targetType == "parser" && candidate.category == "parsers" &&
+                    candidate.name.isNotBlank() && candidate.name != COMMON_PARSER_UTILS &&
+                    candidate.scopeKind == "system" && candidate.scopeId == system.name && candidate.schoolSystemType == system.name &&
+                    candidate.schoolIds.isEmpty() && candidate.schoolBindingId == null &&
+                    candidate.parserApiVersion in 1..parserApi && candidate.runnerContractVersion in 1..runnerContract &&
+                    candidate.releaseId.isNotBlank() && candidate.scriptKey == "parser/parsers/${candidate.name}/system/${system.name}"
+            }
+            .sortedWith(compareByDescending<RemoteScriptDescriptor> { it.priority }.thenByDescending { it.version }.thenBy { it.scriptKey })
+            .distinctBy { it.scriptKey }
+            .take(2)
+            .toList()
+    }
 
     /**
      * 依据云端候选构建执行计划

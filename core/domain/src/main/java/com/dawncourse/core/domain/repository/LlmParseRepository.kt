@@ -18,6 +18,7 @@ interface LlmParseRepository {
      * @param schoolId 用户主动提供的学校标识（可空）
      * @param schoolName 用户主动提供的学校名称（可空）
      * @param schoolSystemType 用户主动提供的教务系统类型（可空）
+     * @param isWebVpn 已确认的页面环境，未知时省略
      */
     suspend fun submitParseTask(
         sample: SanitizedDiagnosticSample,
@@ -32,7 +33,8 @@ interface LlmParseRepository {
         failureType: String? = null,
         clientVersion: String? = null,
         issueId: String? = null,
-        attemptedParsers: List<String> = emptyList()
+        attemptedParsers: List<String> = emptyList(),
+        isWebVpn: Boolean? = null,
     ): LlmParseTaskResult
 
     /**

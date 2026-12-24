@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_cloud_group">Cloud sync</string>
+    <string name="storage_local_group">Local backup and export</string>
+    <string name="storage_education_group">School account</string>
+    <string name="storage_webdav_setup_help">Set up WebDAV to back up or restore timetables and app settings across devices.</string>
+    <string name="storage_webdav_add_account">Set up account</string>
+    <string name="storage_webdav_account">WebDAV account</string>
+    <string name="storage_webdav_checking">Working…</string>
+    <string name="storage_webdav_reachable">Server reachable</string>
+    <string name="storage_webdav_auth_failed">Authentication failed</string>
+    <string name="storage_webdav_unreachable">Cannot reach the server</string>
+    <string name="storage_webdav_check_failed">Backup check failed</string>
+    <string name="storage_webdav_configured">Account saved</string>
+    <string name="storage_address_required">Enter the server address.</string>
+    <string name="storage_username_required">Enter your username.</string>
+    <string name="storage_password_required">Enter your password.</string>
+    <string name="storage_webdav_save_failed">Could not save the account. Check the address and credentials, then try again.</string>
+    <string name="storage_search_semesters">Search semesters</string>
+    <string name="storage_no_semester_matches">No matching semesters</string>
+</resources>

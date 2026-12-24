@@ -1,5 +1,9 @@
 package com.dawncourse.feature.import_module.engine
 
+import com.dawncourse.core.domain.model.MAX_COURSES
+import com.dawncourse.core.domain.model.MAX_SECTIONS
+import com.dawncourse.core.domain.model.MAX_WEEKS
+import com.dawncourse.feature.import_module.model.LocalImportException
 import com.dawncourse.feature.import_module.model.ParsedCourse
 import com.dawncourse.feature.import_module.model.SectionRange
 import com.dawncourse.feature.import_module.model.XiaoaiCourse
@@ -458,7 +462,17 @@ class QiangZhiApiEngine @Inject constructor() {
     /**
      * 使用 Jsoup 解析强智教务系统课表 HTML
      */
-    fun parseHtmlWithJsoup(html: String): List<ParsedCourse> {
+    fun parseHtmlWithJsoup(html: String): List<ParsedCourse> = parseHtmlWithJsoup(html, strictWeb = false)
+
+    /** 通用网页入口的旧版 kbcontent 课表。任一非空课槽不完整时拒绝整个预览。 */
+    internal fun parseLegacyWebTimetable(html: String, requireSlotEvidence: Boolean = false): List<ParsedCourse> =
+        parseHtmlWithJsoup(html, strictWeb = true, requireSlotEvidence = requireSlotEvidence)
+
+    private fun parseHtmlWithJsoup(
+        html: String,
+        strictWeb: Boolean,
+        requireSlotEvidence: Boolean = false,
+    ): List<ParsedCourse> {
         if (html.isBlank()) return emptyList()
         return try {
             val doc = Jsoup.parse(html)
@@ -466,15 +480,32 @@ class QiangZhiApiEngine @Inject constructor() {
             if (kbContents.isEmpty()) return emptyList()
 
             val xiaoaiCourses = mutableListOf<XiaoaiCourse>()
+            val strictCourses = mutableListOf<ParsedCourse>()
 
             for (element in kbContents) {
-                val id = element.id()
-                if (id.isBlank()) continue
                 // id 一般形如 td12，取第一个数字作为星期几
-                val digits = id.filter { it.isDigit() }
-                if (digits.isEmpty()) continue
-                val day = digits.first().digitToIntOrNull() ?: continue
-                if (day !in 1..7) continue
+                val day = element.id().firstOrNull(Char::isDigit)?.digitToIntOrNull() ?: 0
+                if (!strictWeb && day !in 1..7) continue
+
+                fun addCourse(name: String, teacher: String, room: String, time: String) {
+                    if (!strictWeb) {
+                        parseAndAddCourse(xiaoaiCourses, name, teacher, room, time, day)
+                        return
+                    }
+                    val course = try {
+                        readLegacyWebCourse(name, teacher, room, time, day)
+                    } catch (failure: IncompleteQiangZhiWebTimetable) {
+                        // 智能探测时，其他教务页可复用 kbcontent。无个人课表路由时由出错课槽的 ID 确认归属。
+                        val section = legacySlotId.matchEntire(element.id())?.groupValues?.get(1)?.toIntOrNull()
+                        if (!requireSlotEvidence || section != null && section in 1..MAX_SECTIONS) throw failure
+                        throw LocalImportException(failure.message.orEmpty())
+                    }
+                    val segments = convertXiaoaiCoursesToParsedCourses(listOf(course))
+                    if (segments.size > MAX_COURSES - strictCourses.size) {
+                        throw LocalImportException("强智课表的课段过多，请缩小范围或改用文件导入")
+                    }
+                    strictCourses.addAll(segments)
+                }
 
                 // 按分隔线拆分同一单元格中的多门课程
                 val blocks = element.html().split("---------------------")
@@ -484,6 +515,7 @@ class QiangZhiApiEngine @Inject constructor() {
 
                     val tempDoc = Jsoup.parseBodyFragment(blockHtml)
                     val body = tempDoc.body()
+                    if (strictWeb && body.text().isBlank()) continue
 
                     // 1. 尝试提取课程名 (第一个非空文本节点)
                     var name = ""
@@ -507,7 +539,7 @@ class QiangZhiApiEngine @Inject constructor() {
                             val room = roomNode?.text()?.trim().orEmpty()
                             val weekRaw = weekNode?.text()?.trim().orEmpty()
                             
-                            parseAndAddCourse(xiaoaiCourses, name, teacher, room, weekRaw, day)
+                            addCourse(name, teacher, room, weekRaw)
                             continue
                         }
                         
@@ -531,13 +563,14 @@ class QiangZhiApiEngine @Inject constructor() {
                         val weekRaw = fonts.getOrNull(1)?.text()?.trim().orEmpty()
                         val room = fonts.getOrNull(2)?.text()?.trim().orEmpty()
 
-                        parseAndAddCourse(xiaoaiCourses, name, teacher, room, weekRaw, day)
+                        addCourse(name, teacher, room, weekRaw)
                         continue
                     }
 
                     // 策略 C: 纯文本解析 (无 font 标签)
                     // 假设顺序: 课程名 -> 老师 -> 周次 -> 教室
-                    val lines = Jsoup.parse(blockHtml.replace("<br>", "\n")).text().split("\n").map { it.trim() }.filter { it.isNotBlank() }
+                    val text = if (strictWeb) body.wholeText() else Jsoup.parse(blockHtml.replace("<br>", "\n")).text()
+                    val lines = text.lines().map(String::trim).filter(String::isNotBlank)
                     if (lines.isNotEmpty()) {
                         name = lines[0]
                         var teacher = ""
@@ -562,20 +595,62 @@ class QiangZhiApiEngine @Inject constructor() {
                              room = lines.getOrElse(3) { "" }
                         }
                         
-                        parseAndAddCourse(xiaoaiCourses, name, teacher, room, weekRaw, day)
+                        addCourse(name, teacher, room, weekRaw)
                     }
                 }
             }
 
-            if (xiaoaiCourses.isEmpty()) {
-                emptyList()
-            } else {
-                convertXiaoaiCoursesToParsedCourses(xiaoaiCourses)
-            }
-        } catch (_: Exception) {
+            if (strictWeb) strictCourses else convertXiaoaiCoursesToParsedCourses(xiaoaiCourses)
+        } catch (error: Exception) {
+            if (strictWeb) throw error
             emptyList()
         }
     }
+
+    /** 仅在通用网页的旧版格式中校验所有边界，然后展开受限的教学周和节次。 */
+    private fun readLegacyWebCourse(name: String, teacher: String, room: String, time: String, day: Int): XiaoaiCourse {
+        if (name.isBlank() || day !in 1..7) {
+            throw IncompleteQiangZhiWebTimetable("强智课表有课程缺少名称或有效星期，请核对网页或改用文件导入")
+        }
+        if (time.length > 512) throw invalidWebTime()
+        val section = webSection.findAll(time).singleOrNull() ?: throw invalidWebTime()
+        val sections = webRange(section.groupValues[1], section.groupValues[2], MAX_SECTIONS)
+        val weekText = time.removeRange(section.range).replace(webWeekLabel, "")
+        val odd = '单' in weekText
+        val even = '双' in weekText
+        if (odd && even) throw invalidWebTime()
+        val ranges = weekText.replace(webWeekParity, "").split(webWeekSeparator).map { part ->
+            val match = webWeekRange.matchEntire(part) ?: throw invalidWebTime()
+            webRange(match.groupValues[1], match.groupValues[2], MAX_WEEKS)
+        }
+        val weeks = buildSet {
+            for (range in ranges) for (week in range) {
+                if ((!odd || week % 2 == 1) && (!even || week % 2 == 0)) add(week)
+            }
+        }.sorted()
+        if (weeks.isEmpty()) throw invalidWebTime()
+        return XiaoaiCourse(
+            name = name, teacher = teacher.ifBlank { "未知教师" }, position = room.ifBlank { "未知教室" },
+            day = day, weeks = weeks, sections = sections.toList(),
+        )
+    }
+
+    private fun webRange(first: String, last: String, maximum: Int): IntRange {
+        val start = first.toIntOrNull() ?: throw invalidWebTime()
+        val end = last.ifEmpty { first }.toIntOrNull() ?: throw invalidWebTime()
+        if (start !in 1..maximum || end !in start..maximum) throw invalidWebTime()
+        return start..end
+    }
+
+    private fun invalidWebTime() =
+        IncompleteQiangZhiWebTimetable("强智课表有课程缺少有效周次或节次，或超出范围，请核对网页或改用文件导入")
+
+    private val legacySlotId = Regex("""td[1-7]([0-9]{1,2})""", RegexOption.IGNORE_CASE)
+    private val webSection = Regex("""[\[［（(]\s*([0-9]+)(?:\s*[-至~～—–－]\s*([0-9]+))?\s*节\s*[\]］）)]""")
+    private val webWeekRange = Regex("""\s*[\[［（(]?\s*第?\s*([0-9]+)(?:\s*[-至~～—–－]\s*([0-9]+))?\s*周?\s*[\]］）)]?\s*""")
+    private val webWeekLabel = Regex("""^\s*周[次数]\s*[:：]?""")
+    private val webWeekParity = Regex("""[\[［（(]?\s*[单双]\s*周?\s*[\]］）)]?""")
+    private val webWeekSeparator = Regex("[,，、;；]")
 
     private fun parseAndAddCourse(
         list: MutableList<XiaoaiCourse>,

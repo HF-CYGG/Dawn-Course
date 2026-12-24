@@ -55,6 +55,8 @@ sealed interface ProfileCreationRequest {
 /** 删除前展示的影响面；最后一个课表始终不可删除。 */
 data class ProfileDeletionImpact(
     val profileId: Long,
+    /** 删除确认绑定的持久课表标识，备份恢复可在同一数字 ID 下写入另一 UUID。 */
+    val profileUuid: String,
     val profileName: String,
     val semesterCount: Int,
     val courseCount: Int,
@@ -63,10 +65,34 @@ data class ProfileDeletionImpact(
     val credentialCount: Int,
     val isActive: Boolean,
     val remainingProfileCount: Int,
+    /** 预览时受影响学期的世代与修订。没有学期时为空映射。 */
+    val semesterRevisions: Map<ScheduleScope, ScopeRevision>,
 ) {
     /** 至少保留一个课表，避免运行时选择无可回退的聚合。 */
     val canDelete: Boolean get() = remainingProfileCount >= 1
 }
+
+/**
+ * 指定课表学期的删除预览，确认时用同一份快照校验用户看到的影响。
+ *
+ * @property scope 包含课表 UUID，防止恢复后复用本地 ID 的学期被误删。
+ * @property revision 学期的数据代际及修订，课程或调整变化后需重新确认。
+ * @property courseCount 将永久删除的课程记录数。
+ * @property isActive 目标是否是所属课表的活动学期。
+ * @property fallbackSemester 仅删除活动学期时设置，`null` 表示没有可回退的学期。
+ */
+data class SemesterDeletionImpact(
+    val profileId: Long,
+    val profileName: String,
+    val scope: ScheduleScope,
+    val revision: ScopeRevision,
+    val semesterName: String,
+    /** 开学日期的 Epoch 毫秒值，用于区分同名学期。 */
+    val semesterStartDate: Long,
+    val courseCount: Int,
+    val isActive: Boolean,
+    val fallbackSemester: Semester?,
+)
 
 /** 课表变更的显式结果，调用方不得以异常推断可恢复的业务失败。 */
 sealed interface ProfileMutationResult {

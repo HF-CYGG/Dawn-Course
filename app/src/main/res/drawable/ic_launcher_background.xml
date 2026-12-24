@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- 破晓晨雾斜渐变底面，与方案 A 晶框九宫格保持清透层次。 -->
     <gradient
         android:type="linear"
         android:angle="315"
-        android:startColor="#F4E6D2"
-        android:centerColor="#F5F1EC"
-        android:endColor="#E7EEF8" />
+        android:startColor="#F7EFE4"
+        android:centerColor="#F6F7FB"
+        android:endColor="#E8F0FC" />
 </shape>

@@ -592,14 +592,17 @@ test("只有全量激活成功或后端未配置时允许 stable 静态兜底", 
   delete process.env[urlName];
   delete process.env[tokenName];
   assert.equal(await syncLegacyManifest(file, {}), true);
+  assert.equal(await syncLegacyManifest(file, { "auto-activate": "true", "rollout-percent": "100" }), true);
+  assert.equal(await syncLegacyManifest(file, { "auto-activate": "false", "rollout-percent": "100" }), false);
+  assert.equal(await syncLegacyManifest(file, { "auto-activate": "true", "rollout-percent": "20" }), false);
   process.env[urlName] = "https://backend.example.invalid/api/v1/ci/app-releases/sync";
   await assert.rejects(syncLegacyManifest(file, {}), /配置不完整/);
   process.env[tokenName] = "fixture";
 
-  let reply = new Response("fixture", { status: 502 });
-  t.mock.method(globalThis, "fetch", async () => reply);
+  let reply = () => new Response("fixture", { status: 502 });
+  t.mock.method(globalThis, "fetch", async () => reply());
   await assert.rejects(syncLegacyManifest(file, {}), /HTTP 502/);
-  const backendReply = (status, rolloutPercent) => Response.json({
+  const backendReply = (status, rolloutPercent) => () => Response.json({
     code: 0, data: { release: { versionCode: 142, channel: "stable", status, rolloutPercent } }
   });
   reply = backendReply("draft", 100);
@@ -608,4 +611,7 @@ test("只有全量激活成功或后端未配置时允许 stable 静态兜底", 
   assert.equal(await syncLegacyManifest(file, { "rollout-percent": "20" }), false);
   reply = backendReply("active", 100);
   assert.equal(await syncLegacyManifest(file, {}), true);
+  assert.equal(await syncLegacyManifest(file, { "auto-activate": "true", "rollout-percent": "100" }), true);
+  assert.equal(await syncLegacyManifest(file, { "auto-activate": "false", "rollout-percent": "100" }), false);
+  assert.equal(await syncLegacyManifest(file, { "auto-activate": "true", "rollout-percent": "20" }), false);
 });

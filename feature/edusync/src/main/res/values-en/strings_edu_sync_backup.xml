@@ -1,0 +1,24 @@
+<resources>
+    <string name="edu_sync_backup_title">School timetable sync</string>
+    <string name="edu_sync_backup_status">Status</string>
+    <string name="edu_sync_backup_history">History</string>
+    <string name="edu_sync_backup_pending">Changes to review (%1$d)</string>
+    <string name="edu_sync_backup_manual">L0 · Manual import</string>
+    <string name="edu_sync_backup_manual_preview">Open the school import preview</string>
+    <string name="edu_sync_backup_open_import">Open import</string>
+    <string name="edu_sync_backup_zf">Zhengfang</string>
+    <string name="edu_sync_backup_qidi">Qidi</string>
+    <string name="edu_sync_backup_level">%1$s · %2$s</string>
+    <string name="edu_sync_backup_bind">Link account</string>
+    <string name="edu_sync_backup_edit">Edit</string>
+    <string name="edu_sync_backup_check">Check for timetable changes</string>
+    <string name="edu_sync_backup_apply_batch">Confirm this batch of changes</string>
+    <string name="edu_sync_backup_batch_help">%1$d / %2$d conflict decisions selected. Submitting also merges the non-conflicting fields in this batch.</string>
+    <string name="edu_sync_backup_select_apply">Apply</string>
+    <string name="edu_sync_backup_keep_conflicts">Keep the local values in conflicting fields</string>
+    <string name="edu_sync_backup_slot">%1$s periods %2$d–%3$d</string>
+    <string name="edu_sync_backup_weeks">Weeks %1$d–%2$d · %3$s</string>
+    <string name="edu_sync_backup_course_detail">%1$s · %2$s · %3$s\n%4$s · %5$s</string>
+    <string name="edu_sync_backup_open_details">Show change details</string>
+    <string name="edu_sync_backup_close_details">Hide change details</string>
+</resources>

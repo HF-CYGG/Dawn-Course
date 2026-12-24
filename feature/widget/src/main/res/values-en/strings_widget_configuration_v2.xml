@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_config_loading">Loading timetables…</string>
+    <string name="widget_config_saving">Updating the timetable widget…</string>
+    <string name="widget_config_refreshing">Requesting a refresh…</string>
+    <string name="widget_config_refresh_requested">Timetable widget refresh requested</string>
+    <string name="widget_config_profiles_unavailable">Timetables are temporarily unavailable. You can still use the options below.</string>
+</resources>

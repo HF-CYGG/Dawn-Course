@@ -1,6 +1,7 @@
 package com.dawncourse.feature.timetable.notification
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,6 +12,22 @@ class NotificationHelperIdTest {
     @Test
     fun `课程状态通知使用固定保留ID`() {
         assertEquals(999, NotificationHelper.COURSE_STATUS_NOTIFICATION_ID)
+    }
+
+    @Test
+    fun `当前或旧通知取消抛错均报告失败并继续尝试两种ID`() {
+        val ids = listOf(NotificationHelper.COURSE_STATUS_NOTIFICATION_ID, 1999)
+        val outstanding = ids.toMutableSet()
+        for (failingId in ids) {
+            outstanding.addAll(ids)
+            assertFalse(NotificationHelper.cancelCourseStatusIds { id ->
+                if (id == failingId) throw SecurityException("系统拒绝取消")
+                outstanding.remove(id)
+            })
+            assertEquals(setOf(failingId), outstanding)
+            assertTrue(NotificationHelper.cancelCourseStatusIds { outstanding.remove(it) })
+            assertTrue(outstanding.isEmpty())
+        }
     }
 
     @Test

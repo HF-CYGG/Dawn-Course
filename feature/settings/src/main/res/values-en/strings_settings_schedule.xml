@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_schedule_semester_group">Semester &amp; schedules</string>
+    <string name="settings_schedule_course_defaults">Course defaults</string>
+    <string name="settings_schedule_apply_all_hint">Applies the saved default duration to every course after confirmation.</string>
+    <string name="settings_schedule_date_ranges">Date ranges</string>
+    <string name="settings_schedule_use_times">Use this schedule</string>
+    <string name="settings_schedule_semester_save_error">Couldn’t save the semester. If the current semester changed, reopen settings to edit it.</string>
+    <string name="settings_schedule_undo">Undo last change</string>
+    <string name="settings_schedule_times_changed">Global periods changed. Close this form and reopen it to edit.</string>
+</resources>

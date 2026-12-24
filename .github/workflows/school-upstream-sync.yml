@@ -1,0 +1,166 @@
+name: 同步公开学校适配资源
+
+on:
+  schedule:
+    # 香港 05:30 对应前一日 UTC 21:30。
+    - cron: '30 21 * * *'
+  workflow_dispatch:
+    inputs:
+      shiguang_commit:
+        description: '拾光 Git SHA（可留空锁定 main）'
+        type: string
+      qingyu_commit:
+        description: '轻屿 Git SHA（可留空锁定 main）'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: school-upstream-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装构建工具
+        run: |
+          python -m pip install --only-binary=:all: --no-deps PyYAML==6.0.2
+      - name: 恢复最近一次成功日同步清单
+        id: scheduled-inventory
+        if: ${{ github.event_name == 'schedule' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/school-upstream-scheduled/inventory.json
+          key: school-upstream-scheduled-v1:${{ github.ref }}:${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            school-upstream-scheduled-v1:${{ github.ref }}:
+      - name: 恢复双源锁定回放候选
+        id: pinned-candidate
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/school-upstream-pinned
+          key: school-upstream-pinned-v1:${{ hashFiles('feature/import/tools/upstream-sync/*.py', 'feature/import/tools/upstream-sync/identities.json', 'feature/import/tools/school-directory.cjs', 'app/src/main/assets/school-directory/directory.json') }}
+      - name: 生成双源候选
+        env:
+          SHIGUANG_COMMIT: ${{ inputs.shiguang_commit }}
+          QINGYU_COMMIT: ${{ inputs.qingyu_commit }}
+          SCHEDULED_INVENTORY_MATCH: ${{ steps.scheduled-inventory.outputs.cache-matched-key }}
+          PINNED_CANDIDATE_CACHED: ${{ steps.pinned-candidate.outputs.cache-hit }}
+        shell: bash
+        run: |
+          args=(--output "$RUNNER_TEMP/school-upstream-candidate")
+          if [[ "$GITHUB_EVENT_NAME" == schedule && -n "$SCHEDULED_INVENTORY_MATCH" ]]; then
+            previous="$RUNNER_TEMP/school-upstream-scheduled/inventory.json"
+            if [[ ! -f "$previous" ]]; then
+              printf '%s\n' '已匹配日同步缓存，但缓存中缺少 inventory.json。' >&2
+              exit 1
+            fi
+            args+=(--previous "$previous")
+          else
+            args+=(--compare-pinned)
+            if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+              printf '%s\n' '未恢复到最近一次成功的日同步清单，本次以固定双源基线比较。'
+            fi
+          fi
+          if [[ -n "$SHIGUANG_COMMIT" ]]; then args+=(--shiguang-commit "$SHIGUANG_COMMIT"); fi
+          if [[ -n "$QINGYU_COMMIT" ]]; then args+=(--qingyu-commit "$QINGYU_COMMIT"); fi
+          if [[ "$PINNED_CANDIDATE_CACHED" != true ]]; then
+            args+=(--pinned-output "$RUNNER_TEMP/school-upstream-pinned")
+          fi
+          node feature/import/tools/school-directory.cjs sync "${args[@]}"
+      - name: 回放离线导入与同步用例
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          DAWN_PILOT_CHROME: /usr/bin/google-chrome
+          DAWN_PILOT_SCRATCH: ${{ runner.temp }}/school-upstream-pilot-replay
+          DAWN_UPSTREAM_TEST_CANDIDATE: ${{ runner.temp }}/school-upstream-pinned
+          DAWN_UPSTREAM_TEST_LIVE_CANDIDATE: ${{ runner.temp }}/school-upstream-candidate
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -o pipefail
+          reports="$RUNNER_TEMP/school-upstream-regression"
+          mkdir -p "$reports"
+          regression_status=0
+          node --test --test-reporter=tap \
+            feature/import/src/test/js/upstream_pilot_replay.test.cjs \
+            feature/import/tools/school-directory.test.cjs \
+            feature/import/tools/upstream-release/*.test.cjs \
+            2>&1 | tee "$reports/import-regression.tap" || regression_status=$?
+          python -B -m unittest discover -s feature/import/tools/upstream-sync -p test_source_replay.py -v \
+            2>&1 | tee "$reports/source-input-regression.log" || regression_status=$?
+          exit "$regression_status"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: school-upstream-candidate
+          path: ${{ runner.temp }}/school-upstream-candidate/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: school-upstream-regression
+          path: ${{ runner.temp }}/school-upstream-regression/
+          if-no-files-found: error
+      - name: 准备已通过门禁的日同步清单
+        if: ${{ github.event_name == 'schedule' && success() }}
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/school-upstream-scheduled"
+          cp -- "$RUNNER_TEMP/school-upstream-candidate/inventory.json" "$RUNNER_TEMP/school-upstream-scheduled/inventory.json"
+      - name: 保存日同步清单供下次比较
+        if: ${{ github.event_name == 'schedule' && success() }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/school-upstream-scheduled/inventory.json
+          key: ${{ steps.scheduled-inventory.outputs.cache-primary-key }}
+
+  publish:
+    needs: candidate
+    # 仅仓库默认分支的日同步及无覆盖的手动运行可接触签发密钥。
+    if: ${{ vars.DAWN_UPSTREAM_PUBLISH_ENABLED == 'true'
+      && github.repository == 'HF-CYGG/Dawn-Course'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch'
+      && !inputs.shiguang_commit && !inputs.qingyu_commit)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: school-upstream-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: school-upstream-candidate
+          path: ${{ runner.temp }}/school-upstream-candidate
+      - name: 自动签发并核对国内服务下载
+        env:
+          DAWN_UPSTREAM_SIGNING_KEY: ${{ secrets.DAWN_UPSTREAM_SIGNING_KEY }}
+          DAWN_UPSTREAM_VERIFY_PUBLIC_KEY: ${{ vars.DAWN_UPSTREAM_VERIFY_PUBLIC_KEY }}
+          DAWN_UPSTREAM_PUBLISH_TOKEN: ${{ secrets.DAWN_UPSTREAM_PUBLISH_TOKEN }}
+        shell: bash
+        run: |
+          node feature/import/tools/upstream-release/distribute.cjs \
+            "$RUNNER_TEMP/school-upstream-candidate" "$RUNNER_TEMP/school-upstream-distribution"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: school-upstream-distribution
+          path: ${{ runner.temp }}/school-upstream-distribution/distribution.json
+          if-no-files-found: ignore

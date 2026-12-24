@@ -19,6 +19,7 @@ build/
 .gradle-codex/
 .gradle_home/
 .gradle-trae/
+/.gradle-codex/
 
 # Gradle files
 local.properties
@@ -52,6 +53,11 @@ google-services.json
 
 # Trae/AI related
 .trae/
+!/.trae/
+/.trae/*
+!/.trae/rules/
+/.trae/rules/*
+!/.trae/rules/03-ui-compose.md
 .codex_tmp/
 .kotlin/
 logs/
@@ -65,6 +71,14 @@ java_pid*.hprof
 /e.g/
 /scripts/git-smart-proxy.ps1
 /docs/
+!/docs/
+/docs/*
+!/docs/DESIGN_RULES.md
+!/docs/CODE_COMMENT_RULES.md
+!/docs/readme-preview/
+/docs/readme-preview/*
+!/docs/readme-preview/*.webp
+!/docs/readme-preview/*.svg
 /docs/releases/
 /ios-app
 /classCrawl-main

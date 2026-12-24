@@ -1,5 +1,6 @@
 package com.dawncourse.app.benchmark
 
+import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
@@ -8,6 +9,7 @@ import android.os.Bundle
 import android.os.Trace
 import androidx.room.withTransaction
 import androidx.work.WorkManager
+import com.dawncourse.app.BuildConfig
 import com.dawncourse.app.DawnApp
 import com.dawncourse.app.DawnAppInitializationGate
 import com.dawncourse.core.data.local.AppDatabase
@@ -15,10 +17,17 @@ import com.dawncourse.core.data.local.startup.DatabaseRuntimeState
 import com.dawncourse.core.data.local.startup.DatabaseStartupRuntime
 import com.dawncourse.core.data.local.entity.CourseEntity
 import com.dawncourse.core.data.local.entity.SemesterEntity
+import com.dawncourse.core.data.local.entity.toDomain
+import com.dawncourse.core.data.repository.ActiveProfileSelectionStore
+import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.SectionTime
 import com.dawncourse.core.domain.model.AppThemeMode
+import com.dawncourse.core.domain.model.StartupSnapshot
+import com.dawncourse.core.domain.model.createStartupSnapshot
+import com.dawncourse.core.domain.repository.StartupSnapshotReadResult
+import com.dawncourse.core.domain.repository.StartupSnapshotRepository
 import com.dawncourse.core.domain.repository.SettingsRepository
 import com.dawncourse.feature.timetable.notification.ReminderScheduler
 import com.dawncourse.feature.widget.MidnightUpdateReceiver
@@ -45,12 +54,23 @@ import java.time.temporal.TemporalAdjusters
  * 它不会出现在 debug、release 或生产 manifest，所有写入仅针对基准测试安装的 app 数据目录。
  */
 class BenchmarkSeedProvider : ContentProvider() {
-    override fun onCreate(): Boolean = context != null
+    private val activityProbe = BenchmarkActivityProbe()
+
+    override fun onCreate(): Boolean {
+        val application = context?.applicationContext as? Application ?: return false
+        checkIsolatedPackage(application.packageName)
+        application.registerActivityLifecycleCallbacks(activityProbe)
+        return true
+    }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+        checkIsolatedPackage(requireNotNull(context).packageName)
         awaitDawnAppInitialization()
         return when (method) {
             METHOD_SEED_COURSES -> seedCourses()
+            "seed_snapshot_hit" -> seedCourses(snapshotHit = true)
+            "seed_snapshot_miss" -> seedCourses(snapshotHit = false)
+            "resumed_activity" -> activityProbe.read()
             METHOD_WIDGET_DATA_BUILD -> buildWidgetTimeline()
             else -> throw IllegalArgumentException("Unsupported benchmark method: $method")
         }
@@ -79,34 +99,61 @@ class BenchmarkSeedProvider : ContentProvider() {
         selectionArgs: Array<String>?
     ): Int = throw UnsupportedOperationException("Benchmark provider only supports call()")
 
-    private fun seedCourses(): Bundle {
+    private fun seedCourses(snapshotHit: Boolean? = null): Bundle {
         val appContext = requireNotNull(context).applicationContext
         resetBenchmarkState(appContext)
         val database = openDatabase()
-        return run {
-            runBlocking {
-                database.withTransaction {
-                    database.courseDao().deleteAllCourses()
-                    database.semesterDao().deleteAllSemesters()
-                    resetBenchmarkSequences(database)
-                    val profileId = requireNotNull(database.timetableProfileDao().getFirstProfile()) {
-                        "Benchmark seed aborted: no timetable profile available."
-                    }.id
-                    database.semesterDao().insertSemester(benchmarkSemester(profileId))
-                    database.courseDao().insertCourses(benchmarkCourses())
-                    database.timetableProfileDao().updateActiveSemesterId(profileId, BENCHMARK_SEMESTER_ID)
+        val entryPoint = EntryPointAccessors.fromApplication(appContext, BenchmarkEntryPoint::class.java)
+        val courses = benchmarkCourses()
+        return runBlocking {
+            val activeContext = database.withTransaction {
+                database.courseDao().deleteAllCourses()
+                database.semesterDao().deleteAllSemesters()
+                resetBenchmarkSequences(database)
+                val profileId = requireNotNull(database.timetableProfileDao().getFirstProfile()) {
+                    "Benchmark seed aborted: no timetable profile available."
+                }.id
+                database.semesterDao().insertSemester(benchmarkSemester(profileId))
+                database.courseDao().insertCourses(courses)
+                database.timetableProfileDao().updateActiveSemesterId(profileId, BENCHMARK_SEMESTER_ID)
+                val profile = checkNotNull(database.timetableProfileDao().getProfileById(profileId))
+                val semester = checkNotNull(database.semesterDao().getSemesterById(BENCHMARK_SEMESTER_ID))
+                ActiveTimetableContext(profile.toDomain(), semester.toDomain())
+            }
+            entryPoint.settingsRepository().restoreAllSettingsAndSelection(
+                settings = BENCHMARK_SETTINGS,
+                selectedSemesterId = BENCHMARK_SEMESTER_ID
+            )
+            entryPoint.activeProfileSelectionStore().selectProfile(activeContext.profile.id)
+            if (snapshotHit != null) {
+                val now = System.currentTimeMillis()
+                val zone = ZoneId.systemDefault().id
+                val store = entryPoint.startupSnapshotRepository()
+                val expected = if (snapshotHit) {
+                    createStartupSnapshot(activeContext, courses.map { it.toDomain() }, BENCHMARK_SETTINGS, now, zone)
+                        .also { check(store.replace(it)) { "Benchmark snapshot fixture could not be written" } }
+                } else {
+                    store.invalidate()
+                    null
                 }
+                val read = store.read(activeContext.profile.id, now, zone)
+                check(if (expected != null) {
+                    read is StartupSnapshotReadResult.Available && read.snapshot == expected
+                } else {
+                    read == StartupSnapshotReadResult.Missing
+                }) { "Benchmark snapshot fixture does not match the requested state" }
             }
-            runBlocking {
-                EntryPointAccessors.fromApplication(
-                    appContext,
-                    BenchmarkEntryPoint::class.java
-                ).settingsRepository().restoreAllSettingsAndSelection(
-                    settings = BENCHMARK_SETTINGS,
-                    selectedSemesterId = BENCHMARK_SEMESTER_ID
-                )
+            Bundle().apply {
+                putInt(KEY_COURSE_COUNT, COURSE_COUNT)
+                putInt("snapshot_protocol_version", StartupSnapshot.CURRENT_PROTOCOL_VERSION)
             }
-            Bundle().apply { putInt(KEY_COURSE_COUNT, COURSE_COUNT) }
+        }
+    }
+
+    /** 在访问 WorkManager 或数据前验证打包身份，拒绝正式 app 的数据目录。 */
+    private fun checkIsolatedPackage(packageName: String) {
+        check(BuildConfig.BENCHMARK_MODE && packageName == BuildConfig.APPLICATION_ID && packageName in ISOLATED_PACKAGES) {
+            "Benchmark seed requires an isolated performance app ID"
         }
     }
 
@@ -147,7 +194,8 @@ class BenchmarkSeedProvider : ContentProvider() {
 
     /**
      * Provider 安装可能早于 [android.app.Application.onCreate]；此时 WorkManager 读取
-     * [com.dawncourse.app.DawnApp.workerFactory] 会失败，且不能与 Widget 初始化器并发重置。
+     * [com.dawncourse.app.DawnApp.workerFactory] 会失败。Application 只提交恢复状态监听，
+     * 无需与 Widget 初始化器的异步刷新任务争用 WorkManager。
      * 只等待一个有限窗口；失败时终止本次 seed，避免测量到未完整重置的状态。
      */
     private fun awaitDawnAppInitialization() {
@@ -174,6 +222,7 @@ class BenchmarkSeedProvider : ContentProvider() {
             appContext,
             BenchmarkEntryPoint::class.java
         ).databaseStartupRuntime()
+        runtime.start()
         runBlocking {
             withTimeout(BENCHMARK_DATABASE_READY_TIMEOUT_MS) {
                 runtime.state.filter { state -> state !is DatabaseRuntimeState.Starting }.first()
@@ -239,6 +288,9 @@ class BenchmarkSeedProvider : ContentProvider() {
     }
 
     private companion object {
+        val ISOLATED_PACKAGES = setOf(
+            "com.dawncourse.app.macrobenchmark", "com.dawncourse.app.profilebenchmark", "com.dawncourse.app.profilecollector",
+        )
         const val METHOD_SEED_COURSES = "seed_courses"
         const val METHOD_WIDGET_DATA_BUILD = "widget_data_build"
         const val KEY_COURSE_COUNT = "course_count"
@@ -277,6 +329,8 @@ class BenchmarkSeedProvider : ContentProvider() {
     interface BenchmarkEntryPoint {
         fun databaseStartupRuntime(): DatabaseStartupRuntime
         fun settingsRepository(): SettingsRepository
+        fun activeProfileSelectionStore(): ActiveProfileSelectionStore
+        fun startupSnapshotRepository(): StartupSnapshotRepository
         fun widgetTimelineBuilder(): WidgetTimelineBuilder
     }
 }

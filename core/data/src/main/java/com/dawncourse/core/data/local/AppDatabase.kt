@@ -3,10 +3,22 @@ package com.dawncourse.core.data.local
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import com.dawncourse.core.data.local.dao.CourseDao
+import com.dawncourse.core.data.local.dao.CourseCalendarDao
+import com.dawncourse.core.data.local.dao.ImportBatchDao
+import com.dawncourse.core.data.local.dao.ScheduleChangeDao
+import com.dawncourse.core.data.local.dao.SharedImportReceiptDao
+import com.dawncourse.core.data.local.dao.EduSyncDao
 import com.dawncourse.core.data.local.dao.SemesterDao
 import com.dawncourse.core.data.local.dao.SyncSourceBindingDao
 import com.dawncourse.core.data.local.dao.TimetableProfileDao
 import com.dawncourse.core.data.local.entity.CourseEntity
+import com.dawncourse.core.data.local.entity.CourseCalendarEntity
+import com.dawncourse.core.data.local.entity.ImportBatchEntity
+import com.dawncourse.core.data.local.entity.ScheduleChangeEntity
+import com.dawncourse.core.data.local.entity.ScheduleChangeReceiptEntity
+import com.dawncourse.core.data.local.entity.SharedImportReceiptEntity
+import com.dawncourse.core.data.local.entity.EduSyncRunEntity
+import com.dawncourse.core.data.local.entity.EduSyncSourceEntity
 import com.dawncourse.core.data.local.entity.SemesterEntity
 import com.dawncourse.core.data.local.entity.SyncSourceBindingEntity
 import com.dawncourse.core.data.local.entity.TimetableProfileEntity
@@ -27,8 +39,15 @@ import com.dawncourse.core.data.local.entity.TimetableProfileEntity
         SemesterEntity::class,
         TimetableProfileEntity::class,
         SyncSourceBindingEntity::class,
+        CourseCalendarEntity::class,
+        ImportBatchEntity::class,
+        ScheduleChangeEntity::class,
+        ScheduleChangeReceiptEntity::class,
+        SharedImportReceiptEntity::class,
+        EduSyncRunEntity::class,
+        EduSyncSourceEntity::class,
     ],
-    version = 6,
+    version = 10,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -41,4 +60,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun semesterDao(): SemesterDao
     abstract fun timetableProfileDao(): TimetableProfileDao
     abstract fun syncSourceBindingDao(): SyncSourceBindingDao
+    abstract fun courseCalendarDao(): CourseCalendarDao
+    abstract fun importBatchDao(): ImportBatchDao
+    abstract fun scheduleChangeDao(): ScheduleChangeDao
+    abstract fun sharedImportReceiptDao(): SharedImportReceiptDao
+    abstract fun eduSyncDao(): EduSyncDao
 }

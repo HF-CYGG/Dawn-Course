@@ -9,8 +9,9 @@ android {
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // AndroidX Benchmark 1.4.1 只有在显式开启时才会导出 BenchmarkData JSON。
+        // 显式导出 AndroidX BenchmarkData，和同一迭代的 Dawn Perfetto 证据一并拉取。
         testInstrumentationRunnerArguments["androidx.benchmark.output.enable"] = "true"
+        manifestPlaceholders["dawnBenchmarkTarget"] = "com.dawncourse.app.macrobenchmark"
     }
 
     buildTypes {
@@ -31,6 +32,11 @@ android {
     }
 }
 
+tasks.matching { it.name == "connectedBenchmarkAndroidTest" }.configureEach {
+    // 启动矩阵共享同一个 minified APK，先核对应用规则进入打包链路。
+    dependsOn(":app:verifyPackagedBenchmarkBaselineProfile")
+}
+
 androidComponents {
     beforeVariants(selector().all()) { variantBuilder ->
         variantBuilder.enable = variantBuilder.buildType == "benchmark"
@@ -45,7 +51,7 @@ dependencies {
 
 tasks.register<Exec>("aggregateMacrobenchmarkResults") {
     group = "verification"
-    description = "汇总 AndroidX Macrobenchmark JSON 为 TTID/TTFD/FrameTiming P50/P95/P99。"
+    description = "汇总 AndroidX Macrobenchmark、Dawn 启动及首次交互的 Perfetto 证据。"
     commandLine(
         "python",
         rootProject.file("scripts/qa/aggregate_macrobenchmark_results.py").absolutePath,

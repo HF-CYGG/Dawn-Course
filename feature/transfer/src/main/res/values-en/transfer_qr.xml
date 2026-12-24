@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_qr_title">Offline QR transfer</string>
+    <string name="transfer_qr_preparing">Generating QR code…</string>
+    <string name="transfer_qr_show_static">Scan this QR code with Dawn Transfer on the receiving device.</string>
+    <string name="transfer_qr_show_loop">The QR frames repeat. Keep the receiving device pointed at the code until scanning finishes.</string>
+    <string name="transfer_qr_frame_position">Showing frame %1$d of %2$d</string>
+    <string name="transfer_qr_package_code">Transfer data QR code</string>
+    <string name="transfer_qr_pairing_code">Device pairing QR code</string>
+    <string name="transfer_qr_pairing_unavailable">Could not generate a pairing code. Go back and try another pairing method.</string>
+    <string name="transfer_qr_pairing_scanned">Pairing code scanned.</string>
+    <string name="transfer_qr_aim_pairing">Center the pairing QR code in the camera preview.</string>
+    <string name="transfer_qr_aim_package">Center the QR code on the sending device in the camera preview.</string>
+    <string name="transfer_qr_camera_starting">Opening the camera…</string>
+    <string name="transfer_qr_camera_permission">Scanning requires camera permission.</string>
+    <string name="transfer_qr_allow_camera">Allow camera access</string>
+    <string name="transfer_qr_camera_denied">Camera permission was denied. Exit and choose another method.</string>
+    <string name="transfer_qr_camera_unavailable">The camera is unavailable. Exit and choose another method.</string>
+    <string name="transfer_qr_too_large">This package exceeds the QR transfer limit. Go back and choose another transfer method.</string>
+    <string name="transfer_qr_encode_failed">Could not generate a transfer code. Go back and choose another transfer method.</string>
+    <string name="transfer_qr_progress">Scanned %1$d of %2$d frames</string>
+    <string name="transfer_qr_corrupt">Package integrity check failed. Scan the code again.</string>
+    <string name="transfer_qr_received">Package received. Opening it for import.</string>
+    <string name="transfer_qr_receive_rejected">The package could not be accepted right now. Scan again or choose another method.</string>
+    <string name="transfer_qr_restart">Scan again</string>
+    <string name="transfer_qr_change_channel">Go back to choose another method</string>
+    <string name="transfer_qr_exit_scanner">Exit scanner</string>
+</resources>

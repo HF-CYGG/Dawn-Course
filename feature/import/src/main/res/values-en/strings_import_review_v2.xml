@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="review_v2_grid">Timetable preview</string>
+    <string name="review_v2_previous_week">Previous week</string>
+    <string name="review_v2_next_week">Next week</string>
+    <string name="review_v2_week">Week %1$d of %2$d</string>
+    <string name="review_v2_outside_week">Outside term · %1$s</string>
+    <string name="review_v2_period">Period</string>
+    <string name="review_v2_day_header">%1$s\n%2$d/%3$d</string>
+    <string name="review_v2_period_number">Period %1$d</string>
+    <string name="review_v2_time_range">%1$s–%2$s</string>
+    <string name="review_v2_time_pending">Time not set</string>
+    <string name="review_v2_existing">Existing</string>
+    <string name="review_v2_draft">Draft</string>
+    <string name="review_v2_edit">Edit course</string>
+    <string name="review_v2_conflict">Draft has a conflict</string>
+    <string name="review_v2_every_week">Every week</string>
+    <string name="review_v2_odd_weeks">Odd weeks</string>
+    <string name="review_v2_even_weeks">Even weeks</string>
+    <string name="review_v2_save_draft">Save draft</string>
+    <string name="review_v2_basic">Course details</string>
+    <string name="review_v2_name">Course name</string>
+    <string name="review_v2_location">Location (optional)</string>
+    <string name="review_v2_teacher">Teacher (optional)</string>
+    <string name="review_v2_periods">Class periods</string>
+    <string name="review_v2_weekday">Day (1–7)</string>
+    <string name="review_v2_first_period">Start period</string>
+    <string name="review_v2_duration">Length</string>
+    <string name="review_v2_weeks">Weeks</string>
+    <string name="review_v2_first_week">First week</string>
+    <string name="review_v2_last_week">Last week</string>
+    <string name="review_v2_draft_problems">Complete or correct these draft fields: %1$s.</string>
+    <string name="review_v2_problem_day">day</string>
+    <string name="review_v2_problem_periods">period range</string>
+    <string name="review_v2_problem_weeks">week range</string>
+    <string name="review_v2_problem_week_type">odd or even weeks</string>
+    <string name="review_v2_sync_title">Review sync changes</string>
+    <string name="review_v2_replace_title">Review timetable replacement</string>
+    <string name="review_v2_merge_title">Review timetable merge</string>
+    <string name="review_v2_apply_changes">Apply selected changes</string>
+    <string name="review_v2_replace">Confirm replacement</string>
+    <string name="review_v2_merge">Confirm merge</string>
+    <string name="review_v2_return">Back to review</string>
+    <string name="review_v2_added_count">Add %1$d</string>
+    <string name="review_v2_updated_count">Update %1$d</string>
+    <string name="review_v2_removed_count">Remove %1$d</string>
+    <string name="review_v2_confirm_each_removal">Select each original record you want to remove.</string>
+    <string name="review_v2_removed">Remove</string>
+    <string name="review_v2_added">Add</string>
+    <string name="review_v2_updated">Update</string>
+    <string name="review_v2_change_schedule">%1$s · starts at period %2$d · weeks %3$d–%4$d</string>
+    <string name="review_v2_clear_search">Clear school search</string>
+    <string name="review_v2_choose_system">Choose a generic timetable system</string>
+    <string name="review_v2_recommended">Recommended</string>
+    <string name="review_v2_smart_hint">Try to identify the timetable system and available readers for the current page.</string>
+    <string name="review_v2_unavailable">Unavailable</string>
+    <string name="review_v2_pending">Awaiting verification</string>
+    <string name="review_v2_trial">Trial · not verified</string>
+    <string name="review_v2_verified">Verified</string>
+    <string name="review_v2_undergraduate">Undergraduate</string>
+    <string name="review_v2_postgraduate">Postgraduate</string>
+    <string name="review_v2_student">Student</string>
+    <string name="review_v2_checked_on">Public materials checked on %1$s</string>
+    <string name="review_v2_open_portal">Open academic portal</string>
+    <string name="review_v2_day">Day</string>
+    <string name="review_v2_teacher_name">Teacher</string>
+    <string name="review_v2_location_name">Location</string>
+    <string name="review_v2_consent_title">Allow upload for cloud parsing?</string>
+    <string name="review_v2_upload">Agree and upload</string>
+    <string name="review_v2_consent_scope">Cloud parsing receives only the redacted timetable content shown below, its source and school information, and parsing diagnostics.</string>
+    <string name="review_v2_consent_origin">Source: %1$s</string>
+    <string name="review_v2_consent_length">%1$d characters</string>
+    <string name="review_v2_consent_empty">No preview content</string>
+    <string name="review_v2_consent_school">School name (optional)</string>
+    <string name="review_v2_consent_school_example">Example: Huazhong University of Science and Technology</string>
+    <string name="review_v2_consent_school_help">Enter the full school name when possible.</string>
+    <string name="review_v2_consent_checkbox">I understand and agree to upload the previewed timetable content for parsing.</string>
+    <string-array name="review_v2_weekdays">
+        <item>Mon</item>
+        <item>Tue</item>
+        <item>Wed</item>
+        <item>Thu</item>
+        <item>Fri</item>
+        <item>Sat</item>
+        <item>Sun</item>
+    </string-array>
+</resources>

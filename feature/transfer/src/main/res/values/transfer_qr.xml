@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_qr_title">无网二维码</string>
+    <string name="transfer_qr_preparing">正在生成二维码…</string>
+    <string name="transfer_qr_show_static">请用接收设备的破晓互传扫描此二维码。</string>
+    <string name="transfer_qr_show_loop">二维码会循环显示。请将接收设备对准二维码，直到扫描完成。</string>
+    <string name="transfer_qr_frame_position">正在显示第 %1$d 帧，共 %2$d 帧</string>
+    <string name="transfer_qr_package_code">互传数据二维码</string>
+    <string name="transfer_qr_pairing_code">设备配对二维码</string>
+    <string name="transfer_qr_pairing_unavailable">无法生成配对二维码，请返回并选择其他配对方式。</string>
+    <string name="transfer_qr_pairing_scanned">已读取配对码。</string>
+    <string name="transfer_qr_aim_pairing">将配对二维码对准取景区域中央。</string>
+    <string name="transfer_qr_aim_package">将发送设备的二维码对准取景区域中央。</string>
+    <string name="transfer_qr_camera_starting">正在打开相机…</string>
+    <string name="transfer_qr_camera_permission">扫码需要相机权限。</string>
+    <string name="transfer_qr_allow_camera">允许使用相机</string>
+    <string name="transfer_qr_camera_denied">相机权限未授予，请退出并选择其他方式。</string>
+    <string name="transfer_qr_camera_unavailable">相机不可用，请退出并选择其他方式。</string>
+    <string name="transfer_qr_too_large">此分享包太大，超出了二维码通道上限。请返回并选择其他传输方式。</string>
+    <string name="transfer_qr_encode_failed">无法生成互传二维码，请返回并选择其他传输方式。</string>
+    <string name="transfer_qr_progress">已扫描 %1$d / %2$d 帧</string>
+    <string name="transfer_qr_corrupt">分享包完整性校验失败，请重新扫描。</string>
+    <string name="transfer_qr_received">分享包已收齐，正在交给导入流程。</string>
+    <string name="transfer_qr_receive_rejected">当前无法接收此分享包，请重新扫描或换一种方式。</string>
+    <string name="transfer_qr_restart">重新扫描</string>
+    <string name="transfer_qr_change_channel">返回并选择其他方式</string>
+    <string name="transfer_qr_exit_scanner">退出扫码</string>
+</resources>

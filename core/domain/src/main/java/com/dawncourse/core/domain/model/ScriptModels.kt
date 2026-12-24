@@ -34,7 +34,9 @@ data class RemoteScriptDescriptor(
     val bundleUrl: String = "",
     val scopeKind: String = "global",
     val scopeId: String = "",
-    val schoolSystemType: String = "UNKNOWN"
+    val schoolSystemType: String = "UNKNOWN",
+    /** 已签 manifest 原样声明的发布周期标识，旧服务可能省略。 */
+    val publicationId: String? = null,
 )
 
 data class ScriptDependency(

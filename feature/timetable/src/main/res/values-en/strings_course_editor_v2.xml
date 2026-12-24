@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="course_editor_auto_color">Color follows the course name</string>
+    <string name="course_editor_time_conflict">Overlapping course time</string>
+    <string name="course_editor_grid_cell">%1$s · Period %2$d</string>
+    <string name="course_editor_grid_range">%1$s · Periods %2$d–%3$d</string>
+    <string name="course_editor_grid_duration">%1$d total</string>
+    <string name="course_editor_return_to_edit">Back to editing</string>
+    <string name="course_editor_save_anyway">Save anyway</string>
+    <string name="course_editor_edit_title">Edit course</string>
+    <string name="course_editor_choose_semester_first">Choose the current semester in Settings before saving a course.</string>
+    <string name="course_editor_slot">Time slot</string>
+    <string name="course_editor_slot_number">Time slot %1$d</string>
+    <string name="course_editor_remove_slot">Remove this time slot</string>
+    <string name="course_editor_add_slot">Add a time slot</string>
+    <string name="course_editor_location">Location</string>
+    <string name="course_editor_location_example">e.g. Building 3, Room 101</string>
+    <string name="course_editor_teacher">Instructor</string>
+    <string name="course_editor_optional">Optional</string>
+    <string name="course_editor_basic_info">Course details</string>
+    <string name="course_editor_name">Course name</string>
+    <string name="course_editor_name_example">e.g. Calculus</string>
+    <string name="course_editor_time">Class time</string>
+    <string name="course_editor_weeks">Teaching weeks</string>
+    <string name="course_editor_color">Course color</string>
+    <string name="course_editor_original_time_blocked">Choose a time outside the original slot.</string>
+    <string name="course_editor_no_weeks">No weeks selected</string>
+    <string name="course_editor_week_summary_separator">", "</string>
+</resources>

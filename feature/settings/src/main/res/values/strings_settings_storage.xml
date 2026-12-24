@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_cloud_group">云端同步</string>
+    <string name="storage_local_group">本地备份与导出</string>
+    <string name="storage_education_group">教务账号绑定</string>
+    <string name="storage_webdav_setup_help">配置 WebDAV 账号后，可在设备之间备份或恢复课表与应用设置。</string>
+    <string name="storage_webdav_add_account">配置账号</string>
+    <string name="storage_webdav_account">WebDAV 账号</string>
+    <string name="storage_webdav_checking">正在处理</string>
+    <string name="storage_webdav_reachable">服务器可达</string>
+    <string name="storage_webdav_auth_failed">身份验证失败</string>
+    <string name="storage_webdav_unreachable">暂时无法连接</string>
+    <string name="storage_webdav_check_failed">备份检查未完成</string>
+    <string name="storage_webdav_configured">已保存账号</string>
+    <string name="storage_address_required">请输入服务器地址。</string>
+    <string name="storage_username_required">请输入账号。</string>
+    <string name="storage_password_required">请输入密码。</string>
+    <string name="storage_webdav_save_failed">未能保存账号，请检查地址和凭据后重试。</string>
+    <string name="storage_search_semesters">搜索学期</string>
+    <string name="storage_no_semester_matches">没有匹配的学期</string>
+</resources>

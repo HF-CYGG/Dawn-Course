@@ -2,33 +2,42 @@ package com.dawncourse.feature.timetable
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dawncourse.core.domain.model.ActiveTimetableContext
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
+import com.dawncourse.core.domain.model.CourseOccurrence
+import com.dawncourse.core.domain.model.CourseOccurrenceOverride
+import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.repository.CourseCalendarRepository
+import com.dawncourse.core.domain.repository.ActiveTimetableActionGate
+import com.dawncourse.core.domain.repository.SettingsRepository
+import com.dawncourse.core.domain.repository.WidgetUpdateRepository
+import com.dawncourse.feature.timetable.notification.FollowedCourseNotification
 import com.dawncourse.core.domain.repository.CourseRepository
+import com.dawncourse.core.domain.util.runSuspendCatching
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.repository.CredentialsRepository
 import com.dawncourse.core.domain.repository.TimetableProfileRepository
-import com.dawncourse.core.domain.usecase.CalculateWeekUseCase
 import com.dawncourse.core.domain.usecase.RunTimetableSyncUseCase
 import com.dawncourse.core.domain.model.TimetableSyncResult
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-import java.time.Instant
 import java.time.ZoneId
 import java.time.LocalDate
 import androidx.compose.runtime.Immutable
@@ -43,11 +52,15 @@ sealed interface TimetableUiState {
     @Immutable
     data object Loading : TimetableUiState
 
+    /** 根数据源异常的明确安全错误态，不能伪装成空课表成功。 */
+    @Immutable
+    data object Error : TimetableUiState
+
     /**
      * 加载成功状态
      *
      * @property courses 当前学期的所有课程列表
-     * @property currentWeek 当前周次 (1-20)
+     * @property currentWeek 无学期日期时使用的回退周次
      * @property totalWeeks 学期总周数
      * @property semesterStartDate 学期开始日期
      */
@@ -56,153 +69,105 @@ sealed interface TimetableUiState {
         val courses: List<Course>,
         val currentWeek: Int,
         val totalWeeks: Int = 20,
-        val semesterStartDate: LocalDate? = null
+        val semesterStartDate: LocalDate? = null,
+        val occurrences: List<CourseOccurrence> = emptyList(),
+        val zone: ZoneId = ZoneId.systemDefault(),
+        val calendar: CourseCalendarPolicy = CourseCalendarPolicy(),
+        val fallbackSectionTimes: List<SectionTime> = emptyList(),
+        val semester: Semester? = null,
+        val activeProfileUuid: String? = null,
     ) : TimetableUiState
+}
+
+/** 根数据源异常时保持可渲染的显式错误态。 */
+internal fun timetableFlowFailureState(): TimetableUiState = TimetableUiState.Error
+
+internal fun recoverTimetableUiFlow(upstream: Flow<TimetableUiState>): Flow<TimetableUiState> =
+    upstream.catch { failure ->
+        if (failure is CancellationException) throw failure
+        if (failure is Exception) emit(timetableFlowFailureState()) else throw failure
+    }
+
+/** 删除事件携带一次性批次，普通提示与可撤销动作分别消费。 */
+internal sealed interface TimetableFeedbackEvent {
+    data class Notice(val notice: TimetableNotice) : TimetableFeedbackEvent
+    data class Deleted(val batch: TimetableDeleteUndo.Batch) : TimetableFeedbackEvent
+}
+
+/** 课表操作反馈使用本地化资源，仓库异常不直接进入轻提示。 */
+internal enum class TimetableNotice(val messageRes: Int) {
+    OPERATION_FAILED(R.string.timetable_feedback_operation_failed),
+    SCOPE_CHANGED(R.string.timetable_feedback_scope_changed),
+    DELETE_TARGET_CHANGED(R.string.timetable_feedback_delete_target_changed),
+    UNDO_REJECTED(R.string.timetable_feedback_undo_rejected),
+    UNDO_COMPLETED(R.string.timetable_feedback_undo_completed),
+    FOLLOWED(R.string.timetable_feedback_followed),
+    FOLLOW_FAILED(R.string.timetable_feedback_follow_failed),
+    SYNC_COMPLETED(R.string.timetable_feedback_sync_completed),
+    SYNC_FAILED(R.string.timetable_feedback_sync_failed),
+    SYNC_WAKEUP_UNAVAILABLE(R.string.timetable_feedback_sync_wakeup_unavailable),
+    SYNC_WEBDAV_SETTINGS(R.string.timetable_feedback_sync_webdav_settings),
+    SYNC_ACCOUNT_MISSING(R.string.timetable_feedback_sync_account_missing),
 }
 
 /**
  * 课表功能 ViewModel
  *
- * 负责管理课表界面的 UI 状态、处理用户交互（如切换周次、删除课程、撤销操作）以及数据流的聚合。
+ * 负责课表的账号能力与课程操作，包括课程删除、撤销和调整。
  *
  * @property repository 课程数据仓库
  * @property timetableProfileRepository 活动课表与学期上下文仓库
- * @property calculateWeekUseCase 计算当前周次的用例
  */
 @HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimetableViewModel @Inject constructor(
     private val repository: CourseRepository,
     private val timetableProfileRepository: TimetableProfileRepository,
-    private val calculateWeekUseCase: CalculateWeekUseCase,
     private val runTimetableSyncUseCase: RunTimetableSyncUseCase,
-    private val credentialsRepository: CredentialsRepository
+    private val credentialsRepository: CredentialsRepository,
+    private val calendarRepository: CourseCalendarRepository,
+    private val settingsRepository: SettingsRepository,
+    private val widgetUpdateRepository: WidgetUpdateRepository,
+    private val activeTimetableActionGate: ActiveTimetableActionGate,
+    private val followedCourseNotification: FollowedCourseNotification,
+    private val singleOccurrenceAdjustments: SingleOccurrenceAdjustments,
 ) : ViewModel() {
 
-    private var lastActiveScope: Pair<Long?, Long?>? = null
+    private val deleteUndo = TimetableDeleteUndo()
+    internal val pendingDeleteBatches = deleteUndo.batches
+    private val feedback = Channel<TimetableFeedbackEvent>(Channel.UNLIMITED)
+    internal val feedbackEvents = feedback.receiveAsFlow()
 
-    /**
-     * 标记是否已自动滚动到当前周
-     *
-     * 默认为 false。当 UI 首次加载并滚动到当前周后置为 true。
-     * 由于 ViewModel 在配置变更（如屏幕旋转）时会保留，因此该标志位能防止旋转后重复滚动。
-     */
-    var hasScrolledToCurrentWeek = false
-
-    /**
-     * 当前周次状态
-     *
-     * 用于在界面层展示当前周次，并支持手动更新周次。
-     */
-    private val _currentWeek = MutableStateFlow(1)
-
-    /**
-     * 时间跳动流
-     *
-     * 每分钟发射一次信号，用于驱动周次重新计算。
-     * 解决应用长期后台驻留或跨天时，周次不更新的问题。
-     */
-    private val timeTicker = flow {
-        emit(Unit) // 立即发射一次，确保初次加载
-        while (true) {
-            delay(60_000) // 每分钟检查一次
-            emit(Unit)
-        }
+    /** 用户操作异常的固定文案，不携带数据库或凭据详情。 */
+    private fun reportOperationFailure() {
+        showNotice(TimetableNotice.OPERATION_FAILED)
     }
 
-    /**
-     * 当前学期状态流
-     *
-     * 统一承载对当前学期的订阅，避免重复触发数据库查询。
-     * 同时在数据变化时计算当前周次并更新 [_currentWeek]。
-     * 结合 timeTicker，确保自然时间流逝也能触发周次更新。
-     * 使用 stateIn 转换为热流，SharingStarted.WhileSubscribed(5000) 确保在配置变更时保持活跃。
-     */
-    private val currentSemesterFlow: StateFlow<com.dawncourse.core.domain.model.Semester?> =
-        combine(
-            timetableProfileRepository.observeActiveContext(),
-            timeTicker
-        ) { context, _: Unit ->
-            context
+    private val activeProfileId = MutableStateFlow<Long?>(null)
+
+    /** 根界面已经读取活动课表；沿用相同身份查询账号并清理上一个课表的撤销状态。 */
+    fun updateActiveTimetable(context: ActiveTimetableContext?) {
+        val scope = context?.semester?.let { CourseAdjustmentScope(it.profileId, it.id, context.profile.uuid) }
+        deleteUndo.updateScope(scope)
+        activeProfileId.value = context?.profile?.id
+    }
+
+    val boundProvider: StateFlow<SyncProviderType?> = activeProfileId
+        .flatMapLatest { profileId ->
+            profileId?.let(credentialsRepository::observeBoundProvider) ?: flowOf(null)
         }
-            .onEach { context ->
-                val scope = context?.profile?.id to context?.semester?.id
-                if (scope != lastActiveScope) {
-                    lastActiveScope = scope
-                    hasScrolledToCurrentWeek = false
-                    // 作用域（Profile/学期）切换后，上一课表的删除撤销栈与待显示提示不再适用，
-                    // 必须同时失效；否则用户切到另一课表再返回时点“撤销”，会把旧课表的课程
-                    // 写回旧学期，而当前看到的是另一张课表。
-                    invalidatePendingUndo()
-                }
-                val semester = context?.semester
-                if (semester != null) {
-                    // 根据学期开始日期计算当前周次
-                    val week = calculateWeekUseCase(semester.startDate)
-                    // 允许开学前显示 0 周，避免把“未开学”误判为第 1 周
-                    val validWeek = week.coerceAtLeast(0)
-                    _currentWeek.value = validWeek
-                } else {
-                    _currentWeek.value = 0
-                }
-            }
-            .map { context -> context?.semester }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
-                initialValue = null
-            )
-
-    /**
-     * UI 状态流
-     *
-     * 组合了 [currentSemesterFlow], [coursesFlow], [_currentWeek] 等数据源。
-     * 当任一数据源发生变化时，自动计算并生成最新的 UI 状态。
-     * 这种响应式设计确保 UI 始终展示最新数据，无需手动刷新。
-     */
-    val uiState: StateFlow<TimetableUiState> = currentSemesterFlow
-        .flatMapLatest { semester ->
-            // 如果学期存在，转换开始日期并获取该学期的课程流
-            val startDate = semester?.startDate?.let {
-                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
-            }
-            val totalWeeks = semester?.weekCount ?: 20
-            val coursesFlow = semester?.id?.let { repository.getCoursesBySemester(it) } ?: flowOf(emptyList())
-
-            // 组合课程数据和当前选择的周次
-            combine(coursesFlow, _currentWeek) { courses, currentWeek ->
-                TimetableUiState.Success(
-                    courses = courses,
-                    currentWeek = currentWeek,
-                    totalWeeks = totalWeeks,
-                    semesterStartDate = startDate
-                )
-            }
+        .catch { failure ->
+            if (failure is CancellationException) throw failure
+            if (failure is Exception) {
+                reportOperationFailure()
+                emit(null)
+            } else throw failure
         }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = TimetableUiState.Loading
-        )
-
-    val boundProvider: StateFlow<SyncProviderType?> = timetableProfileRepository.observeActiveContext()
-        .flatMapLatest { context ->
-            context?.profile?.id?.let(credentialsRepository::observeBoundProvider) ?: flowOf(null)
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.WhileSubscribed(),
             initialValue = null
         )
-
-    /**
-     * 更新当前展示的周次
-     *
-     * @param week 目标周次
-     */
-    fun updateCurrentWeek(week: Int) {
-        _currentWeek.update { week }
-    }
 
     /**
      * 添加/更新课程
@@ -213,99 +178,159 @@ class TimetableViewModel @Inject constructor(
      */
     fun saveCourse(course: Course) {
         viewModelScope.launch {
-            if (course.id == 0L) {
-                repository.insertCourse(course)
-            } else {
-                repository.updateCourse(course)
+            val result = runSuspendCatching {
+                if (course.id == 0L) {
+                    repository.insertCourse(course)
+                } else {
+                    repository.updateCourse(course)
+                }
+            }
+            if (result.isFailure) {
+                reportOperationFailure()
             }
         }
     }
 
-    private val _userMessage = MutableStateFlow<String?>(null)
-    val userMessage: StateFlow<String?> = _userMessage
-
-    private data class DeletedCoursesUndo(
-        val profileId: Long,
-        val semesterId: Long,
-        val courses: List<Course>,
-    )
-
-    // 删除操作的撤销栈，连同触发时的 Profile/学期作用域最多保存 5 步。
-    private val deletedCoursesStack = ArrayDeque<DeletedCoursesUndo>()
-
-    /**
-     * 作用域切换时失效待处理的删除撤销：清空撤销栈并撤下仍在显示的删除提示。
-     *
-     * 仅在确实存在待撤销记录时才清理提示，避免误清其他无关的用户消息。
-     * 与 currentSemesterFlow 的收集同在 viewModelScope 主调度器上执行，无需额外同步。
-     */
-    private fun invalidatePendingUndo() {
-        if (deletedCoursesStack.isEmpty()) return
-        deletedCoursesStack.clear()
-        _userMessage.value = null
+    internal fun showNotice(notice: TimetableNotice) {
+        feedback.trySend(TimetableFeedbackEvent.Notice(notice))
     }
 
-    /**
-     * 标记用户消息已显示
-     */
-    fun userMessageShown() {
-        _userMessage.value = null
+    internal fun discardDeleteUndo(batch: TimetableDeleteUndo.Batch) = deleteUndo.discard(batch)
+
+    /** 仅接受用户当前关注请求，且在活动课表门内重新读取临上课或进行中的真实课次与作息。 */
+    fun followCourse(occurrence: CourseOccurrence) {
+        viewModelScope.launch {
+            val followed = runSuspendCatching {
+                val selected = timetableProfileRepository.getActiveContext()?.profile ?: return@runSuspendCatching false
+                activeTimetableActionGate.executeIfActive(selected.id, occurrence.course.semesterId) { active ->
+                    if (active.profile.uuid != selected.uuid) return@executeIfActive false
+                    val date = occurrence.actualDate
+                    val times = settingsRepository.settings.first().sectionTimes
+                    val deviceZone = ZoneId.systemDefault()
+                    val semesterId = occurrence.course.semesterId
+                    val policy = calendarRepository.observePolicy(semesterId).first()
+                    val current = calendarRepository.readOccurrences(
+                        semesterId, date, date, deviceZone, times,
+                    ).getOrThrow().singleOrNull { it.id == occurrence.id }
+                    current != null && followedCourseNotification.post(active.profile.uuid, current, policy, deviceZone, times)
+                } == true
+            }.getOrDefault(false)
+            showNotice(if (followed) TimetableNotice.FOLLOWED else TimetableNotice.FOLLOW_FAILED)
+        }
     }
 
-    fun showUserMessage(message: String) {
-        _userMessage.value = message
+    /** 保留表单输入，并始终把写操作限定到打开详情时确认的课表与学期。 */
+    internal fun applyCourseAdjustment(
+        scope: CourseAdjustmentScope,
+        request: CourseAdjustmentRequest,
+        onResult: (String?) -> Unit,
+    ) = mutateCourseAdjustment(onResult) {
+        val id = newCourseAdjustmentId()
+        calendarRepository.updateCoursePolicyIfScopeActive(
+            profileId = scope.profileId,
+            semesterId = scope.semesterId,
+            expectedProfileUuid = scope.profileUuid,
+            expectedCourse = request.course,
+        ) { semester, policy, fallbackTimes ->
+            singleOccurrenceAdjustments.apply(policy, semester, ZoneId.systemDefault(), fallbackTimes, request, id)
+        }.getOrThrow()
+    }
+
+    /** 撤销只删除确认时展示的对应规则，后写的同一规则保持原样。 */
+    internal fun undoCourseAdjustment(
+        scope: CourseAdjustmentScope,
+        expected: CourseOccurrenceOverride,
+        onResult: (String?) -> Unit,
+    ) = mutateCourseAdjustment(onResult) {
+        val course = repository.getCourseById(expected.courseId)?.takeIf { it.semesterId == scope.semesterId }
+            ?: throw CourseAdjustmentRejected("课程已从该学期移除，请关闭后重新选择")
+        calendarRepository.updatePolicyIfScopeActive(
+            profileId = scope.profileId,
+            semesterId = scope.semesterId,
+            expectedProfileUuid = scope.profileUuid,
+            expectedCourse = course,
+        ) { singleOccurrenceAdjustments.undo(it, expected) }.getOrThrow()
+    }
+
+    private fun mutateCourseAdjustment(
+        onResult: (String?) -> Unit,
+        commit: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            val result = runSuspendCatching { commit() }
+            result.onSuccess {
+                // 日期规则观察流负责课表与闹钟对账，桌面刷新沿用已有仓储入口。
+                runSuspendCatching { widgetUpdateRepository.triggerUpdate() }
+                onResult(null)
+            }.onFailure { error ->
+                val message = when (error) {
+                    is CourseAdjustmentRejected, is CourseCalendarRepository.UpdateRejected -> error.message
+                    else -> null
+                }
+                onResult(message ?: "未保存课次调整，请刷新课表后再试")
+            }
+        }
     }
 
     /**
      * 删除课程（支持撤销）
      *
-     * 将待删除的课程存入撤销栈，然后从数据库中删除。
+     * 事务成功后才发布具体删除批次，并绑定事务返回的原始快照。
      *
      * @param courses 要删除的课程列表
      */
-    fun deleteCoursesWithUndo(courses: List<Course>) {
+    fun deleteCoursesWithUndo(courses: List<Course>) = deleteCoursesWithUndo(courses, expectedScope = null)
+
+    /** 确认窗口传回展示该课程时的作用域，防止备份恢复后同一数值 ID 误指新课表。 */
+    internal fun deleteCoursesWithUndo(courses: List<Course>, expectedScope: CourseAdjustmentScope?) {
+        val origin = captureActiveScope(courses)
+        if (origin == null || (expectedScope != null && expectedScope != origin.scope)) {
+            showNotice(TimetableNotice.SCOPE_CHANGED)
+            return
+        }
         viewModelScope.launch {
-            val (profileId, semesterId) = captureActiveScope(courses)
-                ?: return@launch showUserMessage("活动课表已变化，请刷新后重试")
-            when (val result = repository.deleteCoursesIfScopeActive(
-                profileId = profileId,
-                semesterId = semesterId,
-                courseIds = courses.mapTo(linkedSetOf()) { course -> course.id },
-            )) {
-                CourseRepository.AtomicSaveResult.Success -> {
-                    deletedCoursesStack.addFirst(
-                        DeletedCoursesUndo(profileId, semesterId, courses.toList())
-                    )
-                    if (deletedCoursesStack.size > 5) deletedCoursesStack.removeLast()
-                    _userMessage.value = if (courses.size == 1) {
-                        "课程已删除"
-                    } else {
-                        "已删除 ${courses.size} 个课程时段"
-                    }
+            if (origin !== deleteUndo.activeScope) return@launch showNotice(TimetableNotice.SCOPE_CHANGED)
+            val (profileId, semesterId, profileUuid) = origin.scope
+            val snapshot = runSuspendCatching {
+                repository.deleteCoursesIfScopeActive(
+                    profileId = profileId,
+                    semesterId = semesterId,
+                    expectedProfileUuid = profileUuid,
+                    courseIds = courses.mapTo(linkedSetOf()) { course -> course.id },
+                ).getOrThrow()
+            }.getOrElse {
+                val active = runSuspendCatching { timetableProfileRepository.getActiveContext() }.getOrNull()
+                val disappeared = runSuspendCatching {
+                    courses.any { repository.getCourseById(it.id)?.semesterId != semesterId }
+                }.getOrDefault(false)
+                when {
+                    active?.profile?.id != profileId || active.profile.uuid != profileUuid || active.semester?.id != semesterId ->
+                        showNotice(TimetableNotice.SCOPE_CHANGED)
+                    disappeared -> showNotice(TimetableNotice.DELETE_TARGET_CHANGED)
+                    else -> reportOperationFailure()
                 }
-                is CourseRepository.AtomicSaveResult.Rejected -> _userMessage.value = result.message
+                return@launch
+            }
+            deleteUndo.record(origin, snapshot)?.let { batch ->
+                feedback.trySend(TimetableFeedbackEvent.Deleted(batch))
             }
         }
     }
 
-    /**
-     * 撤销上一次删除操作
-     *
-     * 从撤销栈中取出最近一次删除的课程列表，并将其重新插入数据库。
-     */
-    fun undoDelete() {
-        val undo = deletedCoursesStack.firstOrNull() ?: return
+    /** 只恢复提示所属的这一批课程和课次规则。 */
+    internal fun undoDelete(batch: TimetableDeleteUndo.Batch) {
+        val snapshot = deleteUndo.take(batch) ?: return
+        val scope = batch.activeScope.scope
         viewModelScope.launch {
-            when (val result = repository.restoreCoursesIfScopeActive(
-                profileId = undo.profileId,
-                semesterId = undo.semesterId,
-                courses = undo.courses,
-            )) {
-                CourseRepository.AtomicSaveResult.Success -> {
-                    if (deletedCoursesStack.firstOrNull() == undo) deletedCoursesStack.removeFirst()
-                    _userMessage.value = "已撤销删除"
-                }
-                is CourseRepository.AtomicSaveResult.Rejected -> _userMessage.value = result.message
+            if (deleteUndo.activeScope !== batch.activeScope) return@launch
+            val result = runSuspendCatching {
+                repository.restoreCoursesIfScopeActive(scope.profileId, scope.semesterId, snapshot)
+            }
+            if (deleteUndo.activeScope !== batch.activeScope) return@launch
+            when (result.getOrNull()) {
+                CourseRepository.AtomicSaveResult.Success -> showNotice(TimetableNotice.UNDO_COMPLETED)
+                is CourseRepository.AtomicSaveResult.Rejected -> showNotice(TimetableNotice.UNDO_REJECTED)
+                null -> reportOperationFailure()
             }
         }
     }
@@ -326,12 +351,16 @@ class TimetableViewModel @Inject constructor(
      */
     fun syncNow() {
         viewModelScope.launch {
-            when (val result = runTimetableSyncUseCase()) {
+            val result = runSuspendCatching { runTimetableSyncUseCase() }.getOrElse {
+                reportOperationFailure()
+                return@launch
+            }
+            when (result) {
                 is TimetableSyncResult.Success -> {
-                    _userMessage.value = "更新成功：${result.message}"
+                    showNotice(TimetableNotice.SYNC_COMPLETED)
                 }
                 is TimetableSyncResult.Failure -> {
-                    _userMessage.value = "更新失败：${result.message}"
+                    showNotice(TimetableNotice.SYNC_FAILED)
                 }
             }
         }
@@ -344,7 +373,7 @@ class TimetableViewModel @Inject constructor(
      * @return 课程对象，若不存在返回 null
      */
     suspend fun getCourse(id: Long): Course? {
-        return repository.getCourseById(id)
+        return runSuspendCatching { repository.getCourseById(id) }.getOrNull()
     }
 
     /**
@@ -359,31 +388,37 @@ class TimetableViewModel @Inject constructor(
      *
      * @param course 触发撤销的课程对象
      */
-    fun undoReschedule(course: Course) {
+    internal fun undoReschedule(scope: CourseAdjustmentScope, course: Course, onResult: (String?) -> Unit) {
         // 如果是新创建且未分裂的课程，originId 可能为 0。
         // 分裂后的课程 originId 必定不为 0（指向原始 ID）。
-        // 迁移后的旧课程 originId = id。
+        // v7 会把孤立旧课程归一化为 0；真实调课家族仍保留非零 token。
         val targetOriginId = if (course.originId == 0L) course.id else course.originId
         
         viewModelScope.launch {
-            val (profileId, semesterId) = captureActiveScope(listOf(course))
-                ?: return@launch showUserMessage("活动课表已变化，请刷新后重试")
-            when (val result = repository.undoRescheduleIfScopeActive(
-                profileId = profileId,
-                semesterId = semesterId,
+            val result = runSuspendCatching { repository.undoRescheduleIfScopeActive(
+                profileId = scope.profileId,
+                semesterId = scope.semesterId,
                 originId = targetOriginId,
-            )) {
-                CourseRepository.AtomicSaveResult.Success -> Unit
-                is CourseRepository.AtomicSaveResult.Rejected -> _userMessage.value = result.message
+                expectedProfileUuid = scope.profileUuid,
+                expectedCourse = course,
+            ) }.getOrElse {
+                onResult("未能撤销调课，请刷新课表后再试")
+                return@launch
+            }
+            when (result) {
+                CourseRepository.AtomicSaveResult.Success -> {
+                    runSuspendCatching { widgetUpdateRepository.triggerUpdate() }
+                    onResult(null)
+                }
+                is CourseRepository.AtomicSaveResult.Rejected -> onResult(result.message)
             }
         }
     }
 
-    private fun captureActiveScope(courses: List<Course>): Pair<Long, Long>? {
+    private fun captureActiveScope(courses: List<Course>): TimetableDeleteUndo.ActiveScope? {
         if (courses.isEmpty()) return null
-        val profileId = lastActiveScope?.first ?: return null
-        val semesterId = lastActiveScope?.second ?: return null
-        if (courses.any { course -> course.semesterId != semesterId || course.id <= 0L }) return null
-        return profileId to semesterId
+        val origin = deleteUndo.activeScope ?: return null
+        if (courses.any { course -> course.semesterId != origin.scope.semesterId || course.id <= 0L }) return null
+        return origin
     }
 }

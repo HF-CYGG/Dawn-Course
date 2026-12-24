@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_support_qq">QQ support</string>
+    <string name="import_support_qq_unconfigured">The official QQ group is not configured</string>
+    <string name="import_support_qq_group">Search for official group %1$s in QQ</string>
+    <string name="import_support_close">Close</string>
+    <string name="import_support_example_explanation">Preview a fictional timetable example before copying or sharing it.</string>
+    <string name="import_support_example_table">Table example</string>
+    <string name="import_support_example_json">JSON example</string>
+    <string name="import_support_example_copy">Copy example</string>
+    <string name="import_support_example_share">Share example</string>
+    <string name="import_support_share_failed">Could not open the share sheet</string>
+    <string name="import_support_pilot_unavailable">This version does not include the parser for this pilot.</string>
+    <string name="qidi_local_parse_timeout">Local parsing timed out. Try again.</string>
+</resources>

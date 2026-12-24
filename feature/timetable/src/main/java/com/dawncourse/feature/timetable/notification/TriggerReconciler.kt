@@ -5,6 +5,7 @@ import com.dawncourse.core.domain.model.ScheduledTrigger
 import com.dawncourse.core.domain.model.TriggerKey
 import com.dawncourse.core.domain.model.TriggerKind
 import com.dawncourse.core.domain.model.TriggerOrdering
+import com.dawncourse.core.domain.model.TriggerPrecision
 import com.dawncourse.core.domain.usecase.TriggerDiffCalculator
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,7 +40,10 @@ class TriggerReconciler @Inject constructor(
             desiredByKey.putIfAbsent(trigger.key, DesiredTrigger(trigger.key, trigger.triggerAt))
         }
         val effectiveDesired = desiredByKey.values.sortedWith(TriggerOrdering.desiredComparator)
-        val diff = TriggerDiffCalculator.calculate(effectiveDesired, current, forceReplay)
+        // Android 撤销精确闹钟权限会移除平台里的闹钟，注册表里仍可能记录旧精度。
+        val needsFallbackReplay = current.any { it.precision == TriggerPrecision.EXACT } &&
+            !alarmGateway.hasExactAlarmAccess()
+        val diff = TriggerDiffCalculator.calculate(effectiveDesired, current, forceReplay || needsFallbackReplay)
         val applied = mutableMapOf<TriggerKey, ScheduledTrigger>()
 
         // 先确保 UNMUTE/REMINDER/MUTE 新状态存在；同 Key 时间变化会直接覆盖旧 PendingIntent。

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="course_snap_step_weeks">Select weeks</string>
+    <plurals name="course_snap_selected_weeks">
+        <item quantity="one">%1$d week selected</item>
+        <item quantity="other">%1$d weeks selected</item>
+    </plurals>
+    <string name="course_snap_entry_week">Week %1$d, entry week</string>
+    <string name="course_snap_time_pending">Time pending</string>
+</resources>

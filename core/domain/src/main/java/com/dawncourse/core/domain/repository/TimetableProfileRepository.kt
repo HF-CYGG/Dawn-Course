@@ -7,6 +7,7 @@ import com.dawncourse.core.domain.model.ProfileDeletionImpact
 import com.dawncourse.core.domain.model.ProfileMutationResult
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SemesterDeletionImpact
 import com.dawncourse.core.domain.model.TimetableProfileSummary
 import kotlinx.coroutines.flow.Flow
 
@@ -17,6 +18,13 @@ interface TimetableProfileRepository {
 
     /** 观察当前运行时选择及其所属学期。 */
     fun observeActiveContext(): Flow<ActiveTimetableContext?>
+
+    /**
+     * 在线性化选择区间内读取当前活动课表及其学期。
+     *
+     * 单次业务读取不得依赖共享观察流的 replay，以免紧随切换后的读取得到上一帧状态。
+     */
+    suspend fun getActiveContext(): ActiveTimetableContext?
 
     /** 观察指定课表的学期，不暴露跨课表记录。 */
     fun observeSemesters(profileId: Long): Flow<List<Semester>>
@@ -36,12 +44,29 @@ interface TimetableProfileRepository {
     /** 在既有课表内原子创建并激活一个学期。 */
     suspend fun createSemester(profileId: Long, semester: NewSemesterSpec): ProfileMutationResult
 
+    /**
+     * 读取指定课表和学期的删除影响，归属不符或目标失效时返回 `null`。
+     * 读取与选择变更串行，数据读取异常由调用方处理。
+     */
+    suspend fun previewSemesterDeletion(profileId: Long, semesterId: Long): SemesterDeletionImpact?
+
+    /**
+     * 在同一选择互斥区间和数据事务中复核预览并删除目标学期。
+     * 已过期的预览会被拒绝。删除活动学期时仅在所属课表内回退。
+     */
+    suspend fun deleteSemester(confirmed: SemesterDeletionImpact): ProfileMutationResult
+
     /** 重命名课表。 */
     suspend fun rename(profileId: Long, name: String): ProfileMutationResult
 
-    /** 删除前计算课程、绑定与选择回退影响。 */
+    /** 删除前读取目标 UUID 及课程、绑定与选择回退影响。 */
     suspend fun previewDeletion(profileId: Long): ProfileDeletionImpact?
 
-    /** 删除课表；删除当前课表时必须原子回退至其他课表。 */
-    suspend fun delete(profileId: Long): ProfileMutationResult
+    /**
+     * 在课表写入锁内重新读取并复核 [confirmed] 的目标及删除影响。
+     * 删除当前课表时回退到其他课表。
+     *
+     * @return 预览已失效或是最后一套课表时返回 [ProfileMutationResult.Rejected]，不改变选择和课表数据。
+     */
+    suspend fun delete(confirmed: ProfileDeletionImpact): ProfileMutationResult
 }

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="review_v2_grid">课表预览</string>
+    <string name="review_v2_previous_week">上一周</string>
+    <string name="review_v2_next_week">下一周</string>
+    <string name="review_v2_week">第 %1$d / %2$d 周</string>
+    <string name="review_v2_outside_week">学期外 · %1$s</string>
+    <string name="review_v2_period">节次</string>
+    <string name="review_v2_day_header">%1$s\n%2$d/%3$d</string>
+    <string name="review_v2_period_number">第 %1$d 节</string>
+    <string name="review_v2_time_range">%1$s–%2$s</string>
+    <string name="review_v2_time_pending">时间待配置</string>
+    <string name="review_v2_existing">原课</string>
+    <string name="review_v2_draft">草稿</string>
+    <string name="review_v2_edit">编辑课程</string>
+    <string name="review_v2_conflict">草稿有冲突</string>
+    <string name="review_v2_every_week">每周</string>
+    <string name="review_v2_odd_weeks">单周</string>
+    <string name="review_v2_even_weeks">双周</string>
+    <string name="review_v2_save_draft">保存草稿</string>
+    <string name="review_v2_basic">基本信息</string>
+    <string name="review_v2_name">课程名</string>
+    <string name="review_v2_location">地点（选填）</string>
+    <string name="review_v2_teacher">教师（选填）</string>
+    <string name="review_v2_periods">节次</string>
+    <string name="review_v2_weekday">星期（1–7）</string>
+    <string name="review_v2_first_period">开始节次</string>
+    <string name="review_v2_duration">持续节数</string>
+    <string name="review_v2_weeks">周次</string>
+    <string name="review_v2_first_week">开始周</string>
+    <string name="review_v2_last_week">结束周</string>
+    <string name="review_v2_draft_problems">草稿仍需补全或修正：%1$s。</string>
+    <string name="review_v2_problem_day">星期</string>
+    <string name="review_v2_problem_periods">节次范围</string>
+    <string name="review_v2_problem_weeks">起止周</string>
+    <string name="review_v2_problem_week_type">单双周</string>
+    <string name="review_v2_sync_title">确认同步差异</string>
+    <string name="review_v2_replace_title">确认替换课程</string>
+    <string name="review_v2_merge_title">确认合并课程</string>
+    <string name="review_v2_apply_changes">应用所选变更</string>
+    <string name="review_v2_replace">确认替换</string>
+    <string name="review_v2_merge">确认合并</string>
+    <string name="review_v2_return">返回检查</string>
+    <string name="review_v2_added_count">新增 %1$d 项</string>
+    <string name="review_v2_updated_count">更新 %1$d 项</string>
+    <string name="review_v2_removed_count">移除 %1$d 项</string>
+    <string name="review_v2_confirm_each_removal">移除原记录需逐条确认</string>
+    <string name="review_v2_removed">移除</string>
+    <string name="review_v2_added">新增</string>
+    <string name="review_v2_updated">更新</string>
+    <string name="review_v2_change_schedule">%1$s · 第 %2$d 节起 · 第 %3$d–%4$d 周</string>
+    <string name="review_v2_clear_search">清空学校搜索</string>
+    <string name="review_v2_choose_system">选择通用教务系统</string>
+    <string name="review_v2_recommended">推荐</string>
+    <string name="review_v2_smart_hint">尝试自动识别当前页面使用的教务系统和可用解析方式。</string>
+    <string name="review_v2_unavailable">不可用</string>
+    <string name="review_v2_pending">待验证</string>
+    <string name="review_v2_trial">可试用 · 未实测</string>
+    <string name="review_v2_verified">已实测</string>
+    <string name="review_v2_undergraduate">本科生</string>
+    <string name="review_v2_postgraduate">研究生</string>
+    <string name="review_v2_student">学生</string>
+    <string name="review_v2_checked_on">公开资料核对 %1$s</string>
+    <string name="review_v2_open_portal">打开教务入口</string>
+    <string name="review_v2_day">星期</string>
+    <string name="review_v2_teacher_name">教师</string>
+    <string name="review_v2_location_name">地点</string>
+    <string name="review_v2_consent_title">确认上传到云端解析</string>
+    <string name="review_v2_upload">同意并上传</string>
+    <string name="review_v2_consent_scope">云端解析只接收下方展示的脱敏课表内容及来源、学校和解析诊断信息。</string>
+    <string name="review_v2_consent_origin">来源：%1$s</string>
+    <string name="review_v2_consent_length">内容长度：%1$d 字符</string>
+    <string name="review_v2_consent_empty">（无预览内容）</string>
+    <string name="review_v2_consent_school">学校名称（可选）</string>
+    <string name="review_v2_consent_school_example">例如：华中科技大学</string>
+    <string name="review_v2_consent_school_help">请尽量填写完整学校名称，便于归类处理。</string>
+    <string name="review_v2_consent_checkbox">我已知情并同意上传预览中的课表内容用于解析</string>
+    <string-array name="review_v2_weekdays">
+        <item>周一</item>
+        <item>周二</item>
+        <item>周三</item>
+        <item>周四</item>
+        <item>周五</item>
+        <item>周六</item>
+        <item>周日</item>
+    </string-array>
+</resources>

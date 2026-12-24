@@ -1,72 +1,125 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Group with clip-path to round the corners of the content -->
-    <group>
-        <clip-path
-            android:pathData="M36,24 H72 A12,12 0 0 1 84,36 V72 A12,12 0 0 1 72,84 H36 A12,12 0 0 1 24,72 V36 A12,12 0 0 1 36,24 Z" />
-
-        <!-- Row 1 -->
-        <path
-            android:fillColor="#1F1F23"
-            android:pathData="M24,24 h20 v20 h-20 z" />
-        <path
-            android:fillColor="#3D7BD9"
-            android:pathData="M44,24 h20 v20 h-20 z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M64,24 h20 v20 h-20 z" />
-
-        <!-- Row 2 -->
-        <path
-            android:fillColor="#7EC6EA"
-            android:pathData="M24,44 h20 v20 h-20 z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M44,44 h20 v20 h-20 z" />
-        <path
-            android:fillColor="#F2C445"
-            android:pathData="M64,44 h20 v20 h-20 z" />
-
-        <!-- Row 3 -->
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M24,64 h20 v20 h-20 z" />
-        <path
-            android:fillColor="#EB6A34"
-            android:pathData="M44,64 h20 v20 h-20 z" />
-        <path
-            android:fillColor="#E33B3A"
-            android:pathData="M64,64 h20 v20 h-20 z" />
-    </group>
-
-    <!-- Inner Grid Lines -->
+    <!-- 安全区 20..88 内的柔和底投影 -->
     <path
-        android:strokeColor="#1F1F23"
-        android:strokeWidth="3"
-        android:pathData="M24,44 H84" />
-    <path
-        android:strokeColor="#1F1F23"
-        android:strokeWidth="3"
-        android:pathData="M24,64 H84" />
-    <path
-        android:strokeColor="#1F1F23"
-        android:strokeWidth="3"
-        android:pathData="M44,24 V84" />
-    <path
-        android:strokeColor="#1F1F23"
-        android:strokeWidth="3"
-        android:pathData="M64,24 V84" />
+        android:fillColor="#0D111827"
+        android:pathData="M34.8,21.4 H73.2 A14.8,14.8 0 0 1 88,36.2 V74.6 A14.8,14.8 0 0 1 73.2,89.4 H34.8 A14.8,14.8 0 0 1 20,74.6 V36.2 A14.8,14.8 0 0 1 34.8,21.4 Z" />
 
-    <!-- Outer Border -->
+    <!-- 晶透微光外框内面 -->
     <path
-        android:strokeColor="#1F1F23"
-        android:strokeWidth="3"
+        android:fillColor="#78FFFFFF"
+        android:pathData="M34.8,20 H73.2 A14.8,14.8 0 0 1 88,34.8 V73.2 A14.8,14.8 0 0 1 73.2,88 H34.8 A14.8,14.8 0 0 1 20,73.2 V34.8 A14.8,14.8 0 0 1 34.8,20 Z" />
+
+    <!-- 细腻定形轮廓线 -->
+    <path
         android:fillColor="#00000000"
-        android:pathData="M36,24 H72 A12,12 0 0 1 84,36 V72 A12,12 0 0 1 72,84 H36 A12,12 0 0 1 24,72 V36 A12,12 0 0 1 36,24 Z" />
+        android:strokeColor="#1F111827"
+        android:strokeWidth="1.2"
+        android:pathData="M34.8,20 H73.2 A14.8,14.8 0 0 1 88,34.8 V73.2 A14.8,14.8 0 0 1 73.2,88 H34.8 A14.8,14.8 0 0 1 20,73.2 V34.8 A14.8,14.8 0 0 1 34.8,20 Z" />
 
+    <!-- 折光边缘：左上亮白向右下暖金微反光过渡 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="1.35"
+        android:pathData="M34.8,20 H73.2 A14.8,14.8 0 0 1 88,34.8 V73.2 A14.8,14.8 0 0 1 73.2,88 H34.8 A14.8,14.8 0 0 1 20,73.2 V34.8 A14.8,14.8 0 0 1 34.8,20 Z">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="20"
+                android:startY="20"
+                android:endX="88"
+                android:endY="88">
+                <item android:offset="0" android:color="#DBFFFFFF" />
+                <item android:offset="0.48" android:color="#2EFFFFFF" />
+                <item android:offset="1" android:color="#4DF0BC2E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 左上内倒角高光弧 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#C2FFFFFF"
+        android:strokeWidth="1.1"
+        android:strokeLineCap="round"
+        android:pathData="M20.8,52 V34.8 A14.0,14.0 0 0 1 34.8,20.8 H56" />
+
+    <!-- 3x3 同心烤漆九宫格（内边距 5.6，块宽 16.6，间距 3.5，外角 9.2，内角 3.6） -->
+    <!-- 第一行着色微影 -->
+    <path
+        android:fillColor="#2E252B38"
+        android:pathData="M34.8,26.8 H38.6 A3.6,3.6 0 0 1 42.2,30.4 V39.8 A3.6,3.6 0 0 1 38.6,43.4 H29.2 A3.6,3.6 0 0 1 25.6,39.8 V36.0 A9.2,9.2 0 0 1 34.8,26.8 Z" />
+    <path
+        android:fillColor="#333367EB"
+        android:pathData="M49.3,26.8 H58.7 A3.6,3.6 0 0 1 62.3,30.4 V39.8 A3.6,3.6 0 0 1 58.7,43.4 H49.3 A3.6,3.6 0 0 1 45.7,39.8 V30.4 A3.6,3.6 0 0 1 49.3,26.8 Z" />
+    <path
+        android:fillColor="#29111827"
+        android:pathData="M69.4,26.8 H73.2 A9.2,9.2 0 0 1 82.4,36.0 V39.8 A3.6,3.6 0 0 1 78.8,43.4 H69.4 A3.6,3.6 0 0 1 65.8,39.8 V30.4 A3.6,3.6 0 0 1 69.4,26.8 Z" />
+
+    <!-- 第二行着色微影 -->
+    <path
+        android:fillColor="#304CB4E6"
+        android:pathData="M29.2,46.9 H38.6 A3.6,3.6 0 0 1 42.2,50.5 V59.9 A3.6,3.6 0 0 1 38.6,63.5 H29.2 A3.6,3.6 0 0 1 25.6,59.9 V50.5 A3.6,3.6 0 0 1 29.2,46.9 Z" />
+    <path
+        android:fillColor="#24111827"
+        android:pathData="M49.3,46.9 H58.7 A3.6,3.6 0 0 1 62.3,50.5 V59.9 A3.6,3.6 0 0 1 58.7,63.5 H49.3 A3.6,3.6 0 0 1 45.7,59.9 V50.5 A3.6,3.6 0 0 1 49.3,46.9 Z" />
+    <path
+        android:fillColor="#30F0BC2E"
+        android:pathData="M69.4,46.9 H78.8 A3.6,3.6 0 0 1 82.4,50.5 V59.9 A3.6,3.6 0 0 1 78.8,63.5 H69.4 A3.6,3.6 0 0 1 65.8,59.9 V50.5 A3.6,3.6 0 0 1 69.4,46.9 Z" />
+
+    <!-- 第三行着色微影 -->
+    <path
+        android:fillColor="#29111827"
+        android:pathData="M29.2,67.0 H38.6 A3.6,3.6 0 0 1 42.2,70.6 V80.0 A3.6,3.6 0 0 1 38.6,83.6 H34.8 A9.2,9.2 0 0 1 25.6,74.4 V70.6 A3.6,3.6 0 0 1 29.2,67.0 Z" />
+    <path
+        android:fillColor="#30E86629"
+        android:pathData="M49.3,67.0 H58.7 A3.6,3.6 0 0 1 62.3,70.6 V80.0 A3.6,3.6 0 0 1 58.7,83.6 H49.3 A3.6,3.6 0 0 1 45.7,80.0 V70.6 A3.6,3.6 0 0 1 49.3,67.0 Z" />
+    <path
+        android:fillColor="#30DC362F"
+        android:pathData="M69.4,67.0 H78.8 A3.6,3.6 0 0 1 82.4,70.6 V74.4 A9.2,9.2 0 0 1 73.2,83.6 H69.4 A3.6,3.6 0 0 1 65.8,80.0 V70.6 A3.6,3.6 0 0 1 69.4,67.0 Z" />
+
+    <!-- 第一行色块 -->
+    <path
+        android:fillColor="#252B38"
+        android:pathData="M34.8,25.6 H38.6 A3.6,3.6 0 0 1 42.2,29.2 V38.6 A3.6,3.6 0 0 1 38.6,42.2 H29.2 A3.6,3.6 0 0 1 25.6,38.6 V34.8 A9.2,9.2 0 0 1 34.8,25.6 Z" />
+    <path
+        android:fillColor="#3367EB"
+        android:pathData="M49.3,25.6 H58.7 A3.6,3.6 0 0 1 62.3,29.2 V38.6 A3.6,3.6 0 0 1 58.7,42.2 H49.3 A3.6,3.6 0 0 1 45.7,38.6 V29.2 A3.6,3.6 0 0 1 49.3,25.6 Z" />
+    <path
+        android:fillColor="#E8EEF7"
+        android:strokeColor="#1A111827"
+        android:strokeWidth="0.7"
+        android:pathData="M69.4,25.6 H73.2 A9.2,9.2 0 0 1 82.4,34.8 V38.6 A3.6,3.6 0 0 1 78.8,42.2 H69.4 A3.6,3.6 0 0 1 65.8,38.6 V29.2 A3.6,3.6 0 0 1 69.4,25.6 Z" />
+
+    <!-- 第二行色块 -->
+    <path
+        android:fillColor="#4CB4E6"
+        android:pathData="M29.2,45.7 H38.6 A3.6,3.6 0 0 1 42.2,49.3 V58.7 A3.6,3.6 0 0 1 38.6,62.3 H29.2 A3.6,3.6 0 0 1 25.6,58.7 V49.3 A3.6,3.6 0 0 1 29.2,45.7 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#1A111827"
+        android:strokeWidth="0.7"
+        android:pathData="M49.3,45.7 H58.7 A3.6,3.6 0 0 1 62.3,49.3 V58.7 A3.6,3.6 0 0 1 58.7,62.3 H49.3 A3.6,3.6 0 0 1 45.7,58.7 V49.3 A3.6,3.6 0 0 1 49.3,45.7 Z" />
+    <path
+        android:fillColor="#F0BC2E"
+        android:pathData="M69.4,45.7 H78.8 A3.6,3.6 0 0 1 82.4,49.3 V58.7 A3.6,3.6 0 0 1 78.8,62.3 H69.4 A3.6,3.6 0 0 1 65.8,58.7 V49.3 A3.6,3.6 0 0 1 69.4,45.7 Z" />
+
+    <!-- 第三行色块 -->
+    <path
+        android:fillColor="#E8EEF7"
+        android:strokeColor="#1A111827"
+        android:strokeWidth="0.7"
+        android:pathData="M29.2,65.8 H38.6 A3.6,3.6 0 0 1 42.2,69.4 V78.8 A3.6,3.6 0 0 1 38.6,82.4 H34.8 A9.2,9.2 0 0 1 25.6,73.2 V69.4 A3.6,3.6 0 0 1 29.2,65.8 Z" />
+    <path
+        android:fillColor="#E86629"
+        android:pathData="M49.3,65.8 H58.7 A3.6,3.6 0 0 1 62.3,69.4 V78.8 A3.6,3.6 0 0 1 58.7,82.4 H49.3 A3.6,3.6 0 0 1 45.7,78.8 V69.4 A3.6,3.6 0 0 1 49.3,65.8 Z" />
+    <path
+        android:fillColor="#DC362F"
+        android:pathData="M69.4,65.8 H78.8 A3.6,3.6 0 0 1 82.4,69.4 V73.2 A9.2,9.2 0 0 1 73.2,82.4 H69.4 A3.6,3.6 0 0 1 65.8,78.8 V69.4 A3.6,3.6 0 0 1 69.4,65.8 Z" />
 </vector>

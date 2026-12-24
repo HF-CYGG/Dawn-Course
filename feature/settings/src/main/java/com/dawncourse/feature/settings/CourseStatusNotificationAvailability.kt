@@ -21,6 +21,37 @@ enum class CourseStatusNotificationAvailability {
     CHANNEL_DISABLED
 }
 
+/** 设置页请求系统通知权限的功能。 */
+internal enum class NotificationPermissionAction {
+    /** 上课提醒检查应用通知总开关。 */
+    ClassReminder,
+    /** 常驻课程状态同时检查其专用渠道。 */
+    CourseStatus,
+}
+
+/** 将当前系统能力映射到发起请求的同一个功能。 */
+internal fun CourseStatusNotificationAvailability.blockingReasonFor(
+    action: NotificationPermissionAction,
+): CourseStatusNotificationAvailability? = when (this) {
+    CourseStatusNotificationAvailability.APP_NOTIFICATIONS_DISABLED -> this
+    CourseStatusNotificationAvailability.CHANNEL_DISABLED -> takeIf { action == NotificationPermissionAction.CourseStatus }
+    CourseStatusNotificationAvailability.AVAILABLE -> null
+}
+
+/** 进入设置时也检查已启用的功能；用户本次受阻的请求优先。 */
+internal fun CourseStatusNotificationAvailability.settingsBlockingReason(
+    requestedAction: NotificationPermissionAction?,
+    classReminderEnabled: Boolean,
+    courseStatusEnabled: Boolean,
+): CourseStatusNotificationAvailability? {
+    val action = requestedAction ?: when {
+        courseStatusEnabled -> NotificationPermissionAction.CourseStatus
+        classReminderEnabled -> NotificationPermissionAction.ClassReminder
+        else -> return null
+    }
+    return blockingReasonFor(action)
+}
+
 /**
  * 课程状态通知可用性的纯决策策略。
  */

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_label">Timetable</string>
+    <string name="widget_description">Show today’s classes</string>
+    <string name="widget_config_title">Timetable widget</string>
+    <string name="widget_config_follow_active">Follow active timetable</string>
+    <string name="widget_config_keep_binding">Keep current timetable</string>
+    <string name="widget_config_binding_unavailable">Previously selected timetable is unavailable</string>
+    <string name="widget_config_profile">Timetable</string>
+    <string name="widget_config_purpose">Show</string>
+    <string name="widget_config_save">Save</string>
+    <string name="widget_config_failed">Could not update the timetable widget. Try again later.</string>
+    <string name="widget_purpose_remaining">Rest of today</string>
+    <string name="widget_purpose_current">Current class</string>
+    <string name="widget_purpose_next">Next class</string>
+    <string name="widget_purpose_today">Today</string>
+    <string name="widget_purpose_two_days">Today and tomorrow</string>
+    <string name="widget_purpose_week">This week</string>
+    <string name="widget_action_refresh">Refresh</string>
+    <string name="widget_action_refresh_description">Refresh timetable widget</string>
+    <string name="widget_action_settings">Settings</string>
+    <string name="widget_action_settings_description">Configure timetable widget</string>
+    <string name="widget_status_syncing">Syncing</string>
+    <string name="widget_status_stale">Out of date</string>
+    <string name="widget_status_updated_at">Updated at %1$s</string>
+    <string name="widget_course_period">Period %1$d</string>
+    <string name="widget_empty_preparing">Preparing timetable</string>
+    <string name="widget_empty_unavailable">Timetable unavailable. Try again later.</string>
+    <string name="widget_empty_recovery">Open the app to restore timetable data.</string>
+    <string name="widget_empty_switching">Timetable switched. Refreshing…</string>
+    <string name="widget_empty_missing_profile">Timetable unavailable. Choose another.</string>
+    <string name="widget_empty_no_semester">No active semester</string>
+    <string name="widget_empty_no_current_class">No class right now</string>
+    <string name="widget_empty_no_next_class">No upcoming class</string>
+    <string name="widget_empty_day_finished">Classes are over for today 🌙</string>
+    <string name="widget_empty_semester_tomorrow">Semester starts tomorrow</string>
+    <string name="widget_empty_semester_not_started">Semester hasn’t started</string>
+    <string name="widget_empty_semester_ended">Semester ended 🎉</string>
+    <string name="widget_empty_no_classes_today">No more classes today ☕</string>
+    <string name="widget_empty_no_classes_this_week">No classes this week 🌴</string>
+    <string name="widget_empty_holiday">Enjoy your break 🎉</string>
+    <plurals name="widget_empty_days_until_semester">
+        <item quantity="one">Semester starts in %1$d day</item>
+        <item quantity="other">Semester starts in %1$d days</item>
+    </plurals>
+</resources>

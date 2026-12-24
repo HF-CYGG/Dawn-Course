@@ -1,95 +1,112 @@
 package com.dawncourse.feature.settings
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.text.format.DateUtils
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ListAlt
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
-import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import coil.compose.AsyncImage
-import com.dawncourse.core.domain.model.AppSettings
-import com.dawncourse.core.domain.model.AppThemeMode
-import com.dawncourse.core.domain.model.WallpaperMode
-import com.dawncourse.core.domain.model.SyncProviderType
-import com.dawncourse.core.domain.model.SectionTime
-import com.dawncourse.core.domain.model.DividerType
-import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
-import com.dawncourse.core.domain.model.WebDavAutoSyncMode
-import com.dawncourse.core.domain.model.WebDavCredentials
-import com.dawncourse.core.domain.model.WebDavSyncResult
-import com.dawncourse.core.domain.model.Semester
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.dawncourse.core.domain.edusync.EduSyncRun
+import com.dawncourse.core.domain.edusync.EduSyncState
 import com.dawncourse.core.domain.model.ActiveTimetableContext
-import com.dawncourse.core.ui.components.DawnDatePickerDialog
-import com.dawncourse.core.ui.components.OptimizedTimePickerDialog
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import android.Manifest
-import android.os.Build
-import android.widget.Toast
-import android.content.Context
-import android.content.Intent
-import android.provider.Settings
-import android.webkit.URLUtil
+import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SyncProviderType
+import com.dawncourse.core.ui.components.DawnInlineBanner
+import com.dawncourse.core.ui.components.DawnSyncConnectionState
+import com.dawncourse.core.ui.components.dawnSettingsClickable
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.DawnToastPlacement
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
+import com.dawncourse.core.ui.feedback.rememberDawnFeedbackFocusReturn
+import com.dawncourse.core.ui.theme.DawnDesignTokens
+import com.dawncourse.core.ui.theme.DawnMotionTokens
+import com.dawncourse.core.ui.theme.DawnStatusPill
+import com.dawncourse.core.ui.theme.rememberDawnUpdatePalette
+import com.dawncourse.core.ui.theme.LocalReducedMotion
+import com.dawncourse.core.ui.theme.rememberDawnSettingsSurfacePalette
+import com.dawncourse.core.ui.theme.rememberDawnSyncBackupPalette
+import com.dawncourse.core.ui.theme.rememberListInsets
+import com.dawncourse.core.ui.theme.tabularNumbers
 import java.text.SimpleDateFormat
+import java.text.DateFormat
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
 
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.PathEffect
+internal enum class SettingsPage {
+    Home, Timetable, SectionTimes, SemesterCalendar, TeachingDayRules,
+    Appearance, CardAppearance, Notification, DataSync, WebDavSync, About,
+}
+
+private val settingsStackSaver = listSaver<List<SettingsPage>, String>(
+    save = { pages -> pages.map { it.name } },
+    restore = { names -> names.map { SettingsPage.valueOf(it) }.ifEmpty { listOf(SettingsPage.Home) } },
+)
+
 /**
  * 设置主页面
  *
@@ -99,8 +116,35 @@ import androidx.compose.ui.graphics.PathEffect
  * - 功能选项 (自动静音、导入导出等)
  *
  * @param onBackClick 返回回调
- * @param onNavigateToTimetableSettings 跳转到课表详细设置的回调
+ * @param hasWidgetInstances 启动器当前是否已有实例，null 表示尚未查到系统状态
+ * @param showWidgetManualAddHint 启动器不支持应用内添加时，显示手动添加步骤
+ * @param onAddWidget 向系统请求添加桌面小组件
  * @param viewModel [SettingsViewModel] 实例
+ */
+@Composable
+fun SettingsScreen(
+    onBackClick: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onOpenProfileManager: () -> Unit,
+    hasWidgetInstances: Boolean?,
+    showWidgetManualAddHint: Boolean,
+    onAddWidget: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel(),
+    onOpenReminderDiagnostics: (() -> Unit)? = null,
+) = SettingsScreen(
+    onBackClick = onBackClick,
+    onCheckUpdate = onCheckUpdate,
+    onOpenProfileManager = onOpenProfileManager,
+    hasWidgetInstances = hasWidgetInstances,
+    showWidgetManualAddHint = showWidgetManualAddHint,
+    onAddWidget = onAddWidget,
+    viewModel = viewModel,
+    onOpenReminderDiagnostics = onOpenReminderDiagnostics,
+    hasAvailableUpdate = false,
+)
+
+/**
+ * @param onOpenSmartAlarmFromHome 设置首页的闹钟入口，默认沿用通知子页使用的共用回调。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,49 +152,298 @@ fun SettingsScreen(
     onBackClick: () -> Unit,
     onCheckUpdate: () -> Unit,
     onOpenProfileManager: () -> Unit,
-    viewModel: SettingsViewModel = hiltViewModel()
+    hasWidgetInstances: Boolean?,
+    showWidgetManualAddHint: Boolean,
+    onAddWidget: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel(),
+    onOpenReminderDiagnostics: (() -> Unit)? = null,
+    hasAvailableUpdate: Boolean,
+    onOpenTransfer: (() -> Unit)? = null,
+    onOpenCollaboration: (() -> Unit)? = null,
+    onOpenSmartAlarm: (() -> Unit)? = null,
+    onOpenEduSync: (() -> Unit)? = null,
+    onRefreshWidget: (() -> Unit)? = null,
+    onConfigureWidget: (() -> Unit)? = null,
+    isNavigationTop: () -> Boolean = { true },
+    aboutUpdateState: SettingsAboutUpdateState = SettingsAboutUpdateState.Idle,
+    onShowCurrentVersion: () -> Boolean = { false },
+    updateCheckFocusRequester: FocusRequester? = null,
+    updateVersionFocusRequester: FocusRequester? = null,
+    eduPendingReview: EduSyncRun? = null,
+    qqGroup: String? = null,
+    onOpenSmartAlarmFromHome: (() -> Unit)? = onOpenSmartAlarm,
 ) {
-    val settings by viewModel.settings.collectAsState()
-    val currentSemester by viewModel.currentSemester.collectAsState()
-    val activeTimetableContext by viewModel.activeTimetableContext.collectAsState()
-    val boundProvider by viewModel.boundProvider.collectAsState()
-    val lastSyncDesc by viewModel.lastSyncDescription.collectAsState()
+    val settingsState = viewModel.settings.collectAsStateWithLifecycle()
+    val settings by settingsState
+    val currentSemester by viewModel.currentSemester.collectAsStateWithLifecycle()
+    val activeTimetableContext by viewModel.activeTimetableContext.collectAsStateWithLifecycle()
+    val activeCalendar by viewModel.activeCalendar.collectAsStateWithLifecycle()
+    val teachingDayEditor by viewModel.teachingDayEditor.collectAsStateWithLifecycle()
+    val teachingDaySaving by viewModel.teachingDaySaving.collectAsStateWithLifecycle()
+    val teachingDayUndos by viewModel.teachingDayUndos.collectAsStateWithLifecycle()
+    val clearDataState by viewModel.clearDataState.collectAsStateWithLifecycle()
+    val boundProvider by viewModel.boundProvider.collectAsStateWithLifecycle()
+    val eduUnbindTarget by viewModel.eduUnbindTarget.collectAsStateWithLifecycle()
+    val lastSyncDesc by viewModel.lastSyncDescription.collectAsStateWithLifecycle()
     // WebDAV 同步状态
-    val webDavCredentials by viewModel.webDavCredentials.collectAsState()
-    val webDavRemoteInfo by viewModel.webDavRemoteInfo.collectAsState()
-    val webDavActionResult by viewModel.webDavActionResult.collectAsState()
+    val webDavCredentials by viewModel.webDavCredentials.collectAsStateWithLifecycle()
+    val webDavPreview by viewModel.webDavPreview.collectAsStateWithLifecycle()
+    val webDavActionResult by viewModel.webDavActionResult.collectAsStateWithLifecycle()
+    val webDavArchiveId by viewModel.webDavLastArchivedId.collectAsStateWithLifecycle()
+    val webDavBusy by viewModel.webDavBusy.collectAsStateWithLifecycle()
+    val webDavConnectionState by viewModel.webDavConnectionState.collectAsStateWithLifecycle()
+    val webDavConnection = when (webDavConnectionState) {
+        SettingsWebDavConnectionState.Unconfigured -> DawnSyncConnectionState.Unconfigured
+        SettingsWebDavConnectionState.Checking -> DawnSyncConnectionState.Checking
+        SettingsWebDavConnectionState.Connected -> DawnSyncConnectionState.Connected
+        SettingsWebDavConnectionState.Disconnected -> DawnSyncConnectionState.Disconnected
+    }
+    val webDavCatalog by viewModel.webDavBackupCatalog.collectAsStateWithLifecycle()
     // 本地备份弹窗状态
-    val localBackupState by viewModel.localBackupState.collectAsState()
-    val localBackupPreviewState by viewModel.localBackupPreviewState.collectAsState()
+    val localBackupState by viewModel.localBackupState.collectAsStateWithLifecycle()
+    val localBackupPreviewState by viewModel.localBackupPreviewState.collectAsStateWithLifecycle()
     // 日历导出状态
-    val calendarExportState by viewModel.calendarExportState.collectAsState()
-    
+    val calendarExportState by viewModel.calendarExportState.collectAsStateWithLifecycle()
+    val autoMuteDndCapability by viewModel.autoMuteDndCapability.collectAsStateWithLifecycle()
+    val scheduleReliabilityAvailability by viewModel.scheduleReliabilityAvailability.collectAsStateWithLifecycle()
+
     val context = LocalContext.current
     val resources = LocalResources.current
-    var maxCourseWeek by remember { mutableIntStateOf(0) }
+    val feedback = LocalDawnFeedback.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var pageStack by rememberSaveable(stateSaver = settingsStackSaver) {
+        mutableStateOf(listOf(SettingsPage.Home))
+    }
+    val currentPage by remember { derivedStateOf { pageStack.last() } }
+    val inSyncFlow = currentPage.isSyncPage && isNavigationTop()
+    LaunchedEffect(inSyncFlow, webDavCredentials) {
+        if (inSyncFlow && webDavCredentials != null) viewModel.refreshWebDavConnection()
+    }
+    var pageVisit by rememberSaveable { mutableLongStateOf(0L) }
+    val pageStates = rememberSaveableStateHolder()
+    val scope = rememberCoroutineScope()
+    val pageMotion = remember(scope) { SettingsPageMotion(scope) }
+    val reducedMotion = LocalReducedMotion.current
+    SideEffect { pageMotion.updateMotionPreference(reducedMotion) }
+    val pageScroll = remember { object : NestedScrollConnection {} }
+    var screenPresent by remember { mutableStateOf(true) }
+    var semesterDialogRequest by remember { mutableStateOf<Any?>(null) }
+    var semesterEditor by rememberSaveable(stateSaver = settingsSemesterEditorSaver) {
+        mutableStateOf<SettingsSemesterEditor?>(null)
+    }
     var dialogState by remember { mutableStateOf<SettingsDialogState>(SettingsDialogState.None) }
-    // WebDAV 底部弹窗显示状态
-    var showWebDavSheet by remember { mutableStateOf(false) }
-    // 本地备份弹窗显示状态
-    var showLocalBackupSheet by remember { mutableStateOf(false) }
-    
+    var showEduBindingSheet by remember { mutableStateOf(false) }
+    val clearDataFocus = remember { FocusRequester() }
+    val syncBindingFocus = remember { FocusRequester() }
+    val clearDataDialogVisible = dialogState == SettingsDialogState.ClearAllData ||
+        clearDataState != SettingsClearDataState.Idle
+    val returnClearDataFocus = if (clearDataDialogVisible) rememberDawnFeedbackFocusReturn(clearDataFocus) else null
+    var calendarTarget by remember { mutableStateOf<SettingsCalendarTarget?>(null) }
+    var calendarKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var calendarVisit by rememberSaveable { mutableLongStateOf(0L) }
+    var calendarSaving by remember { mutableStateOf(false) }
+    var wallpaperPickerVisit by rememberSaveable { mutableStateOf<Long?>(null) }
+    var calendarPickerVisit by rememberSaveable { mutableStateOf<Long?>(null) }
+    var backupExportVisit by rememberSaveable { mutableStateOf<Long?>(null) }
+    var backupImportVisit by rememberSaveable { mutableStateOf<Long?>(null) }
+    var teachingDayError by remember { mutableStateOf<TeachingDayChangeReceipt?>(null) }
+    val activeTeachingTarget = activeCalendar?.takeIf { it.matchesActiveScope(activeTimetableContext, currentSemester) }
+
+    fun showError(message: Int) {
+        feedback?.showToast(resources.getString(message), FeedbackKind.ERROR)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { screenPresent = false }
+    }
+
+    fun ownsVisit(page: SettingsPage, visit: Long?): Boolean =
+        screenPresent && visit != null && visit == pageVisit &&
+            currentPage == page && pageMotion.layers == null
+
+    fun navigateToPage(page: SettingsPage) {
+        val origin = currentPage
+        if (page in pageStack || pageMotion.layers != null) return
+        semesterDialogRequest = null
+        pageVisit++
+        viewModel.trackTeachingDayVisit(pageVisit.takeIf { page == SettingsPage.TeachingDayRules })
+        pageStack = pageStack + page
+        pageMotion.push(origin, page)
+    }
+
+    fun localBackupBusy(): Boolean =
+        viewModel.localBackupState.value.isProcessing || viewModel.localBackupPreviewState.value.isLoading
+
+    fun canOperateLocalBackup(): Boolean = !localBackupBusy() && !viewModel.localBackupState.value.recoveryRequired &&
+        viewModel.clearDataState.value == SettingsClearDataState.Idle
+
+    fun canLeavePage(): Boolean = screenPresent && dialogState == SettingsDialogState.None && !showEduBindingSheet && semesterEditor == null &&
+        viewModel.clearDataState.value != SettingsClearDataState.Clearing &&
+        when (currentPage) {
+            SettingsPage.SemesterCalendar -> !calendarSaving
+            SettingsPage.TeachingDayRules -> !viewModel.teachingDaySaving.value
+            SettingsPage.DataSync -> !localBackupBusy()
+            SettingsPage.WebDavSync -> !viewModel.webDavBusy.value
+            else -> true
+        }
+
+    fun commitPop() {
+        semesterDialogRequest = null
+        if (currentPage == SettingsPage.TeachingDayRules) viewModel.trackTeachingDayVisit(null)
+        pageVisit++
+        pageStack = pageStack.dropLast(1)
+    }
+
+    fun goBack() {
+        if (!isNavigationTop() || !canLeavePage()) return
+        val page = currentPage
+        val parent = pageStack.getOrNull(pageStack.lastIndex - 1)
+        if (parent == null) {
+            if (pageMotion.layers == null) onBackClick()
+        } else if (pageMotion.canPop(page)) {
+            commitPop()
+            pageMotion.pop(parent, page)
+        }
+    }
+
+    fun navigateToCalendar(page: SettingsPage, target: SettingsCalendarTarget) {
+        if (target != viewModel.activeCalendar.value ||
+            !target.matchesActiveScope(viewModel.activeTimetableContext.value, viewModel.currentSemester.value)
+        ) {
+            showError(R.string.settings_navigation_calendar_target_changed)
+            return
+        }
+        if (page == SettingsPage.SemesterCalendar) {
+            calendarTarget = target
+            calendarKey = target.restorationKey(page)
+        }
+        navigateToPage(page)
+        calendarVisit = pageVisit
+    }
+
+    val restoredCalendar = remember(calendarKey, calendarTarget, activeCalendar, activeTimetableContext, currentSemester, currentPage) {
+        val key = calendarKey
+        if (calendarTarget != null || key == null || !currentPage.editsCalendar) null
+        else activeCalendar?.takeIf { target ->
+            target.matchesActiveScope(activeTimetableContext, currentSemester) && target.restorationKey(currentPage) == key
+        }
+    }
+    LaunchedEffect(restoredCalendar, currentPage, pageMotion.layers) {
+        if (restoredCalendar != null && calendarTarget == null) {
+            calendarTarget = restoredCalendar
+        } else if (!currentPage.editsCalendar && pageMotion.layers == null) {
+            calendarTarget = null
+            calendarKey = null
+        }
+    }
+
+    suspend fun persistCalendarEditor(ownsPage: () -> Boolean, save: suspend () -> Result<Unit>): Result<Unit> {
+        if (!ownsPage() || calendarSaving || viewModel.teachingDaySaving.value) return Result.failure(IllegalStateException())
+        calendarSaving = true
+        return try {
+            save()
+        } finally {
+            calendarSaving = false
+        }
+    }
+
+    fun teachingReceiptMatches(receipt: TeachingDayChangeReceipt): Boolean =
+        ownsVisit(SettingsPage.TeachingDayRules, receipt.visit) &&
+            viewModel.activeCalendar.value?.sameScope(receipt.target) == true &&
+            viewModel.activeTimetableContext.value?.let {
+                it.profile.id == receipt.target.profileId && it.profile.uuid == receipt.target.profileUuid &&
+                    it.semester?.id == receipt.target.semester.id
+            } == true
+
+    LaunchedEffect(currentPage, pageVisit) {
+        viewModel.trackTeachingDayVisit(pageVisit.takeIf { currentPage == SettingsPage.TeachingDayRules })
+    }
+
+    val targetForUndo = activeTeachingTarget
+    if (feedback != null && targetForUndo != null && currentPage == SettingsPage.TeachingDayRules && pageMotion.layers == null) {
+        for (undo in teachingDayUndos) key(undo.token) {
+            val remaining = undo.remainingForVisit(pageVisit, targetForUndo, ZoneId.systemDefault(), SystemClock.elapsedRealtime())
+            if (remaining > 0L) {
+                LaunchedEffect(feedback, lifecycle, resources, undo) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        val duration = undo.remainingMillis(SystemClock.elapsedRealtime())
+                        if (duration == 0L) return@repeatOnLifecycle
+                        val handle = feedback.showToast(
+                            resources.getString(R.string.profile_v2_rules_removed),
+                            kind = FeedbackKind.SUCCESS,
+                            actionLabel = resources.getString(R.string.profile_v2_rules_undo),
+                            onAction = {
+                                if (ownsVisit(SettingsPage.TeachingDayRules, undo.visit)) {
+                                    viewModel.restoreTeachingDay(undo)
+                                }
+                            },
+                            durationMs = duration,
+                            actionKey = undo.token,
+                        )
+                        try {
+                            handle.awaitDismissed()
+                        } finally {
+                            handle.dismiss()
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(viewModel, feedback, resources) {
+        viewModel.teachingDayReceipts.collect { receipt ->
+            if (!teachingReceiptMatches(receipt)) return@collect
+            teachingDayError = receipt.takeIf { it.error != null }
+            if (receipt.error == null) {
+                feedback?.showToast(resources.getString(R.string.profile_v2_rules_restored), FeedbackKind.SUCCESS)
+            }
+        }
+    }
+    LaunchedEffect(clearDataState, feedback) {
+        when (clearDataState) {
+            SettingsClearDataState.Succeeded, SettingsClearDataState.Failed -> {
+                val success = clearDataState == SettingsClearDataState.Succeeded
+                if (currentPage == SettingsPage.DataSync && isNavigationTop()) returnClearDataFocus?.invoke()
+                if (dialogState == SettingsDialogState.ClearAllData) dialogState = SettingsDialogState.None
+                feedback?.showToast(
+                    resources.getString(if (success) R.string.sheets_v2_cleared else R.string.sheets_v2_clear_failed),
+                    if (success) FeedbackKind.SUCCESS else FeedbackKind.ERROR,
+                )
+                viewModel.consumeClearDataResult(clearDataState)
+            }
+            else -> Unit
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshAutoMuteDndAvailability()
+        viewModel.refreshScheduleReliabilityAvailability()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        // 外层导航也可能保留设置页做退场动画，只有本次可见请求可以打开学期弹窗。
+        semesterDialogRequest = null
+    }
+
     val calendarExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/calendar")
     ) { uri: Uri? ->
-        uri?.let {
-            viewModel.exportIcs(it.toString())
+        val visit = calendarPickerVisit
+        calendarPickerVisit = null
+        if (uri != null && ownsVisit(SettingsPage.DataSync, visit)) {
+            viewModel.exportIcs(uri.toString())
         }
     }
-    
+
     // 监听日历导出结果
     LaunchedEffect(calendarExportState) {
         if (calendarExportState.success != null) {
-            Toast.makeText(context, calendarExportState.message, Toast.LENGTH_SHORT).show()
+            feedback?.showToast(calendarExportState.message,
+                if (calendarExportState.success == true) FeedbackKind.SUCCESS else FeedbackKind.ERROR)
             viewModel.resetCalendarExportState()
         }
     }
 
-    LaunchedEffect(viewModel, resources) {
+    LaunchedEffect(viewModel, resources, feedback) {
         viewModel.credentialBindingEvents.collect { event ->
             val message = when (event) {
                 CredentialBindingUiEvent.Saved -> R.string.sync_credentials_saved
@@ -158,23 +451,51 @@ fun SettingsScreen(
                 CredentialBindingUiEvent.Rejected -> R.string.sync_credentials_rejected
                 CredentialBindingUiEvent.Inconsistent -> R.string.sync_credentials_inconsistent
             }
-            Toast.makeText(context, resources.getString(message), Toast.LENGTH_LONG).show()
+            val kind = when (event) {
+                CredentialBindingUiEvent.Saved, CredentialBindingUiEvent.Cleared -> FeedbackKind.SUCCESS
+                CredentialBindingUiEvent.Rejected, CredentialBindingUiEvent.Inconsistent -> FeedbackKind.ERROR
+            }
+            feedback?.showToast(resources.getString(message), kind)
+        }
+    }
+
+    LaunchedEffect(viewModel, resources, feedback) {
+        viewModel.uiEvents.collect {
+            showError(R.string.settings_operation_failed)
+        }
+    }
+
+    // 每次 WebDAV 操作都可以提示，相同结果仍保留独立的交付。
+    var verifiedWebDavUploadTime by remember(webDavCredentials) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(viewModel, feedback, webDavCredentials) {
+        viewModel.webDavMessages.collect { event ->
+            val result = event.result
+            if (event.uploadCompleted && result.success && result === viewModel.webDavActionResult.value) {
+                verifiedWebDavUploadTime = result.remoteLastModified
+            }
+            feedback?.showToast(
+                result.message,
+                if (result.success) FeedbackKind.SUCCESS else FeedbackKind.ERROR,
+                placement = if (event.uploadCompleted && result.success) DawnToastPlacement.Bottom else DawnToastPlacement.Top,
+            )
         }
     }
 
     val wallpaperLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        uri?.let {
+        val visit = wallpaperPickerVisit
+        wallpaperPickerVisit = null
+        if (uri != null && ownsVisit(SettingsPage.Appearance, visit)) {
             try {
                 context.contentResolver.takePersistableUriPermission(
-                    it,
+                    uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             } catch (e: Exception) {
                 e.printStackTrace()
             }
-            viewModel.setWallpaperUri(it.toString())
+            viewModel.setWallpaperUri(uri.toString())
         }
     }
 
@@ -182,7 +503,9 @@ fun SettingsScreen(
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
-        if (uri != null) {
+        val visit = backupExportVisit
+        backupExportVisit = null
+        if (uri != null && ownsVisit(SettingsPage.DataSync, visit) && canOperateLocalBackup()) {
             viewModel.exportLocalBackup(uri.toString())
         }
     }
@@ -191,7 +514,9 @@ fun SettingsScreen(
     val importBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null) {
+        val visit = backupImportVisit
+        backupImportVisit = null
+        if (uri != null && ownsVisit(SettingsPage.DataSync, visit) && canOperateLocalBackup()) {
             try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -203,1817 +528,583 @@ fun SettingsScreen(
         }
     }
 
-    // Notification Permission Handling
-    var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val notificationPermissionDeniedMessage = stringResource(R.string.notification_permission_denied)
-    
+    fun exportBackup() {
+        if (!canOperateLocalBackup() || backupExportVisit != null || backupImportVisit != null) return
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
+        backupExportVisit = pageVisit
+        try {
+            exportBackupLauncher.launch("DawnCourse_Backup_$timestamp.json")
+        } catch (_: Exception) {
+            backupExportVisit = null
+            showError(R.string.settings_file_picker_failed)
+        }
+    }
+
+    fun importBackup() {
+        if (!canOperateLocalBackup() || backupExportVisit != null || backupImportVisit != null) return
+        backupImportVisit = pageVisit
+        try {
+            importBackupLauncher.launch(arrayOf("application/json"))
+        } catch (_: Exception) {
+            backupImportVisit = null
+            showError(R.string.settings_file_picker_failed)
+        }
+    }
+
+    // 授权返回只处理发起请求的访问；同一访问可跨 Activity 重建恢复。
+    var pendingNotificationAction by rememberSaveable { mutableStateOf<NotificationPermissionAction?>(null) }
+    var pendingNotificationVisit by rememberSaveable { mutableStateOf<Long?>(null) }
+    var blockedNotificationAction by rememberSaveable(pageVisit) { mutableStateOf<NotificationPermissionAction?>(null) }
+    var dismissedNotificationIssue by rememberSaveable(pageVisit) { mutableStateOf<CourseStatusNotificationAvailability?>(null) }
+    var notificationAvailability by remember(pageVisit) { mutableStateOf<CourseStatusNotificationAvailability?>(null) }
+    val notificationIssue = notificationAvailability?.settingsBlockingReason(
+        blockedNotificationAction, settings.enableClassReminder, settings.enablePersistentNotification,
+    )?.takeUnless { it == dismissedNotificationIssue }
+
+    fun updateNotificationAvailability(availability: CourseStatusNotificationAvailability) {
+        if (notificationAvailability != null && notificationAvailability != availability) dismissedNotificationIssue = null
+        notificationAvailability = availability
+        blockedNotificationAction = blockedNotificationAction?.takeIf { availability.blockingReasonFor(it) != null }
+    }
+
+    LaunchedEffect(currentPage, pageVisit, context) {
+        if (currentPage == SettingsPage.Notification) {
+            updateNotificationAvailability(CourseStatusNotificationAvailabilityHelper.resolve(context))
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (currentPage == SettingsPage.Notification) {
+            updateNotificationAvailability(CourseStatusNotificationAvailabilityHelper.resolve(context))
+        }
+    }
+
+    fun applyNotificationPermission(action: NotificationPermissionAction) {
+        val availability = CourseStatusNotificationAvailabilityHelper.resolve(context)
+        val issue = availability.blockingReasonFor(action)
+        updateNotificationAvailability(availability)
+        blockedNotificationAction = action.takeIf { issue != null }
+        when (action) {
+            NotificationPermissionAction.ClassReminder -> if (issue == null) viewModel.setEnableClassReminder(true)
+            NotificationPermissionAction.CourseStatus -> viewModel.setEnablePersistentNotification(issue == null)
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean ->
-        if (isGranted) {
-            pendingNotificationAction?.invoke()
-        } else {
-            Toast.makeText(
-                context,
-                notificationPermissionDeniedMessage,
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+        val action = pendingNotificationAction
+        val visit = pendingNotificationVisit
         pendingNotificationAction = null
-    }
-
-    fun checkAndRequestNotificationPermission(onGranted: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (androidx.core.content.ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                onGranted()
-            } else {
-                pendingNotificationAction = onGranted
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        } else {
-            onGranted()
-        }
-    }
-    val openSemesterDialog = {
-        if (currentSemester == null) {
-            Toast.makeText(context, "请先导入或创建学期", Toast.LENGTH_SHORT).show()
-        } else {
-            viewModel.getMaxCourseWeek { max ->
-                maxCourseWeek = max
-                dialogState = SettingsDialogState.Semester
+        pendingNotificationVisit = null
+        if (action != null && ownsVisit(SettingsPage.Notification, visit)) {
+            if (isGranted) applyNotificationPermission(action)
+            else {
+                updateNotificationAvailability(CourseStatusNotificationAvailability.APP_NOTIFICATIONS_DISABLED)
+                blockedNotificationAction = action
             }
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("设置") },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            )
-        }
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+    fun checkAndRequestNotificationPermission(action: NotificationPermissionAction) {
+        dismissedNotificationIssue = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
-            TimetableSection(
-                settings = settings,
-                currentSemester = currentSemester,
-                activeTimetableContext = activeTimetableContext,
-                viewModel = viewModel,
-                onOpenProfileManager = onOpenProfileManager,
-                onOpenSemester = openSemesterDialog,
-                onOpenSectionTime = { dialogState = SettingsDialogState.SectionTime },
-                onOpenBatchUpdate = { dialogState = SettingsDialogState.BatchUpdateDuration }
-            )
-            AppearanceSection(
-                settings = settings,
-                viewModel = viewModel,
-                onPickWallpaper = {
-                    try {
-                        wallpaperLauncher.launch(arrayOf("image/*"))
-                    } catch (e: Exception) {
-                        Toast.makeText(context, "无法打开图片选择器", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            )
-            LayoutSection(settings = settings, viewModel = viewModel)
-            GridLineSection(settings = settings, viewModel = viewModel)
-            NotificationSection(
-                settings = settings,
-                context = context,
-                viewModel = viewModel,
-                onRequestNotificationPermission = { onGranted ->
-                    checkAndRequestNotificationPermission(onGranted)
-                },
-                onRequestAutoMutePermission = { dialogState = SettingsDialogState.Permission }
-            )
-            DataSyncSection(
-                boundProvider = boundProvider,
-                lastSyncDesc = lastSyncDesc,
-                onShowDialog = { dialogState = it },
-                onOpenWebDav = {
-                    showWebDavSheet = true
-                    viewModel.refreshWebDavRemoteInfo()
-                },
-                onOpenLocalBackup = {
-                    showLocalBackupSheet = true
-                    // 每次打开重置提示与进度，避免旧状态残留
-                    viewModel.resetLocalBackupState()
-                },
-                onExportCalendar = {
-                    val semester = currentSemester
-                    if (semester == null) {
-                        Toast.makeText(context, "当前未选择学期，无法导出日历", Toast.LENGTH_SHORT).show()
-                    } else {
-                        try {
-                            val fileName = "DawnCourse_${semester.name}.ics"
-                            calendarExportLauncher.launch(fileName)
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            )
-
-            AboutSection(
-                context = context,
-                onCheckUpdate = onCheckUpdate
-            )
-
-            val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            val versionName = remember { packageInfo.versionName ?: "" } // compileSdk 37 起 versionName 为可空
-
-            AboutBrandFooter(
-                versionName = versionName,
-                onRepoClick = {
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/HF-CYGG/Dawn-Course"))
-                        context.startActivity(intent)
-                    } catch (e: Exception) {
-                        Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onLicenseClick = {
-                     try {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/HF-CYGG/Dawn-Course/blob/main/LICENSE"))
-                        context.startActivity(intent)
-                     } catch (e: Exception) {
-                        Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            )
+            if (pendingNotificationAction != null) return
+            pendingNotificationAction = action
+            pendingNotificationVisit = pageVisit
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            applyNotificationPermission(action)
         }
     }
-    SettingsDialogManager(
-        dialogState = dialogState,
-        settings = settings,
-        currentSemester = currentSemester,
-        viewModel = viewModel,
-        maxCourseWeek = maxCourseWeek,
-        context = context,
-        onDismiss = { dialogState = SettingsDialogState.None },
-        onChangeDialog = { dialogState = it }
-    )
 
-    if (showWebDavSheet) {
-        WebDavSyncSheet(
-            settings = settings,
-            credentials = webDavCredentials,
-            remoteInfo = webDavRemoteInfo,
-            actionResult = webDavActionResult,
-            context = context,
-            onDismiss = { showWebDavSheet = false },
-            onSave = { serverUrl, username, password ->
-                viewModel.saveWebDavCredentials(serverUrl, username, password)
-            },
-            onClear = { viewModel.clearWebDavCredentials() },
-            onToggleAutoSync = { viewModel.setEnableWebDavAutoSync(it) },
-            onSetAutoSyncMode = { viewModel.setWebDavAutoSyncMode(it) },
-            onSetAutoSyncFixedAt = { viewModel.setWebDavAutoSyncFixedAt(it) },
-            onSetAutoSyncIntervalValue = { viewModel.setWebDavAutoSyncIntervalValue(it) },
-            onSetAutoSyncIntervalUnit = { viewModel.setWebDavAutoSyncIntervalUnit(it) },
-            onRefreshRemote = { viewModel.refreshWebDavRemoteInfo() },
-            onUpload = { force -> viewModel.uploadWebDavBackup(force) },
-            onDownload = { viewModel.downloadWebDavBackup() }
-        )
-    }
-
-    if (showLocalBackupSheet) {
-        LocalBackupSheet(
-            state = localBackupState,
-            previewState = localBackupPreviewState,
-            onDismiss = {
-                showLocalBackupSheet = false
-                viewModel.resetLocalBackupState()
-            },
-            onExport = {
-                // 生成默认文件名，便于用户区分备份时间
-                val fileName = "DawnCourse_Backup_${
-                    SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
-                }.json"
-                exportBackupLauncher.launch(fileName)
-            },
-            onImport = {
-                importBackupLauncher.launch(arrayOf("application/json"))
-            },
-            onConfirmImport = {
-                viewModel.confirmImportFromPreview()
-            }
-        )
-    }
-}
-
-private sealed class SettingsDialogState {
-    data object None : SettingsDialogState()
-    data object Semester : SettingsDialogState()
-    data object SectionTime : SettingsDialogState()
-    data object BatchUpdateDuration : SettingsDialogState()
-    data object SyncProvider : SettingsDialogState()
-    data object BindZf : SettingsDialogState()
-    data object ClearAllData : SettingsDialogState()
-    data object Permission : SettingsDialogState()
-    data class UnbindConfirm(val provider: SyncProviderType) : SettingsDialogState()
-}
-
-@Composable
-private fun TimetableSection(
-    settings: AppSettings,
-    currentSemester: Semester?,
-    activeTimetableContext: ActiveTimetableContext?,
-    viewModel: SettingsViewModel,
-    onOpenProfileManager: () -> Unit,
-    onOpenSemester: () -> Unit,
-    onOpenSectionTime: () -> Unit,
-    onOpenBatchUpdate: () -> Unit
-) {
-    PreferenceCategory(title = "课表管理") {
-        SettingRow(
-            title = stringResource(R.string.profile_management_current_profile),
-            description = activeTimetableContext?.let { context ->
-                stringResource(
-                    R.string.profile_management_current_description,
-                    context.profile.name,
-                    context.semester?.name ?: stringResource(R.string.profile_management_no_semester),
-                )
-            } ?: stringResource(R.string.profile_management_loading),
-            icon = { Icon(Icons.AutoMirrored.Filled.ListAlt, contentDescription = null) },
-            onClick = onOpenProfileManager,
-            showArrow = true,
-            showDivider = true,
-        )
-        SettingRow(
-            title = "当前学期",
-            description = currentSemester?.let { "${it.name} · ${it.weekCount} 周" }
-                ?: "未选择学期，请先导入或创建",
-            icon = { Icon(Icons.Default.DateRange, null) },
-            onClick = onOpenSemester.takeIf { currentSemester != null },
-            showArrow = currentSemester != null,
-            showDivider = true
-        )
-        SliderSetting(
-            title = "每天总节数",
-            value = settings.maxDailySections.toFloat(),
-            onValueChange = { viewModel.setMaxDailySections(it.toInt()) },
-            valueRange = 8f..16f,
-            steps = 7,
-            valueText = "${settings.maxDailySections} 节",
-            showDivider = true
-        )
-        SliderSetting(
-            title = "默认课程时长",
-            value = settings.defaultCourseDuration.toFloat(),
-            onValueChange = { viewModel.setDefaultCourseDuration(it.toInt()) },
-            valueRange = 1f..4f,
-            steps = 2,
-            valueText = "${settings.defaultCourseDuration} 节",
-            showDivider = true
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(end = 16.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.End
-        ) {
-            TextButton(onClick = onOpenBatchUpdate) {
-                Text("应用到所有课程")
-            }
-        }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        SettingRow(
-            title = "节次时间设置",
-            description = "点击配置具体上下课时间",
-            icon = { Icon(Icons.Default.AccessTime, null) },
-            onClick = onOpenSectionTime,
-            showArrow = true
-        )
-    }
-}
-
-@Composable
-private fun AdvancedCourseCardPreview(settings: AppSettings) {
-    Text(
-        "视觉效果预览",
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
-    )
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(180.dp)
-            .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(24.dp),
-        elevation = CardDefaults.cardElevation(4.dp)
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // 1. 底层：模拟用户壁纸
-            if (settings.wallpaperUri != null) {
-                AsyncImage(
-                    model = settings.wallpaperUri,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(settings.backgroundBlur.dp)
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                )
-            }
-
-            // 2. 中层：遮罩、亮度
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 1f - settings.backgroundBrightness))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = settings.transparency))
-            )
-
-            // 3. 上层：真实的课程卡片
-            Box(modifier = Modifier.align(Alignment.Center)) {
-                Surface(
-                    modifier = Modifier
-                        .size(width = 110.dp, height = 130.dp)
-                        .border(
-                            BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                            RoundedCornerShape(settings.cardCornerRadius.dp)
-                        ),
-                    shape = RoundedCornerShape(settings.cardCornerRadius.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.cardAlpha)
+    fun openSemesterDialog(ownsPage: () -> Boolean) {
+        if (!ownsPage() || lifecycle.currentState != Lifecycle.State.RESUMED) return
+        val semester = currentSemester
+        if (semester == null) return
+        val active = viewModel.activeTimetableContext.value
+        if (active == null || active.semester != semester || viewModel.currentSemester.value != semester) return
+        val request = Any()
+        semesterDialogRequest = request
+        viewModel.getMaxCourseWeek(semester) { result ->
+            if (semesterDialogRequest !== request) return@getMaxCourseWeek
+            semesterDialogRequest = null
+            result.getOrNull()?.let { maxWeek ->
+                val editor = SettingsSemesterEditor(semester, active.profile.uuid, maxWeek)
+                if (ownsPage() && lifecycle.currentState == Lifecycle.State.RESUMED &&
+                    editor.matches(viewModel.activeTimetableContext.value, viewModel.currentSemester.value)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        if (settings.showCourseIcons) {
-                            Icon(Icons.Default.Book, null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.height(8.dp))
-                        }
-                        Text("示例课程", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Text("@图书馆", fontSize = 10.sp, modifier = Modifier.alpha(0.8f))
-                    }
+                    semesterEditor = editor
                 }
             }
         }
     }
-}
 
-@Composable
-private fun AppearanceSection(
-    settings: AppSettings,
-    viewModel: SettingsViewModel,
-    onPickWallpaper: () -> Unit
-) {
-    var showAppearanceAdvanced by remember { mutableStateOf(false) }
-    val advancedArrowRotation by animateFloatAsState(
-        targetValue = if (showAppearanceAdvanced) 180f else 0f,
-        label = "advancedAppearanceArrow"
+    fun openExternal(intent: Intent, failureMessage: Int) {
+        runCatching { context.startActivity(intent) }
+            .onFailure { showError(failureMessage) }
+    }
+
+    fun openRepository() = openExternal(
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/HF-CYGG/Dawn-Course")),
+        R.string.settings_open_link_failed,
     )
-    PreferenceCategory(title = "外观与视觉") {
-        AdvancedCourseCardPreview(settings = settings)
-        Spacer(modifier = Modifier.height(16.dp))
-        SettingRow(
-            title = "主题模式",
-            icon = { Icon(Icons.Default.BrightnessMedium, null) }
-        ) {
-            Row(modifier = Modifier.padding(start = 56.dp, bottom = 8.dp)) {
-                AppThemeMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = settings.themeMode == mode,
-                        onClick = { viewModel.setThemeMode(mode) },
-                        label = {
-                            Text(
-                                when (mode) {
-                                    AppThemeMode.SYSTEM -> "跟随系统"
-                                    AppThemeMode.LIGHT -> "浅色"
-                                    AppThemeMode.DARK -> "深色"
-                                }
-                            )
-                        },
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                }
-            }
-        }
-        HorizontalDivider(modifier = Modifier.padding(start = 56.dp, end = 16.dp))
-        SwitchSetting(
-            title = "动态取色 (Material You)",
-            description = "根据壁纸自动生成主题色",
-            icon = { Icon(Icons.Default.Palette, null) },
-            checked = settings.dynamicColor,
-            onCheckedChange = { viewModel.setDynamicColor(it) },
-            showDivider = true
-        )
-        SettingRow(
-            title = "自定义壁纸",
-            description = if (settings.wallpaperUri != null) "已设置自定义壁纸" else "未设置",
-            icon = { Icon(Icons.Default.Wallpaper, null) },
-            action = {
-                Row {
-                    if (settings.wallpaperUri != null) {
-                        TextButton(onClick = { viewModel.setWallpaperUri(null) }) { Text("清除") }
-                    }
-                    Button(onClick = onPickWallpaper) {
-                        Text("选择")
-                    }
-                }
-            },
-            showDivider = true
-        )
-        if (settings.wallpaperUri != null) {
-            Row(modifier = Modifier.padding(start = 56.dp, bottom = 8.dp)) {
-                WallpaperMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = settings.wallpaperMode == mode,
-                        onClick = { viewModel.setWallpaperMode(mode) },
-                        label = {
-                            Text(
-                                when (mode) {
-                                    WallpaperMode.CROP -> "裁剪适应"
-                                    WallpaperMode.FILL -> "拉伸填充"
-                                }
-                            )
-                        },
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                }
-            }
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-        ) {
-            SettingRow(
-                title = "背景与卡片细节",
-                description = if (showAppearanceAdvanced) "点击收起" else "点击展开",
-                icon = { Icon(Icons.Default.Tune, null) },
-                action = {
-                    Icon(
-                        imageVector = Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.rotate(advancedArrowRotation)
-                    )
-                },
-                onClick = { showAppearanceAdvanced = !showAppearanceAdvanced },
-                showDivider = !showAppearanceAdvanced
-            )
-            if (showAppearanceAdvanced) {
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SmoothSliderSetting(
-                    title = "背景遮罩浓度",
-                    value = settings.transparency,
-                    onValueChangeFinished = { viewModel.setTransparency(it) },
-                    valueRange = 0f..1f,
-                    valueText = { "${(it * 100).toInt()}%" },
-                    description = "调节背景图上覆盖颜色的浓度",
-                    showDivider = true
-                )
-                SmoothSliderSetting(
-                    title = "背景模糊程度",
-                    value = settings.backgroundBlur,
-                    onValueChangeFinished = { viewModel.setBackgroundBlur(it) },
-                    valueRange = 0f..100f,
-                    valueText = { "${it.toInt()} dp" },
-                    description = "调节背景图的模糊程度",
-                    showDivider = true
-                )
-                SmoothSliderSetting(
-                    title = "背景亮度",
-                    value = settings.backgroundBrightness,
-                    onValueChangeFinished = { viewModel.setBackgroundBrightness(it) },
-                    valueRange = 0f..1f,
-                    valueText = { "${(it * 100).toInt()}%" },
-                    description = "调节背景图的亮度",
-                    showDivider = true
-                )
-                SliderSetting(
-                    title = "课程卡片高度",
-                    value = settings.courseItemHeightDp.toFloat(),
-                    onValueChange = { viewModel.setCourseItemHeight(it.toInt()) },
-                    valueRange = 40f..100f,
-                    steps = 12,
-                    valueText = "${settings.courseItemHeightDp} dp",
-                    showDivider = true
-                )
-                SliderSetting(
-                    title = "课程卡片圆角",
-                    value = settings.cardCornerRadius.toFloat(),
-                    onValueChange = { viewModel.setCardCornerRadius(it.toInt()) },
-                    valueRange = 0f..24f,
-                    steps = 24,
-                    valueText = "${settings.cardCornerRadius} dp",
-                    showDivider = true
-                )
-                SmoothSliderSetting(
-                    title = "课程卡片透明度",
-                    value = settings.cardAlpha,
-                    onValueChangeFinished = { viewModel.setCardAlpha(it) },
-                    valueRange = 0.1f..1f,
-                    valueText = { "${(it * 100).toInt()}%" },
-                    description = "调节课程卡片的不透明度",
-                    showDivider = true
-                )
-            }
-        }
-        SwitchSetting(
-            title = "显示课程图标",
-            description = "在课程卡片上显示课程图标",
-            icon = { Icon(Icons.Default.Image, null) },
-            checked = settings.showCourseIcons,
-            onCheckedChange = { viewModel.setShowCourseIcons(it) }
-        )
-    }
-}
 
-@Composable
-private fun LayoutSection(
-    settings: AppSettings,
-    viewModel: SettingsViewModel
-) {
-    PreferenceCategory(title = "显示与布局") {
-        SwitchSetting(
-            title = "显示周末",
-            description = "隐藏周六周日，增加平日课程卡片宽度",
-            icon = { Icon(Icons.Default.ViewWeek, null) },
-            checked = settings.showWeekend,
-            onCheckedChange = { viewModel.setShowWeekend(it) },
-            showDivider = true
-        )
-        SwitchSetting(
-            title = "显示侧边栏时间",
-            icon = { Icon(Icons.Default.Schedule, null) },
-            checked = settings.showSidebarTime,
-            onCheckedChange = { viewModel.setShowSidebarTime(it) },
-            showDivider = true
-        )
-        SwitchSetting(
-            title = "显示侧边栏节数",
-            icon = { Icon(Icons.Default.FormatListNumbered, null) },
-            checked = settings.showSidebarIndex,
-            onCheckedChange = { viewModel.setShowSidebarIndex(it) },
-            showDivider = true
-        )
-        SwitchSetting(
-            title = "显示日期",
-            description = "在星期下方显示具体日期 (如 9.1)",
-            icon = { Icon(Icons.Default.CalendarToday, null) },
-            checked = settings.showDateInHeader,
-            onCheckedChange = { viewModel.setShowDateInHeader(it) },
-            showDivider = true
-        )
-        SwitchSetting(
-            title = "隐藏非本周课程",
-            description = "仅显示当前周有课的课程",
-            icon = { Icon(Icons.Default.VisibilityOff, null) },
-            checked = settings.hideNonThisWeek,
-            onCheckedChange = { viewModel.setHideNonThisWeek(it) }
-        )
-    }
-}
+    fun openLicense() = openExternal(
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/HF-CYGG/Dawn-Course/blob/main/LICENSE")),
+        R.string.settings_open_link_failed,
+    )
 
-@Composable
-private fun GridLineStylePreview(
-    type: DividerType,
-    width: Float,
-    alpha: Float,
-    colorHex: String
-) {
-    val lineColor = try {
-        Color(android.graphics.Color.parseColor(colorHex)).copy(alpha = alpha)
-    } catch (e: Exception) {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
+    fun setClassReminder(enabled: Boolean) {
+        if (enabled) checkAndRequestNotificationPermission(NotificationPermissionAction.ClassReminder)
+        else {
+            if (blockedNotificationAction == NotificationPermissionAction.ClassReminder) blockedNotificationAction = null
+            viewModel.setEnableClassReminder(false)
+        }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(80.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .background(
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                RoundedCornerShape(12.dp)
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-            val pathEffect = when (type) {
-                DividerType.DASHED -> PathEffect.dashPathEffect(floatArrayOf(15f, 10f), 0f)
-                DividerType.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(2f, 8f), 0f)
-                else -> null
-            }
-            
-            val canvasWidth = size.width
-            val canvasHeight = size.height
-            val strokeWidthPx = width.dp.toPx()
-
-            // 绘制横线
-            drawLine(
-                color = lineColor,
-                start = Offset(0f, canvasHeight / 2),
-                end = Offset(canvasWidth, canvasHeight / 2),
-                strokeWidth = strokeWidthPx,
-                pathEffect = pathEffect
-            )
-            // 绘制竖线
-            drawLine(
-                color = lineColor,
-                start = Offset(canvasWidth / 2, 0f),
-                end = Offset(canvasWidth / 2, canvasHeight),
-                strokeWidth = strokeWidthPx,
-                pathEffect = pathEffect
-            )
+    fun setCourseStatusNotification(enabled: Boolean) {
+        if (enabled) checkAndRequestNotificationPermission(NotificationPermissionAction.CourseStatus)
+        else {
+            if (blockedNotificationAction == NotificationPermissionAction.CourseStatus) blockedNotificationAction = null
+            viewModel.setEnablePersistentNotification(false)
         }
-        Text(
-            "预览",
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(4.dp)
-                .alpha(0.5f),
-            style = MaterialTheme.typography.labelSmall
-        )
     }
-}
 
-@Composable
-private fun GridLineSection(
-    settings: AppSettings,
-    viewModel: SettingsViewModel
-) {
-    PreferenceCategory(title = "网格线设置") {
-        GridLineStylePreview(
-            type = settings.dividerType,
-            width = settings.dividerWidthDp,
-            alpha = settings.dividerAlpha,
-            colorHex = settings.dividerColor
-        )
-        SettingRow(title = "线样式") {
-            Row(modifier = Modifier.padding(top = 8.dp, start = 16.dp, end = 16.dp)) {
-                DividerType.entries.forEach { type ->
-                    val selected = settings.dividerType == type
-                    FilterChip(
-                        selected = selected,
-                        onClick = { viewModel.setDividerType(type) },
-                        label = {
-                            Text(
-                                when (type) {
-                                    DividerType.SOLID -> "实线"
-                                    DividerType.DASHED -> "虚线"
-                                    DividerType.DOTTED -> "点线"
-                                }
-                            )
-                        },
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                }
-            }
-        }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-        SliderSetting(
-            title = "线宽",
-            value = settings.dividerWidthDp,
-            onValueChange = { viewModel.setDividerWidth(it) },
-            valueRange = 0.5f..5f,
-            steps = 9,
-            valueText = "${String.format("%.1f", settings.dividerWidthDp)} dp",
-            showDivider = true
-        )
-        SliderSetting(
-            title = "不透明度",
-            value = settings.dividerAlpha,
-            onValueChange = { viewModel.setDividerAlpha(it) },
-            valueRange = 0f..1f,
-            steps = 10,
-            valueText = "${(settings.dividerAlpha * 100).toInt()}%",
-            showDivider = true
-        )
-        var showColorPicker by remember { mutableStateOf(false) }
-        val currentColor = try {
-            Color(android.graphics.Color.parseColor(settings.dividerColor))
+    fun pickWallpaper() {
+        if (wallpaperPickerVisit != null) return
+        wallpaperPickerVisit = pageVisit
+        try {
+            wallpaperLauncher.launch(arrayOf("image/*"))
         } catch (e: Exception) {
-            MaterialTheme.colorScheme.outlineVariant
-        }
-        SettingRow(
-            title = "网格线颜色",
-            showDivider = false,
-            action = {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(currentColor)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
-                )
-            },
-            onClick = { showColorPicker = true }
-        )
-        if (showColorPicker) {
-            ColorPickerDialog(
-                initialColor = currentColor,
-                onDismiss = { showColorPicker = false },
-                onConfirm = { color ->
-                    val hexColor = String.format("#%08X", color.toArgb())
-                    viewModel.setDividerColor(hexColor)
-                    showColorPicker = false
-                }
-            )
+            wallpaperPickerVisit = null
+            showError(R.string.settings_wallpaper_picker_failed)
         }
     }
-}
 
-@Composable
-private fun NotificationSection(
-    settings: AppSettings,
-    context: Context,
-    viewModel: SettingsViewModel,
-    onRequestNotificationPermission: ((() -> Unit) -> Unit),
-    onRequestAutoMutePermission: () -> Unit
-) {
-    PreferenceCategory(title = "通知与提醒") {
-        SwitchSetting(
-            title = "上课提醒",
-            description = "上课前 ${settings.reminderMinutes} 分钟发送通知",
-            icon = { Icon(Icons.Default.Notifications, null) },
-            checked = settings.enableClassReminder,
-            onCheckedChange = {
-                if (it) {
-                    onRequestNotificationPermission { viewModel.setEnableClassReminder(true) }
-                } else {
-                    viewModel.setEnableClassReminder(false)
-                }
-            },
-            showDivider = settings.enableClassReminder
-        )
-        if (settings.enableClassReminder) {
-            SliderSetting(
-                title = "提前提醒时间",
-                value = settings.reminderMinutes.toFloat(),
-                onValueChange = { viewModel.setReminderMinutes(it.toInt()) },
-                valueRange = 5f..60f,
-                steps = 11,
-                valueText = "${settings.reminderMinutes} 分钟",
-                showDivider = true
-            )
-        }
-        SwitchSetting(
-            title = stringResource(R.string.course_status_notification_title),
-            description = stringResource(R.string.course_status_notification_description),
-            icon = { Icon(Icons.Default.ViewAgenda, null) },
-            checked = settings.enablePersistentNotification,
-            onCheckedChange = { enabled ->
-                if (enabled) {
-                    onRequestNotificationPermission {
-                        val availability = CourseStatusNotificationAvailabilityHelper.resolve(context)
-                        when (availability) {
-                            CourseStatusNotificationAvailability.AVAILABLE -> {
-                                viewModel.setEnablePersistentNotification(true)
-                            }
-                            CourseStatusNotificationAvailability.APP_NOTIFICATIONS_DISABLED -> {
-                                viewModel.setEnablePersistentNotification(false)
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.course_status_app_notifications_disabled),
-                                    Toast.LENGTH_LONG
-                                ).show()
-                                CourseStatusNotificationAvailabilityHelper.openSettings(
-                                    context,
-                                    availability
-                                )
-                            }
-                            CourseStatusNotificationAvailability.CHANNEL_DISABLED -> {
-                                viewModel.setEnablePersistentNotification(false)
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.course_status_channel_disabled),
-                                    Toast.LENGTH_LONG
-                                ).show()
-                                CourseStatusNotificationAvailabilityHelper.openSettings(
-                                    context,
-                                    availability
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    viewModel.setEnablePersistentNotification(false)
-                }
-            },
-            showDivider = true
-        )
-        SwitchSetting(
-            title = "自动静音",
-            description = "上课期间自动开启免打扰模式",
-            icon = { Icon(Icons.Default.DoNotDisturb, null) },
-            checked = settings.enableAutoMute,
-            onCheckedChange = {
-                if (it) {
-                    val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !notificationManager.isNotificationPolicyAccessGranted) {
-                        onRequestAutoMutePermission()
-                    } else {
-                        viewModel.setEnableAutoMute(true)
-                    }
-                } else {
-                    viewModel.setEnableAutoMute(false)
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun DataSyncSection(
-    boundProvider: SyncProviderType?,
-    lastSyncDesc: String,
-    onShowDialog: (SettingsDialogState) -> Unit,
-    onOpenWebDav: () -> Unit,
-    onOpenLocalBackup: () -> Unit,
-    onExportCalendar: () -> Unit
-) {
-    PreferenceCategory(title = "数据与同步") {
-        SettingRow(
-            title = "账号绑定（测试）",
-            description = if (boundProvider != null) {
-                "已绑定 ${boundProvider.name}"
-            } else {
-                "未绑定"
-            },
-            icon = { Icon(Icons.Default.CloudSync, null) },
-            action = {
-                if (boundProvider != null) {
-                    TextButton(onClick = { onShowDialog(SettingsDialogState.UnbindConfirm(boundProvider)) }) {
-                        Text("解绑")
-                    }
-                } else {
-                    TextButton(onClick = { onShowDialog(SettingsDialogState.BindZf) }) { Text("绑定") }
-                }
-            },
-            showDivider = true
-        )
-        SettingRow(
-            title = "WebDAV 同步",
-            description = lastSyncDesc,
-            icon = { Icon(Icons.Default.Cloud, null) },
-            onClick = onOpenWebDav,
-            showDivider = true
-        )
-        SettingRow(
-            title = "备份与还原",
-            icon = { Icon(Icons.Default.Restore, null) },
-            onClick = onOpenLocalBackup,
-            showDivider = true
-        )
-        SettingRow(
-            title = "导出日历 (ICS)",
-            description = "将当前学期课程导出为系统日历格式",
-            icon = { Icon(Icons.Default.Event, null) },
-            onClick = onExportCalendar,
-            showDivider = true
-        )
-        SettingRow(
-            title = "清空所有数据",
-            icon = { Icon(Icons.Default.DeleteForever, null) },
-            onClick = { onShowDialog(SettingsDialogState.ClearAllData) }
-        )
-    }
-}
-
-@Composable
-private fun AboutSection(
-    context: Context,
-    onCheckUpdate: () -> Unit
-) {
-    val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-    val versionName = remember { packageInfo.versionName ?: "" } // compileSdk 37 起 versionName 为可空
-    PreferenceCategory(title = "关于") {
-        UpdateSettingItem(
-            currentVersion = versionName,
-            onCheckUpdate = onCheckUpdate
-        )
-    }
-}
-
-@Composable
-private fun SettingsDialogManager(
-    dialogState: SettingsDialogState,
-    settings: AppSettings,
-    currentSemester: Semester?,
-    viewModel: SettingsViewModel,
-    maxCourseWeek: Int,
-    context: Context,
-    onDismiss: () -> Unit,
-    onChangeDialog: (SettingsDialogState) -> Unit
-) {
-    val dialogVisible = dialogState != SettingsDialogState.None
-    // 弹窗卡片渐入/渐出动画
-    AnimatedVisibility(
-        visible = dialogVisible,
-        enter = fadeIn(animationSpec = tween(durationMillis = 180)),
-        exit = fadeOut(animationSpec = tween(durationMillis = 140))
-    ) {
-        when (dialogState) {
-            SettingsDialogState.None -> Unit
-            SettingsDialogState.SectionTime -> {
-                SectionTimeSettingsDialog(
-                    settings = settings,
-                    viewModel = viewModel,
-                    onDismissRequest = onDismiss
-                )
-            }
-            SettingsDialogState.Semester -> {
-                val semester = currentSemester
-                if (semester == null) {
-                    AlertDialog(
-                        onDismissRequest = onDismiss,
-                        title = { Text("未选择学期") },
-                        text = { Text("请先导入或创建学期，再修改学期设置。") },
-                        confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } }
-                    )
-                } else {
-                    SemesterSettingsDialog(
-                        initialName = semester.name,
-                        initialWeeks = semester.weekCount,
-                        initialStartDate = semester.startDate,
-                        maxCourseWeek = maxCourseWeek,
-                        onDismissRequest = onDismiss,
-                        onConfirm = { name, weeks, date ->
-                            viewModel.updateCurrentSemester(name, weeks, date)
-                            onDismiss()
-                        }
-                    )
-                }
-            }
-            SettingsDialogState.BatchUpdateDuration -> {
-                AlertDialog(
-                    onDismissRequest = onDismiss,
-                    title = { Text("批量更新课程时长") },
-                    text = { Text("确定要将所有现有课程的时长都修改为 ${settings.defaultCourseDuration} 节吗？\n\n此操作将覆盖所有课程的当前时长，且不可撤销。") },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                viewModel.updateAllCoursesDuration(settings.defaultCourseDuration)
-                                onDismiss()
-                            }
-                        ) {
-                            Text("确定")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = onDismiss) {
-                            Text("取消")
-                        }
-                    }
-                )
-            }
-            SettingsDialogState.SyncProvider -> {
-                AlertDialog(
-                    onDismissRequest = onDismiss,
-                    title = { Text("绑定正方教务") },
-                    text = {
-                        Column {
-                            Text(
-                                text = "仅支持正方教务账号绑定，绑定后可自动更新课表。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            // 绑定入口卡片
-                            Card(
-                                onClick = { onChangeDialog(SettingsDialogState.BindZf) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .background(
-                                                color = MaterialTheme.colorScheme.primaryContainer,
-                                                shape = CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.AccountBalance,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "正方教务",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = "适用于正方教务系统",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = onDismiss) { Text("取消") }
-                    }
-                )
-            }
-            SettingsDialogState.BindZf -> {
-                BindAccountDialog(
-                    title = "绑定正方教务",
-                    onDismiss = onDismiss,
-                    onConfirm = { endpoint, username, password ->
-                        viewModel.bindZfCredentials(endpoint = endpoint, username = username, password = password)
-                        onDismiss()
-                    }
-                )
-            }
-            is SettingsDialogState.UnbindConfirm -> {
-                AlertDialog(
-                    onDismissRequest = onDismiss,
-                    title = { Text("确认解绑") },
-                    text = { Text("确定要解除与 ${dialogState.provider.name} 的绑定吗？\n解绑后将无法自动同步课程数据。") },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            viewModel.clearSyncCredentials()
-                            onDismiss()
-                        }) {
-                            Text("确定解绑", color = MaterialTheme.colorScheme.error)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = onDismiss) {
-                            Text("取消")
-                        }
-                    }
-                )
-            }
-            SettingsDialogState.ClearAllData -> {
-                AlertDialog(
-                    onDismissRequest = onDismiss,
-                    title = { Text("确认清空") },
-                    text = { Text("确定要清空所有本地数据吗？此操作不可恢复。") },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            viewModel.clearAllData()
-                            onDismiss()
-                            Toast.makeText(context, "已清空", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Text("清空", color = MaterialTheme.colorScheme.error)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = onDismiss) { Text("取消") }
-                    }
-                )
-            }
-            SettingsDialogState.Permission -> {
-                AlertDialog(
-                    onDismissRequest = onDismiss,
-                    title = { Text("需要权限") },
-                    text = { Text("开启自动静音需要授予“勿扰权限”，以便在上课时自动切换静音模式。") },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            onDismiss()
-                            val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-                            try {
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "无法打开设置页面", Toast.LENGTH_SHORT).show()
-                            }
-                        }) {
-                            Text("去授权")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = onDismiss) {
-                            Text("取消")
-                        }
-                    }
-                )
-            }
+    fun exportCalendar() {
+        if (calendarPickerVisit != null) return
+        val semester = currentSemester ?: return
+        try {
+            calendarPickerVisit = pageVisit
+            calendarExportLauncher.launch("DawnCourse_${semester.name}.ics")
+        } catch (e: Exception) {
+            calendarPickerVisit = null
+            showError(R.string.settings_file_picker_failed)
         }
     }
-}
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-/**
- * 本地备份与还原弹窗
- *
- * 通过 SAF 完成文件读写，不申请存储权限：
- * - 导出：创建 JSON 文件并写入备份数据
- * - 导入：选择 JSON 文件并覆盖本地数据
- */
-private fun LocalBackupSheet(
-    state: LocalBackupUiState,
-    previewState: LocalBackupPreviewUiState,
-    onDismiss: () -> Unit,
-    onExport: () -> Unit,
-    onImport: () -> Unit,
-    onConfirmImport: () -> Unit
-) {
+    val packageInfo = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
+    }
+    val versionName = packageInfo?.versionName.orEmpty()
+    val versionCode = packageInfo?.let(PackageInfoCompat::getLongVersionCode) ?: 0L
+    val firstInstallTimeMillis = packageInfo?.firstInstallTime ?: 0L
+    val lastUpdateTimeMillis = packageInfo?.lastUpdateTime ?: 0L
+    val surfaces = rememberDawnSettingsSurfacePalette()
+    val aboutPalette = rememberDawnUpdatePalette()
+    val syncPalette = rememberDawnSyncBackupPalette()
+    val syncChrome = currentPage.isSyncPage
     val locale = LocalConfiguration.current.locales[0]
-    // 还原操作需要二次确认
-    var showImportConfirm by remember { mutableStateOf(false) }
-    val isProcessing = state.isProcessing || previewState.isLoading
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 16.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Icon(
-                    imageVector = Icons.Default.SettingsBackupRestore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp)
-                )
-                // 标题区
-                Text(
-                    text = "备份与还原",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                // 导出模块
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                    ),
-                    elevation = CardDefaults.cardElevation(0.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("导出到本地设备", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "将课表与设置导出为备份文件，方便换机或离线保存。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = onExport,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            enabled = !isProcessing
-                        ) {
-                            Text("立即导出")
-                        }
-                    }
-                }
-                // 还原模块
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                    ),
-                    elevation = CardDefaults.cardElevation(0.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("从本地文件恢复", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "选择之前导出的备份文件进行恢复。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "注意：此操作将覆盖当前的全部数据。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        OutlinedButton(
-                            onClick = onImport,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            enabled = !isProcessing
-                        ) {
-                            Text("选择备份文件")
-                        }
-                    }
-                }
-                // 预览信息展示
-                if (previewState.preview != null) {
-                    val preview = previewState.preview
-                    // LocalConfiguration 会随界面语言更新，键中包含 locale 以同步刷新格式化结果。
-                    val exportTime = remember(preview.exportTime, locale) {
-                        SimpleDateFormat("yyyy-MM-dd HH:mm", locale)
-                            .format(Date(preview.exportTime))
-                    }
-                    val semesterNames = preview.semesterNames
-                    val semesterDisplay = if (semesterNames.isEmpty()) {
-                        "未包含学期名称"
-                    } else {
-                        semesterNames.take(3).joinToString("、")
-                    }
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                        ),
-                        elevation = CardDefaults.cardElevation(0.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "已读取备份信息",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "备份时间：$exportTime",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "应用版本：${preview.appVersionName.ifBlank { "未知" }}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "学期数量：${preview.semesterCount}，课程数量：${preview.courseCount}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "学期名称：$semesterDisplay",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = { showImportConfirm = true },
-                                modifier = Modifier.fillMaxWidth().height(46.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                enabled = !state.isProcessing
-                            ) {
-                                Text("开始还原")
-                            }
-                        }
-                    }
-                }
-                // 预览/读取提示
-                AnimatedVisibility(visible = previewState.message.isNotBlank()) {
-                    val messageColor = if (previewState.success == false) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Text(
-                        text = previewState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = messageColor
-                    )
-                }
-                // 操作结果提示
-                AnimatedVisibility(visible = state.message.isNotBlank()) {
-                    val messageColor = if (state.success == false) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Text(
-                        text = state.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = messageColor
-                    )
-                }
-                // 还原失败且补偿也失败：数据库内容已不一致，必须立刻重启进入 Recovery。
-                // 启动流程已持久化恢复标记，下次冷启动会强制进入恢复引导；这里明确告知
-                // 用户不要继续使用当前会话，避免在不一致数据上继续写入。
-                AnimatedVisibility(visible = state.recoveryRequired) {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        ),
-                        elevation = CardDefaults.cardElevation(0.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "数据需要恢复",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Text(
-                                text = "还原失败且未能回滚到原数据，当前课表内容可能不完整。" +
-                                    "请立即完全退出并重新打开应用，届时会自动进入数据恢复引导；" +
-                                    "在此之前请不要继续编辑课表。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-            // 处理中的遮罩，防止误触
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isProcessing,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
-            }
+    // 文案引用验证过的当前备份时间，历史恢复及其他来源的同步时间不参与。
+    val currentRemoteBackupTime = webDavPreview.verifiedLatestEntry()?.lastModifiedMillis
+    val lastSuccess = (currentRemoteBackupTime ?: verifiedWebDavUploadTime)
+        ?.takeIf { webDavCredentials != null && it > 0 }
+    val successToday = lastSuccess != null && DateUtils.isToday(lastSuccess)
+    val formattedSuccess = remember(lastSuccess, successToday, locale) {
+        lastSuccess?.let {
+            val formatter = if (successToday) DateFormat.getTimeInstance(DateFormat.SHORT, locale)
+            else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale)
+            formatter.format(Date(it))
         }
     }
-
-    if (showImportConfirm) {
-        val preview = previewState.preview
-        val previewDesc = if (preview != null) {
-            // LocalConfiguration 会随界面语言更新，键中包含 locale 以同步刷新格式化结果。
-            val exportTime = remember(preview.exportTime, locale) {
-                SimpleDateFormat("yyyy-MM-dd HH:mm", locale)
-                    .format(Date(preview.exportTime))
-            }
-            val semesterNames = if (preview.semesterNames.isEmpty()) {
-                "未包含学期名称"
-            } else {
-                preview.semesterNames.joinToString("、")
-            }
-            "备份时间：$exportTime\n学期数量：${preview.semesterCount}，课程数量：${preview.courseCount}\n学期名称：$semesterNames"
+    val webDavLastSuccess = if (successToday && formattedSuccess != null) {
+        stringResource(R.string.sync_home_webdav_today, formattedSuccess)
+    } else formattedSuccess
+    val layoutDirection = LocalLayoutDirection.current
+    val layers = pageMotion.layers
+    val haptic = LocalHapticFeedback.current
+    // 根导航退场期间栈顶已改变，但其生命周期可能仍是 STARTED；仅在仍有子页时拦截返回，避免退出设置前的第二次返回被吞掉。
+    val handlesBack = isNavigationTop() && pageStack.size > 1
+    val predictiveBack = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    val backBlockedForDisplay = when (currentPage) {
+        SettingsPage.DataSync -> localBackupState.isProcessing || localBackupPreviewState.isLoading ||
+            clearDataState == SettingsClearDataState.Clearing
+        SettingsPage.TeachingDayRules -> teachingDaySaving
+        SettingsPage.WebDavSync -> webDavBusy
+        else -> false
+    }
+    BackHandler(enabled = handlesBack && !predictiveBack, onBack = ::goBack)
+    PredictiveBackHandler(enabled = handlesBack && predictiveBack) { events ->
+        val page = currentPage
+        val parent = pageStack.getOrNull(pageStack.lastIndex - 1)
+        val visit = pageVisit
+        if (!isNavigationTop() || parent == null || !canLeavePage() || !pageMotion.canPop(page)) {
+            // 忙碌时仍接收并结束系统手势，避免下游返回回调退出整个设置。
+            events.collect {}
         } else {
-            "未读取到备份信息"
-        }
-        AlertDialog(
-            onDismissRequest = { showImportConfirm = false },
-            title = { Text("确认还原") },
-            text = { Text("还原操作将清空当前的全部课程和设置，且不可逆，是否继续？\n$previewDesc") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showImportConfirm = false
-                        onConfirmImport()
+            semesterDialogRequest = null
+            val pair = pageMotion.beginBack(parent, page)
+            var committed = false
+            try {
+                var thresholdReached = false
+                events.collect {
+                    pageMotion.followBack(pair, it.progress)
+                    if (!thresholdReached && it.progress >= 0.5f) {
+                        thresholdReached = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
-                ) { Text("继续", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportConfirm = false }) { Text("取消") }
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-/**
- * WebDAV 同步配置弹窗
- *
- * 负责：
- * - 账号的录入、保存与清除
- * - 云端备份状态的展示与刷新
- * - 上传/下载与冲突强制覆盖的交互
- */
-private fun WebDavSyncSheet(
-    settings: AppSettings,
-    credentials: WebDavCredentials?,
-    remoteInfo: WebDavSyncResult?,
-    actionResult: WebDavSyncResult?,
-    context: Context,
-    onDismiss: () -> Unit,
-    onSave: (serverUrl: String, username: String, password: String) -> Unit,
-    onClear: () -> Unit,
-    onToggleAutoSync: (Boolean) -> Unit,
-    onSetAutoSyncMode: (WebDavAutoSyncMode) -> Unit,
-    onSetAutoSyncFixedAt: (Long) -> Unit,
-    onSetAutoSyncIntervalValue: (Int) -> Unit,
-    onSetAutoSyncIntervalUnit: (WebDavAutoSyncIntervalUnit) -> Unit,
-    onRefreshRemote: () -> Unit,
-    onUpload: (force: Boolean) -> Unit,
-    onDownload: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // 账号录入区的输入状态
-    var serverUrl by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    // 是否显示账号编辑面板
-    var showEditPanel by remember { mutableStateOf(false) }
-    // 防止重复弹 Toast 的消息缓存
-    var lastActionMessage by remember { mutableStateOf<String?>(null) }
-    // 云端存在更新时的强制覆盖对话框
-    var showForceUploadDialog by remember { mutableStateOf(false) }
-    // 日期/时间选择与展示格式
-    val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
-    val zoneId = remember { ZoneId.systemDefault() }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
-    var pendingDateMillis by remember { mutableStateOf<Long?>(null) }
-    var selectedTime by remember { mutableStateOf(LocalTime.of(8, 0)) }
-    // 间隔输入框文本，需与设置同步
-    var intervalValueText by remember { mutableStateOf(settings.webDavAutoSyncIntervalValue.toString()) }
-    val isConfigured = credentials != null && !showEditPanel
-
-    LaunchedEffect(credentials) {
-        // 账号更新时同步到输入框，便于编辑与复用
-        if (credentials == null) {
-            serverUrl = ""
-            username = ""
-            password = ""
-            showEditPanel = true
-        } else {
-            serverUrl = credentials.serverUrl
-            username = credentials.username
-            password = credentials.password
-            showEditPanel = false
-        }
-    }
-
-    LaunchedEffect(actionResult) {
-        // 操作结果反馈：弹 Toast，并在需要时提示强制上传
-        if (actionResult != null) {
-            if (!actionResult.message.isNullOrBlank() && actionResult.message != lastActionMessage) {
-                Toast.makeText(context, actionResult.message, Toast.LENGTH_SHORT).show()
-                lastActionMessage = actionResult.message
-            }
-            if (actionResult.requiresForceUpload) {
-                showForceUploadDialog = true
+                }
+                if (isNavigationTop() && canLeavePage() && pageVisit == visit && currentPage == page) {
+                    commitPop()
+                    committed = true
+                }
+            } finally {
+                pageMotion.finishBack(pair, committed)
             }
         }
     }
 
-    // 当外部更新固定同步时间时，同步到时间选择器默认值
-    LaunchedEffect(settings.webDavAutoSyncFixedAt) {
-        if (settings.webDavAutoSyncFixedAt > 0L) {
-            val localTime = Instant.ofEpochMilli(settings.webDavAutoSyncFixedAt)
-                .atZone(zoneId)
-                .toLocalTime()
-            selectedTime = localTime.withSecond(0).withNano(0)
-        }
-    }
-
-    LaunchedEffect(settings.webDavAutoSyncIntervalValue) {
-        intervalValueText = settings.webDavAutoSyncIntervalValue.toString()
-    }
-
-    LaunchedEffect(credentials, showEditPanel) {
-        if (credentials != null && !showEditPanel) {
-            onRefreshRemote()
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-                .verticalScroll(rememberScrollState())
-                .animateContentSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "WebDAV 同步",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-            AnimatedContent(
-                targetState = isConfigured,
-                transitionSpec = {
-                    (fadeIn() + expandVertically()).togetherWith(fadeOut() + shrinkVertically())
-                },
-                label = "WebDavState"
-            ) { configured ->
-                if (!configured) {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                        ),
-                        elevation = CardDefaults.cardElevation(0.dp)
+    // 顶栏固定使用页面色并在子页转场时平滑插值，避免只有正文运动而顶栏 0ms 跳变。
+    Scaffold(
+        containerColor = if (syncChrome) syncPalette.surfaceL0 else surfaces.page,
+        topBar = {
+            SettingsTransitionTopAppBar(
+                currentPage = currentPage,
+                layers = layers,
+                pageMotion = pageMotion,
+                surfacesPage = surfaces.page,
+                surfacesInk = surfaces.onSurface,
+                aboutPage = aboutPalette.surfaceL0,
+                aboutInk = aboutPalette.textPrimary,
+                syncPage = syncPalette.surfaceL0,
+                syncInk = syncPalette.textPrimary,
+                layoutDirection = layoutDirection,
+                navigationEnabled = !backBlockedForDisplay && canLeavePage() &&
+                    (layers == null || pageMotion.canPop(currentPage)),
+                onBack = ::goBack,
+                actions = {
+                    val target = activeTeachingTarget
+                    val visit = pageVisit
+                    val showAdd = currentPage == SettingsPage.TeachingDayRules && layers == null &&
+                        target != null && target.policy.teachingDayOverrides.isNotEmpty()
+                    // 仅做透明度淡入淡出，避免末帧按钮突然出现并挤压标题宽度。
+                    AnimatedVisibility(
+                        visible = showAdd,
+                        enter = fadeIn(DawnMotionTokens.quickFloatTween(reducedMotion)),
+                        exit = fadeOut(DawnMotionTokens.quickFloatTween(reducedMotion)),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "配置账号以开启云端备份",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            OutlinedTextField(
-                                value = serverUrl,
-                                onValueChange = { serverUrl = it },
-                                label = { Text("服务器地址") },
-                                placeholder = { Text("https://dav.example.com/dav/") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                singleLine = true
-                            )
-                            OutlinedTextField(
-                                value = username,
-                                onValueChange = { username = it },
-                                label = { Text("账号") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                singleLine = true
-                            )
-                            OutlinedTextField(
-                                value = password,
-                                onValueChange = { password = it },
-                                label = { Text("应用专用密码") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                singleLine = true
-                            )
-                            Button(
+                        if (target != null) {
+                            FilledTonalButton(
                                 onClick = {
-                                    onSave(serverUrl, username, password)
-                                    showEditPanel = false
+                                    if (ownsVisit(SettingsPage.TeachingDayRules, visit)) viewModel.editTeachingDay(visit, target)
                                 },
-                                modifier = Modifier.fillMaxWidth().height(50.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                enabled = serverUrl.isNotBlank() && username.isNotBlank() && password.isNotBlank()
+                                enabled = !teachingDaySaving,
+                                modifier = Modifier.padding(end = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
                             ) {
-                                Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("连接并保存", fontWeight = FontWeight.Bold)
-                            }
-                            if (credentials != null) {
-                                TextButton(
-                                    onClick = onClear,
-                                    modifier = Modifier.align(Alignment.End)
-                                ) {
-                                    Text("清除账号", color = MaterialTheme.colorScheme.error)
-                                }
+                                Icon(Icons.Default.Add, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.profile_v2_rules_add_short))
                             }
                         }
                     }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .background(MaterialTheme.colorScheme.secondary, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.CloudDone,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "已连接到服务器",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
-                                    Text(
-                                        text = credentials?.username.orEmpty(),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = credentials?.serverUrl.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                TextButton(onClick = { showEditPanel = true }) {
-                                    Text("修改", color = MaterialTheme.colorScheme.error)
-                                }
+                },
+            )
+        },
+    ) { insets ->
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding().clipToBounds()) {
+            val visiblePages = if (layers == null) listOf(currentPage) else listOf(layers.parent, layers.child)
+            for (page in visiblePages) key(page) {
+                val visit = pageVisit.takeIf { currentPage == page }
+                val ownsPage = remember(page, visit) { { ownsVisit(page, visit) } }
+                val visual = if (layers == null) Modifier
+                    else pageMotion.movePage(page == layers.child, layoutDirection, layers)
+                SettingsPageLayer(active = ownsPage(), visualModifier = visual) {
+                    val pageColor = when {
+                        page.isSyncPage -> syncPalette.surfaceL0
+                        page == SettingsPage.About -> aboutPalette.surfaceL0
+                        else -> surfaces.page
+                    }
+                    BoxWithConstraints(Modifier.fillMaxSize().background(pageColor)) {
+                        val aboutMinHeight = (maxHeight - 26.dp).coerceAtLeast(0.dp)
+                        fun guard(action: () -> Unit): () -> Unit = { if (ownsPage()) action() }
+                        fun openTimetableDialog(action: () -> Unit) {
+                            if (ownsPage()) {
+                                semesterDialogRequest = null
+                                action()
                             }
                         }
 
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                        pageStates.SaveableStateProvider(page) {
+                            CompositionLocalProvider(LocalSettingsPageInteraction provides ownsPage) {
+                                val pageOwnsScrolling = page == SettingsPage.Appearance || page == SettingsPage.CardAppearance ||
+                                    page == SettingsPage.SectionTimes || page.editsCalendar
+                                SettingsPageLayout(
+                                    scroll = !pageOwnsScrolling,
+                                    pageScroll = pageScroll,
+                                    about = page == SettingsPage.About,
+                                    sync = page.isSyncPage,
                                 ) {
-                                    Column {
-                                        Text(
-                                            text = "自动同步",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "定期与云端保持一致",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Switch(
-                                        checked = settings.enableWebDavAutoSync,
-                                        onCheckedChange = onToggleAutoSync
-                                    )
-                                }
-
-                                if (settings.enableWebDavAutoSync) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                    )
-                                    Text(text = "同步方式", style = MaterialTheme.typography.bodyMedium)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        FilterChip(
-                                            selected = settings.webDavAutoSyncMode == WebDavAutoSyncMode.FIXED_TIME,
-                                            onClick = { onSetAutoSyncMode(WebDavAutoSyncMode.FIXED_TIME) },
-                                            label = { Text("固定日期") }
-                                        )
-                                        FilterChip(
-                                            selected = settings.webDavAutoSyncMode == WebDavAutoSyncMode.INTERVAL,
-                                            onClick = { onSetAutoSyncMode(WebDavAutoSyncMode.INTERVAL) },
-                                            label = { Text("间隔同步") }
-                                        )
-                                    }
-                                    if (settings.webDavAutoSyncMode == WebDavAutoSyncMode.FIXED_TIME) {
-                                        val fixedAtText = if (settings.webDavAutoSyncFixedAt > 0L) {
-                                            dateFormatter.format(Date(settings.webDavAutoSyncFixedAt))
-                                        } else {
-                                            "未设置"
+                                    when (page) {
+                                        SettingsPage.Home -> {
+                                            SettingsHome(
+                                                settings = settings,
+                                                timetable = activeTimetableContext,
+                                                currentSemester = currentSemester,
+                                                boundProvider = boundProvider,
+                                                lastSyncDesc = lastSyncDesc,
+                                                autoMuteDndCapability = autoMuteDndCapability,
+                                                scheduleReliabilityAvailability = scheduleReliabilityAvailability,
+                                                versionName = versionName,
+                                                hasAvailableUpdate = hasAvailableUpdate,
+                                                onOpenProfileManager = guard(onOpenProfileManager),
+                                                onOpenTransfer = onOpenTransfer?.let { guard(it) },
+                                                onOpenCollaboration = onOpenCollaboration?.let { guard(it) },
+                                                onOpenSmartAlarm = onOpenSmartAlarmFromHome?.let { guard(it) },
+                                                onOpenPage = { if (ownsPage()) navigateToPage(it) },
+                                            )
                                         }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(text = "同步时间", style = MaterialTheme.typography.bodyMedium)
-                                                Text(
-                                                    text = fixedAtText,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        SettingsPage.Timetable -> {
+                                            if (activeTimetableContext?.let { it.semester == null } == true) {
+                                                SettingsNoSemesterBanner(guard(onOpenProfileManager))
+                                            }
+                                            SettingsTimetableSection(
+                                                settings = settings,
+                                                currentSemester = currentSemester,
+                                                viewModel = viewModel,
+                                                onOpenSemester = { openSemesterDialog(ownsPage) },
+                                                onOpenSectionTime = guard { navigateToPage(SettingsPage.SectionTimes) },
+                                                calendarTarget = activeCalendar?.takeIf { it.matchesActiveScope(activeTimetableContext, currentSemester) },
+                                                onOpenCalendar = { target ->
+                                                    if (ownsPage()) navigateToCalendar(SettingsPage.SemesterCalendar, target)
+                                                },
+                                                onOpenTeachingDays = { target ->
+                                                    if (ownsPage()) navigateToCalendar(SettingsPage.TeachingDayRules, target)
+                                                },
+                                                onOpenBatchUpdate = { openTimetableDialog { dialogState = SettingsDialogState.BatchUpdateDuration } },
+                                                hasWidgetInstances = hasWidgetInstances,
+                                                showWidgetManualAddHint = showWidgetManualAddHint,
+                                                onAddWidget = guard(onAddWidget),
+                                                onRefreshWidget = onRefreshWidget?.let { guard(it) },
+                                                onConfigureWidget = onConfigureWidget?.let { guard(it) },
+                                            )
+                                        }
+                                        SettingsPage.SectionTimes -> SectionTimesSettingsPage(
+                                            settings = settings,
+                                            onSaveTimes = { times -> if (ownsPage()) viewModel.setSectionTimes(times) },
+                                        )
+                                        SettingsPage.SemesterCalendar -> {
+                                            val target = calendarTarget ?: restoredCalendar
+                                            if (target == null) {
+                                                val restoring = calendarKey != null && activeCalendar == null &&
+                                                    (activeTimetableContext == null || activeTimetableContext?.semester != null)
+                                                CalendarEditorUnavailable(restoring)
+                                            } else key(calendarVisit) {
+                                                SemesterCalendarSettingsPage(
+                                                    target = target,
+                                                    settings = settings,
+                                                    onDismiss = guard(::goBack),
+                                                    onSave = { defaults, dated ->
+                                                        persistCalendarEditor(ownsPage) { viewModel.saveCalendarTimes(target, defaults, dated) }
+                                                    },
                                                 )
                                             }
-                                            OutlinedButton(onClick = { showDatePicker = true }) {
-                                                Text("选择日期")
-                                            }
                                         }
-                                    } else {
-                                        OutlinedTextField(
-                                            value = intervalValueText,
-                                            onValueChange = { value ->
-                                                if (value.all { it.isDigit() } && value.length <= 4) {
-                                                    intervalValueText = value
-                                                    val parsed = value.toIntOrNull()
-                                                    if (parsed != null && parsed > 0) {
-                                                        onSetAutoSyncIntervalValue(parsed)
+                                        SettingsPage.TeachingDayRules -> {
+                                            val target = activeTeachingTarget
+                                            if (target == null) {
+                                                if (activeTimetableContext?.let { it.semester == null } == true) {
+                                                    SettingsNoSemesterBanner(guard(onOpenProfileManager))
+                                                } else CalendarEditorUnavailable(restoring = true)
+                                            } else {
+                                                val error = teachingDayError?.takeIf { it.visit == visit && it.target.sameScope(target) }
+                                                TeachingDayRulesSettingsPage(
+                                                    target = target, saving = teachingDaySaving, error = error?.error,
+                                                    onAdd = guard { viewModel.editTeachingDay(pageVisit, target) },
+                                                    onEdit = { if (ownsPage()) viewModel.editTeachingDay(pageVisit, target, it) },
+                                                    onRemove = { rule ->
+                                                        if (ownsPage()) {
+                                                            teachingDayError = null
+                                                            viewModel.removeTeachingDay(pageVisit, target, rule, teachingDayUndoTimeout(context))
+                                                        }
+                                                    },
+                                                    onDismissError = guard { teachingDayError = null },
+                                                )
+                                                val editor = teachingDayEditor?.takeIf {
+                                                    it.visit == visit && it.target.sameScope(target)
+                                                }
+                                                if (editor != null && ownsPage()) {
+                                                    key(editor.session) {
+                                                        TeachingDayRuleEditor(
+                                                            editor = editor, latest = target, saving = teachingDaySaving,
+                                                            onChange = { if (ownsPage()) viewModel.updateTeachingDayFields(editor, it) },
+                                                            onDismiss = { viewModel.closeTeachingDayEditor(editor) },
+                                                            onConfirm = { if (ownsPage()) viewModel.saveTeachingDay(editor) },
+                                                        )
                                                     }
                                                 }
-                                            },
-                                            label = { Text("间隔数值") },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            modifier = Modifier.fillMaxWidth()
+                                            }
+                                        }
+                                        SettingsPage.Appearance -> SettingsAppearanceSection(
+                                            settingsState = settingsState,
+                                            viewModel = viewModel,
+                                            pageScroll = pageScroll,
+                                            onPickWallpaper = guard(::pickWallpaper),
+                                            onOpenCardAppearance = guard { navigateToPage(SettingsPage.CardAppearance) },
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            FilterChip(
-                                                selected = settings.webDavAutoSyncIntervalUnit == WebDavAutoSyncIntervalUnit.MINUTES,
-                                                onClick = { onSetAutoSyncIntervalUnit(WebDavAutoSyncIntervalUnit.MINUTES) },
-                                                label = { Text("分钟") }
-                                            )
-                                            FilterChip(
-                                                selected = settings.webDavAutoSyncIntervalUnit == WebDavAutoSyncIntervalUnit.HOURS,
-                                                onClick = { onSetAutoSyncIntervalUnit(WebDavAutoSyncIntervalUnit.HOURS) },
-                                                label = { Text("小时") }
-                                            )
-                                            FilterChip(
-                                                selected = settings.webDavAutoSyncIntervalUnit == WebDavAutoSyncIntervalUnit.DAYS,
-                                                onClick = { onSetAutoSyncIntervalUnit(WebDavAutoSyncIntervalUnit.DAYS) },
-                                                label = { Text("天") }
+                                        SettingsPage.CardAppearance -> SettingsCardAppearancePage(settingsState, viewModel)
+                                        SettingsPage.Notification -> {
+                                            notificationIssue?.let { issue ->
+                                                DawnInlineBanner(
+                                                    kind = FeedbackKind.WARNING,
+                                                    title = stringResource(if (issue == CourseStatusNotificationAvailability.CHANNEL_DISABLED)
+                                                        R.string.course_status_channel_disabled else R.string.notification_permission_denied),
+                                                    actionLabel = stringResource(R.string.sheets_v2_permission_grant),
+                                                    onAction = guard {
+                                                        if (!CourseStatusNotificationAvailabilityHelper.openSettings(context, issue)) {
+                                                            showError(R.string.sheets_v2_open_settings_failed)
+                                                        }
+                                                    },
+                                                    onDismiss = guard { dismissedNotificationIssue = issue },
+                                                )
+                                            }
+                                            SettingsNotificationSection(
+                                                settings = settings,
+                                                viewModel = viewModel,
+                                                autoMuteDndCapability = autoMuteDndCapability,
+                                                scheduleReliabilityAvailability = scheduleReliabilityAvailability,
+                                                onSetClassReminder = { if (ownsPage()) setClassReminder(it) },
+                                                onSetCourseStatusNotification = { if (ownsPage()) setCourseStatusNotification(it) },
+                                                onRequestAutoMutePermission = guard { dialogState = SettingsDialogState.Permission },
+                                                onOpenReminderDiagnostics = onOpenReminderDiagnostics?.let { guard(it) },
+                                                onOpenSmartAlarm = onOpenSmartAlarm?.let { guard(it) },
+                                                onOpenExactAlarmSettings = guard {
+                                                    openExternal(
+                                                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")),
+                                                        R.string.settings_exact_alarm_open_failed,
+                                                    )
+                                                },
+                                                onOpenBatterySettings = guard {
+                                                    openExternal(
+                                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                                                        R.string.settings_battery_open_failed,
+                                                    )
+                                                },
                                             )
                                         }
-                                    }
-                                }
-
-                                val remoteTimestamp = remoteInfo?.remoteLastModified
-                                val remoteDesc = when {
-                                    remoteInfo == null -> "正在检查云端状态"
-                                    remoteInfo.success.not() -> remoteInfo.message
-                                    remoteTimestamp == null -> "云端无备份"
-                                    else -> "云端备份：${dateFormatter.format(Date(remoteTimestamp))}"
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.Info,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = remoteDesc,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (remoteInfo != null && !remoteInfo.success) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        SettingsPage.DataSync -> {
+                                            val activeScope = activeTimetableContext?.let { active ->
+                                                active.semester?.let { ScheduleScope(active.profile.uuid, it.id) }
+                                            }
+                                            SettingsDataSyncSection(
+                                                boundProvider = boundProvider,
+                                                webDavConnection = webDavConnection,
+                                                webDavLastSuccess = webDavLastSuccess,
+                                                eduPendingCount = eduPendingReview?.takeIf {
+                                                    it.state == EduSyncState.CONFLICT_PENDING && it.invalidation == null &&
+                                                        it.lease.target.scope == activeScope && it.lease.provider == boundProvider
+                                                }?.reviewCount,
+                                                clearDataFocus = clearDataFocus,
+                                                bindingFocus = syncBindingFocus,
+                                                legacyUnbindTarget = eduUnbindTarget?.takeIf {
+                                                    it.matches(activeTimetableContext, boundProvider)
+                                                },
+                                                onOpenClearData = {
+                                                    if (ownsPage() && canOperateLocalBackup()) {
+                                                        dialogState = SettingsDialogState.ClearAllData
+                                                    }
+                                                },
+                                                onOpenLegacyUnbind = { visibleTarget ->
+                                                    if (ownsPage() && isNavigationTop() && canOperateLocalBackup() &&
+                                                        dialogState == SettingsDialogState.None && !showEduBindingSheet &&
+                                                        viewModel.canUnbindEduCredentials(visibleTarget)
+                                                    ) {
+                                                        dialogState = SettingsDialogState.UnbindConfirm(visibleTarget)
+                                                    }
+                                                },
+                                                onOpenBinding = guard { if (canOperateLocalBackup()) showEduBindingSheet = true },
+                                                onOpenWebDav = guard {
+                                                    if (canOperateLocalBackup()) {
+                                                        navigateToPage(SettingsPage.WebDavSync)
+                                                        viewModel.refreshWebDavRemoteInfo()
+                                                    }
+                                                },
+                                                localBackupContent = {
+                                                    val visiblePreview = localBackupPreviewState
+                                                    LocalBackupSection(
+                                                        state = localBackupState,
+                                                        previewState = visiblePreview,
+                                                        onExport = guard(::exportBackup),
+                                                        onImport = guard(::importBackup),
+                                                        onConfirmImport = { mode ->
+                                                            val uri = visiblePreview.pendingUri
+                                                            if (ownsPage() && canOperateLocalBackup() &&
+                                                                viewModel.localBackupPreviewState.value === visiblePreview &&
+                                                                visiblePreview.success == true && uri != null
+                                                            ) {
+                                                                viewModel.importLocalBackup(uri, mode)
+                                                            }
+                                                        },
+                                                    )
+                                                },
+                                                onExportCalendar = guard { if (canOperateLocalBackup()) exportCalendar() }.takeIf { currentSemester != null },
+                                                onOpenEduSync = onOpenEduSync?.let { open ->
+                                                    guard { if (canOperateLocalBackup()) open() }
+                                                },
+                                            )
                                         }
-                                    )
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Button(
-                                        onClick = { onUpload(false) },
-                                        modifier = Modifier.weight(1f).height(48.dp),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.CloudUpload, null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("备份数据")
-                                    }
-                                    OutlinedButton(
-                                        onClick = onDownload,
-                                        modifier = Modifier.weight(1f).height(48.dp),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.CloudDownload, null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("恢复数据")
+                                        SettingsPage.WebDavSync -> WebDavSyncSettingsPage(
+                                            settings = settings,
+                                            credentials = webDavCredentials,
+                                            remotePreview = webDavPreview,
+                                            actionResult = webDavActionResult,
+                                            archivedId = webDavArchiveId,
+                                            busy = webDavBusy,
+                                            isBusy = { viewModel.webDavBusy.value },
+                                            context = context,
+                                            connectionState = webDavConnectionState,
+                                            catalog = webDavCatalog,
+                                            onSave = { server, username, password, onSaved ->
+                                                if (ownsPage()) viewModel.saveWebDavCredentials(server, username, password, guard(onSaved))
+                                            },
+                                            onClear = guard { viewModel.clearWebDavCredentials() },
+                                            onToggleAutoSync = { if (ownsPage()) viewModel.setEnableWebDavAutoSync(it) },
+                                            onSetAutoSyncMode = { if (ownsPage()) viewModel.setWebDavAutoSyncMode(it) },
+                                            onSetAutoSyncFixedAt = { if (ownsPage()) viewModel.setWebDavAutoSyncFixedAt(it) },
+                                            onSetAutoSyncIntervalValue = { if (ownsPage()) viewModel.setWebDavAutoSyncIntervalValue(it) },
+                                            onSetAutoSyncIntervalUnit = { if (ownsPage()) viewModel.setWebDavAutoSyncIntervalUnit(it) },
+                                            onSetAutoSyncWifiOnly = { if (ownsPage()) viewModel.setWebDavAutoSyncWifiOnly(it) },
+                                            onRefreshConnection = guard { viewModel.refreshWebDavConnection() },
+                                            onLoadCatalog = guard { viewModel.loadWebDavBackupCatalog() },
+                                            onPreviewBackup = { if (ownsPage()) viewModel.previewWebDavBackup(it) },
+                                            onUpload = { if (ownsPage()) viewModel.uploadWebDavBackup(it) },
+                                            onDismissUpload = { if (ownsPage()) viewModel.dismissWebDavUpload(it) },
+                                            onDownload = { confirmed, mode ->
+                                                if (ownsPage()) viewModel.downloadWebDavBackup(confirmed, mode)
+                                            },
+                                        )
+                                        SettingsPage.About -> SettingsAboutPage(
+                                            versionName = versionName,
+                                            qqGroup = qqGroup,
+                                            minHeight = aboutMinHeight,
+                                            updateState = aboutUpdateState,
+                                            onShowCurrentVersion = { ownsPage() && onShowCurrentVersion() },
+                                            onCheckUpdate = guard(onCheckUpdate),
+                                            onRepoClick = guard(::openRepository),
+                                            onLicenseClick = guard(::openLicense),
+                                            updateCheckFocusRequester = updateCheckFocusRequester,
+                                            updateVersionFocusRequester = updateVersionFocusRequester,
+                                            versionCode = versionCode,
+                                            firstInstallTimeMillis = firstInstallTimeMillis,
+                                            lastUpdateTimeMillis = lastUpdateTimeMillis,
+                                        )
                                     }
                                 }
                             }
@@ -2021,315 +1112,406 @@ private fun WebDavSyncSheet(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-    }
-
-    // 固定日期选择：先选日期，再选时间，组合为最终时间戳
-    if (showDatePicker) {
-        val initialDate = if (settings.webDavAutoSyncFixedAt > 0L) {
-            Instant.ofEpochMilli(settings.webDavAutoSyncFixedAt).atZone(zoneId).toLocalDate()
-        } else {
-            LocalDate.now()
-        }
-        val dateState = rememberDatePickerState(
-            initialSelectedDateMillis = initialDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        )
-        DawnDatePickerDialog(
-            state = dateState,
-            onDismissRequest = { showDatePicker = false },
-            onConfirm = {
-                pendingDateMillis = dateState.selectedDateMillis
-                showDatePicker = false
-                showTimePicker = true
-            },
-            title = "选择同步日期"
-        )
-    }
-
-    if (showTimePicker) {
-        val initialTime = if (settings.webDavAutoSyncFixedAt > 0L) {
-            Instant.ofEpochMilli(settings.webDavAutoSyncFixedAt).atZone(zoneId).toLocalTime()
-        } else {
-            selectedTime
-        }
-        OptimizedTimePickerDialog(
-            initialTime = initialTime,
-            onDismiss = { showTimePicker = false },
-            onConfirm = { time ->
-                // 以本地时区组装完整时间戳，并切换为固定日期模式
-                selectedTime = time
-                val dateMillis = pendingDateMillis ?: Instant.now().toEpochMilli()
-                val date = Instant.ofEpochMilli(dateMillis).atZone(ZoneId.of("UTC")).toLocalDate()
-                val timestamp = date.atTime(time).atZone(zoneId).toInstant().toEpochMilli()
-                onSetAutoSyncMode(WebDavAutoSyncMode.FIXED_TIME)
-                onSetAutoSyncFixedAt(timestamp)
-                showTimePicker = false
+            if (!syncChrome) {
+                val topEdgeColor = if (currentPage == SettingsPage.About) aboutPalette.surfaceL0 else surfaces.page
+                Box(
+                    Modifier.fillMaxWidth().height(16.dp).background(
+                        Brush.verticalGradient(listOf(topEdgeColor, topEdgeColor.copy(alpha = 0f))),
+                    ),
+                )
             }
+        }
+    }
+
+    SettingsDialogManager(
+        dialogState = if (clearDataDialogVisible) SettingsDialogState.ClearAllData else dialogState,
+        settings = settings,
+        viewModel = viewModel,
+        context = context,
+        clearDataBusy = clearDataState == SettingsClearDataState.Clearing,
+        clearDataFocus = clearDataFocus,
+        bindingFocus = syncBindingFocus,
+        onDismiss = { dialogState = SettingsDialogState.None },
+    )
+
+    if (showEduBindingSheet && isNavigationTop()) {
+        EduAccountBindingSheet(
+            onDismiss = { showEduBindingSheet = false },
+            viewModel = viewModel,
+            returnFocusRequester = syncBindingFocus,
         )
     }
 
-    if (showForceUploadDialog) {
-        AlertDialog(
-            onDismissRequest = { showForceUploadDialog = false },
-            title = { Text("云端有更新") },
-            text = { Text("云端备份更新时间晚于本地记录，是否强制覆盖上传？") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showForceUploadDialog = false
-                        onUpload(true)
-                    }
-                ) { Text("强制上传") }
+    semesterEditor?.let { editor ->
+        val visit = pageVisit
+        SemesterSettingsDialog(
+            initialName = editor.target.name,
+            initialWeeks = editor.target.weekCount,
+            initialStartDate = editor.target.startDate,
+            maxCourseWeek = editor.maxCourseWeek,
+            onDismissRequest = { if (semesterEditor === editor) semesterEditor = null },
+            onSave = { name, weeks, startDate ->
+                if (semesterEditor !== editor || !ownsVisit(SettingsPage.Timetable, visit) ||
+                    !editor.matches(viewModel.activeTimetableContext.value, viewModel.currentSemester.value)
+                ) {
+                    Result.failure(IllegalStateException())
+                } else {
+                    viewModel.saveSemesterMetadata(editor.target, name, weeks, startDate)
+                }
             },
-            dismissButton = {
-                TextButton(onClick = { showForceUploadDialog = false }) { Text("取消") }
-            }
         )
     }
 }
 
-/**
- * 绑定教务账号对话框
- *
- * 负责收集入口地址、学号与密码，并在提交时进行正方入口校验。
- *
- * @param title 对话框标题
- * @param onDismiss 关闭回调
- * @param onConfirm 校验通过后的提交回调
- */
+/** 在窗口侧读取辅助技术时限。VM 按该时限为同一次删除固定截止时间。 */
+private fun teachingDayUndoTimeout(context: Context): Long {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return TEACHING_DAY_UNDO_DURATION_MS
+    val accessibility = context.getSystemService(AccessibilityManager::class.java) ?: return TEACHING_DAY_UNDO_DURATION_MS
+    val flags = AccessibilityManager.FLAG_CONTENT_ICONS or AccessibilityManager.FLAG_CONTENT_TEXT or
+        AccessibilityManager.FLAG_CONTENT_CONTROLS
+    return accessibility.getRecommendedTimeoutMillis(TEACHING_DAY_UNDO_DURATION_MS.toInt(), flags)
+        .toLong().coerceAtLeast(TEACHING_DAY_UNDO_DURATION_MS)
+}
+
+/** 仅在已读到活动课表且确实没有学期时显示可恢复入口。 */
 @Composable
-private fun BindAccountDialog(
-    title: String,
-    onDismiss: () -> Unit,
-    onConfirm: (endpoint: String, username: String, password: String) -> Unit
-) {
-    // 教务入口地址
-    var endpoint by remember { mutableStateOf("") }
-    // 学号（账号）
-    var username by remember { mutableStateOf("") }
-    // 密码
-    var password by remember { mutableStateOf("") }
-    // 入口校验错误提示
-    var endpointError by remember { mutableStateOf<String?>(null) }
-    // 基础必填校验
-    val isValid = endpoint.isNotBlank() && username.isNotBlank() && password.isNotBlank()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                // 入口地址输入
-                OutlinedTextField(
-                    value = endpoint,
-                    onValueChange = {
-                        endpoint = it
-                        // 当地址被清空或通过正方识别时，自动清理错误提示
-                        if (endpointError != null && (it.isBlank() || isZfEndpoint(it))) {
-                            endpointError = null
-                        }
-                    },
-                    label = { Text("教务地址") },
-                    placeholder = { Text("例如: http://jwgl.xxx.edu.cn") },
-                    leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    // 存在错误时展示红色错误态
-                    isError = endpointError != null,
-                    // 入口错误提示
-                    supportingText = {
-                        if (endpointError != null) {
-                            Text(endpointError!!, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                // 学号输入
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("学号") },
-                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                // 密码输入
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("密码") },
-                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    // 先校验入口是否为正方教务系统
-                    if (!isZfEndpoint(endpoint)) {
-                        endpointError = "暂时只支持正方教务系统，请填写正方教务入口地址"
-                        return@TextButton
-                    }
-                    // 校验通过后提交
-                    onConfirm(endpoint, username, password)
-                },
-                enabled = isValid
-            ) { Text("绑定") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+private fun SettingsNoSemesterBanner(onOpenProfileManager: () -> Unit) {
+    DawnInlineBanner(
+        kind = FeedbackKind.WARNING,
+        title = stringResource(R.string.settings_no_semester_hint),
+        actionLabel = stringResource(R.string.profile_management_title),
+        onAction = onOpenProfileManager,
     )
 }
 
-/**
- * 判断入口地址是否符合正方教务系统特征
- *
- * 规则：
- * - 允许用户省略 scheme（自动补全为 https）
- * - 必须是合法的网络 URL
- * - host/path 中包含 “jwgl” 关键字（覆盖常见正方入口）
- */
-private fun isZfEndpoint(raw: String): Boolean {
-    val trimmed = raw.trim().trimEnd('/')
-    if (trimmed.isBlank()) return false
-    val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-        trimmed
+@Composable
+private fun CalendarEditorUnavailable(restoring: Boolean) {
+    if (restoring) {
+        Text(stringResource(R.string.profile_management_loading))
     } else {
-        "https://$trimmed"
+        Text(stringResource(R.string.settings_navigation_calendar_target_changed))
     }
-    val candidate = if (URLUtil.isNetworkUrl(withScheme)) withScheme else URLUtil.guessUrl(withScheme)
-    if (!URLUtil.isNetworkUrl(candidate)) return false
-    return runCatching {
-        val uri = Uri.parse(candidate)
-        val host = uri.host.orEmpty()
-        val path = uri.path.orEmpty()
-        (host + path).lowercase().contains("jwgl")
-    }.getOrDefault(false)
 }
 
+/** 仅在顶栏作用域内读取转场进度，让背景色、前景色与高度平滑过渡且不触发正文重组。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsTransitionTopAppBar(
+    currentPage: SettingsPage,
+    layers: SettingsPageMotion.Layers?,
+    pageMotion: SettingsPageMotion,
+    surfacesPage: Color,
+    surfacesInk: Color,
+    aboutPage: Color,
+    aboutInk: Color,
+    syncPage: Color,
+    syncInk: Color,
+    layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+    navigationEnabled: Boolean,
+    onBack: () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    fun pageColor(page: SettingsPage): Color = when {
+        page.isSyncPage -> syncPage
+        page == SettingsPage.About -> aboutPage
+        else -> surfacesPage
+    }
+    fun pageInk(page: SettingsPage): Color = when {
+        page.isSyncPage -> syncInk
+        page == SettingsPage.About -> aboutInk
+        else -> surfacesInk
+    }
+    // 统一所有设置页顶栏高度，消除 Home 与 DataSync 等页面切换时的首帧高度跳变。
+    val expandedHeight = TopAppBarDefaults.TopAppBarExpandedHeight
+    val contentColor = pageInk(currentPage)
 
+    TopAppBar(
+        modifier = Modifier.drawBehind {
+            // 底色插值下沉到绘制阶段读取 progress，避免 120Hz 转场帧引发顶栏与 Scaffold 重组。
+            val bg = if (layers == null) {
+                pageColor(currentPage)
+            } else {
+                lerpColor(pageColor(layers.parent), pageColor(layers.child), pageMotion.progress.coerceIn(0f, 1f))
+            }
+            drawRect(bg)
+        },
+        title = {
+            // 固定最小高度并垂直居中，避免不同字号标题在 layers 切换时上下跳动。
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 32.dp).clipToBounds(),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (layers == null) {
+                    SettingsPageTitle(currentPage, active = true)
+                } else {
+                    SettingsPageTitle(layers.parent, active = false, modifier = pageMotion.moveTitle(false, layoutDirection))
+                    SettingsPageTitle(layers.child, active = false, modifier = pageMotion.moveTitle(true, layoutDirection))
+                }
+            }
+        },
+        navigationIcon = {
+            IconButton(enabled = navigationEnabled, onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.settings_back))
+            }
+        },
+        actions = actions,
+        expandedHeight = expandedHeight,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent,
+            titleContentColor = contentColor,
+            navigationIconContentColor = contentColor,
+        ),
+    )
+}
 
 @Composable
-private fun AboutBrandFooter(
-    versionName: String,
-    onRepoClick: () -> Unit,
-    onLicenseClick: () -> Unit
+private fun SettingsPageTitle(page: SettingsPage, active: Boolean, modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(page.titleRes()),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = when {
+            page == SettingsPage.Home -> 24.sp
+            page.isSyncPage -> 18.sp
+            else -> 17.sp
+        },
+        modifier = Modifier.fillMaxWidth().then(modifier).then(
+            if (active) Modifier.semantics { heading() }
+            else Modifier.clearAndSetSemantics { hideFromAccessibility() },
+        ),
+    )
+}
+
+/** 页栈状态容器按页保存滚动位置，宽屏收拢表单阅读宽度。 */
+@Composable
+private fun SettingsPageLayout(
+    scroll: Boolean,
+    pageScroll: NestedScrollConnection,
+    about: Boolean = false,
+    sync: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
-    val context = LocalContext.current
-    val appIcon = remember(context) {
-        try {
-            context.packageManager.getApplicationIcon(context.packageName)
-        } catch (e: Exception) {
-            null
+    val inset = if (about || sync) 16.dp else rememberListInsets()
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val page = Modifier.widthIn(max = 632.dp).fillMaxSize()
+        val arrangement = Arrangement.spacedBy(when {
+            about -> 0.dp
+            sync -> 18.dp
+            else -> 26.dp
+        })
+        if (scroll) {
+            val padding = when {
+                sync -> PaddingValues(start = inset, top = 6.dp, end = inset, bottom = 28.dp)
+                about -> PaddingValues(start = inset, top = 10.dp, end = inset, bottom = 16.dp)
+                else -> PaddingValues(inset)
+            }
+            SettingsScrollableColumn(pageScroll, page, padding, arrangement, content)
+        } else {
+            Column(
+                modifier = page.padding(start = inset, end = inset, top = inset),
+                verticalArrangement = arrangement,
+                content = content,
+            )
         }
     }
+}
 
+private val SettingsPage.isSyncPage: Boolean
+    get() = this == SettingsPage.DataSync || this == SettingsPage.WebDavSync
+
+@Composable
+internal fun SettingsScrollableColumn(
+    pageScroll: NestedScrollConnection,
+    modifier: Modifier,
+    padding: PaddingValues,
+    verticalArrangement: Arrangement.Vertical,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val interactive = LocalSettingsPageInteraction.current()
+    LaunchedEffect(interactive) {
+        if (!interactive) scrollState.stopScroll(MutatePriority.PreventUserInput)
+    }
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 48.dp, bottom = 32.dp), // 增加顶部间距，与上方设置卡片拉开距离
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.nestedScroll(pageScroll).verticalScroll(scrollState, enabled = interactive).padding(padding),
+        verticalArrangement = verticalArrangement,
+        content = content,
+    )
+}
+
+private fun SettingsPage.titleRes(): Int = when (this) {
+    SettingsPage.Home -> R.string.settings_title
+    SettingsPage.Timetable -> R.string.settings_page_timetable
+    SettingsPage.SectionTimes -> R.string.settings_global_times
+    SettingsPage.SemesterCalendar -> R.string.profile_v2_calendar_title
+    SettingsPage.TeachingDayRules -> R.string.profile_v2_rules_title
+    SettingsPage.Appearance -> R.string.settings_navigation_appearance
+    SettingsPage.CardAppearance -> R.string.settings_appearance_details
+    SettingsPage.Notification -> R.string.settings_page_notification
+    SettingsPage.DataSync -> R.string.settings_navigation_sync
+    SettingsPage.WebDavSync -> R.string.settings_webdav_sync
+    SettingsPage.About -> R.string.settings_page_about
+}
+
+/** 首页汇总当前课表、提醒可用性与各分类入口。 */
+@Composable
+private fun SettingsHome(
+    settings: AppSettings,
+    timetable: ActiveTimetableContext?,
+    currentSemester: Semester?,
+    boundProvider: SyncProviderType?,
+    lastSyncDesc: String,
+    autoMuteDndCapability: AutoMuteDndCapability,
+    scheduleReliabilityAvailability: ScheduleReliabilityAvailability,
+    versionName: String,
+    hasAvailableUpdate: Boolean,
+    onOpenProfileManager: () -> Unit,
+    onOpenPage: (SettingsPage) -> Unit,
+    onOpenTransfer: (() -> Unit)?,
+    onOpenCollaboration: (() -> Unit)?,
+    onOpenSmartAlarm: (() -> Unit)?,
+) {
+    val needsNotificationCheck = !scheduleReliabilityAvailability.exactAlarmAvailable ||
+        (settings.enableAutoMute && autoMuteDndCapability.shouldRequestPolicyAccess)
+    CurrentTimetableCard(
+        title = stringResource(R.string.profile_management_current_profile),
+        timetable = timetable,
+        onClick = onOpenProfileManager,
+    )
+    PreferenceCategory(title = stringResource(R.string.settings_navigation_timetable_group)) {
+        SettingsCategoryEntryRow(
+            title = stringResource(SettingsPage.Timetable.titleRes()),
+            value = currentSemester?.name ?: stringResource(R.string.profile_management_no_semester),
+            icon = { Icon(Icons.Default.DateRange, null) },
+            tone = SettingsIconTone.Timetable,
+            onClick = { onOpenPage(SettingsPage.Timetable) },
+            showDivider = true,
+        )
+        SettingsCategoryEntryRow(
+            title = stringResource(SettingsPage.Appearance.titleRes()),
+            value = settingsThemeLabel(settings.themeMode),
+            icon = { Icon(Icons.Default.Palette, null) },
+            tone = SettingsIconTone.Appearance,
+            onClick = { onOpenPage(SettingsPage.Appearance) },
+            showDivider = true,
+        )
+        SettingsCategoryEntryRow(
+            title = stringResource(SettingsPage.Notification.titleRes()),
+            icon = { Icon(Icons.Default.Notifications, null) },
+            tone = SettingsIconTone.Notification,
+            onClick = { onOpenPage(SettingsPage.Notification) },
+            status = if (needsNotificationCheck) {
+                { SettingsHealthPill(available = false, checkLabel = true) }
+            } else null,
+        )
+    }
+    if (onOpenTransfer != null || onOpenCollaboration != null || onOpenSmartAlarm != null) {
+        PreferenceCategory(title = stringResource(R.string.next_tools_group)) {
+            if (onOpenTransfer != null) SettingsCategoryEntryRow(
+                title = stringResource(R.string.next_transfer_title),
+                icon = { Icon(Icons.Default.Share, null) },
+                tone = SettingsIconTone.Data,
+                onClick = onOpenTransfer,
+                showDivider = onOpenCollaboration != null || onOpenSmartAlarm != null,
+            )
+            if (onOpenCollaboration != null) SettingsCategoryEntryRow(
+                title = stringResource(R.string.next_availability_title),
+                icon = { Icon(Icons.Default.Groups, null) },
+                tone = SettingsIconTone.Appearance,
+                onClick = onOpenCollaboration,
+                showDivider = onOpenSmartAlarm != null,
+            )
+            if (onOpenSmartAlarm != null) SettingsCategoryEntryRow(
+                title = stringResource(R.string.next_alarm_title),
+                icon = { Icon(Icons.Default.Alarm, null) },
+                tone = SettingsIconTone.Notification,
+                onClick = onOpenSmartAlarm,
+            )
+        }
+    }
+    PreferenceCategory(title = stringResource(R.string.settings_home_data_group)) {
+        SettingsCategoryEntryRow(
+            title = stringResource(SettingsPage.DataSync.titleRes()),
+            value = lastSyncDesc.ifBlank {
+                if (boundProvider != null) stringResource(R.string.settings_account_bound, boundProvider.name)
+                else stringResource(R.string.settings_account_unbound)
+            },
+            icon = { Icon(Icons.Default.CloudSync, null) },
+            tone = SettingsIconTone.Data,
+            onClick = { onOpenPage(SettingsPage.DataSync) },
+            showDivider = true,
+        )
+        SettingsCategoryEntryRow(
+            title = stringResource(SettingsPage.About.titleRes()),
+            value = versionName,
+            icon = { Icon(Icons.Default.Info, null) },
+            tone = SettingsIconTone.About,
+            onClick = { onOpenPage(SettingsPage.About) },
+            status = if (hasAvailableUpdate) { { SettingsAvailableUpdatePill() } } else null,
+        )
+    }
+}
+
+/** 当前课表主卡连接已有多课表管理入口。 */
+@Composable
+private fun CurrentTimetableCard(title: String, timetable: ActiveTimetableContext?, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val surfaces = rememberDawnSettingsSurfacePalette()
+    val shape = RoundedCornerShape(DawnDesignTokens.RadiusListGroup)
+    val canInteract = LocalSettingsPageInteraction.current
+    Surface(
+        modifier = Modifier.fillMaxWidth().clip(shape).semantics { stateDescription = title }
+            .dawnSettingsClickable(enabled = canInteract(), onClick = { if (canInteract()) onClick() }),
+        shape = shape,
+        color = surfaces.card,
+        contentColor = surfaces.onSurface,
     ) {
-        // 1. App Icon 占位 (使用 Surface 模拟圆角图标感)
-        Surface(
-            modifier = Modifier.size(64.dp),
-            shape = RoundedCornerShape(16.dp), // Squircle 风格圆角
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 2.dp
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (appIcon != null) {
-                    AsyncImage(
-                        model = appIcon,
-                        contentDescription = "App Icon",
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(8.dp),
-                        contentScale = ContentScale.Fit
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome, // "Dawn" 黎明的意向
-                        contentDescription = null,
-                        modifier = Modifier.size(36.dp),
-                        tint = MaterialTheme.colorScheme.primary
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = scheme.primaryContainer,
+                contentColor = scheme.onPrimaryContainer,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ListAlt, null, modifier = Modifier.size(22.dp))
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = timetable?.profile?.name ?: stringResource(R.string.profile_management_loading),
+                    style = MaterialTheme.typography.titleMedium.tabularNumbers(),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (timetable != null) {
+                    Text(
+                        text = timetable.semester?.name ?: stringResource(R.string.profile_management_no_semester),
+                        style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-        }
-
-        // 2. 应用名称与版本
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = "Dawn Course",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+            DawnStatusPill(
+                text = stringResource(R.string.settings_navigation_manage),
+                containerColor = surfaces.inset,
+                contentColor = scheme.onSurfaceVariant,
             )
-            Text(
-                text = "Version $versionName",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(12.dp),
             )
-        }
-
-        // 3. 核心宗旨清单 (点缀式排版)
-        Row(
-            modifier = Modifier.padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val footerNoteStyle = MaterialTheme.typography.labelSmall.copy(
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-            )
-            Text("永久免费", style = footerNoteStyle)
-            Text(" · ", style = footerNoteStyle)
-            Text("开源协议", style = footerNoteStyle)
-            Text(" · ", style = footerNoteStyle)
-            Text("离线优先", style = footerNoteStyle)
-        }
-
-        // 4. 交互式链接 (带图标的 TextButton)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center
-        ) {
-            TextButton(onClick = onRepoClick) {
-                Icon(
-                    imageVector = Icons.Default.Code, // 或者使用自定义的 GitHub Icon
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("源码仓库")
-            }
-
-            // 装饰性的垂直分隔线
-            VerticalDivider(
-                modifier = Modifier
-                    .height(16.dp)
-                    .align(Alignment.CenterVertically)
-                    .padding(horizontal = 8.dp),
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-
-            TextButton(onClick = onLicenseClick) {
-                Icon(
-                    imageVector = Icons.Default.Gavel,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("GPL-3.0")
-            }
         }
     }
 }
-

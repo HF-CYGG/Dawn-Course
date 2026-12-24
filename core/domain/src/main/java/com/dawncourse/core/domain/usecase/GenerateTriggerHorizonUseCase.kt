@@ -2,13 +2,14 @@ package com.dawncourse.core.domain.usecase
 
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseCalendarPolicy
 import com.dawncourse.core.domain.model.DesiredTrigger
 import com.dawncourse.core.domain.model.TriggerKey
 import com.dawncourse.core.domain.model.TriggerOrdering
+import com.dawncourse.core.domain.model.Semester
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 /** 生成从指定日期开始的有限课程触发器窗口。 */
@@ -33,13 +34,11 @@ class GenerateTriggerHorizonUseCase @Inject constructor(
         val semesterStartDate = Instant.ofEpochMilli(semesterStartDateMillis)
             .atZone(zoneId)
             .toLocalDate()
+        val teachingWeeks = teachingWeekLimit(semesterWeekCount, courses.maxOfOrNull(Course::endWeek))
         return (0 until dayCount).flatMap { dayOffset ->
             val occurrenceDate = firstDate.plusDays(dayOffset.toLong())
-            val week = Math.floorDiv(
-                ChronoUnit.DAYS.between(semesterStartDate, occurrenceDate),
-                7L
-            ).toInt() + 1
-            if (week !in 1..semesterWeekCount) {
+            val week = teachingWeek(semesterStartDate, occurrenceDate)
+            if (week !in 1..teachingWeeks) {
                 emptyList()
             } else {
                 generateDaily(
@@ -53,5 +52,26 @@ class GenerateTriggerHorizonUseCase @Inject constructor(
                 )
             }
         }.sortedWith(TriggerOrdering.desiredComparator)
+    }
+
+    /** 由统一日期规则生成系统触发器，所有例外及作息沿用同一课次快照。 */
+    operator fun invoke(
+        profileId: Long,
+        firstDate: LocalDate,
+        dayCount: Int,
+        now: Instant,
+        zoneId: ZoneId,
+        semester: Semester,
+        courses: List<Course>,
+        settings: AppSettings,
+        policy: CourseCalendarPolicy,
+    ): List<DesiredTrigger> {
+        if (profileId <= TriggerKey.LEGACY_PROFILE_ID || semester.profileId != profileId || dayCount <= 0) {
+            return emptyList()
+        }
+        val occurrences = ResolveCourseOccurrencesUseCase()(
+            semester, courses, firstDate, firstDate.plusDays(dayCount - 1L), zoneId, settings.sectionTimes, policy,
+        )
+        return generateDaily(profileId, now, occurrences, settings)
     }
 }

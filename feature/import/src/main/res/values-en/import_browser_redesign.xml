@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_browser_menu">Browser options</string>
+    <string name="import_browser_stop">Stop loading</string>
+    <string name="import_browser_stopped">Loading stopped. Refresh to try again.</string>
+    <string name="import_browser_invalid_url">Enter a valid school portal URL.</string>
+    <string name="import_browser_school_https">School portals require HTTPS.</string>
+    <string name="import_browser_expand_dock">Expand controls</string>
+    <string name="import_browser_collapse_dock">Collapse controls</string>
+    <string name="import_browser_hide_dock">Hide extraction controls</string>
+    <string name="import_browser_show_dock">Show extraction controls</string>
+    <string name="import_browser_mode_reset">Restore automatic mode</string>
+    <string name="import_browser_waiting">Open your timetable</string>
+    <string name="import_browser_detected">Timetable detected</string>
+    <string name="import_browser_extract">Extract schedule</string>
+    <string name="import_browser_extracting">Extracting…</string>
+    <string name="import_browser_extracted">Extracted ✓</string>
+    <string name="import_browser_help_title">Timetable extraction help</string>
+    <string name="import_browser_help_steps">1. Sign in to your school portal.\n2. Open your timetable and select the semester view if available.\n3. Wait for the page to load, then extract.</string>
+    <string name="import_browser_help_open">Help expanded</string>
+    <string name="import_browser_help_closed">Open help</string>
+    <string name="import_browser_force_extract">Try anyway</string>
+</resources>

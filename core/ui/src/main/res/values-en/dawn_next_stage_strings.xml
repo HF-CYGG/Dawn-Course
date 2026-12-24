@@ -1,0 +1,10 @@
+<resources>
+    <string name="dawn_tool_back">Back</string>
+    <string name="dawn_step_progress">Step %1$d of %2$d</string>
+    <string name="dawn_step_number">%1$d</string>
+    <string name="dawn_step_complete">Completed</string>
+    <string name="dawn_step_decrease">Decrease</string>
+    <string name="dawn_step_increase">Increase</string>
+    <string name="dawn_diff_before">Previous</string>
+    <string name="dawn_diff_after">New</string>
+</resources>

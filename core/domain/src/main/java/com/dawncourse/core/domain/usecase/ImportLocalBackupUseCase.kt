@@ -1,5 +1,6 @@
 package com.dawncourse.core.domain.usecase
 
+import com.dawncourse.core.domain.model.BackupRestoreMode
 import com.dawncourse.core.domain.model.LocalBackupResult
 import com.dawncourse.core.domain.repository.LocalBackupRepository
 import javax.inject.Inject
@@ -16,8 +17,14 @@ class ImportLocalBackupUseCase @Inject constructor(
      * 执行还原
      *
      * @param uri SAF 返回的文件 URI 字符串
+     * @param mode 用户确认的覆盖范围
+     * @param expectedDigest 已预览文件的摘要
      */
-    suspend operator fun invoke(uri: String): LocalBackupResult {
-        return repository.importFromUri(uri)
+    suspend operator fun invoke(
+        uri: String,
+        mode: BackupRestoreMode = BackupRestoreMode.AllData,
+        expectedDigest: String? = null,
+    ): LocalBackupResult {
+        return repository.importFromUri(uri, mode, expectedDigest)
     }
 }

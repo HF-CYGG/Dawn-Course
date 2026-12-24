@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dawncourse.core.data.repository.ActiveProfileSelectionStore
 import com.dawncourse.core.data.repository.BackupRecoveryRequiredStore
+import com.dawncourse.core.data.repository.OperationalDataMutationGate
 import com.dawncourse.core.data.repository.SettingsRepositoryImpl
 import com.dawncourse.core.data.repository.settingsDataStore
 import com.dawncourse.core.domain.model.AppSettings
@@ -13,6 +14,7 @@ import com.dawncourse.core.domain.model.Course
 import com.dawncourse.core.domain.model.LocalBackupData
 import com.dawncourse.core.domain.model.Semester
 import com.dawncourse.core.domain.model.TimetableProfile
+import com.dawncourse.core.domain.repository.OperationalDataReadiness
 import com.google.gson.GsonBuilder
 import java.io.File
 import java.security.KeyStore
@@ -23,6 +25,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -48,10 +51,15 @@ class DatabaseStartupRuntimeInstrumentedTest {
 
     @Test
     fun newEncryptedDatabaseCanBeReopenedByAnotherColdRuntime() = runBlocking {
-        val first = newRuntime().also(DatabaseStartupRuntime::start)
-        assertEquals(DatabaseRuntimeState.Ready, awaitTerminal(first))
+        val first = newRuntime()
+        assertEquals(OperationalDataReadiness.STARTING, first.readiness())
+        assertFalse(databaseFile.exists())
+        assertEquals(OperationalDataReadiness.READY, first.awaitReadiness(30_000))
         assertFalse(hasPlaintextHeader(databaseFile))
-        first.requireReadyDatabase().close()
+        val handle = first.requireReadyDatabase()
+        assertEquals(OperationalDataReadiness.READY, first.awaitReadiness(30_000))
+        assertSame(handle, first.requireReadyDatabase())
+        handle.close()
 
         val reopened = newRuntime().also(DatabaseStartupRuntime::start)
 
@@ -121,12 +129,45 @@ class DatabaseStartupRuntimeInstrumentedTest {
         reopened.requireReadyDatabase().close()
     }
 
-    private fun newRuntime(): DatabaseStartupRuntime = DatabaseStartupRuntime(
-        context = context,
-        settingsRepository = SettingsRepositoryImpl(context),
-        activeProfileSelectionStore = ActiveProfileSelectionStore(context.settingsDataStore),
-        backupRecoveryRequiredStore = BackupRecoveryRequiredStore(context)
-    )
+    @Test
+    fun dedicatedIntegrityMarkerIsQuarantinedOnColdStartAndClearedAfterExplicitRecovery() = runBlocking {
+        val first = newRuntime().also(DatabaseStartupRuntime::start)
+        assertEquals(DatabaseRuntimeState.Ready, awaitTerminal(first))
+        first.requireReadyDatabase().close()
+        val integrityMarker = IntegrityRecoveryRequiredStore(
+            AndroidIntegrityVerificationStatePersistence(
+                File(context.noBackupFilesDir, "recovery/integrity_verification_required_v1"),
+            ),
+        )
+        integrityMarker.markRequiredAndConfirm()
+
+        val failed = newRuntime().also(DatabaseStartupRuntime::start)
+        assertEquals(
+            DatabaseRuntimeState.RecoveryRequired(
+                DatabaseRecoveryReason.IntegrityVerificationFailed,
+            ),
+            awaitTerminal(failed),
+        )
+        assertFalse("仍被 Room 使用的进程内路径不得在线移动；冷启动才隔离主库", databaseFile.exists())
+        assertTrue(File(databaseFile.path + ".recovery-quarantine").exists())
+
+        assertEquals(DatabaseRecoveryActionResult.RestartRequired, failed.abandonInaccessibleData())
+        assertFalse(integrityMarker.requiresRecovery())
+        val reopened = newRuntime().also(DatabaseStartupRuntime::start)
+        assertEquals(DatabaseRuntimeState.Ready, awaitTerminal(reopened))
+        reopened.requireReadyDatabase().close()
+    }
+
+    private fun newRuntime(): DatabaseStartupRuntime {
+        val gate = OperationalDataMutationGate()
+        return DatabaseStartupRuntime(
+            context = context,
+            settingsRepository = SettingsRepositoryImpl(context, context.settingsDataStore, gate),
+            activeProfileSelectionStore = ActiveProfileSelectionStore(context.settingsDataStore),
+            backupRecoveryRequiredStore = BackupRecoveryRequiredStore(context),
+            mutationGate = gate,
+        )
+    }
 
     private suspend fun awaitTerminal(runtime: DatabaseStartupRuntime): DatabaseRuntimeState =
         withTimeout(30_000L) {
@@ -192,6 +233,8 @@ class DatabaseStartupRuntimeInstrumentedTest {
             ?.forEach { it.delete() }
         File(context.noBackupFilesDir, "database").deleteRecursively()
         File(context.noBackupFilesDir, "database-recovery").deleteRecursively()
+        File(context.noBackupFilesDir, "database-integrity").deleteRecursively()
+        File(context.noBackupFilesDir, "recovery").deleteRecursively()
         deleteDatabaseKeyAlias()
     }
 

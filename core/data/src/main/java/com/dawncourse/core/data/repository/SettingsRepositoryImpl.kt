@@ -15,17 +15,26 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.dawncourse.core.domain.model.AppFontStyle
 import com.dawncourse.core.domain.model.AppSettings
 import com.dawncourse.core.domain.model.DividerType
+import com.dawncourse.core.domain.model.SectionTime
+import com.dawncourse.core.domain.model.WallpaperBlurEffect
+import com.dawncourse.core.domain.model.WallpaperFraming
+import com.dawncourse.core.domain.model.WallpaperTextMode
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
 import com.dawncourse.core.domain.repository.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -48,11 +57,10 @@ internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDat
  */
 @Singleton
 class SettingsRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val dataStore: DataStore<Preferences>,
+    private val mutationGate: OperationalDataMutationGate,
 ) : SettingsRepository {
-
-    /** DataStore 实例 */
-    private val dataStore = context.settingsDataStore
 
     /**
      * DataStore Key 集合
@@ -91,8 +99,20 @@ class SettingsRepositoryImpl @Inject constructor(
         val CARD_ALPHA = floatPreferencesKey("card_alpha")
         /** 是否显示课程图标 */
         val SHOW_COURSE_ICONS = booleanPreferencesKey("show_course_icons")
+        /** 按课程主键保存的显示简称。 */
+        val COURSE_SHORT_NAMES = stringSetPreferencesKey("course_short_names")
         /** 壁纸缩放模式 */
         val WALLPAPER_MODE = stringPreferencesKey("wallpaper_mode")
+        /** 壁纸相对于原铺放尺寸的倍率。 */
+        val WALLPAPER_SCALE = floatPreferencesKey("wallpaper_scale")
+        /** 壁纸横向取景比例。 */
+        val WALLPAPER_POSITION_X = floatPreferencesKey("wallpaper_position_x")
+        /** 壁纸纵向取景比例。 */
+        val WALLPAPER_POSITION_Y = floatPreferencesKey("wallpaper_position_y")
+        /** 已加载壁纸时的文字颜色偏好。 */
+        val WALLPAPER_TEXT_MODE = stringPreferencesKey("wallpaper_text_mode")
+        /** 模糊效果以枚举名存储，避免依赖枚举声明顺序。 */
+        val WALLPAPER_BLUR_EFFECT = stringPreferencesKey("wallpaper_blur_effect")
         /** 主题模式 */
         val THEME_MODE = stringPreferencesKey("theme_mode")
         /** 是否显示周末 */
@@ -123,6 +143,8 @@ class SettingsRepositoryImpl @Inject constructor(
         val WEBDAV_AUTO_SYNC_INTERVAL_VALUE = intPreferencesKey("webdav_auto_sync_interval_value")
         /** WebDAV 间隔同步单位 */
         val WEBDAV_AUTO_SYNC_INTERVAL_UNIT = stringPreferencesKey("webdav_auto_sync_interval_unit")
+        /** 自动备份是否限制为 Wi-Fi。 */
+        val WEBDAV_AUTO_SYNC_WIFI_ONLY = booleanPreferencesKey("webdav_auto_sync_wifi_only")
         /** 忽略的更新版本号 */
         val IGNORED_UPDATE_VERSION = intPreferencesKey("ignored_update_version")
         /** 上次导入地址 */
@@ -183,23 +205,12 @@ class SettingsRepositoryImpl @Inject constructor(
         val maxDailySections = preferences[PreferencesKeys.MAX_DAILY_SECTIONS] ?: 12
         val defaultCourseDuration = preferences[PreferencesKeys.DEFAULT_COURSE_DURATION] ?: 2
         
-        // 节次时间序列化解析：start,end|start,end
-        val sectionTimesString = preferences[PreferencesKeys.SECTION_TIMES] ?: ""
-        val sectionTimes = if (sectionTimesString.isNotEmpty()) {
-            sectionTimesString.split("|").mapNotNull { pair ->
-                val parts = pair.split(",")
-                if (parts.size == 2) {
-                    com.dawncourse.core.domain.model.SectionTime(parts[0], parts[1])
-                } else null
-            }
-        } else {
-            emptyList()
-        }
+        val sectionTimes = preferences.readSectionTimes()
 
         // 视觉与显示相关设置读取
-        val cardCornerRadius = preferences[PreferencesKeys.CARD_CORNER_RADIUS] ?: 16
-        val cardAlpha = preferences[PreferencesKeys.CARD_ALPHA] ?: 0.9f
-        val showCourseIcons = preferences[PreferencesKeys.SHOW_COURSE_ICONS] ?: true
+        val cardCornerRadius = preferences[PreferencesKeys.CARD_CORNER_RADIUS] ?: AppSettings.DEFAULT_CARD_CORNER_RADIUS
+        val cardAlpha = preferences[PreferencesKeys.CARD_ALPHA] ?: AppSettings.DEFAULT_CARD_ALPHA
+        val showCourseIcons = preferences[PreferencesKeys.SHOW_COURSE_ICONS] ?: AppSettings.DEFAULT_SHOW_COURSE_ICONS
         val wallpaperModeName = preferences[PreferencesKeys.WALLPAPER_MODE] ?: com.dawncourse.core.domain.model.WallpaperMode.CROP.name
         val wallpaperMode = try {
             com.dawncourse.core.domain.model.WallpaperMode.valueOf(wallpaperModeName)
@@ -232,8 +243,15 @@ class SettingsRepositoryImpl @Inject constructor(
         val ignoredUpdateVersion = preferences[PreferencesKeys.IGNORED_UPDATE_VERSION] ?: 0
         val lastImportUrl = preferences[PreferencesKeys.LAST_IMPORT_URL]
         val blurredWallpaperUri = preferences[PreferencesKeys.BLURRED_WALLPAPER_URI]
-        val backgroundBlur = preferences[PreferencesKeys.BACKGROUND_BLUR] ?: 0f
-        val backgroundBrightness = preferences[PreferencesKeys.BACKGROUND_BRIGHTNESS] ?: 1.0f
+        val backgroundBlur = preferences[PreferencesKeys.BACKGROUND_BLUR].normalizedBackgroundBlur()
+        val backgroundBrightness = preferences[PreferencesKeys.BACKGROUND_BRIGHTNESS].normalizedBackgroundBrightness()
+        val wallpaperScale = preferences[PreferencesKeys.WALLPAPER_SCALE].normalizedWallpaperScale()
+        val wallpaperBlurEffectName = preferences[PreferencesKeys.WALLPAPER_BLUR_EFFECT]
+        val wallpaperBlurEffect = WallpaperBlurEffect.entries.firstOrNull { it.name == wallpaperBlurEffectName }
+            ?: WallpaperBlurEffect.GAUSSIAN
+        val wallpaperTextModeName = preferences[PreferencesKeys.WALLPAPER_TEXT_MODE]
+        val wallpaperTextMode = WallpaperTextMode.entries.firstOrNull { it.name == wallpaperTextModeName }
+            ?: WallpaperTextMode.AUTO
 
         // 组合为 AppSettings 返回
         AppSettings(
@@ -268,11 +286,18 @@ class SettingsRepositoryImpl @Inject constructor(
             webDavAutoSyncFixedAt = webDavAutoSyncFixedAt,
             webDavAutoSyncIntervalValue = webDavAutoSyncIntervalValue,
             webDavAutoSyncIntervalUnit = webDavAutoSyncIntervalUnit,
+            webDavAutoSyncWifiOnly = preferences[PreferencesKeys.WEBDAV_AUTO_SYNC_WIFI_ONLY] ?: false,
             lastImportUrl = lastImportUrl,
             ignoredUpdateVersion = ignoredUpdateVersion,
             blurredWallpaperUri = blurredWallpaperUri,
             backgroundBlur = backgroundBlur,
-            backgroundBrightness = backgroundBrightness
+            backgroundBrightness = backgroundBrightness,
+            wallpaperScale = wallpaperScale,
+            wallpaperBlurEffect = wallpaperBlurEffect,
+            courseShortNames = preferences.readCourseShortNames(),
+            wallpaperPositionX = preferences[PreferencesKeys.WALLPAPER_POSITION_X].normalizedWallpaperPosition(),
+            wallpaperPositionY = preferences[PreferencesKeys.WALLPAPER_POSITION_Y].normalizedWallpaperPosition(),
+            wallpaperTextMode = wallpaperTextMode,
         )
     }
 
@@ -288,10 +313,14 @@ class SettingsRepositoryImpl @Inject constructor(
     /**
      * 设置壁纸 URI
      *
-     * 当清空壁纸时，同时清理模糊缓存。
+     * URI 改变时重置取景位置，清空壁纸时同时清理模糊缓存。
      */
     override suspend fun setWallpaperUri(uri: String?) {
         dataStore.edit { preferences ->
+            if (preferences[PreferencesKeys.WALLPAPER_URI] != uri) {
+                preferences.remove(PreferencesKeys.WALLPAPER_POSITION_X)
+                preferences.remove(PreferencesKeys.WALLPAPER_POSITION_Y)
+            }
             if (uri == null) {
                 preferences.remove(PreferencesKeys.WALLPAPER_URI)
                 preferences.remove(PreferencesKeys.BLURRED_WALLPAPER_URI)
@@ -385,12 +414,21 @@ class SettingsRepositoryImpl @Inject constructor(
     /**
      * 设置节次时间并序列化存储
      */
-    override suspend fun setSectionTimes(times: List<com.dawncourse.core.domain.model.SectionTime>) {
-        dataStore.edit { preferences ->
-            val serialized = times.joinToString("|") { "${it.startTime},${it.endTime}" }
-            preferences[PreferencesKeys.SECTION_TIMES] = serialized
+    override suspend fun setSectionTimes(times: List<SectionTime>) {
+        val serialized = times.joinToString("|") { "${it.startTime},${it.endTime}" }
+        mutationGate.withSettingsCommit {
+            commitSettings { it[PreferencesKeys.SECTION_TIMES] = serialized }
         }
     }
+
+    /** 领取方已持有业务门禁。直接读已提交的作息，保留 DataStore 故障。 */
+    internal suspend fun readCommittedSectionTimes(): List<SectionTime> = dataStore.data.first().readSectionTimes()
+
+    private fun Preferences.readSectionTimes(): List<SectionTime> =
+        this[PreferencesKeys.SECTION_TIMES].orEmpty().split('|').mapNotNull { pair ->
+            val parts = pair.split(',')
+            if (parts.size == 2) SectionTime(parts[0], parts[1]) else null
+        }
 
     /**
      * 设置课程卡片圆角半径
@@ -418,6 +456,29 @@ class SettingsRepositoryImpl @Inject constructor(
      */
     override suspend fun setWallpaperMode(mode: com.dawncourse.core.domain.model.WallpaperMode) {
         dataStore.edit { it[PreferencesKeys.WALLPAPER_MODE] = mode.name }
+    }
+
+    override suspend fun setWallpaperScale(scale: Float) {
+        dataStore.edit { it[PreferencesKeys.WALLPAPER_SCALE] = scale.normalizedWallpaperScale() }
+    }
+
+    override suspend fun setWallpaperFraming(expectedUri: String, framing: WallpaperFraming): Boolean {
+        var saved = false
+        dataStore.edit { preferences ->
+            // 在同一笔事务里比较和写入，防止旧壁纸的草稿应用到新壁纸。
+            if (preferences[PreferencesKeys.WALLPAPER_URI] != expectedUri) return@edit
+            preferences.writeWallpaperFraming(framing)
+            saved = true
+        }
+        return saved
+    }
+
+    override suspend fun setWallpaperTextMode(mode: WallpaperTextMode) {
+        dataStore.edit { it[PreferencesKeys.WALLPAPER_TEXT_MODE] = mode.name }
+    }
+
+    override suspend fun setWallpaperBlurEffect(effect: WallpaperBlurEffect) {
+        dataStore.edit { it[PreferencesKeys.WALLPAPER_BLUR_EFFECT] = effect.name }
     }
 
     /**
@@ -473,9 +534,11 @@ class SettingsRepositoryImpl @Inject constructor(
      * 清空所有设置
      */
     override suspend fun clearAllSettings() {
-        dataStore.edit { preferences ->
-            SemesterSelectionStore.preserveSelection(preferences) {
-                clear()
+        mutationGate.withSettingsCommit {
+            commitSettings { preferences ->
+                SemesterSelectionStore.preserveSelection(preferences) {
+                    clear()
+                }
             }
         }
     }
@@ -542,6 +605,10 @@ class SettingsRepositoryImpl @Inject constructor(
         dataStore.edit { it[PreferencesKeys.WEBDAV_AUTO_SYNC_INTERVAL_UNIT] = unit.name }
     }
 
+    override suspend fun setWebDavAutoSyncWifiOnly(wifiOnly: Boolean) {
+        dataStore.edit { it[PreferencesKeys.WEBDAV_AUTO_SYNC_WIFI_ONLY] = wifiOnly }
+    }
+
     /**
      * 设置忽略的更新版本号
      */
@@ -581,14 +648,58 @@ class SettingsRepositoryImpl @Inject constructor(
      * 设置背景模糊半径
      */
     override suspend fun setBackgroundBlur(blur: Float) {
-        dataStore.edit { it[PreferencesKeys.BACKGROUND_BLUR] = blur }
+        dataStore.edit { it[PreferencesKeys.BACKGROUND_BLUR] = blur.normalizedBackgroundBlur() }
     }
 
     /**
      * 设置背景亮度
      */
     override suspend fun setBackgroundBrightness(brightness: Float) {
-        dataStore.edit { it[PreferencesKeys.BACKGROUND_BRIGHTNESS] = brightness }
+        dataStore.edit { it[PreferencesKeys.BACKGROUND_BRIGHTNESS] = brightness.normalizedBackgroundBrightness() }
+    }
+
+    override suspend fun getCourseShortName(courseId: Long): String? =
+        dataStore.data.first().readCourseShortNames()[courseId]
+
+    override suspend fun setCourseShortName(courseId: Long, shortName: String?) {
+        require(courseId > 0L) { "课程 ID 必须是已保存的主键" }
+        mutationGate.withSettingsCommit {
+            writeCourseEditShortName(setOf(courseId), null, shortName)
+        }
+    }
+
+    /** 调用方已持有业务门禁。一次写入所有拆分主键并清除失效的旧主键。 */
+    internal suspend fun writeCourseEditShortName(ids: Set<Long>, obsoleteId: Long?, shortName: String?) {
+        val normalized = shortName.orEmpty().trim()
+        commitSettings { preferences ->
+            val names = preferences.readCourseShortNames().toMutableMap()
+            obsoleteId?.let(names::remove)
+            ids.forEach { id ->
+                if (normalized.isEmpty()) names.remove(id) else names[id] = normalized
+            }
+            preferences.writeCourseShortNames(names)
+        }
+    }
+
+    /** 限制分隔符只匹配一次，简称中的冒号和换行原样保留。 */
+    private fun Preferences.readCourseShortNames(): Map<Long, String> =
+        this[PreferencesKeys.COURSE_SHORT_NAMES].orEmpty().mapNotNull { entry ->
+            val separator = entry.indexOf(':')
+            if (separator <= 0) return@mapNotNull null
+            val courseId = entry.substring(0, separator).toLongOrNull()?.takeIf { it > 0L }
+                ?: return@mapNotNull null
+            val name = entry.substring(separator + 1).trim().takeIf { it.isNotEmpty() }
+                ?: return@mapNotNull null
+            courseId to name
+        }.toMap()
+
+    /** 供单条修改和整包设置恢复共用，清空最后一条后删除偏好键。 */
+    private fun MutablePreferences.writeCourseShortNames(names: Map<Long, String>) {
+        val entries = names.mapNotNull { (courseId, name) ->
+            name.trim().takeIf { courseId > 0L && it.isNotEmpty() }?.let { "$courseId:$it" }
+        }.toSet()
+        if (entries.isEmpty()) remove(PreferencesKeys.COURSE_SHORT_NAMES)
+        else this[PreferencesKeys.COURSE_SHORT_NAMES] = entries
     }
 
     /**
@@ -597,9 +708,11 @@ class SettingsRepositoryImpl @Inject constructor(
      * 用于云端恢复场景，一次性写入所有字段。
      */
     override suspend fun setAllSettings(settings: AppSettings) {
-        dataStore.edit { preferences ->
-            SemesterSelectionStore.preserveSelection(preferences) {
-                writeAllSettings(settings)
+        mutationGate.withSettingsCommit {
+            commitSettings { preferences ->
+                SemesterSelectionStore.preserveSelection(preferences) {
+                    writeAllSettings(settings)
+                }
             }
         }
     }
@@ -607,16 +720,59 @@ class SettingsRepositoryImpl @Inject constructor(
     /** 单次 edit 同时写入设置与选择；DataStore 在 transform 成功前不会提交部分状态。 */
     override suspend fun restoreAllSettingsAndSelection(
         settings: AppSettings,
-        selectedSemesterId: Long?
+        selectedSemesterId: Long?,
     ) {
+        mutationGate.withSettingsCommit { writeSettingsAndSelection(settings, selectedSemesterId) }
+    }
+
+    /** 完整在线恢复与补偿已持有写入门禁。 */
+    internal suspend fun restoreBackupSelection(
+        settings: AppSettings,
+        selectedSemesterId: Long?,
+        lease: OperationalDataMutationGate.Lease,
+    ) {
+        lease.requireHeldBy(mutationGate)
+        writeSettingsAndSelection(settings, selectedSemesterId)
+    }
+
+    /** 课程简称按课程主键归属，与新活动指针一起提交，避免旧简称落到复用 ID 的课程。 */
+    internal suspend fun restoreCourseBackupSelection(
+        courseShortNames: Map<Long, String>,
+        selectedSemesterId: Long?,
+        activeProfileId: Long?,
+        lease: OperationalDataMutationGate.Lease,
+    ) {
+        lease.requireHeldBy(mutationGate)
+        commitSettings { preferences ->
+            preferences.writeCourseShortNames(courseShortNames)
+            preferences.writeRestoredSemesterSelection(selectedSemesterId)
+            ActiveProfileSelectionStore.writeRestoredSelection(preferences, activeProfileId)
+        }
+    }
+
+    private suspend fun writeSettingsAndSelection(
+        settings: AppSettings,
+        selectedSemesterId: Long?,
+    ) {
+        commitSettings { preferences ->
+            preferences.writeAllSettings(settings)
+            preferences.writeRestoredSemesterSelection(selectedSemesterId)
+        }
+    }
+
+    private fun MutablePreferences.writeRestoredSemesterSelection(selectedSemesterId: Long?) {
         require(selectedSemesterId == null || selectedSemesterId > 0L) {
             "selected semester id must be positive or null"
         }
-        dataStore.edit { preferences ->
-            preferences.writeAllSettings(settings)
-            preferences[SemesterSelectionStore.SELECTED_SEMESTER_ID_KEY] =
-                selectedSemesterId ?: SemesterSelectionStore.NO_SELECTION_ID
-        }
+        this[SemesterSelectionStore.SELECTED_SEMESTER_ID_KEY] =
+            selectedSemesterId ?: SemesterSelectionStore.NO_SELECTION_ID
+    }
+
+    /** 写入一旦交给 DataStore，等待其提交回执后才允许释放门禁。 */
+    private suspend fun commitSettings(change: (MutablePreferences) -> Unit) {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) { dataStore.edit { change(it) } }
+        currentCoroutineContext().ensureActive()
     }
 
     /** 将完整设置写入当前 MutablePreferences；调用方决定是否保留或覆盖选择键。 */
@@ -639,7 +795,11 @@ class SettingsRepositoryImpl @Inject constructor(
         this[PreferencesKeys.CARD_CORNER_RADIUS] = settings.cardCornerRadius
         this[PreferencesKeys.CARD_ALPHA] = settings.cardAlpha
         this[PreferencesKeys.SHOW_COURSE_ICONS] = settings.showCourseIcons
+        writeCourseShortNames(settings.courseShortNames)
         this[PreferencesKeys.WALLPAPER_MODE] = settings.wallpaperMode.name
+        writeWallpaperFraming(settings.wallpaperFraming)
+        this[PreferencesKeys.WALLPAPER_TEXT_MODE] = settings.wallpaperTextMode.name
+        this[PreferencesKeys.WALLPAPER_BLUR_EFFECT] = settings.wallpaperBlurEffect.name
         this[PreferencesKeys.THEME_MODE] = settings.themeMode.name
         this[PreferencesKeys.SHOW_WEEKEND] = settings.showWeekend
         this[PreferencesKeys.SHOW_SIDEBAR_TIME] = settings.showSidebarTime
@@ -656,15 +816,39 @@ class SettingsRepositoryImpl @Inject constructor(
         else this[PreferencesKeys.WEBDAV_AUTO_SYNC_FIXED_AT] = settings.webDavAutoSyncFixedAt
         this[PreferencesKeys.WEBDAV_AUTO_SYNC_INTERVAL_VALUE] = settings.webDavAutoSyncIntervalValue
         this[PreferencesKeys.WEBDAV_AUTO_SYNC_INTERVAL_UNIT] = settings.webDavAutoSyncIntervalUnit.name
+        this[PreferencesKeys.WEBDAV_AUTO_SYNC_WIFI_ONLY] = settings.webDavAutoSyncWifiOnly
         this[PreferencesKeys.IGNORED_UPDATE_VERSION] = settings.ignoredUpdateVersion
         settings.lastImportUrl?.takeIf { it.isNotBlank() }
             ?.let { this[PreferencesKeys.LAST_IMPORT_URL] = it }
             ?: remove(PreferencesKeys.LAST_IMPORT_URL)
         settings.blurredWallpaperUri?.let { this[PreferencesKeys.BLURRED_WALLPAPER_URI] = it }
             ?: remove(PreferencesKeys.BLURRED_WALLPAPER_URI)
-        this[PreferencesKeys.BACKGROUND_BLUR] = settings.backgroundBlur
-        this[PreferencesKeys.BACKGROUND_BRIGHTNESS] = settings.backgroundBrightness
+        this[PreferencesKeys.BACKGROUND_BLUR] = settings.backgroundBlur.normalizedBackgroundBlur()
+        this[PreferencesKeys.BACKGROUND_BRIGHTNESS] = settings.backgroundBrightness.normalizedBackgroundBrightness()
     }
+
+    /** 取景编辑与完整恢复使用同一持久化字段和范围。 */
+    private fun MutablePreferences.writeWallpaperFraming(framing: WallpaperFraming) {
+        this[PreferencesKeys.WALLPAPER_SCALE] = framing.scale.normalizedWallpaperScale()
+        this[PreferencesKeys.WALLPAPER_POSITION_X] = framing.positionX.normalizedWallpaperPosition()
+        this[PreferencesKeys.WALLPAPER_POSITION_Y] = framing.positionY.normalizedWallpaperPosition()
+    }
+
+    /** 旧数据和新写入使用同一边界，缺失或非有限值回退到原铺放尺寸。 */
+    private fun Float?.normalizedWallpaperScale(): Float = this?.takeIf(Float::isFinite)
+        ?.coerceIn(AppSettings.MIN_WALLPAPER_SCALE, AppSettings.MAX_WALLPAPER_SCALE)
+        ?: AppSettings.DEFAULT_WALLPAPER_SCALE
+
+    /** 旧设置缺少取景位置时使用居中；非有限位置也回退到居中。 */
+    private fun Float?.normalizedWallpaperPosition(): Float = this?.takeIf(Float::isFinite)
+        ?.coerceIn(0f, 1f) ?: AppSettings.DEFAULT_WALLPAPER_POSITION
+
+    /** 关闭模糊是缺失或非有限值的默认表现。 */
+    private fun Float?.normalizedBackgroundBlur(): Float = this?.takeIf(Float::isFinite)?.coerceIn(0f, 100f) ?: 0f
+
+    /** 缺失或非有限的亮度值使用原亮度。 */
+    private fun Float?.normalizedBackgroundBrightness(): Float = this?.takeIf(Float::isFinite)
+        ?.coerceIn(0f, AppSettings.MAX_BACKGROUND_BRIGHTNESS) ?: 1f
 
     /**
      * 生成模糊壁纸并更新缓存 URI

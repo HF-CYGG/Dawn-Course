@@ -3,12 +3,15 @@ package com.dawncourse.baselineprofile
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 
 /**
@@ -22,19 +25,26 @@ class DawnCourseBaselineProfile {
     @get:Rule
     val baselineProfileRule = BaselineProfileRule()
 
+    @get:Rule
+    val testName = TestName()
+
     @Before
     fun seedStableDataset() {
-        check(BaselineProfileSeedClient.seedCourses() >= MINIMUM_COURSE_COUNT) {
+        check(InstrumentationRegistry.getArguments().getString("dawn.benchmark.isolatedTarget") == "true") {
+            "Dawn profile capture requires a dedicated device and dawn.benchmark.isolatedTarget=true"
+        }
+        BaselineProfileSeedClient.checkTargetManifest()
+        check(BaselineProfileSeedClient.seedCourses(snapshotHit = testName.methodName == "startup_toToday") >= MINIMUM_COURSE_COUNT) {
             "Baseline Profile seed did not create the required course dataset"
         }
     }
 
     @Test
     fun startup_toToday() = baselineProfileRule.collect(
-        packageName = TARGET_PACKAGE,
+        packageName = BaselineProfileSeedClient.targetPackage,
         includeInStartupProfile = true,
         strictStability = true,
-        filterPredicate = ::isDawnCourseProductionRule
+        filterPredicate = ProfileRuleFilter::shouldKeep
     ) {
         startActivityAndWait()
         waitForTimetable()
@@ -42,10 +52,10 @@ class DawnCourseBaselineProfile {
 
     @Test
     fun timetable_weekSwitchingAndCourseGridFling() = baselineProfileRule.collect(
-        packageName = TARGET_PACKAGE,
+        packageName = BaselineProfileSeedClient.targetPackage,
         includeInStartupProfile = false,
         strictStability = true,
-        filterPredicate = ::isDawnCourseProductionRule
+        filterPredicate = ProfileRuleFilter::shouldKeep
     ) {
         startActivityAndWait()
         waitForTimetable()
@@ -64,10 +74,10 @@ class DawnCourseBaselineProfile {
 
     @Test
     fun roomToTimetableUiState() = baselineProfileRule.collect(
-        packageName = TARGET_PACKAGE,
+        packageName = BaselineProfileSeedClient.targetPackage,
         includeInStartupProfile = false,
         strictStability = true,
-        filterPredicate = ::isDawnCourseProductionRule
+        filterPredicate = ProfileRuleFilter::shouldKeep
     ) {
         startActivityAndWait()
         waitForTimetable()
@@ -75,10 +85,10 @@ class DawnCourseBaselineProfile {
 
     @Test
     fun widgetDataBuild_throughProductionRepositoryChain() = baselineProfileRule.collect(
-        packageName = TARGET_PACKAGE,
+        packageName = BaselineProfileSeedClient.targetPackage,
         includeInStartupProfile = false,
         strictStability = true,
-        filterPredicate = ::isDawnCourseProductionRule
+        filterPredicate = ProfileRuleFilter::shouldKeep
     ) {
         check(BaselineProfileSeedClient.buildWidgetTimeline() >= MINIMUM_COURSE_COUNT) {
             "Widget timeline did not read the seeded course dataset"
@@ -97,9 +107,13 @@ class DawnCourseBaselineProfile {
         ) { "Week switch was not available after ${UI_TIMEOUT_MS}ms" }
         weekSwitch.clickFirstClickableAncestor("Week switch")
 
+        val weekOptions = checkNotNull(
+            device.wait(Until.findObject(By.res(WEEK_OPTIONS_TEST_TAG)), UI_TIMEOUT_MS)
+        ) { "Week options were not available in the picker after ${UI_TIMEOUT_MS}ms" }
+        val selector = By.res("$WEEK_OPTION_TEST_TAG_PREFIX$week")
         val weekOption = checkNotNull(
-            device.wait(Until.findObject(By.text(weekLabel(week))), UI_TIMEOUT_MS)
-        ) { "Week $week was not available in the picker after ${UI_TIMEOUT_MS}ms" }
+            weekOptions.findObject(selector) ?: weekOptions.scrollUntil(Direction.DOWN, Until.findObject(selector))
+        ) { "Week $week was not available in the picker after scrolling its options" }
         weekOption.clickFirstClickableAncestor("Week $week option")
         device.waitForIdle()
     }
@@ -111,26 +125,14 @@ class DawnCourseBaselineProfile {
         checkNotNull(clickable) { "$label has no clickable semantics ancestor" }.click()
     }
 
-    /**
-     * 只保留 Dawn Course 的生产规则。Widget journey 通过 benchmark-only Provider 触发，
-     * 但 Provider 自身不得进入最终 Profile。
-     */
-    private fun isDawnCourseProductionRule(rule: String): Boolean {
-        return rule.contains(DAWN_COURSE_RULE_PREFIX) &&
-            !rule.contains(BENCHMARK_RULE_PREFIX)
-    }
-
     private companion object {
-        const val TARGET_PACKAGE = "com.dawncourse.app"
         const val TIMETABLE_READY_TEST_TAG = "timetable_content_ready"
         const val WEEK_SWITCH_TEST_TAG = "timetable_week_switch"
+        const val WEEK_OPTIONS_TEST_TAG = "timetable_week_options"
+        const val WEEK_OPTION_TEST_TAG_PREFIX = "timetable_week_option_"
         const val UI_TIMEOUT_MS = 10_000L
         const val SWIPE_STEPS = 12
         const val MINIMUM_COURSE_COUNT = 120
-        const val DAWN_COURSE_RULE_PREFIX = "Lcom/dawncourse/"
-        const val BENCHMARK_RULE_PREFIX = "Lcom/dawncourse/app/benchmark/"
         val WEEK_SEQUENCE = listOf(1, 2, 3, 4, 5)
-
-        fun weekLabel(week: Int): String = "第 $week 周"
     }
 }

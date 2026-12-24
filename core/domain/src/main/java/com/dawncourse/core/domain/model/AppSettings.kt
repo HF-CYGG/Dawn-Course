@@ -47,7 +47,12 @@ enum class AppFontStyle {
  * @property lastImportUrl 上次成功网页提取的地址
  * @property blurredWallpaperUri 模糊处理后的壁纸 URI（缓存）
  * @property backgroundBlur 背景模糊半径 (0-100dp)
- * @property backgroundBrightness 背景亮度 (0.0-1.0)
+ * @property backgroundBrightness 背景亮度倍率（0.0–1.5，1.0 为原亮度）
+ * @property wallpaperScale 壁纸在原铺放尺寸上的缩放倍率（0.5–2.5）
+ * @property wallpaperBlurEffect 壁纸启用模糊时使用的效果
+ * @property wallpaperPositionX 横向取景比例，0.5 为居中
+ * @property wallpaperPositionY 纵向取景比例，0.5 为居中
+ * @property wallpaperTextMode 已加载壁纸时的文字颜色偏好
  */
 data class AppSettings(
     val dynamicColor: Boolean = true,
@@ -72,9 +77,9 @@ data class AppSettings(
     val sectionTimes: List<SectionTime> = emptyList(),
 
     // 视觉设置
-    val cardCornerRadius: Int = 16,
-    val cardAlpha: Float = 0.9f,
-    val showCourseIcons: Boolean = true,
+    val cardCornerRadius: Int = DEFAULT_CARD_CORNER_RADIUS,
+    val cardAlpha: Float = DEFAULT_CARD_ALPHA,
+    val showCourseIcons: Boolean = DEFAULT_SHOW_COURSE_ICONS,
     val wallpaperMode: WallpaperMode = WallpaperMode.CROP,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
 
@@ -113,9 +118,43 @@ data class AppSettings(
     // 自定义背景增强
     /** 背景模糊半径 (0 - 100 dp) */
     val backgroundBlur: Float = 0f,
-    /** 背景亮度 (0.0 - 1.0) */
-    val backgroundBrightness: Float = 1.0f
-)
+    /** 背景亮度倍率，1.0 为原亮度。 */
+    val backgroundBrightness: Float = 1.0f,
+    /** 已保存的课程显示简称，以课程主键为索引。缺项时显示课程原名。 */
+    val courseShortNames: Map<Long, String> = emptyMap(),
+    /** 自动备份的网络限制，旧设置继续允许移动网络。 */
+    val webDavAutoSyncWifiOnly: Boolean = false,
+    val wallpaperScale: Float = DEFAULT_WALLPAPER_SCALE,
+    val wallpaperBlurEffect: WallpaperBlurEffect = WallpaperBlurEffect.GAUSSIAN,
+    val wallpaperPositionX: Float = DEFAULT_WALLPAPER_POSITION,
+    val wallpaperPositionY: Float = DEFAULT_WALLPAPER_POSITION,
+    val wallpaperTextMode: WallpaperTextMode = WallpaperTextMode.AUTO,
+) {
+    /** 供壁纸渲染和编辑共同使用的取景设置。 */
+    val wallpaperFraming: WallpaperFraming
+        get() = WallpaperFraming(wallpaperScale, wallpaperPositionX, wallpaperPositionY)
+
+    /** 可见的自定义简称所引用的课程 ID，用于保护只读课表投影。 */
+    fun courseIdsWithShortNames(): Set<Long> = courseShortNames.filterValues(String::isNotBlank).keys
+
+    companion object {
+        /** 使用原铺放尺寸。 */
+        const val DEFAULT_WALLPAPER_SCALE = 1f
+        /** 壁纸缩放倍率下限。 */
+        const val MIN_WALLPAPER_SCALE = 0.5f
+        /** 壁纸缩放倍率上限。 */
+        const val MAX_WALLPAPER_SCALE = 2.5f
+        /** 壁纸取景的居中比例。 */
+        const val DEFAULT_WALLPAPER_POSITION = 0.5f
+        /** 壁纸亮度倍率上限。 */
+        const val MAX_BACKGROUND_BRIGHTNESS = 1.5f
+
+        /** 与旧版实际显示的课程卡片一致。 */
+        const val DEFAULT_CARD_CORNER_RADIUS = 12
+        const val DEFAULT_CARD_ALPHA = 0.9f
+        const val DEFAULT_SHOW_COURSE_ICONS = false
+    }
+}
 
 /**
  * 节次时间数据类
@@ -136,6 +175,16 @@ enum class WallpaperMode {
     CROP, 
     /** 拉伸填充 (FillXY) */
     FILL
+}
+
+/** 壁纸启用模糊时的效果类型。 */
+enum class WallpaperBlurEffect {
+    /** 双轴高斯柔焦。 */
+    GAUSSIAN,
+    /** 水平方向模糊。 */
+    HORIZONTAL,
+    /** 垂直方向模糊。 */
+    VERTICAL,
 }
 
 /**

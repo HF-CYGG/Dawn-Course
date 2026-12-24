@@ -51,6 +51,9 @@ interface CourseDao {
     @Query("SELECT * FROM courses WHERE semesterId = :semesterId ORDER BY id")
     suspend fun getCoursesBySemesterOnce(semesterId: Long): List<CourseEntity>
 
+    @Query("SELECT COUNT(*) FROM courses WHERE semesterId = :semesterId")
+    suspend fun countBySemester(semesterId: Long): Int
+
     /**
      * 获取指定学期中所有课程的最大周次
      *
@@ -89,9 +92,9 @@ interface CourseDao {
      *
      * @param course 要插入的实体
      * @return 新插入行的 RowId (即主键)
-     * OnConflictStrategy.REPLACE 表示如果主键冲突则覆盖旧数据
+     * 主键冲突必须中止写入，禁止以 REPLACE 删除既有记录。
      */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCourse(course: CourseEntity): Long
 
     /**
@@ -100,9 +103,9 @@ interface CourseDao {
      * @param courses 课程列表
      * @return 插入的主键列表
      */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCourses(courses: List<CourseEntity>): List<Long>
-    
+
     /**
      * 更新课程
      *
@@ -164,7 +167,8 @@ interface CourseDao {
                 sorted.map { course ->
                     val updatedCourse = course.copy(
                         startSection = nextStart,
-                        duration = duration
+                        duration = duration,
+                        locallyEdited = course.locallyEdited || course.startSection != nextStart || course.duration != duration,
                     )
                     nextStart += duration
                     updatedCourse

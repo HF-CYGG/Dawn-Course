@@ -65,6 +65,16 @@ jobs:
     if: github.event_name == 'pull_request' || !contains(github.event.head_commit.message, 'Merge pull request')
     steps:
     - uses: actions/checkout@v4
+    - name: Checkout server scripts
+      uses: actions/checkout@v4
+      with:
+        repository: HF-CYGG/DawnCourse-server
+        ref: main
+        path: server
+        token: ${{ secrets.SERVER_REPO_TOKEN }}
+        persist-credentials: false
+    - name: Record server commit
+      run: git -C server rev-parse HEAD
     - uses: actions/setup-java@v4
       with:
         java-version: '17'
@@ -89,6 +99,8 @@ jobs:
         ./gradlew testDebugUnitTest
         --build-cache --configuration-cache --configuration-cache-problems=warn --max-workers=4
         -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+    - name: School directory and static timetable replay
+      run: node --test feature/import/tools/school-directory.test.cjs
     - name: Upload Test Reports
       if: always()
       uses: actions/upload-artifact@v4

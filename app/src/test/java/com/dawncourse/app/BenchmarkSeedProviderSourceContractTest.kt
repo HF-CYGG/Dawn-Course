@@ -14,6 +14,19 @@ import org.junit.Test
 class BenchmarkSeedProviderSourceContractTest {
 
     @Test
+    fun `基准入口在 Hilt 就绪后显式提交开库并在 Ready 后才取得句柄`() {
+        val source = benchmarkProviderSource()
+        val call = source.substringAfter("override fun call(").substringBefore("override fun query(")
+        assertTrue(call.indexOf("awaitDawnAppInitialization()") in 0 until call.indexOf("seedCourses()"))
+        val open = source.substringAfter("private fun openDatabase()")
+        val start = open.indexOf("runtime.start()")
+        val wait = open.indexOf("runtime.state.filter")
+        val ready = open.indexOf("check(runtime.state.value is DatabaseRuntimeState.Ready)")
+        assertTrue(start in 0 until wait)
+        assertTrue(ready in (wait + 1) until open.indexOf("return runtime.requireReadyDatabase()"))
+    }
+
+    @Test
     fun `种子使用固定实体 ID 并在事务中重置 benchmark 数据库的自增序列`() {
         val source = benchmarkProviderSource()
 

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_hub_other_methods">Other methods</string>
+    <string name="import_hub_undo_short">Undo last</string>
+    <string name="import_hub_undo_body">Restore the timetable to its state before the last import. Changes made since the import may prevent undo.</string>
+    <string name="import_hub_undo_confirm">Undo import</string>
+    <string name="import_hub_undo_pending">Undoing…</string>
+    <string name="import_hub_undo_target">Timetable: %1$s\nSemester: %2$s</string>
+    <string name="import_hub_undo_success">Last import undone</string>
+    <string name="import_hub_undo_unavailable">This import can no longer be undone</string>
+    <string name="import_hub_undo_failed">Undo failed. The latest import or timetable may have changed.</string>
+</resources>

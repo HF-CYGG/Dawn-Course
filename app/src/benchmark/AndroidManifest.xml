@@ -18,9 +18,17 @@
             android:shell="true"
             tools:targetApi="q" />
 
+        <!-- Shell 启动独立准备页，避免测量前 MainActivity 自动回填缺失的快照。 -->
+        <activity
+            android:name="com.dawncourse.app.benchmark.BenchmarkSetupActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:taskAffinity="${applicationId}.benchmark.setup"
+            android:excludeFromRecents="true" />
+
         <!-- 仅 debug 签名 benchmark 变体注册；用于跨进程构造可重复测试数据。 -->
         <provider
-            android:name=".benchmark.BenchmarkSeedProvider"
+            android:name="com.dawncourse.app.benchmark.BenchmarkSeedProvider"
             android:authorities="${applicationId}.benchmark"
             android:exported="true"
             android:grantUriPermissions="false"

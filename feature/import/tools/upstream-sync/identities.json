@@ -1,0 +1,40 @@
+{
+  "*/AHSZU": {
+    "schoolId": "suzhou-university",
+    "schoolName": "宿州学院"
+  },
+  "*/CQCST": {
+    "schoolId": "chongqing-city-university-of-science-and-technology",
+    "schoolName": "重庆城市科技学院"
+  },
+  "*/CUG": {
+    "schoolId": "china-university-of-geosciences-wuhan",
+    "schoolName": "中国地质大学（武汉）"
+  },
+  "*/CUP": {
+    "schoolId": "china-university-of-petroleum-beijing",
+    "schoolName": "中国石油大学（北京）",
+    "campus": "北京校本部"
+  },
+  "*/CUPK": {
+    "schoolId": "china-university-of-petroleum-beijing",
+    "schoolName": "中国石油大学（北京）克拉玛依校区",
+    "campus": "克拉玛依校区"
+  },
+  "*/MKU": {
+    "schoolId": "minnan-university-of-science-and-technology",
+    "schoolName": "闽南科技学院"
+  },
+  "*/QQHRIT": {
+    "schoolId": "qiqihar-institute-of-engineering",
+    "schoolName": "齐齐哈尔工程学院"
+  },
+  "*/STCNCHU": {
+    "schoolId": "science-and-technology-college-of-nchu",
+    "schoolName": "南昌航空大学科技学院"
+  },
+  "*/TSKJXY": {
+    "schoolId": "taishan-university-of-science-and-technology",
+    "schoolName": "泰山科技学院"
+  }
+}

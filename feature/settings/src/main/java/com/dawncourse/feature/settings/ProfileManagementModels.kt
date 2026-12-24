@@ -3,6 +3,8 @@ package com.dawncourse.feature.settings
 import androidx.compose.runtime.Immutable
 import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.ProfileCreationRequest
+import com.dawncourse.core.domain.model.ProfileDeletionImpact
+import com.dawncourse.core.domain.model.SemesterDeletionImpact
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.ZoneId
@@ -156,32 +158,38 @@ data class ProfileRowUiModel(
     val isEmptyProfile: Boolean get() = semesterCount == 0
 }
 
-/** 删除确认对话框只接收真实预览结果。 */
-@Immutable
-data class ProfileDeletionImpactUiModel(
-    val profileId: Long,
-    val profileName: String,
-    val semesterCount: Int,
-    val courseCount: Int,
-    val sourceBindingCount: Int,
-    val credentialCount: Int,
-)
-
 /** 管理页面的互斥对话框状态。 */
 sealed interface ProfileManagementDialog {
     data object None : ProfileManagementDialog
     data class Create(val draft: ProfileCreationDraft = ProfileCreationDraft()) : ProfileManagementDialog
     data class Rename(val profileId: Long, val currentName: String) : ProfileManagementDialog
-    data class SemesterPicker(val profileId: Long) : ProfileManagementDialog
+    /** 学期删除始终保留所属课表的管理上下文。 */
+    data class SemesterPicker(
+        val profileId: Long,
+        val deletion: SemesterDeletion? = null,
+        val deletionFailed: Boolean = false,
+    ) : ProfileManagementDialog
     data class CreateSemester(val profileId: Long) : ProfileManagementDialog
     data class DeletePreviewLoading(val profileId: Long) : ProfileManagementDialog
-    data class DeleteConfirmation(val impact: ProfileDeletionImpactUiModel) : ProfileManagementDialog
+    /** 确认窗口与提交共用同一份删除预览。 */
+    data class DeleteConfirmation(val impact: ProfileDeletionImpact) : ProfileManagementDialog
+}
+
+/** 同一学期列表内的删除流程。 */
+sealed interface SemesterDeletion {
+    /** 查询期间允许返回，已退出的请求不会重新打开确认。 */
+    data class Loading(val semesterId: Long) : SemesterDeletion
+
+    /** 确认只提交这一次预览。 */
+    data class Confirmation(val impact: SemesterDeletionImpact) : SemesterDeletion
 }
 
 /** 多课表管理页面的唯一不可变状态。 */
 @Immutable
 data class ProfileManagementUiState(
     val isLoading: Boolean = true,
+    /** 任一根数据流失败后进入只读安全态，禁止把失败伪装成空课表。 */
+    val hasLoadError: Boolean = false,
     val isMutating: Boolean = false,
     val profiles: List<ProfileRowUiModel> = emptyList(),
     val activeProfileId: Long? = null,
@@ -189,6 +197,10 @@ data class ProfileManagementUiState(
     val semestersByProfile: Map<Long, List<ProfileSemesterUiModel>> = emptyMap(),
     val dialog: ProfileManagementDialog = ProfileManagementDialog.None,
 ) {
+    /** 只有完整数据已加载且没有其他写操作时才允许修改。 */
+    val canMutate: Boolean
+        get() = !isLoading && !hasLoadError && !isMutating
+
     /** 永久删除必须同时满足“已有真实预览”和“不是最后一套”。 */
     val canConfirmDeletion: Boolean
         get() = profiles.size > 1 && dialog is ProfileManagementDialog.DeleteConfirmation
@@ -199,12 +211,17 @@ data class ProfileManagementUiState(
 data class ProfileSemesterUiModel(
     val id: Long,
     val name: String,
+    /** 开学日期的 Epoch 毫秒值，用于区分同名学期。 */
+    val startDate: Long,
     val weekCount: Int,
     val isActive: Boolean,
 )
 
-/** 一次性 UI 事件，供 Snackbar 与主线后续对账接线。 */
+/** 管理页的一次性操作回执，由宿主的反馈层消费。 */
 sealed interface ProfileManagementEvent {
+    /** 根数据流中断，页面保持空状态并提示用户重试。 */
+    data object LoadFailed : ProfileManagementEvent
+
     data class MutationSucceeded(
         val operation: ProfileMutationOperation,
         val profileId: Long? = null,
@@ -219,13 +236,15 @@ sealed interface ProfileManagementEvent {
     data class FormRejected(val error: ProfileFormError) : ProfileManagementEvent
 }
 
-/** 用户可见操作类型，由 Compose 映射为本地化 Snackbar。 */
+/** 用户可见操作类型，由 Compose 映射为本地化轻提示。 */
 enum class ProfileMutationOperation {
     CREATE_PROFILE,
     SWITCH_PROFILE,
     RENAME_PROFILE,
     SET_ACTIVE_SEMESTER,
     CREATE_SEMESTER,
+    /** 删除指定学期并回到所属课表的学期列表。 */
+    DELETE_SEMESTER,
     DELETE_PROFILE,
     PREVIEW_DELETION,
 }

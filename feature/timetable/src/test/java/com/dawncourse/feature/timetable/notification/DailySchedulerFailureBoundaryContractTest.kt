@@ -35,27 +35,47 @@ class DailySchedulerFailureBoundaryContractTest {
     }
 
     @Test
-    fun `persistent 开启不预取消且对账失败后仍进入 Surface 更新`() {
+    fun `普通对账失败后仍进入独立状态通知更新`() {
         val reconcileIndex = source.indexOf("triggerReconciler.reconcile")
-        val surfaceIndex = source.indexOf("if (snapshot.settings.enablePersistentNotification)")
+        val surfaceIndex = source.indexOf("surfaceRefreshed = courseStatusSurface.refresh()")
         assertTrue(reconcileIndex >= 0)
         assertTrue(surfaceIndex > reconcileIndex)
-        val enabledBranch = source.substring(surfaceIndex, source.indexOf("} else {", surfaceIndex))
-        assertFalse(enabledBranch.contains("PersistentNotificationRefreshScheduler.cancel"))
-        val disabledBranch = source.substring(source.indexOf("} else {", surfaceIndex))
-        assertTrue(disabledBranch.contains("PersistentNotificationRefreshScheduler.cancel"))
-        assertTrue(disabledBranch.contains("NotificationHelper.cancelCourseStatus"))
+        assertFalse(source.contains("PersistentNotificationRefreshScheduler.schedule"))
+        val status = File(
+            "src/main/java/com/dawncourse/feature/timetable/notification/CourseStatusSurface.kt",
+        ).readText()
+        assertTrue(status.contains("boundaries.setBoundary(CourseSurface.STATUS_NOTIFICATION, result.nextAtMillis)"))
+        assertTrue(status.contains("NotificationHelper.cancelCourseStatus"))
     }
 
     @Test
     fun `Surface 成功后才确认本轮持久刷新责任`() {
         val captureIndex = source.indexOf("captureCourseSurfaceRefreshClaim")
-        val surfaceIndex = source.indexOf("if (snapshot.settings.enablePersistentNotification)")
+        val surfaceIndex = source.indexOf("surfaceRefreshed = courseStatusSurface.refresh()")
         val acknowledgeIndex = source.indexOf("acknowledgeCourseSurfaceRefresh")
         assertTrue(captureIndex >= 0)
         assertTrue(surfaceIndex > captureIndex)
         assertTrue(acknowledgeIndex > surfaceIndex)
-        assertTrue(source.contains("surfaceRefreshed = true"))
+        assertTrue(source.contains("if (!surfaceRefreshed) shouldRetry = true"))
         assertTrue(source.substring(acknowledgeIndex).contains("shouldRetry = true"))
+    }
+
+    @Test
+    fun `恢复态和停用通知取消失败时都保留同一重试期限`() {
+        val status = File(
+            "src/main/java/com/dawncourse/feature/timetable/notification/CourseStatusSurface.kt",
+        ).readText()
+        val refresh = status.substringAfter("suspend fun refresh()").substringBefore("private suspend fun publishSelectedLocked")
+        val clear = status.substringAfter("private fun clearLocked()").substringBefore("private suspend fun publish(")
+        val publish = status.substringAfter("private suspend fun publish(").substringBefore("private fun text(")
+        assertTrue(refresh.contains("OperationalDataReadiness.RECOVERY_REQUIRED -> clearLocked()"))
+        assertTrue(publish.substringBefore("val zone").contains("return clearLocked()"))
+        val failureReturn = clear.indexOf("return NextBoundary(retryAt, completed = false)")
+        val clearPublished = clear.indexOf("published = null")
+        assertTrue(failureReturn in 0 until clearPublished)
+        assertTrue(clear.substring(0, failureReturn).contains("cancellationRetryAtMillis ?:"))
+        assertTrue(clear.substring(clearPublished).contains("return NextBoundary(null)"))
+        assertTrue(refresh.contains("boundaries.setBoundary(CourseSurface.STATUS_NOTIFICATION, result.nextAtMillis)"))
+        assertTrue(refresh.contains("result.completed"))
     }
 }

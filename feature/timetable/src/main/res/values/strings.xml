@@ -1,5 +1,61 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="timetable_switch_week">切换周次</string>
+    <string name="timetable_auto_update">自动更新</string>
+    <string name="timetable_import_courses">导入课程</string>
+    <string name="timetable_share_current">分享当前课表</string>
+    <string name="timetable_receive_schedule">接收课表</string>
+    <string name="timetable_add_course">添加课程</string>
+    <string name="timetable_settings">设置</string>
+    <string name="timetable_today_courses">今日课程</string>
+    <string name="timetable_pull_for_today">下拉查看今日课程</string>
+    <string name="timetable_release_for_today">松开查看今日课程</string>
+    <string name="timetable_return_to_this_week">回到本周</string>
+    <string name="timetable_adjustment_records">调整记录</string>
+    <string name="timetable_return_to_week_grid">返回周课表</string>
+    <string name="timetable_today_heading">%1$d月%2$d日 · 今日课程</string>
+    <string name="timetable_next_day_heading">%1$d月%2$d日 · 明日课程</string>
+    <string name="timetable_tomorrow_empty">明日无课</string>
+    <string name="timetable_today_active_heading">正在进行</string>
+    <string name="timetable_today_upcoming_heading">待上课程</string>
+    <string name="timetable_today_ended_heading">已结束课程</string>
+    <string name="timetable_time_pending">第 %1$d 节 · 待配置时间</string>
+    <string name="timetable_back">返回</string>
+    <string name="timetable_clear">清除</string>
+    <string name="timetable_edit">修改</string>
+    <string name="timetable_selected">已选中</string>
+    <string name="timetable_original_time">原上课时间</string>
+    <string name="timetable_week_number">第 %1$d 周</string>
+    <string name="timetable_holiday">假期中</string>
+    <string name="timetable_showing_holiday">当前展示：假期中</string>
+    <string name="timetable_showing_week">当前展示：第 %1$d 周</string>
+    <string name="timetable_this_week">本周</string>
+    <string name="timetable_current">当前</string>
+    <string name="timetable_current_time">当前时间 %1$s</string>
+    <string name="timetable_break">休息</string>
+    <string name="timetable_schedule_makeup_slot">%1$d月%2$d日第%3$d节安排单次补课</string>
+    <string name="timetable_adjust_occurrence">课次调整</string>
+    <string name="timetable_reschedule_course">调课（部分周次变动）</string>
+    <string name="timetable_undo_reschedule_course">撤销调课（还原）</string>
+    <string name="timetable_grid_empty">好好享受假期吧</string>
+    <string name="timetable_holiday_before_title">还未开学哦</string>
+    <string name="timetable_holiday_before_detail">开学后将自动显示课程表，请耐心等待。</string>
+    <string name="timetable_holiday_starts_tomorrow">明天就要接受知识的洗礼了</string>
+    <string name="timetable_holiday_after_title">好好享受假期吧！</string>
+    <string name="timetable_holiday_after_detail">本学期课程已全部结束，下学期也要加油哦。</string>
+    <plurals name="timetable_holiday_starts_in_days">
+        <item quantity="other">距开学还有 %1$d 天</item>
+    </plurals>
+    <string-array name="timetable_weekdays">
+        <item>周一</item>
+        <item>周二</item>
+        <item>周三</item>
+        <item>周四</item>
+        <item>周五</item>
+        <item>周六</item>
+        <item>周日</item>
+    </string-array>
+
     <string name="course_reminder_channel_name">课程提醒</string>
     <string name="course_reminder_channel_description">在上课前发送通知</string>
     <string name="course_reminder_title">上课提醒：%1$s</string>
@@ -26,4 +82,108 @@
     <string name="mute_recovery_channel_description">自动恢复铃声失败时提示需要用户处理</string>
     <string name="mute_recovery_notification_title">自动静音恢复需要处理</string>
     <string name="mute_recovery_notification_content">请打开 Dawn Course 重试恢复，或确认已手动处理</string>
+    <string name="timetable_today_count">今日 %1$d 节</string>
+    <string name="timetable_overnight_heading">跨夜进行中</string>
+    <string name="timetable_period_short">第 %1$d 节</string>
+    <string name="timetable_time_short_pending">待配</string>
+    <string name="timetable_in_class">上课中</string>
+    <string name="diagnostics_permissions">核心权限与状态</string>
+    <string name="diagnostics_next_reminder">调度与下一次提醒</string>
+    <string name="diagnostics_tools">快捷自检与重排</string>
+    <string name="diagnostics_enabled">已开启</string>
+    <string name="diagnostics_attention">需关注</string>
+    <string name="diagnostics_settings">系统设置</string>
+    <string name="diagnostics_exact">精确</string>
+    <string name="diagnostics_inexact">非精确</string>
+    <string name="timetable_today_empty">今日无课</string>
+    <string name="diagnostics_test_submitted">已提交测试通知</string>
+    <string name="diagnostics_allow_notifications">请先允许破晓发送通知</string>
+    <string name="diagnostics_allow_reminder_channel">请先开启课程提醒通知类别</string>
+    <string name="diagnostics_test_failed">测试通知发送失败</string>
+    <string name="diagnostics_reconcile_requested">已请求重排，可刷新查看最新记录</string>
+    <string name="diagnostics_reconcile_failed">重排请求未入队</string>
+    <string name="diagnostics_live_test_submitted">已提交实况测试，将在 90 秒内自动结束</string>
+    <string name="diagnostics_real_session_active">本节课正在关注中，请先结束关注</string>
+    <string name="diagnostics_allow_follow_channel">请先开启关注课程通知类别</string>
+    <string name="diagnostics_live_test_failed">实况测试提交失败</string>
+    <string name="diagnostics_live_test_ended">已结束实况测试</string>
+    <string name="diagnostics_live_test_already_ended">此实况测试已结束</string>
+    <string name="diagnostics_settings_unavailable">此设备无法打开对应的系统设置</string>
+    <string name="diagnostics_load_failed">读取运行状态失败，请刷新重试</string>
+    <string name="diagnostics_title">提醒与运行诊断</string>
+    <string name="diagnostics_refresh">刷新</string>
+    <string name="diagnostics_notifications">通知</string>
+    <string name="diagnostics_notifications_disabled">未授权或已关闭</string>
+    <string name="diagnostics_reminder_channel_disabled">课程提醒类别已关闭</string>
+    <string name="diagnostics_reminders_allowed">允许发送提醒</string>
+    <string name="diagnostics_exact_alarm">精确闹钟</string>
+    <string name="diagnostics_permission_granted">已允许</string>
+    <string name="diagnostics_exact_alarm_fallback">未授权，使用非精确闹钟</string>
+    <string name="diagnostics_dnd_permission">勿扰授权</string>
+    <string name="diagnostics_permission_denied">未授权</string>
+    <string name="diagnostics_preparing">正在准备课表数据</string>
+    <string name="diagnostics_recovery_required">课表数据需要恢复</string>
+    <string name="diagnostics_no_reminder">暂无已登记的提醒</string>
+    <string name="diagnostics_xiaomi_build_unavailable">未配置或签名不匹配</string>
+    <string name="diagnostics_xiaomi_focus">小米焦点通知</string>
+    <string name="diagnostics_android_live">Android 实况更新</string>
+    <string name="diagnostics_test_notification">测试通知</string>
+    <string name="diagnostics_reschedule">重新排程</string>
+    <string name="diagnostics_test_live">测试实况</string>
+    <string name="diagnostics_end_test">结束测试</string>
+    <string name="followed_course_title">关注课程</string>
+    <string name="followed_course_test_title">实况测试</string>
+    <string name="followed_course_running">上课中</string>
+    <string name="followed_course_ending">即将下课</string>
+    <!-- 实况通知短文案与普通调课提醒。 -->
+    <string name="followed_course_end_action" translatable="false">结束关注</string>
+    <string name="followed_course_upcoming">即将上课</string>
+    <string name="followed_course_ended">已结束</string>
+    <string name="followed_course_changed">教室变更</string>
+    <string name="followed_course_rescheduled">调课通知</string>
+    <string name="followed_course_section">第 %1$d 节</string>
+    <string name="followed_course_section_range">%1$d–%2$d 节</string>
+    <string name="followed_course_period">%1$s–%2$s</string>
+    <string name="followed_course_finished_title">%1$s已结束</string>
+    <string name="followed_course_finished_detail">%1$s 课程结束 · 稍后自动收起</string>
+    <string name="followed_course_change_title">%1$s · %2$s</string>
+    <string name="followed_course_change_place">%1$s → %2$s</string>
+    <string name="followed_course_change_start">%1$s 开课</string>
+    <string name="followed_course_change_later">改至 %1$s</string>
+    <string name="followed_course_place_pending">教室待定</string>
+    <string name="followed_course_change_short">改%1$s</string>
+    <string name="followed_course_change_time_short">调课</string>
+    <string name="followed_course_minutes_to_start">%1$dm后</string>
+    <string name="followed_course_break">%1$dm 大课间</string>
+    <string name="followed_course_end_time">下课</string>
+    <string name="followed_course_time_left">余</string>
+    <string name="followed_course_blocks">%1$d大节</string>
+    <string name="followed_course_am">上午</string>
+    <string name="followed_course_pm">下午</string>
+    <string name="followed_course_stop">取消关注</string>
+    <string name="followed_course_oem_detail">%1$s · %2$s 下课</string>
+    <string name="diagnostics_other_live_test_active">请先结束当前实况测试</string>
+    <string name="diagnostics_native_test_unavailable">当前系统、应用权限或关注课程频道不支持 Android 实况提升</string>
+    <string name="diagnostics_xiaomi_test_unsupported">当前设备未检测到可用的小米实况模板</string>
+    <string name="diagnostics_xiaomi_test_build_unverified">当前构建未通过小米授权配置预检</string>
+    <string name="diagnostics_xiaomi_test_permission_unavailable">小米焦点通知权限已关闭或无法确认</string>
+    <string name="diagnostics_live_test_form_unavailable">未能构建所选协议的通知</string>
+    <string name="diagnostics_test_live_native">仅测试 Android 实况</string>
+    <string name="diagnostics_test_live_xiaomi">仅测试小米实况</string>
+    <string name="diagnostics_test_live_both">测试双协议实况</string>
+    <string name="diagnostics_xiaomi_focus_support">焦点通知支持</string>
+    <string name="diagnostics_xiaomi_protocol">%2$s（协议 %1$d）</string>
+    <string name="diagnostics_xiaomi_island_support">超级岛支持</string>
+    <string name="diagnostics_xiaomi_focus_permission">系统焦点通知开关</string>
+    <string name="diagnostics_xiaomi_build_precheck">小米构建授权预检</string>
+    <string name="diagnostics_xiaomi_build_precheck_matches">本机构建配置匹配 · 厂商授权待设备验证</string>
+    <string name="diagnostics_xiaomi_payload">活跃通知含小米参数</string>
+    <string name="diagnostics_xiaomi_island_visibility">超级岛可见性</string>
+    <string name="diagnostics_xiaomi_island_observe">未知 · 请在设备上观察</string>
+    <string name="diagnostics_native_permission">系统允许发布提升通知</string>
+    <string name="diagnostics_native_characteristics">活跃通知具备提升结构</string>
+    <string name="diagnostics_native_promoted">活跃通知已被 Android 提升</string>
+    <string name="diagnostics_status_yes">是</string>
+    <string name="diagnostics_status_no">否</string>
+    <string name="diagnostics_status_unknown">未知或不可用</string>
 </resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dawn_feedback_dismiss_toast">Dismiss message</string>
+    <string name="dawn_feedback_focus_shortcut">Focus message actions</string>
+    <string name="dawn_feedback_info">Information</string>
+    <string name="dawn_feedback_success">Success</string>
+    <string name="dawn_feedback_warning">Warning</string>
+    <string name="dawn_feedback_error">Error</string>
+    <string name="dawn_feedback_cancel">Cancel</string>
+    <string name="dawn_feedback_confirm">Confirm</string>
+    <string name="dawn_feedback_hold">Hold for 1.2 seconds to confirm</string>
+    <string name="dawn_feedback_holding">Keep holding to confirm</string>
+    <string name="dawn_feedback_hold_accessibility_first">Review consequences</string>
+    <string name="dawn_feedback_hold_accessibility_warning">This action cannot be undone. Review the details above, then confirm to proceed.</string>
+    <string name="dawn_feedback_hold_accessibility_commit">Confirm and proceed</string>
+    <string name="dawn_feedback_copy_diagnostics">Copy diagnostics</string>
+    <string name="dawn_feedback_retry">Retry</string>
+    <string name="dawn_feedback_show_details">Show diagnostic details</string>
+    <string name="dawn_feedback_hide_details">Hide diagnostic details</string>
+</resources>

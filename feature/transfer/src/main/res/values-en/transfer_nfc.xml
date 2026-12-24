@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_nfc_send">Send with NFC</string>
+    <string name="transfer_nfc_receive">Receive with NFC</string>
+    <string name="transfer_nfc_connection">Dawn Transfer NFC</string>
+    <string name="transfer_nfc_send_intro">Ask the other person to start receiving with NFC. Only tap a device you trust.</string>
+    <string name="transfer_nfc_receive_intro">Ask the sender to start sending with NFC.</string>
+    <string name="transfer_nfc_start_send">Start NFC sending</string>
+    <string name="transfer_nfc_start_receive">Start NFC receiving</string>
+    <string name="transfer_nfc_reader_mode_hint">Contactless cards, including tap to pay, pause while receiving. They resume when receiving ends, the app leaves the foreground, or the session times out.</string>
+    <string name="transfer_nfc_stop">Stop</string>
+    <string name="transfer_nfc_change_channel">Choose another method</string>
+    <string name="transfer_nfc_send_unsupported">This device cannot send with NFC. Choose another method.</string>
+    <string name="transfer_nfc_receive_unsupported">This device cannot receive with NFC. Choose another method.</string>
+    <string name="transfer_nfc_disabled">Turn on NFC in system settings, or choose another method.</string>
+    <string name="transfer_nfc_locked">Wake and unlock the device, then start NFC transfer again.</string>
+    <string name="transfer_nfc_preparing">Preparing to send</string>
+    <string name="transfer_nfc_waiting">Keep both phones awake and unlocked, then bring their backs together.</string>
+    <string name="transfer_nfc_reading">Receiving. Keep the phones close together.</string>
+    <string name="transfer_nfc_interrupted">The phones lost contact. Tap the same sending phone again to resume.</string>
+    <string name="transfer_nfc_other_tag">Bring this phone close to the phone that is sending.</string>
+    <string name="transfer_nfc_invalid">Unable to continue. Restart NFC transfer on both phones or choose another method.</string>
+    <string name="transfer_nfc_failed">NFC transfer is unavailable. Try again or choose another method.</string>
+    <string name="transfer_nfc_expired">The NFC session timed out. Start again or choose another method.</string>
+    <string name="transfer_nfc_bytes_received">The other phone received all the bytes. Continue on that phone.</string>
+    <string name="transfer_nfc_opening">All bytes received. Opening the package.</string>
+    <string name="transfer_nfc_progress">%1$d / %2$d bytes</string>
+</resources>

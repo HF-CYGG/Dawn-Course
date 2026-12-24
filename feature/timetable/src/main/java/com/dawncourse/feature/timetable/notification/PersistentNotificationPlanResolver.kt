@@ -1,6 +1,7 @@
 package com.dawncourse.feature.timetable.notification
 
 import com.dawncourse.core.domain.model.Course
+import com.dawncourse.core.domain.model.CourseOccurrence
 import com.dawncourse.core.domain.model.SectionTime
 import java.time.Instant
 import java.time.LocalDate
@@ -74,7 +75,6 @@ object PersistentNotificationPlanResolver {
         sectionTimes: List<SectionTime>
     ): PersistentNotificationPlan {
         val today = now.atZone(zoneId).toLocalDate()
-        val nextMidnight = today.plusDays(1).atStartOfDay(zoneId).toInstant()
         val semesterIsValid = currentWeek in 1..weekCount && weekCount > 0
         val occurrences = if (semesterIsValid) {
             courses.mapNotNull { course ->
@@ -83,7 +83,33 @@ object PersistentNotificationPlanResolver {
         } else {
             emptyList()
         }
+        return planFor(now, zoneId, occurrences)
+    }
 
+    /** 状态通知使用实际日期、地点和作息，昨天跨午夜的课程继续显示至下课。 */
+    internal fun resolveActual(
+        now: Instant,
+        zoneId: ZoneId,
+        occurrences: List<CourseOccurrence>,
+    ): PersistentNotificationPlan {
+        val today = now.atZone(zoneId).toLocalDate()
+        val activeDay = occurrences.mapNotNull { occurrence ->
+            val start = occurrence.startAt ?: return@mapNotNull null
+            val end = occurrence.endAt ?: return@mapNotNull null
+            if (occurrence.actualDate != today && !(occurrence.actualDate < today && end > now)) {
+                return@mapNotNull null
+            }
+            PersistentCourseOccurrence(occurrence.course.copy(location = occurrence.location), start, end)
+        }.sortedWith(OCCURRENCE_COMPARATOR)
+        return planFor(now, zoneId, activeDay)
+    }
+
+    private fun planFor(
+        now: Instant,
+        zoneId: ZoneId,
+        occurrences: List<PersistentCourseOccurrence>,
+    ): PersistentNotificationPlan {
+        val nextMidnight = now.atZone(zoneId).toLocalDate().plusDays(1).atStartOfDay(zoneId).toInstant()
         val currentCourses = occurrences.filter { occurrence ->
             !now.isBefore(occurrence.startAt) && now.isBefore(occurrence.endAt)
         }

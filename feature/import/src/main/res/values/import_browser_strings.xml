@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_browser_exit">退出网页</string>
+    <string name="import_browser_back_at_root">已到网页起始页。如需离开，请点左上角的“退出网页”。</string>
+    <string name="import_browser_mode">浏览模式</string>
+    <string name="import_browser_mode_auto">自动</string>
+    <string name="import_browser_mode_desktop">电脑版</string>
+    <string name="import_browser_mode_mobile">手机版</string>
+    <string name="import_browser_mode_switching">正在切换浏览模式</string>
+    <string name="import_browser_mode_post_rejected">切换模式需要重新提交表单。当前仍为原模式。请返回上一页，或在地址栏打开原入口后再切换。</string>
+    <string name="import_browser_zhengfang_week_view">当前是周课表。请在网页上点“学期课表”，等加载完成后再提取。也可切换到电脑版。</string>
+</resources>

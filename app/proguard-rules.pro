@@ -17,8 +17,7 @@
 -keep class androidx.room.** { *; }
 -keep class * extends androidx.room.RoomDatabase
 
-# Keep Kotlin Coroutines
--keep class kotlinx.coroutines.** { *; }
+# 协程的原子更新字段和主调度器加载由 core-jvm 与 android 自带的 R8 规则处理。
 
 # Keep DataStore
 -keep class androidx.datastore.** { *; }
@@ -28,6 +27,8 @@
 -keep interface com.dawncourse.feature.update.UpdateApi { *; }
 -keep class com.dawncourse.feature.update.UpdateInfo { *; }
 -keep class com.dawncourse.feature.update.UpdateType { *; }
+-keep class com.dawncourse.feature.update.UpdateMirror { *; }
+-keep class com.dawncourse.feature.update.UpdateAbiPackage { *; }
 
 # Keep generic signatures for Retrofit
 -keepattributes Signature

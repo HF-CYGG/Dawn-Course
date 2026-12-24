@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 构建方可通过变体资源提供官方 QQ 群号。空值保留应用内的未配置说明。 -->
+    <string name="official_qq_group" translatable="false">1138688859</string>
+</resources>

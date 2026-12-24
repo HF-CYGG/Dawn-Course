@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dawn_close">关闭</string>
+    <string name="dawn_cancel">取消</string>
+    <string name="dawn_confirm">确定</string>
+    <string name="dawn_date_select">选择日期</string>
+    <string name="dawn_date_empty">请选择日期</string>
+    <string name="dawn_time_select">选择时间</string>
+    <string name="dawn_time_input">输入时间</string>
+    <string name="dawn_time_switch_dial">切换至表盘模式</string>
+    <string name="dawn_time_switch_input">切换至键盘输入</string>
+    <string name="dawn_week_all">全选</string>
+    <string name="dawn_week_odd">单周</string>
+    <string name="dawn_week_even">双周</string>
+    <string name="dawn_week_number">第 %1$s 周</string>
+    <string name="dawn_week_highlighted">第 %1$s 周，提示周</string>
+    <string name="dawn_course_adjusted_badge">调</string>
+    <string name="dawn_batch_title">快捷节次设置</string>
+    <string name="dawn_batch_subtitle">快速生成全天课程时间表</string>
+    <string name="dawn_batch_basic">基础设置</string>
+    <string name="dawn_batch_duration">每节时长（分）</string>
+    <string name="dawn_batch_break">课间休息（分）</string>
+    <string name="dawn_batch_nodes">时间节点</string>
+    <string name="dawn_batch_morning">上午（第 1 节）</string>
+    <string name="dawn_batch_afternoon">下午</string>
+    <string name="dawn_batch_evening">晚上</string>
+    <string name="dawn_batch_afternoon_section">下午起始节</string>
+    <string name="dawn_batch_evening_section">晚上起始节</string>
+    <string name="dawn_batch_time_node">%1$s %2$s</string>
+    <string name="dawn_batch_generate">生成时间表</string>
+    <string name="dawn_batch_summary">将生成 %1$d 节 · %2$s – %3$s</string>
+    <string name="dawn_batch_count_error">每天至少需要 1 节课</string>
+    <string name="dawn_batch_duration_error">请输入大于 0 的整数作为每节时长</string>
+    <string name="dawn_batch_break_error">请输入大于或等于 0 的整数作为休息时长</string>
+    <string name="dawn_batch_section_range">起始节次必须在 1 至 %1$d 之间</string>
+</resources>

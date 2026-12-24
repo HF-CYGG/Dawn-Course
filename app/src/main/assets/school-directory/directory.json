@@ -1,0 +1,454 @@
+{
+  "version": 2,
+  "revision": 2026121401,
+  "schools": [
+    {
+      "id": "taishan-university-of-science-and-technology",
+      "name": "泰山科技学院",
+      "aliases": [
+        "泰科",
+        "泰科院",
+        "TSKJXY",
+        "TSUST"
+      ]
+    },
+    {
+      "id": "qiqihar-institute-of-engineering",
+      "name": "齐齐哈尔工程学院",
+      "aliases": [
+        "齐工程",
+        "齐齐哈尔工程",
+        "QQHRIT"
+      ]
+    },
+    {
+      "id": "china-university-of-geosciences-wuhan",
+      "name": "中国地质大学（武汉）",
+      "aliases": [
+        "中国地质大学(武汉)",
+        "武汉地大",
+        "CUG"
+      ]
+    },
+    {
+      "id": "china-university-of-petroleum-beijing",
+      "name": "中国石油大学（北京）",
+      "aliases": [
+        "中国石油大学(北京)",
+        "中石大北京",
+        "CUP",
+        "CUPK"
+      ]
+    },
+    {
+      "id": "minnan-university-of-science-and-technology",
+      "name": "闽南科技学院",
+      "aliases": [
+        "闽科",
+        "MKU"
+      ]
+    },
+    {
+      "id": "science-and-technology-college-of-nchu",
+      "name": "南昌航空大学科技学院",
+      "aliases": [
+        "南航科院",
+        "昌航科院",
+        "STCNCHU"
+      ]
+    },
+    {
+      "id": "suzhou-university",
+      "name": "宿州学院",
+      "aliases": [
+        "宿院",
+        "AHSZU"
+      ]
+    },
+    {
+      "id": "chongqing-city-university-of-science-and-technology",
+      "name": "重庆城市科技学院",
+      "aliases": [
+        "重庆城科",
+        "城科",
+        "CQCST"
+      ]
+    }
+  ],
+  "adapters": [
+    {
+      "id": "tskjxy-web",
+      "schoolId": "taishan-university-of-science-and-technology",
+      "name": "正方个人课表",
+      "studentType": "undergraduate",
+      "campus": "校本部",
+      "provider": "zhengfang",
+      "loginUrl": "https://jw.tskjxy.edu.cn/",
+      "loginOrigins": [
+        "https://jw.tskjxy.edu.cn"
+      ],
+      "captureOrigins": [
+        "https://jw.tskjxy.edu.cn"
+      ],
+      "mode": "web",
+      "status": "trial",
+      "evidenceUrl": "https://jxky.tskjxy.edu.cn/jwxt.htm",
+      "entryCheckedOn": "2026-12-14",
+      "capturePathPrefixes": [
+        "/kbcx/",
+        "/jwglxt/kbcx/"
+      ],
+      "supports": [
+        "name",
+        "day",
+        "weeks",
+        "sections",
+        "teacher",
+        "location"
+      ],
+      "supportNote": "已查到公开登录入口。登录后打开个人课表并核对学期，解析仍处于试用阶段。"
+    },
+    {
+      "id": "qqhrit-file",
+      "schoolId": "qiqihar-institute-of-engineering",
+      "name": "保存正方课表",
+      "studentType": "undergraduate",
+      "campus": "校本部",
+      "provider": "zhengfang",
+      "loginOrigins": [],
+      "captureOrigins": [],
+      "mode": "file",
+      "status": "trial",
+      "evidenceUrl": "https://jwc.qqhrit.com/",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [
+        "name",
+        "day",
+        "weeks",
+        "sections",
+        "teacher",
+        "location"
+      ],
+      "supportNote": "仅试用保存的个人课表。请在学校支持的浏览器或校内网络中另存，应用只读取本地文件。"
+    },
+    {
+      "id": "cug-nanwangshan-ug",
+      "schoolId": "china-university-of-geosciences-wuhan",
+      "name": "本科教务入口",
+      "studentType": "undergraduate",
+      "campus": "南望山校区",
+      "provider": "zhengfang",
+      "loginUrl": "https://i.cug.edu.cn/",
+      "loginOrigins": [
+        "https://i.cug.edu.cn",
+        "https://sfrz.cug.edu.cn"
+      ],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "pending",
+      "evidenceUrl": "https://wlzx.cug.edu.cn/wlhxxhfw/cyfw1/sfrz.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "官方入口或路径已收录，登录后的课表格式尚待验证，可尝试常规文件导入。"
+    },
+    {
+      "id": "cug-nanwangshan-pg",
+      "schoolId": "china-university-of-geosciences-wuhan",
+      "name": "研究生管理信息系统",
+      "studentType": "postgraduate",
+      "campus": "南望山校区",
+      "provider": "other",
+      "loginUrl": "https://epo.cug.edu.cn/",
+      "loginOrigins": [
+        "https://epo.cug.edu.cn"
+      ],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "pending",
+      "evidenceUrl": "https://graduate.cug.edu.cn/info/1105/6817.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "官方入口或路径已收录，登录后的课表格式尚待验证，可尝试常规文件导入。"
+    },
+    {
+      "id": "cug-weilaicheng-ug",
+      "schoolId": "china-university-of-geosciences-wuhan",
+      "name": "本科教务入口",
+      "studentType": "undergraduate",
+      "campus": "未来城校区",
+      "provider": "zhengfang",
+      "loginUrl": "https://i.cug.edu.cn/",
+      "loginOrigins": [
+        "https://i.cug.edu.cn",
+        "https://sfrz.cug.edu.cn"
+      ],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "pending",
+      "evidenceUrl": "https://wlzx.cug.edu.cn/wlhxxhfw/cyfw1/sfrz.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "官方入口或路径已收录，登录后的课表格式尚待验证，可尝试常规文件导入。"
+    },
+    {
+      "id": "cug-weilaicheng-pg",
+      "schoolId": "china-university-of-geosciences-wuhan",
+      "name": "研究生管理信息系统",
+      "studentType": "postgraduate",
+      "campus": "未来城校区",
+      "provider": "other",
+      "loginUrl": "https://epo.cug.edu.cn/",
+      "loginOrigins": [
+        "https://epo.cug.edu.cn"
+      ],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "pending",
+      "evidenceUrl": "https://graduate.cug.edu.cn/info/1105/6817.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "官方入口或路径已收录，登录后的课表格式尚待验证，可尝试常规文件导入。"
+    },
+    {
+      "id": "cup-beijing-ug",
+      "schoolId": "china-university-of-petroleum-beijing",
+      "name": "本科教育教学管理系统",
+      "studentType": "undergraduate",
+      "campus": "北京校本部",
+      "provider": "other",
+      "loginUrl": "https://bk.cup.edu.cn/student/",
+      "loginOrigins": [
+        "https://bk.cup.edu.cn"
+      ],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "pending",
+      "evidenceUrl": "https://www.cup.edu.cn/jwc/",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "官方入口或路径已收录，登录后的课表格式尚待验证，可尝试常规文件导入。"
+    },
+    {
+      "id": "cup-beijing-pg",
+      "schoolId": "china-university-of-petroleum-beijing",
+      "name": "研究生教育教学管理系统",
+      "studentType": "postgraduate",
+      "campus": "北京校本部",
+      "provider": "other",
+      "loginUrl": "https://gmis.cup.edu.cn/gmis/student/default/index",
+      "loginOrigins": [
+        "https://gmis.cup.edu.cn"
+      ],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "pending",
+      "evidenceUrl": "https://grs.cup.edu.cn/",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "官方入口或路径已收录，登录后的课表格式尚待验证，可尝试常规文件导入。"
+    },
+    {
+      "id": "cup-karamay-ug",
+      "schoolId": "china-university-of-petroleum-beijing",
+      "name": "克拉玛依新本科教务系统",
+      "studentType": "undergraduate",
+      "campus": "克拉玛依校区",
+      "provider": "other",
+      "loginOrigins": [
+        "https://www.cupk.edu.cn"
+      ],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "pending",
+      "evidenceUrl": "https://www.cupk.edu.cn/jwb/c/2026-02-28/532948.shtml",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "loginUrl": "https://www.cupk.edu.cn/jwb/",
+      "supportNote": "官方入口或路径已收录，登录后的课表格式尚待验证，可尝试常规文件导入。"
+    },
+    {
+      "id": "cup-karamay-pg",
+      "schoolId": "china-university-of-petroleum-beijing",
+      "name": "研究生教育教学管理系统",
+      "studentType": "postgraduate",
+      "campus": "克拉玛依校区",
+      "provider": "other",
+      "loginUrl": "https://gmis.cup.edu.cn/gmis/student/default/index",
+      "loginOrigins": [
+        "https://gmis.cup.edu.cn"
+      ],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "pending",
+      "evidenceUrl": "https://grs.cup.edu.cn/",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "官方入口或路径已收录，登录后的课表格式尚待验证，可尝试常规文件导入。"
+    },
+    {
+      "id": "mku-web",
+      "schoolId": "minnan-university-of-science-and-technology",
+      "name": "强智新版课表",
+      "studentType": "undergraduate",
+      "campus": "校本部",
+      "provider": "qiangzhi",
+      "loginUrl": "https://jwgl.mku.edu.cn/",
+      "loginOrigins": [
+        "https://jwgl.mku.edu.cn"
+      ],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "pending",
+      "evidenceUrl": "https://www.mku.edu.cn/info/1061/17507.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "官方入口或路径已收录，登录后的课表格式尚待验证，可尝试常规文件导入。"
+    },
+    {
+      "id": "mku-file",
+      "schoolId": "minnan-university-of-science-and-technology",
+      "name": "保存强智课表",
+      "studentType": "undergraduate",
+      "campus": "校本部",
+      "provider": "qiangzhi",
+      "loginOrigins": [],
+      "captureOrigins": [],
+      "mode": "file",
+      "status": "trial",
+      "evidenceUrl": "https://www.mku.edu.cn/info/1061/17507.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [
+        "name",
+        "day",
+        "weeks",
+        "sections",
+        "teacher",
+        "location"
+      ]
+    },
+    {
+      "id": "stcnchu-file",
+      "schoolId": "science-and-technology-college-of-nchu",
+      "name": "保存强智课表",
+      "studentType": "undergraduate",
+      "campus": "共青城校区",
+      "provider": "qiangzhi",
+      "loginOrigins": [],
+      "captureOrigins": [],
+      "mode": "file",
+      "status": "trial",
+      "evidenceUrl": "https://www.stcnchu.edu.cn/",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [
+        "name",
+        "day",
+        "weeks",
+        "sections",
+        "teacher",
+        "location"
+      ],
+      "supportNote": "仅试用保存的个人课表。请在学校支持的浏览器或校内网络中另存，应用只读取本地文件。"
+    },
+    {
+      "id": "ahszu-file",
+      "schoolId": "suzhou-university",
+      "name": "保存青果课表",
+      "studentType": "undergraduate",
+      "campus": "校本部",
+      "provider": "kingosoft",
+      "loginOrigins": [],
+      "captureOrigins": [],
+      "mode": "file",
+      "status": "trial",
+      "evidenceUrl": "https://xxgk.ahszu.edu.cn/",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [
+        "name",
+        "day",
+        "weeks",
+        "sections",
+        "teacher",
+        "location"
+      ],
+      "supportNote": "仅试用保存的个人课表。请在学校支持的浏览器或校内网络中另存，应用只读取本地文件。"
+    },
+    {
+      "id": "cqcst-yongchuan-file",
+      "schoolId": "chongqing-city-university-of-science-and-technology",
+      "name": "保存强智课表",
+      "studentType": "undergraduate",
+      "campus": "永川校区",
+      "provider": "qiangzhi",
+      "loginOrigins": [],
+      "captureOrigins": [],
+      "mode": "file",
+      "status": "trial",
+      "evidenceUrl": "https://zljk.cqcst.edu.cn/gzzd/webinfo/2022/12/1699411127653243.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [
+        "name",
+        "day",
+        "weeks",
+        "sections",
+        "teacher",
+        "location"
+      ],
+      "supportNote": "仅试用保存的个人课表。请在学校支持的浏览器或校内网络中另存，应用只读取本地文件。"
+    },
+    {
+      "id": "cqcst-yongchuan-web",
+      "schoolId": "chongqing-city-university-of-science-and-technology",
+      "name": "校内教务网页",
+      "studentType": "undergraduate",
+      "campus": "永川校区",
+      "provider": "qiangzhi",
+      "loginOrigins": [],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "unavailable",
+      "evidenceUrl": "https://zljk.cqcst.edu.cn/gzzd/webinfo/2022/12/1699411127653243.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "目前缺少可确认的 HTTPS 教务课表入口，请选择该校区的文件导入。"
+    },
+    {
+      "id": "cqcst-banan-file",
+      "schoolId": "chongqing-city-university-of-science-and-technology",
+      "name": "保存强智课表",
+      "studentType": "undergraduate",
+      "campus": "巴南校区",
+      "provider": "qiangzhi",
+      "loginOrigins": [],
+      "captureOrigins": [],
+      "mode": "file",
+      "status": "trial",
+      "evidenceUrl": "https://zljk.cqcst.edu.cn/gzzd/webinfo/2022/12/1699411127653243.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [
+        "name",
+        "day",
+        "weeks",
+        "sections",
+        "teacher",
+        "location"
+      ],
+      "supportNote": "仅试用保存的个人课表。请在学校支持的浏览器或校内网络中另存，应用只读取本地文件。"
+    },
+    {
+      "id": "cqcst-banan-web",
+      "schoolId": "chongqing-city-university-of-science-and-technology",
+      "name": "校内教务网页",
+      "studentType": "undergraduate",
+      "campus": "巴南校区",
+      "provider": "qiangzhi",
+      "loginOrigins": [],
+      "captureOrigins": [],
+      "mode": "web",
+      "status": "unavailable",
+      "evidenceUrl": "https://zljk.cqcst.edu.cn/gzzd/webinfo/2022/12/1699411127653243.htm",
+      "entryCheckedOn": "2026-12-14",
+      "supports": [],
+      "supportNote": "目前缺少可确认的 HTTPS 教务课表入口，请选择该校区的文件导入。"
+    }
+  ]
+}

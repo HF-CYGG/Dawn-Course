@@ -1,118 +1,72 @@
 package com.dawncourse.app.crash
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import android.content.ClipData
+import android.content.ClipDescription
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.res.stringResource
+import com.dawncourse.app.R
+import com.dawncourse.core.ui.feedback.DawnErrorDetailSheet
+import com.dawncourse.core.ui.feedback.FeedbackKind
+import com.dawncourse.core.ui.feedback.LocalDawnFeedback
+import kotlinx.coroutines.launch
 
 /**
- * 崩溃报告弹窗
+ * 展示上次捕获的崩溃报告，由用户主动复制或忽略。
  *
- * 复刻自 [com.dawncourse.feature.update.UpdateErrorDialog] 的交互模式
- * （等宽字体展示错误文本 + 一键复制到剪贴板 + Toast 提示），
- * 用于展示上一次启动时捕获到的崩溃堆栈，方便用户手动复制反馈给开发者。
- *
- * 与 UpdateErrorDialog 的差异：
- * - 崩溃堆栈可能较长，文本区域限制最大高度并支持滚动
- * - 增加“忽略”按钮的语义（此处即关闭按钮，点击后 CrashReporter 已清除文件，不会再次弹出）
- *
- * @param report 崩溃报告全文（含机型、系统版本、崩溃线程名、完整堆栈）
- * @param onDismiss 关闭弹窗的回调
+ * 读取即清除仍由调用方负责，关闭只结束本次展示。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CrashReportDialog(
     report: String,
     onDismiss: () -> Unit
 ) {
-    val clipboardManager = LocalClipboardManager.current
-    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val feedback = LocalDawnFeedback.current
+    val scope = rememberCoroutineScope()
+    val diagnostic = remember(report) { crashDiagnostics(report).takeIf(String::isNotBlank) }
+    val clipboardLabel = stringResource(R.string.crash_report_clipboard_label)
+    val copiedMessage = stringResource(R.string.crash_report_copied)
 
-    AlertDialog(
+    DawnErrorDetailSheet(
+        title = stringResource(R.string.crash_report_title),
+        summary = stringResource(R.string.crash_report_explanation),
+        diagnosticLog = diagnostic,
         onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("上次启动时发生崩溃")
-            }
-        },
-        text = {
-            Column {
-                Text(
-                    text = "App 上次运行时意外退出。请复制以下信息并发送给开发者，帮助定位问题：",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                // 使用半透明错误色背景容器展示崩溃堆栈，限制最大高度并支持滚动
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val scrollState = rememberScrollState()
-                    Text(
-                        text = report,
-                        modifier = Modifier
-                            .padding(8.dp)
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(scrollState),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
+        onCopy = diagnostic?.let { text ->
+            {
+                // 仅在用户点击后复制所见诊断，敏感标记用于隐藏系统剪贴板预览。
+                val clip = ClipData.newPlainText(clipboardLabel, text)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(clip))
+                    feedback?.showToast(copiedMessage, FeedbackKind.SUCCESS)
                 }
             }
         },
-        confirmButton = {
-            // 复制按钮
-            TextButton(
-                onClick = {
-                    clipboardManager.setText(AnnotatedString(report))
-                    android.widget.Toast.makeText(context, "已复制到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("复制崩溃信息")
-            }
-        },
-        dismissButton = {
-            // 忽略按钮：CrashReporter.readAndClear 已经在读取时删除了文件，
-            // 这里点击后弹窗不会再次出现
-            TextButton(onClick = onDismiss) {
-                Text("忽略")
-            }
-        }
     )
+}
+
+private val crashVersionLine = Regex("""(?:App Version|Android Version): [\w.+-]+ \((?:API )?\d+\)""")
+private val crashFrameLine = Regex("""at [\w.$/<>-]+\((?:[\w.$-]+:\d+|Unknown Source|Native Method)\)""")
+private val crashExceptionType = Regex("""^(?:(?:Caused by|Suppressed): )?(?:[\w$]+\.)+[\w$]*(?:Exception|Error|Throwable)(?=:|$)""")
+
+/** 只保留诊断所需的版本、异常类型和源码位置，排除可能带有业务数据的异常消息。 */
+private fun crashDiagnostics(report: String): String {
+    val separator = "====================================="
+    val lines = report.lineSequence().map(String::trim)
+    val versions = lines.takeWhile { it != separator }.filter(crashVersionLine::matches)
+    val stack = lines.dropWhile { it != separator }.drop(1).mapNotNull { line ->
+        if (crashFrameLine.matches(line)) line else crashExceptionType.find(line)?.value
+    }
+    return (versions + stack).joinToString("\n")
 }

@@ -1,6 +1,7 @@
 package com.dawncourse.core.data.local.entity
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.dawncourse.core.domain.model.Course
@@ -57,7 +58,10 @@ data class CourseEntity(
     /** 调课备注 */
     val note: String = "",
     /** 原始课程 ID */
-    val originId: Long = 0
+    val originId: Long = 0,
+    /** 本地创建或编辑标记；迁移前的资料没有可信来源信息。 */
+    @ColumnInfo(defaultValue = "0")
+    val locallyEdited: Boolean = false,
 )
 
 /**
@@ -79,7 +83,8 @@ fun CourseEntity.toDomain() = Course(
     color = color,
     isModified = isModified,
     note = note,
-    originId = originId
+    originId = originId,
+    locallyEdited = locallyEdited,
 )
 
 /**
@@ -101,5 +106,6 @@ fun Course.toEntity() = CourseEntity(
     color = color,
     isModified = isModified,
     note = note,
-    originId = originId
+    originId = originId,
+    locallyEdited = locallyEdited,
 )

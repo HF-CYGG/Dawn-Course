@@ -18,8 +18,80 @@ data class UpdateEndpointRequestException(
     val endpointUrl: String,
     val stage: String,
     val detail: String,
-    override val cause: Throwable? = null
+    override val cause: Throwable? = null,
+    val httpStatus: Int? = null,
 ) : Exception(detail, cause)
+
+/** 受控的静态更新节点与原因白名单，避免任意字符串进入诊断展示。 */
+private val trustedStaticNodes = setOf("CNB 镜像", "GitCode 镜像", "GitHub 镜像", "静态镜像")
+private val trustedStaticReasons = setOf(
+    "连接或读取超时", "域名解析", "TLS 连接", "网络读写", "响应为空", "响应超限",
+    "签名或格式校验", "清单已过期", "版本不一致或回退", "本地缓存不可用", "未知异常",
+)
+
+/** 供用户复制的诊断只使用固定节点名、阶段和结构化 HTTP 状态。 */
+internal fun safeUpdateCheckDiagnostic(failure: Throwable): String {
+    val details = (failure as? UpdateRepository.UpdateCheckException)?.debugDetails.orEmpty()
+    if (details.isEmpty()) return "检查更新 · ${safeUpdateFailureCategory(failure.cause ?: failure)}"
+    val lines = details.map { detail ->
+        val node = when (detail.endpointLabel) {
+            "Dawn Server Dynamic", "Dawn Server", "GitHub Raw", "GitHub API", "jsDelivr CDN" ->
+                detail.endpointLabel
+            in trustedStaticNodes -> detail.endpointLabel
+            else -> "更新节点"
+        }
+        val safeReason = detail.detail.takeIf { it in trustedStaticReasons } ?: "未知异常"
+        val httpCode = detail.httpStatus?.takeIf { it in 100..599 }
+        val category = when (detail.stage) {
+            "http" -> httpCode?.let { "HTTP $it" } ?: "HTTP 响应"
+            "redirect" -> "来源校验"
+            "validation" -> "元数据校验"
+            "static_manifest_http" -> httpCode?.let { "清单请求 HTTP $it" } ?: "清单请求 HTTP 响应"
+            "static_object_http" -> httpCode?.let { "资源对象 HTTP $it" } ?: "资源对象 HTTP 响应"
+            "static_manifest_fetch" -> "清单请求 · $safeReason"
+            "static_manifest_verify" -> "清单校验 · $safeReason"
+            "static_manifest_expired" -> "清单已过期"
+            "static_object_fetch" -> "资源对象 · $safeReason"
+            "static_release_verify" -> "发布校验 · $safeReason"
+            "static_cache" -> "本地缓存不可用"
+            else -> safeUpdateFailureCategory(detail.cause ?: detail)
+        }
+        "$node · $category"
+    }
+    val summary = buildStaticSummaryLine(details)
+    return if (summary != null) (lines + summary).joinToString("\n") else lines.joinToString("\n")
+}
+
+/** 仅对静态更新源诊断追加一条受控中文结论，帮助用户快速判断根因。 */
+private fun buildStaticSummaryLine(details: List<UpdateEndpointRequestException>): String? {
+    val staticDetails = details.filter { it.stage.startsWith("static_") }
+    if (staticDetails.isEmpty()) return null
+    return when {
+        staticDetails.all { it.stage == "static_manifest_http" && it.httpStatus == 404 } ->
+            "结论：更新源尚未发布可用清单（HTTP 404）"
+        staticDetails.any { it.stage == "static_cache" } ->
+            "结论：本地更新缓存异常，可清理应用缓存后重试"
+        staticDetails.all { it.detail == "TLS 连接" } ->
+            "结论：HTTPS/TLS 握手异常，请检查系统时间或网络环境"
+        staticDetails.all { it.detail in setOf("连接或读取超时", "域名解析", "网络读写") } ->
+            "结论：网络连接异常，请检查网络或代理设置"
+        staticDetails.any {
+            it.stage in setOf("static_manifest_verify", "static_manifest_expired", "static_release_verify")
+        } -> "结论：签名或清单校验未通过，请稍后重试或检查系统时间"
+        else -> "结论：当前所有更新镜像均暂不可用，请稍后重试"
+    }
+}
+
+/** 仅映射可信异常类型与下载器内部生成的状态。 */
+internal fun safeUpdateFailureCategory(failure: Throwable): String = when (failure) {
+    is UpdatePackageException -> failure.diagnosticLog ?: "下载或校验"
+    is javax.net.ssl.SSLException -> "TLS 连接"
+    is java.net.SocketTimeoutException -> "连接或读取超时"
+    is java.net.UnknownHostException -> "域名解析"
+    is com.google.gson.JsonParseException -> "元数据解析"
+    is java.io.IOException -> "网络或文件读写"
+    else -> "更新请求"
+}
 
 /**
  * 格式化更新检查错误信息，用于弹窗展示与一键复制。

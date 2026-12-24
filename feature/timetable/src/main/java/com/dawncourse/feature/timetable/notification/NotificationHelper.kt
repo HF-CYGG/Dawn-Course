@@ -75,6 +75,33 @@ object NotificationHelper {
         }
     }
 
+    /** 通道尚未创建时使用将要创建的默认通道语义。 */
+    internal fun isReminderChannelAllowed(context: Context): Boolean =
+        context.getSystemService(NotificationManager::class.java)
+            ?.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+
+    /** 用户手动验证提醒通道时使用独立的通知标识，避免覆盖任何真实课次。 */
+    internal fun sendTestReminder(context: Context): TestReminderResult {
+        if (!canPostNotifications(context)) return TestReminderResult.PERMISSION_DENIED
+        createNotificationChannel(context)
+        if (!isReminderChannelAllowed(context)) return TestReminderResult.CHANNEL_DISABLED
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("课程提醒测试")
+            .setContentText("这是一条手动发送的测试通知")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify("reminder-diagnostics", 1, notification)
+            TestReminderResult.SUBMITTED
+        } catch (_: SecurityException) {
+            TestReminderResult.PERMISSION_DENIED
+        } catch (_: RuntimeException) {
+            TestReminderResult.FAILED
+        }
+    }
+
     /**
      * 创建低打扰的课程状态通知渠道。
      */
@@ -100,11 +127,8 @@ object NotificationHelper {
     /**
      * 显示或覆盖唯一的课程状态通知。
      */
-    fun showCourseStatus(context: Context, title: String, content: String) {
-        if (!canPostNotifications(context)) {
-            cancelCourseStatus(context)
-            return
-        }
+    fun showCourseStatus(context: Context, title: String, content: String): Boolean {
+        if (!canPostNotifications(context)) return false
         createCourseStatusChannel(context)
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -127,45 +151,60 @@ object NotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(contentIntent)
             .build()
-        try {
+        return try {
             NotificationManagerCompat.from(context).notify(COURSE_STATUS_NOTIFICATION_ID, notification)
+            true
         } catch (_: SecurityException) {
-            // 权限可能在检查后被撤销；状态通知失败时静默降级。
-        } catch (_: Throwable) {
-            // OEM 通知实现异常不应影响课表主流程。
+            // 通知权限可能在 canPostNotifications 检查后、提交前被撤销。
+            false
+        } catch (_: RuntimeException) {
+            false
         }
     }
 
     /**
-     * 取消当前状态通知，并清理由旧前台服务使用过的通知 ID。
+     * 取消当前状态通知及旧前台服务的通知，两个 ID 都提交成功后才确认完成。
      */
-    fun cancelCourseStatus(context: Context) {
-        runCatching {
-            NotificationManagerCompat.from(context).apply {
-                cancel(COURSE_STATUS_NOTIFICATION_ID)
-                cancel(LEGACY_PERSISTENT_NOTIFICATION_ID)
+    fun cancelCourseStatus(context: Context): Boolean {
+        val manager = try {
+            NotificationManagerCompat.from(context)
+        } catch (_: RuntimeException) {
+            return false
+        }
+        return cancelCourseStatusIds(manager::cancel)
+    }
+
+    /** 一个 ID 的异常不跳过另一个 ID，未确认的取消可以整体幂等重试。 */
+    internal fun cancelCourseStatusIds(cancel: (Int) -> Unit): Boolean {
+        var allCancelled = true
+        for (id in listOf(COURSE_STATUS_NOTIFICATION_ID, LEGACY_PERSISTENT_NOTIFICATION_ID)) {
+            try {
+                cancel(id)
+            } catch (_: RuntimeException) {
+                allCancelled = false
             }
         }
+        return allCancelled
     }
 
     /**
      * 显示上课提醒通知
      *
-     * @param notificationIdSeed 稳定通知 ID 的种子，用于去重/覆盖同一课程同一天的提醒
+     * @param occurrenceTag 带 Profile 和真实课次身份的稳定系统通知 tag。
      */
     fun showCourseReminder(
         context: Context,
         courseName: String,
         location: String,
-        notificationIdSeed: Long
-    ) {
-        // 当通知权限缺失或系统通知被关闭时，直接静默返回：
-        // - 避免 SecurityException
-        // - 避免“提醒广播”导致应用崩溃
-        if (!canPostNotifications(context)) return
-
-        // 确保渠道已创建
+        occurrenceTag: String
+    ): TestReminderResult {
+        if (!canPostNotifications(context)) return TestReminderResult.PERMISSION_DENIED
         createNotificationChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = context.getSystemService(NotificationManager::class.java)
+                ?.getNotificationChannel(CHANNEL_ID) ?: return TestReminderResult.FAILED
+            if (channel.importance == NotificationManager.IMPORTANCE_NONE) return TestReminderResult.CHANNEL_DISABLED
+        }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info) // TODO: 使用应用图标
@@ -173,20 +212,16 @@ object NotificationHelper {
             .setContentText(context.getString(R.string.course_reminder_content, location))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
 
-        try {
-            val notificationManager = NotificationManagerCompat.from(context)
-            // 通知 ID 需要满足：
-            // - 非负：避免某些 ROM/系统实现对负数 ID 的兼容性问题
-            // - 不溢出：避免 System.currentTimeMillis().toInt() 在 2038 之后/极端情况下溢出为负数
-            // - 尽量不覆盖：不同提醒尽可能使用不同 ID
-            //
-            // 这里基于稳定种子做取模，保证在 int 范围内稳定且非负。
-            val notificationId = generateStableNotificationId(notificationIdSeed)
-            notificationManager.notify(notificationId, builder.build())
+        return try {
+            val notificationId = generateStableNotificationId(occurrenceTag.hashCode().toLong())
+            NotificationManagerCompat.from(context).notify(occurrenceTag, notificationId, builder.build())
+            TestReminderResult.SUBMITTED
         } catch (_: SecurityException) {
-            // 兜底：即使上层检查通过，系统/ROM 仍可能在极端情况下抛出异常
-        } catch (_: Throwable) {
+            if (canPostNotifications(context)) TestReminderResult.FAILED else TestReminderResult.PERMISSION_DENIED
+        } catch (_: RuntimeException) {
+            TestReminderResult.FAILED
         }
     }
 

@@ -50,7 +50,6 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.hilt.lifecycle.viewmodel.compose)
     ksp(libs.hilt.compiler)
-    implementation(libs.coil.compose)
     implementation(libs.material.icons.extended)
 
     // 通知可用性决策的纯 JVM 单元测试。

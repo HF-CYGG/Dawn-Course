@@ -1,0 +1,19 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="com.dawncourse.feature.transfer.transport.nfc.DawnNfcDispatchActivity"
+            android:enabled="@bool/transfer_nfc_desktop_receiver"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:permission="android.permission.DISPATCH_NFC_MESSAGE"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.dawncourse.nfc-transfer" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

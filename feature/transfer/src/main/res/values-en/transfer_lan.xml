@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_lan_send">Send over local network</string>
+    <string name="transfer_lan_receive">Receive over local network</string>
+    <string name="transfer_lan_connection">Local connection</string>
+    <string name="transfer_lan_network_hint">Use the same Wi-Fi network or a Wi-Fi hotspot recognized by Android.</string>
+    <string name="transfer_lan_network_hint_legacy">Use the same Wi-Fi or join the other device’s hotspot. Hosting a hotspot for transfer requires Android 16 or later.</string>
+    <string name="transfer_lan_send_hint">Ask the recipient to scan this code. It works once, so share it only with them.</string>
+    <string name="transfer_lan_receive_hint">Scan the sender’s QR code or enter the pairing code.</string>
+    <string name="transfer_lan_code">Pairing code</string>
+    <string name="transfer_lan_show_code">Show pairing code</string>
+    <string name="transfer_lan_hide_code">Hide pairing code</string>
+    <string name="transfer_lan_scan">Scan pairing code</string>
+    <string name="transfer_lan_connect">Connect</string>
+    <string name="transfer_lan_retry">Generate a new code</string>
+    <string name="transfer_lan_retry_link">Check the network again</string>
+    <string name="transfer_lan_allow">Allow local network access</string>
+    <string name="transfer_lan_starting">Preparing a secure connection…</string>
+    <string name="transfer_lan_connecting">Finding the device and establishing a secure connection…</string>
+    <string name="transfer_lan_transferring">Transferring schedule package</string>
+    <string name="transfer_lan_wait_receipt">Waiting for the recipient to confirm…</string>
+    <string name="transfer_lan_received">Received. The recipient is verifying the package.</string>
+    <string name="transfer_lan_locked">The recipient needs the sharing password.</string>
+    <string name="transfer_lan_verified">Verified. The recipient can now import the package.</string>
+    <string name="transfer_lan_imported">The recipient imported the package.</string>
+    <string name="transfer_lan_rejected">The package failed verification on the receiving device.</string>
+    <string name="transfer_lan_unconfirmed">Connection ended before the recipient confirmed receipt.</string>
+    <string name="transfer_lan_receipt_ended">The receipt connection ended. This is the last status confirmed by the recipient.</string>
+    <string name="transfer_lan_permission">Local network access is unavailable. Grant access to try again, or go back and choose another method.</string>
+    <string name="transfer_lan_no_link">No usable local connection. Connect both devices to the same Wi-Fi, or go back and choose another method.</string>
+    <string name="transfer_lan_invalid_code">Unrecognized pairing code. Scan the code or enter the complete code shown by the sender.</string>
+    <string name="transfer_lan_wrong_network">The pairing address is outside the current Wi-Fi or hotspot subnet. Check the connection on both devices.</string>
+    <string name="transfer_lan_unreachable">Could not reach the other device. If the network isolates devices, use a Wi-Fi network that allows devices to connect, or go back and choose another method.</string>
+    <string name="transfer_lan_identity">Could not verify the sender’s certificate. Use a new pairing code from the sender’s screen.</string>
+    <string name="transfer_lan_expired">The code expired or ran out of connection attempts. Ask the sender to generate a new code.</string>
+    <string name="transfer_lan_invalid_package">The package failed the transfer integrity check. Pair again to retry.</string>
+    <string name="transfer_lan_busy">A new package cannot be received right now. Finish the current task and try again.</string>
+</resources>

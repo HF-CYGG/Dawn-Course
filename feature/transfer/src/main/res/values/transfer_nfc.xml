@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_nfc_send">NFC 碰一碰发送</string>
+    <string name="transfer_nfc_receive">NFC 碰一碰接收</string>
+    <string name="transfer_nfc_connection">破晓互传 NFC</string>
+    <string name="transfer_nfc_send_intro">请让对方也打开 NFC 接收，只与可信设备碰触传输。</string>
+    <string name="transfer_nfc_receive_intro">请让发送方打开 NFC 发送。</string>
+    <string name="transfer_nfc_start_send">开启 NFC 发送</string>
+    <string name="transfer_nfc_start_receive">开启 NFC 接收</string>
+    <string name="transfer_nfc_reader_mode_hint">接收期间会暂停本机刷卡，接收结束、离开前台或超时后恢复。</string>
+    <string name="transfer_nfc_stop">停止</string>
+    <string name="transfer_nfc_change_channel">返回换通道</string>
+    <string name="transfer_nfc_send_unsupported">此设备不支持 NFC 碰一碰发送。请选择其他通道。</string>
+    <string name="transfer_nfc_receive_unsupported">此设备不支持 NFC 碰一碰接收。请选择其他通道。</string>
+    <string name="transfer_nfc_disabled">请在系统设置中开启 NFC，或返回换通道。</string>
+    <string name="transfer_nfc_locked">请亮屏并解锁后重新开启 NFC 传输。</string>
+    <string name="transfer_nfc_preparing">正在准备发送</string>
+    <string name="transfer_nfc_waiting">请保持两部手机亮屏、解锁，将手机背面靠近。</string>
+    <string name="transfer_nfc_reading">正在接收，请保持两部手机靠近。</string>
+    <string name="transfer_nfc_interrupted">碰触已断开，请用同一部发送手机再次碰触继续。</string>
+    <string name="transfer_nfc_other_tag">请靠近正在发送的手机。</string>
+    <string name="transfer_nfc_invalid">无法继续接收。请在两部手机上重新开启传输，或换通道。</string>
+    <string name="transfer_nfc_failed">暂时无法使用 NFC 传输。请重试或换通道。</string>
+    <string name="transfer_nfc_expired">NFC 会话已到期，请重新开启或换通道。</string>
+    <string name="transfer_nfc_bytes_received">对方已收齐传输字节，请在接收手机上继续。</string>
+    <string name="transfer_nfc_opening">已收齐传输字节，正在打开。</string>
+    <string name="transfer_nfc_progress">%1$d / %2$d 字节</string>
+</resources>

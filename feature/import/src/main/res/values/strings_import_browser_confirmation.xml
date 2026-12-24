@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_browser_extract_current_page">读取当前网页上的课表。</string>
+    <string name="import_browser_extract_school_page_required">请在所选学校登录并打开个人课表后再提取。</string>
+</resources>

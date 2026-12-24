@@ -16,15 +16,15 @@ class SemesterMetadataSourceContractTest {
     private val rescheduleSheet = source("CourseRescheduleSheet.kt")
 
     @Test
-    fun timetableUsesUiStateTotalWeeks() {
-        assertTrue(timetableScreen.contains("uiState.totalWeeks"))
+    fun timetableWeekPagesUseSuccessfulUiStateTotalWeeks() {
+        assertTrue(timetableScreen.contains("val readyState = uiState as? TimetableUiState.Success"))
+        assertTrue(timetableScreen.contains("val totalWeeks = readyState?.totalWeeks ?: 20"))
+        val weekPagesCall = timetableScreen
+            .substringAfter("val weekPages = remember(", "")
+            .substringBefore("\n    }")
+            .substringAfter("timetableWeekPages(", "")
+        assertTrue(weekPagesCall.lineSequence().any { it.trim() == "configuredWeeks = totalWeeks," })
         assertFalse(timetableScreen.contains("settings.totalWeeks"))
-    }
-
-    @Test
-    fun timetableKeepsLateSingleWeekCoursesReachableWithoutTrustingUnboundedData() {
-        assertTrue(timetableScreen.contains("maxOf(configuredWeeks, maxCourseWeek)"))
-        assertTrue(timetableScreen.contains("coerceAtMost(53)"))
     }
 
     @Test
@@ -44,8 +44,28 @@ class SemesterMetadataSourceContractTest {
     @Test
     fun editorShowsNoSemesterStateAndDisablesSave() {
         assertTrue(editorScreen.contains("hasValidSemester"))
-        assertTrue(editorScreen.contains("请先在设置中选择当前学期"))
-        assertTrue(editorScreen.contains("enabled = name.isNotBlank() && hasValidSemester"))
+        assertTrue(editorScreen.contains("R.string.course_editor_choose_semester_first"))
+        assertTrue(editorScreen.contains("enabled = canSubmitCourseEditor"))
+    }
+
+    @Test
+    fun editorRendersLocalizedNoSemesterMessage() {
+        val warningText = editorScreen
+            .substringAfter("if (!hasValidSemester) {")
+            .substringAfter("Text(")
+            .substringBefore("color = MaterialTheme.colorScheme.error")
+        val chineseMessage = "请先在设置中选择当前学期，才能保存课程"
+        val resourceName = "course_editor_choose_semester_first"
+        assertFalse(warningText.contains("LocalConfiguration.current.locales[0]?.language == \"zh\""))
+        assertFalse(warningText.contains(chineseMessage))
+        assertTrue(warningText.contains("stringResource(R.string.$resourceName)"))
+
+        val defaultStrings = File("src/main/res/values/strings_course_editor_v2.xml").readText()
+        val englishStrings = File("src/main/res/values-en/strings_course_editor_v2.xml").readText()
+        assertTrue(defaultStrings.contains("<string name=\"$resourceName\">$chineseMessage</string>"))
+        assertTrue(englishStrings.contains(
+            "<string name=\"$resourceName\">Choose the current semester in Settings before saving a course.</string>",
+        ))
     }
 
     @Test

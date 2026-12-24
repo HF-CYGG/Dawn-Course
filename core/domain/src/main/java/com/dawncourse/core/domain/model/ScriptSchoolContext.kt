@@ -33,7 +33,8 @@ object ScriptSchoolContext {
             text.contains("qidi") || text.contains("启迪") -> "QIDI"
             text.contains("chaoxing") || text.contains("超星") -> "CHAOXING"
             text.contains("zf") || text.contains("zheng") || text.contains("正方") -> "ZF"
-            else -> "UNKNOWN"
+            else -> SchoolSystemType.entries.firstOrNull { it.name.equals(text, ignoreCase = true) }?.name
+                ?: "UNKNOWN"
         }
     }
 

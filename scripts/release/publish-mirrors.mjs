@@ -913,17 +913,18 @@ async function mirrorOfficialRelease(args, inputDir, outputDir, tag) {
 
 /** 同步已验活的旧版清单，返回是否允许更新面向全量用户的静态兜底。 */
 export async function syncLegacyManifest(filePath, args) {
+  const rolloutPercent = Math.max(1, Math.min(100, Number(args["rollout-percent"] || 100)));
+  const autoActivate = args["auto-activate"] !== "false";
+  const fullRollout = autoActivate && rolloutPercent === 100;
   const syncUrl = process.env.APP_RELEASE_SYNC_URL?.trim();
   const syncToken = process.env.APP_RELEASE_SYNC_TOKEN?.trim();
   if (!syncUrl && !syncToken) {
     console.log("[release] 未配置自建运维后端同步");
-    return true;
+    return fullRollout;
   }
   if (!syncUrl || !syncToken) throw new Error("自建运维后端同步配置不完整");
 
   const manifest = JSON.parse(fs.readFileSync(filePath, "utf8"));
-  const rolloutPercent = Math.max(1, Math.min(100, Number(args["rollout-percent"] || 100)));
-  const autoActivate = args["auto-activate"] !== "false";
   const operation = "同步自建运维后端";
   const response = await releaseRequest(httpsUrl(syncUrl, operation), operation, {
     method: "POST",
@@ -954,7 +955,7 @@ export async function syncLegacyManifest(filePath, args) {
     throw new Error("自建运维后端未确认本次版本的同步状态");
   }
   console.log("[release] 已同步自建运维后端");
-  return autoActivate && rolloutPercent === 100 && saved.status === "active" && saved.rolloutPercent === 100;
+  return fullRollout && saved.status === "active" && Number(saved.rolloutPercent) === 100;
 }
 
 async function runCli() {

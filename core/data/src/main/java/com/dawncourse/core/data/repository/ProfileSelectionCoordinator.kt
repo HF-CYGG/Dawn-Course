@@ -2,6 +2,7 @@ package com.dawncourse.core.data.repository
 
 import androidx.room.withTransaction
 import com.dawncourse.core.data.local.AppDatabase
+import com.dawncourse.core.data.local.startup.DawnStartupTrace
 import com.dawncourse.core.data.local.dao.CourseDao
 import com.dawncourse.core.data.local.dao.SemesterDao
 import com.dawncourse.core.data.local.dao.SyncSourceBindingDao
@@ -17,19 +18,30 @@ import com.dawncourse.core.domain.model.NewSemesterSpec
 import com.dawncourse.core.domain.model.ProfileCreationRequest
 import com.dawncourse.core.domain.model.ProfileDeletionImpact
 import com.dawncourse.core.domain.model.ProfileMutationResult
+import com.dawncourse.core.domain.model.ScheduleScope
+import com.dawncourse.core.domain.model.ScopeRevision
 import com.dawncourse.core.domain.model.Semester
+import com.dawncourse.core.domain.model.SemesterDeletionImpact
 import com.dawncourse.core.domain.model.SyncCredentials
 import com.dawncourse.core.domain.model.SyncProviderType
 import com.dawncourse.core.domain.model.TimetableProfile
 import com.dawncourse.core.domain.model.TimetableProfileSummary
 import com.dawncourse.core.domain.repository.CredentialBindingMutationResult
+import com.dawncourse.core.domain.repository.CredentialUnbindRevision
 import com.dawncourse.core.domain.repository.CredentialsRepository
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
@@ -37,9 +49,21 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.withContext
+
+/** Profile 选择修复的唯一 Room 写事务入口，测试可精确验证是否发生修复事务。 */
+open class ProfileSelectionRepairTransactionRunner @Inject constructor(
+    private val database: AppDatabase,
+) {
+    open suspend fun <T> run(block: suspend () -> T): T = database.withTransaction(block)
+}
+
+/** 共享上游把失败也建模为事件，避免 [shareIn] 吞掉上游异常而让订阅者永久等待。 */
+private sealed interface ActiveContextEvent {
+    data class Value(val context: ActiveTimetableContext?) : ActiveContextEvent
+    data class Failure(val cause: Throwable) : ActiveContextEvent
+}
 
 /** 串行化 Profile、学期选择与跨存储补偿，确保运行时只有一套选择事实。 */
 @Singleton
@@ -51,10 +75,34 @@ class ProfileSelectionCoordinator @Inject constructor(
     private val bindingDao: SyncSourceBindingDao,
     private val activeSelectionStore: ActiveProfileSelectionStore,
     private val legacySemesterSelectionStore: SemesterSelectionStore,
-    private val credentialsRepository: CredentialsRepository,
+    @param:ProfileCredentialStore private val credentialsRepository: CredentialsRepository,
     private val mutationGate: OperationalDataMutationGate,
+    private val startupSnapshotRuntime: StartupSnapshotRuntime,
+    private val repairTransactionRunner: ProfileSelectionRepairTransactionRunner =
+        ProfileSelectionRepairTransactionRunner(database),
 ) {
-    private val mutationMutex = Mutex()
+
+    /**
+     * 进程内只有一个活动上下文上游，避免多个 ViewModel/Widget 重复执行启动修复。
+     * Room 与 DataStore 仍是唯一事实源，replay 只复用其最近一次自然发射。
+     */
+    private val activeContextScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sharedActiveContextEvents = activeContextSource()
+        .map<ActiveTimetableContext?, ActiveContextEvent> { ActiveContextEvent.Value(it) }
+        .catch { failure ->
+            if (failure is CancellationException) throw failure
+            emit(ActiveContextEvent.Failure(failure))
+        }
+        .shareIn(
+            scope = activeContextScope,
+            // 上游停止后立即清掉 replay，下一位订阅者只能等待 DAO/DataStore 的重新读取，
+            // 不能把停订阅期间可能已过期的旧上下文当作当前选择。
+            started = SharingStarted.WhileSubscribed(
+                stopTimeoutMillis = ACTIVE_CONTEXT_STOP_TIMEOUT_MS,
+                replayExpirationMillis = 0,
+            ),
+            replay = 1,
+        )
 
     /**
      * 供同一 data 模块的复合写入协调器复用 Profile 选择锁。
@@ -62,7 +110,7 @@ class ProfileSelectionCoordinator @Inject constructor(
      * 导入、自动更新等操作必须与切换课表串行，避免“新课表 + 旧课程”的瞬时组合。
      */
     internal suspend fun <T> withProfileMutationLock(block: suspend () -> T): T =
-        mutationMutex.withLock { block() }
+        mutationGate.withProfileLockHeldByMutation(block)
 
     /**
      * 将“门状态检查 + Profile 选择锁 + Room 事务”放在一个线性化区间。
@@ -70,10 +118,12 @@ class ProfileSelectionCoordinator @Inject constructor(
      * [withProfileMutationLock] 仅供已持有 [OperationalDataMutationGate.Lease] 的恢复协议或
      * 已从外层取得 gate 的导入提交复用，普通公开写入口必须使用本方法。
      */
-    private suspend fun <T> withOperationalProfileMutation(block: suspend () -> T): T =
-        mutationGate.withMutation {
-            mutationMutex.withLock { block() }
-        }
+    private suspend fun <T> withOperationalProfileMutation(
+        invalidateStartupSnapshot: Boolean = false,
+        block: suspend () -> T,
+    ): T = mutationGate.withProfileMutation {
+        if (invalidateStartupSnapshot) startupSnapshotRuntime.withScheduleMutation(block) else block()
+    }
 
     /**
      * 在 Profile 选择锁内取得并消费稳定上下文。
@@ -90,8 +140,27 @@ class ProfileSelectionCoordinator @Inject constructor(
         block(success(profile, validSemester(profile)).activeContext)
     }
 
+    /** 单次读取直接解析当前 DataStore/Room 事实，不能复用共享观察流的 replay。 */
+    suspend fun getActiveContext(): ActiveTimetableContext? = withOperationalProfileMutation {
+        val profileId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
+        profileDao.getProfileById(profileId)?.let { profile ->
+            success(profile, validSemester(profile)).activeContext
+        }
+    }
+
     /** 首次仅从遗留学期键桥接；之后无效 ID 稳定回退到排序第一项。 */
     fun observeActiveContext(): Flow<ActiveTimetableContext?> = flow {
+        sharedActiveContextEvents.collect { event ->
+            when (event) {
+                is ActiveContextEvent.Value -> emit(event.context)
+                is ActiveContextEvent.Failure -> throw event.cause
+            }
+        }
+    }
+
+    /** 共享流的唯一上游，订阅者仅消费 Room/DataStore 的自然变更。 */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun activeContextSource(): Flow<ActiveTimetableContext?> = flow {
         withOperationalProfileMutation {
             resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
         }
@@ -174,7 +243,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         success(updated, validSemester(updated))
     }
 
-    suspend fun setActiveSemester(profileId: Long, semesterId: Long?): ProfileMutationResult = mutate {
+    suspend fun setActiveSemester(profileId: Long, semesterId: Long?): ProfileMutationResult = mutate(invalidateStartupSnapshot = true) {
         val updated = database.withTransaction {
             val profile = profileDao.getProfileById(profileId) ?: reject("课表不存在")
             val semester = semesterId?.let { semesterDao.getSemesterById(it) }
@@ -187,7 +256,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         success(updated.first, updated.second)
     }
 
-    suspend fun create(request: ProfileCreationRequest): ProfileMutationResult = mutate {
+    suspend fun create(request: ProfileCreationRequest): ProfileMutationResult = mutate(invalidateStartupSnapshot = true) {
         val name = request.name.trim().takeIf { it.isNotEmpty() } ?: reject("课表名称不能为空")
         val selectionPreimage = activeSelectionStore.rawActiveProfileId.first()
         val created = database.withTransaction {
@@ -217,7 +286,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         success(created.first, created.second)
     }
 
-    suspend fun createSemester(profileId: Long, spec: NewSemesterSpec): ProfileMutationResult = mutate {
+    suspend fun createSemester(profileId: Long, spec: NewSemesterSpec): ProfileMutationResult = mutate(invalidateStartupSnapshot = true) {
         val created = database.withTransaction {
             val profile = profileDao.getProfileById(profileId) ?: reject("课表不存在")
             validateSemesterSpec(spec)
@@ -232,6 +301,72 @@ class ProfileSelectionCoordinator @Inject constructor(
         success(created.first, created.second)
     }
 
+    /** 在同一数据库快照中读取目标及删除影响。 */
+    suspend fun previewSemesterDeletion(profileId: Long, semesterId: Long): SemesterDeletionImpact? =
+        withOperationalProfileMutation {
+            database.withTransaction {
+                val profile = profileDao.getProfileById(profileId) ?: return@withTransaction null
+                val semester = semesterDao.getSemesterById(semesterId)
+                    ?.takeIf { it.profileId == profile.id } ?: return@withTransaction null
+                semesterDeletionImpactLocked(profile, semester)
+            }
+        }
+
+    /** 提交前复核目标、数据和选择影响，保留 DataStore 中的当前课表 ID。 */
+    suspend fun deleteSemester(confirmed: SemesterDeletionImpact): ProfileMutationResult =
+        mutate(invalidateStartupSnapshot = true) {
+            val selectedId = activeSelectionStore.activeProfileId.first()
+            database.withTransaction {
+                val profile = profileDao.getProfileById(confirmed.profileId) ?: reject("课表已失效")
+                val semester = semesterDao.getSemesterById(confirmed.scope.semesterId)
+                    ?.takeIf { it.profileId == profile.id } ?: reject("学期已失效")
+                val current = semesterDeletionImpactLocked(profile, semester)
+                if (current != confirmed) reject("学期删除预览已失效")
+                val updated = if (confirmed.isActive) {
+                    val fallbackId = confirmed.fallbackSemester?.id
+                    profileDao.updateActiveSemesterId(profile.id, fallbackId)
+                    profile.copy(activeSemesterId = fallbackId)
+                } else profile
+                deleteSemesterDataLocked(profile, semester)
+                val selected = if (selectedId == profile.id) {
+                    updated
+                } else {
+                    selectedId?.let { profileDao.getProfileById(it) } ?: updated
+                }
+                success(selected, validSemester(selected))
+            }
+        }
+
+    private suspend fun semesterDeletionImpactLocked(
+        profile: TimetableProfileEntity,
+        semester: SemesterEntity,
+    ): SemesterDeletionImpact? {
+        val scope = ScheduleScope(profile.uuid, semester.id)
+        val revision = readLiveScopeRevisionLocked(scope) ?: return null
+        val isActive = profile.activeSemesterId == semester.id
+        // DAO 按开学日期、ID 升序排列，取末尾保证同日学期的回退也稳定。
+        val fallback = if (isActive) {
+            semesterDao.getSemestersByProfileOnce(profile.id).lastOrNull { it.id != semester.id }
+        } else null
+        return SemesterDeletionImpact(
+            profileId = profile.id,
+            profileName = profile.name,
+            scope = scope,
+            revision = revision,
+            semesterName = semester.name,
+            semesterStartDate = semester.startDate,
+            courseCount = courseDao.countBySemester(semester.id),
+            isActive = isActive,
+            fallbackSemester = fallback?.toDomain(),
+        )
+    }
+
+    /** 仅在调用方的 Room 快照内读取仍有效的学期修订，迁移生成的修订零同样有效。 */
+    private suspend fun readLiveScopeRevisionLocked(scope: ScheduleScope): ScopeRevision? =
+        database.scheduleChangeDao().read(scope.profileUuid, scope.semesterId)
+            ?.takeUnless { it.deleted }
+            ?.let { ScopeRevision(it.generation, it.revision) }
+
     suspend fun rename(profileId: Long, name: String): ProfileMutationResult = mutate {
         val normalized = name.trim().takeIf { it.isNotEmpty() } ?: reject("课表名称不能为空")
         val updated = database.withTransaction {
@@ -243,25 +378,71 @@ class ProfileSelectionCoordinator @Inject constructor(
     }
 
     suspend fun previewDeletion(profileId: Long): ProfileDeletionImpact? = withOperationalProfileMutation {
-        resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
+        val selectedId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
         val profile = profileDao.getProfileById(profileId) ?: return@withOperationalProfileMutation null
-        ProfileDeletionImpact(
-            profileId = profileId, profileName = profile.name,
-            semesterCount = semesterDao.countByProfile(profileId),
+        // 凭据读取会持有文件锁并查询 Room。放在事务外，避免与并发凭据读取反向加锁。
+        credentialsRepository.prepareCredentialStorageForProfileDeletion(profileId)
+        val credentialCount = if (credentialsRepository.getCredentials(profileId) == null) 0 else 1
+        database.withTransaction {
+            profileDeletionImpactLocked(profile, selectedId, profileDao.countProfiles(), credentialCount)
+        }
+    }
+
+    /** 在同一 Room 快照绑定展示影响及实际学期。缺少任何现存学期的修订时预览失效。 */
+    private suspend fun profileDeletionImpactLocked(
+        profile: TimetableProfileEntity,
+        selectedId: Long?,
+        profileCount: Int,
+        credentialCount: Int,
+    ): ProfileDeletionImpact? {
+        val profileId = profile.id
+        val semesterRevisions = semesterDao.getSemestersByProfileOnce(profileId).associate { semester ->
+            val scope = ScheduleScope(profile.uuid, semester.id)
+            scope to (readLiveScopeRevisionLocked(scope) ?: return null)
+        }
+        return ProfileDeletionImpact(
+            profileId = profile.id, profileUuid = profile.uuid, profileName = profile.name,
+            semesterCount = semesterRevisions.size,
             courseCount = courseDao.countByProfile(profileId),
             sourceBindingCount = bindingDao.countByProfile(profileId),
-            credentialCount = if (credentialsRepository.getCredentials(profileId) == null) 0 else 1,
-            isActive = activeSelectionStore.activeProfileId.first() == profileId,
-            remainingProfileCount = (profileDao.countProfiles() - 1).coerceAtLeast(0),
+            credentialCount = credentialCount,
+            isActive = selectedId == profileId,
+            remainingProfileCount = profileCount - 1,
+            semesterRevisions = semesterRevisions,
         )
     }
 
-    suspend fun delete(profileId: Long): ProfileMutationResult = mutate {
+    /** 与备份恢复和教务同步共用写锁，复核预览后才开始跨存储删除。 */
+    suspend fun delete(confirmed: ProfileDeletionImpact): ProfileMutationResult = mutate {
+        val profileId = confirmed.profileId
         val profiles = profileDao.getAllProfilesOnce()
         val index = profiles.indexOfFirst { it.id == profileId }
-        if (index < 0) reject("课表不存在")
+        val target = profiles.getOrNull(index) ?: reject("课表不存在")
+        if (target.uuid != confirmed.profileUuid) reject("课表已被替换，请重新打开删除预览")
         if (profiles.size <= 1) reject("至少保留一套课表")
-        val currentId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
+        val selectedId = activeSelectionStore.activeProfileId.first()
+        // 确认 Room 影响后，趁原档案仍在，同一门禁内先收敛旧凭据再读取。
+        val current = database.withTransaction {
+            profileDeletionImpactLocked(target, selectedId, profiles.size, confirmed.credentialCount)
+        }
+        if (current != confirmed) reject("删除影响已变化，请重新打开删除预览")
+        credentialsRepository.prepareCredentialStorageForProfileDeletion(profileId)
+        val credentialCount = if (credentialsRepository.getCredentials(profileId) == null) 0 else 1
+        if (credentialCount != confirmed.credentialCount) reject("删除影响已变化，请重新打开删除预览")
+        startupSnapshotRuntime.withScheduleMutation {
+            deleteConfirmedProfileLocked(profileId, profiles, index)
+        }
+    }
+
+    /** 调用方持有课表写锁，已复核目标身份并失效启动快照。 */
+    private suspend fun deleteConfirmedProfileLocked(
+        profileId: Long,
+        profiles: List<TimetableProfileEntity>,
+        index: Int,
+    ): ProfileMutationResult {
+        val currentId = resolveAndRepairSelectionLocked(
+            activeSelectionStore.rawActiveProfileId.first(), startupSnapshotAlreadyInvalidated = true,
+        )
         val selectionPreimage = activeSelectionStore.rawActiveProfileId.first()
         val wasActive = currentId == profileId
         val fallback = profiles.getOrNull(index + 1) ?: profiles.getOrNull(index - 1) ?: profiles.minBy { it.id }
@@ -294,16 +475,16 @@ class ProfileSelectionCoordinator @Inject constructor(
         try {
             withContext(NonCancellable) { credentialsRepository.clearCredentials(profileId) }
         } catch (failure: Exception) {
-            return@mutate ProfileMutationResult.Inconsistent(
+            return ProfileMutationResult.Inconsistent(
                 reason = "课表数据已删除，但关联凭据清理失败",
                 activeContext = success(active, validSemester(active)).activeContext,
             )
         }
-        success(active, validSemester(active))
+        return success(active, validSemester(active))
     }
 
     /** SemesterRepository 的全部写操作复用同一把锁，且绝不写 selected_semester_id。 */
-    suspend fun insertSemester(semester: Semester): Long = withOperationalProfileMutation {
+    suspend fun insertSemester(semester: Semester): Long = withOperationalProfileMutation(invalidateStartupSnapshot = semester.isCurrent) {
         require(semester.profileId > 0L) { "学期必须显式指定 Profile" }
         database.withTransaction {
             val profile = profileDao.getProfileById(semester.profileId)
@@ -314,7 +495,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
     }
 
-    suspend fun updateSemester(semester: Semester) = withOperationalProfileMutation {
+    suspend fun updateSemester(semester: Semester) = withOperationalProfileMutation(invalidateStartupSnapshot = true) {
         require(semester.profileId > 0L) { "学期必须显式指定 Profile" }
         database.withTransaction {
             val existing = semesterDao.getSemesterById(semester.id)
@@ -324,7 +505,7 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
     }
 
-    suspend fun deleteSemester(semester: Semester) = withOperationalProfileMutation {
+    suspend fun deleteSemester(semester: Semester) = withOperationalProfileMutation(invalidateStartupSnapshot = true) {
         database.withTransaction {
             val existing = semesterDao.getSemesterById(semester.id)
                 ?: throw IllegalArgumentException("学期不存在")
@@ -332,22 +513,31 @@ class ProfileSelectionCoordinator @Inject constructor(
             val profile = profileDao.getProfileById(existing.profileId)
                 ?: throw IllegalArgumentException("课表不存在")
             if (profile.activeSemesterId == existing.id) profileDao.updateActiveSemesterId(profile.id, null)
-            semesterDao.deleteCoursesForSemester(existing.id)
-            semesterDao.deleteSemester(existing)
+            deleteSemesterDataLocked(profile, existing)
         }
     }
 
-    suspend fun deleteAllSemesters() = withOperationalProfileMutation {
+    private suspend fun deleteSemesterDataLocked(profile: TimetableProfileEntity, semester: SemesterEntity) {
+        semesterDao.deleteCoursesForSemester(semester.id)
+        // Room 级联清理日期调整、绑定和导入批次及其回执。修订触发器保留删除事件供系统侧对账。
+        semesterDao.deleteSemester(semester)
+        database.eduSyncDao().deleteHistory(profile.uuid, semester.id)
+    }
+
+    suspend fun deleteAllSemesters() = withOperationalProfileMutation(invalidateStartupSnapshot = true) {
         database.withTransaction {
             profileDao.clearAllActiveSemesterIds()
             bindingDao.deleteAll()
             courseDao.deleteAllCourses()
             semesterDao.deleteAllSemesters()
+            database.eduSyncDao().deleteAllHistory()
         }
     }
 
-    suspend fun setCurrentSemester(id: Long) = withOperationalProfileMutation {
-        val activeProfileId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
+    suspend fun setCurrentSemester(id: Long) = withOperationalProfileMutation(invalidateStartupSnapshot = true) {
+        val activeProfileId = resolveAndRepairSelectionLocked(
+            activeSelectionStore.rawActiveProfileId.first(), startupSnapshotAlreadyInvalidated = true,
+        )
         database.withTransaction {
             val semester = semesterDao.getSemesterById(id) ?: return@withTransaction
             require(semester.profileId == activeProfileId) { "禁止通过兼容入口修改非活动 Profile" }
@@ -362,9 +552,12 @@ class ProfileSelectionCoordinator @Inject constructor(
     internal suspend fun <T> withActiveScopeTransaction(
         profileId: Long,
         semesterId: Long,
-        block: suspend () -> T,
-    ): T? = withOperationalProfileMutation {
-        val activeProfileId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
+        invalidateStartupSnapshot: Boolean = false,
+        block: suspend (TimetableProfileEntity) -> T,
+    ): T? = withOperationalProfileMutation(invalidateStartupSnapshot) {
+        val activeProfileId = resolveAndRepairSelectionLocked(
+            activeSelectionStore.rawActiveProfileId.first(), startupSnapshotAlreadyInvalidated = invalidateStartupSnapshot,
+        )
         if (activeProfileId != profileId) return@withOperationalProfileMutation null
         database.withTransaction {
             val profile = profileDao.getProfileById(profileId) ?: return@withTransaction null
@@ -372,7 +565,7 @@ class ProfileSelectionCoordinator @Inject constructor(
             if (profile.activeSemesterId != semesterId || semester.profileId != profileId) {
                 return@withTransaction null
             }
-            block()
+            block(profile)
         }
     }
 
@@ -468,9 +661,11 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
         try {
             val sourceBindingId = database.withTransaction {
-                if (semester == null) return@withTransaction null
                 val currentProfile = profileDao.getProfileById(profileId)
                     ?: error("课表在重绑期间被删除")
+                // 凭据按课表保存，其他学期即使仍持有原 binding，也必须重新确认来源。
+                database.eduSyncDao().invalidateProfileAuthorization(currentProfile.uuid)
+                if (semester == null) return@withTransaction null
                 val currentSemester = semesterDao.getSemesterById(semester.id)
                     ?: error("学期在重绑期间被删除")
                 check(currentProfile.activeSemesterId == semester.id && currentSemester.profileId == profileId) {
@@ -505,15 +700,38 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
     }
 
-    /** 清除凭据与 binding，先使文件失效，再在同一锁内使旧网络任务失效。 */
+    /** 只为当前活动课表的匹配凭据签发解绑确认依据。 */
+    internal suspend fun readCredentialUnbindRevision(
+        profileId: Long,
+        provider: SyncProviderType,
+    ): CredentialUnbindRevision? = withOperationalProfileMutation {
+        if (activeSelectionStore.activeProfileId.first() != profileId) return@withOperationalProfileMutation null
+        val profile = profileDao.getProfileById(profileId) ?: return@withOperationalProfileMutation null
+        val generation = credentialsRepository.readCredentialGeneration(profile.uuid, provider)
+            ?: return@withOperationalProfileMutation null
+        CredentialUnbindRevision(profile.uuid, generation)
+    }
+
+    /** 清除凭据与来源绑定，教务确认在同一选择锁内先复核当前凭据类型和代际。 */
     suspend fun clearCredentialsAndUnbindIfActive(
         profileId: Long,
+        expectedProvider: SyncProviderType? = null,
+        expectedRevision: CredentialUnbindRevision? = null,
     ): CredentialBindingMutationResult = withOperationalProfileMutation {
-        val activeProfileId = resolveAndRepairSelectionLocked(activeSelectionStore.rawActiveProfileId.first())
-        if (activeProfileId != profileId || profileDao.getProfileById(profileId) == null) {
+        val selected = activeSelectionStore.rawActiveProfileId.first()
+        val activeProfileId = if (expectedProvider == null) resolveAndRepairSelectionLocked(selected) else selected
+        val profile = profileDao.getProfileById(profileId)
+        if (activeProfileId != profileId || profile == null) {
             return@withOperationalProfileMutation CredentialBindingMutationResult.Rejected("活动课表已变化")
         }
         val previousCredentials = credentialsRepository.getCredentials(profileId)
+        if (expectedProvider != null &&
+            (previousCredentials?.provider != expectedProvider || expectedRevision == null ||
+                expectedRevision.profileUuid != profile.uuid ||
+                expectedRevision.generation != credentialsRepository.readCredentialGeneration(profile.uuid, expectedProvider))
+        ) {
+            return@withOperationalProfileMutation CredentialBindingMutationResult.Rejected("教务账号已变化")
+        }
         try {
             credentialsRepository.clearCredentials(profileId)
         } catch (failure: Throwable) {
@@ -526,7 +744,10 @@ class ProfileSelectionCoordinator @Inject constructor(
             return@withOperationalProfileMutation CredentialBindingMutationResult.Rejected("清除凭据失败")
         }
         try {
-            database.withTransaction { bindingDao.deleteByProfile(profileId) }
+            database.withTransaction {
+                database.eduSyncDao().invalidateProfileAuthorization(profile.uuid)
+                bindingDao.deleteByProfile(profileId)
+            }
             CredentialBindingMutationResult.Success(null)
         } catch (failure: Throwable) {
             val rollbackFailure = restoreCredentials(profileId, previousCredentials)
@@ -557,15 +778,21 @@ class ProfileSelectionCoordinator @Inject constructor(
                 binding.profileId != profileId || binding.semesterId != semesterId ||
                 binding.provider != provider.name
             ) return@withTransaction false
-            courseDao.deleteCoursesBySemester(semesterId)
-            if (courses.isNotEmpty()) {
-                courseDao.insertCourses(courses.map { it.copy(id = 0L, semesterId = semesterId).toEntity() })
-            }
+            if (courses.isEmpty() || courses.any { it.endWeek > semester.weekCount }) return@withTransaction false
+            val additions = automaticImportAdditions(
+                current = courseDao.getCoursesBySemesterOnce(semesterId).map { it.toDomain() },
+                incoming = courses.asImportCandidates(semesterId),
+            )
+            if (additions.isNotEmpty()) courseDao.insertCourses(additions.map { it.toEntity() })
             true
         }
     }
 
-    private suspend fun resolveAndRepairSelectionLocked(rawProfileId: Long?): Long {
+    private suspend fun resolveAndRepairSelectionLocked(
+        rawProfileId: Long?,
+        startupSnapshotAlreadyInvalidated: Boolean = false,
+    ): Long =
+        DawnStartupTrace.asyncSection(DawnStartupTrace.RESOLVE_PROFILE_SELECTION) {
         var profiles = profileDao.getAllProfilesOnce()
         if (profiles.isEmpty()) {
             val created = TimetableProfileEntity(uuid = UUID.randomUUID().toString(), name = DEFAULT_PROFILE_NAME)
@@ -593,15 +820,31 @@ class ProfileSelectionCoordinator @Inject constructor(
                     }
                 }
         }
-        database.withTransaction {
-            profiles.forEach { profile ->
-                val activeSemester = profile.activeSemesterId?.let { semesterDao.getSemesterById(it) }
-                if (profile.activeSemesterId != null && activeSemester?.profileId != profile.id) {
-                    profileDao.updateActiveSemesterId(profile.id, null)
+        if (profiles.hasInvalidActiveSemester()) {
+            // 仅在只读预检发现失配时开启写事务；事务内重新读取，避免预检快照覆盖并发正确值。
+            val repair = suspend {
+                repairTransactionRunner.run {
+                    profileDao.getAllProfilesOnce().forEach { currentProfile ->
+                        val activeSemester = currentProfile.activeSemesterId
+                            ?.let { semesterDao.getSemesterById(it) }
+                        if (currentProfile.activeSemesterId != null && activeSemester?.profileId != currentProfile.id) {
+                            profileDao.updateActiveSemesterId(currentProfile.id, null)
+                        }
+                    }
                 }
             }
+            if (startupSnapshotAlreadyInvalidated) repair() else startupSnapshotRuntime.withScheduleMutation(repair)
         }
-        return resolved
+        resolved
+    }
+
+    /** 一致数据只做只读核验，不进入 Room 修复事务。 */
+    private suspend fun List<TimetableProfileEntity>.hasInvalidActiveSemester(): Boolean {
+        for (profile in this) {
+            val activeSemester = profile.activeSemesterId?.let { semesterDao.getSemesterById(it) }
+            if (profile.activeSemesterId != null && activeSemester?.profileId != profile.id) return true
+        }
+        return false
     }
 
     private suspend fun createEmptyLocked(name: String): Pair<TimetableProfileEntity, SemesterEntity?> {
@@ -640,11 +883,15 @@ class ProfileSelectionCoordinator @Inject constructor(
         }
         val courses = courseDao.getCoursesByProfileOnce(sourceProfileId).sortedBy { it.id }
         if (courses.any { it.semesterId !in semesterIds }) reject("来源课程跨越课表边界")
-        val courseIds = courses.mapTo(linkedSetOf()) { it.id }
+        val courseById = courses.associateBy { it.id }
         courses.forEach { course ->
-            if (course.originId == 0L || course.originId in courseIds) return@forEach
-            if (courseDao.getCourseById(course.originId) != null) reject("课程来源指向其他课表")
-            reject("课程来源记录已悬空")
+            if (course.originId == 0L) return@forEach
+            val anchor = courseById[course.originId] ?: courseDao.getCourseById(course.originId)
+            if (anchor != null && anchor.semesterId != course.semesterId) reject("课程来源指向其他学期")
+        }
+        val originalFamilies = courses.filter { it.originId > 0L }.groupBy { it.originId }
+        if (originalFamilies.values.any { family -> family.any { it.semesterId != family.first().semesterId } }) {
+            reject("课程来源族跨越学期")
         }
         val bindings = bindingDao.getByProfileOnce(sourceProfileId)
         if (bindings.any { it.profileId != sourceProfileId || it.semesterId !in semesterIds }) {
@@ -663,13 +910,23 @@ class ProfileSelectionCoordinator @Inject constructor(
             )
         }
         courses.forEach { old ->
-            val remappedOrigin = if (old.originId == 0L) 0L else courseMap.getValue(old.originId)
+            // 旧版拆分可能已删除原锚点；克隆时用家族首条克隆记录作为新的内部 token。
+            val remappedOrigin = if (old.originId == 0L) 0L else {
+                courseMap[old.originId] ?: courseMap.getValue(originalFamilies.getValue(old.originId).first().id)
+            }
             courseDao.updateCourse(
                 old.copy(
                     id = courseMap.getValue(old.id), semesterId = semesterMap.getValue(old.semesterId),
                     originId = remappedOrigin,
                 ),
             )
+        }
+        semesters.forEach { old ->
+            val calendar = database.courseCalendarDao().get(old.id)?.decodePolicy() ?: return@forEach
+            val copied = calendar.copy(occurrenceOverrides = calendar.occurrenceOverrides.mapNotNull { rule ->
+                courseMap[rule.courseId]?.let { rule.copy(courseId = it) }
+            })
+            database.courseCalendarDao().save(copied.encodePolicy(semesterMap.getValue(old.id)))
         }
         bindings.forEach { old ->
             bindingDao.insert(
@@ -767,15 +1024,20 @@ class ProfileSelectionCoordinator @Inject constructor(
     }
 
     private suspend fun deleteAggregateLocked(profileId: Long) {
+        val profile = profileDao.getProfileById(profileId)
         bindingDao.deleteByProfile(profileId)
         courseDao.deleteCoursesByProfile(profileId)
         semesterDao.deleteByProfile(profileId)
         profileDao.deleteById(profileId)
+        profile?.let { database.eduSyncDao().deleteHistory(it.uuid) }
     }
 
-    private suspend fun mutate(block: suspend () -> ProfileMutationResult): ProfileMutationResult = withOperationalProfileMutation {
+    private suspend fun mutate(
+        invalidateStartupSnapshot: Boolean = false,
+        block: suspend () -> ProfileMutationResult,
+    ): ProfileMutationResult = withOperationalProfileMutation {
         try {
-            block()
+            if (invalidateStartupSnapshot) startupSnapshotRuntime.withScheduleMutation(block) else block()
         } catch (failure: BusinessRejection) {
             ProfileMutationResult.Rejected(failure.message ?: "请求被拒绝")
         } catch (failure: ConsistencyFailure) {
@@ -793,5 +1055,6 @@ class ProfileSelectionCoordinator @Inject constructor(
 
     private companion object {
         const val DEFAULT_PROFILE_NAME = "默认课表"
+        const val ACTIVE_CONTEXT_STOP_TIMEOUT_MS = 5_000L
     }
 }

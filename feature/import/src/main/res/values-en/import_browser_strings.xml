@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_browser_exit">Exit webpage</string>
+    <string name="import_browser_back_at_root">This is the first page. Tap Exit webpage at the top left to leave.</string>
+    <string name="import_browser_mode">Browsing mode</string>
+    <string name="import_browser_mode_auto">Automatic</string>
+    <string name="import_browser_mode_desktop">Desktop</string>
+    <string name="import_browser_mode_mobile">Mobile</string>
+    <string name="import_browser_mode_switching">Switching browsing mode</string>
+    <string name="import_browser_mode_post_rejected">Switching modes here would resubmit a form. The previous mode is still active. Go back or open the original entry page from the address bar, then switch modes.</string>
+    <string name="import_browser_zhengfang_week_view">This is the weekly timetable. Tap the semester timetable tab on the webpage, wait for it to load, and extract again. You can also switch to Desktop.</string>
+</resources>

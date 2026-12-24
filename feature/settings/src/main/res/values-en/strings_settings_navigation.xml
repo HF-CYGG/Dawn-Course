@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_navigation_timetable_group">Timetable and appearance</string>
+    <string name="settings_navigation_appearance">Appearance and display</string>
+    <string name="settings_navigation_sync">Sync and backup</string>
+    <string name="settings_navigation_manage">Manage</string>
+    <string name="settings_navigation_update_available">Update available</string>
+    <string name="settings_navigation_project_group">Project</string>
+    <string name="settings_navigation_calendar_target_changed">The timetable, semester, or original rules have changed. Go back and reopen the editor.</string>
+</resources>

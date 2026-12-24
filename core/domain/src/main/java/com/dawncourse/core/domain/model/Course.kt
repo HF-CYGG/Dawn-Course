@@ -54,7 +54,9 @@ data class Course(
     /** 备注信息 */
     val note: String = "",
     /** 原始课程 ID，用于关联分裂后的记录 */
-    val originId: Long = 0
+    val originId: Long = 0,
+    /** 本地创建或实质编辑过的课程，独立于旧调课标记。旧备份缺字段时为 false。 */
+    val locallyEdited: Boolean = false,
 ) {
     companion object {
         /** 周次类型：每周都上 */

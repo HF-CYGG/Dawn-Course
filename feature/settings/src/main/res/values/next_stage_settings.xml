@@ -1,0 +1,8 @@
+<resources>
+    <string name="next_tools_group">协作与智能工具</string>
+    <string name="next_transfer_title">课表共享与互传</string>
+    <string name="next_availability_title">多人比对与排班</string>
+    <string name="next_alarm_title">智能课程闹钟</string>
+    <string name="next_edu_title">教务课表同步</string>
+    <string name="next_share_profile">共享课表 %1$s</string>
+</resources>

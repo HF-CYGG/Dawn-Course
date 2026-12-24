@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="school_parser_generic">内置通用</string>
+    <string name="school_parser_shiguang">时光</string>
+    <string name="school_parser_qingyu">轻屿</string>
+    <string name="school_repository_all">全部仓库</string>
+    <string name="school_parser_review_source">%1$s · %2$s · %3$s · 请核对课程与学期</string>
+</resources>

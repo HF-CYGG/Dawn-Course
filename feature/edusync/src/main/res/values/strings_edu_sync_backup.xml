@@ -1,0 +1,24 @@
+<resources>
+    <string name="edu_sync_backup_title">教务课表同步</string>
+    <string name="edu_sync_backup_status">状态</string>
+    <string name="edu_sync_backup_history">记录</string>
+    <string name="edu_sync_backup_pending">待确认变更 (%1$d)</string>
+    <string name="edu_sync_backup_manual">L0 · 人工导入</string>
+    <string name="edu_sync_backup_manual_preview">打开教务导入预览</string>
+    <string name="edu_sync_backup_open_import">打开导入</string>
+    <string name="edu_sync_backup_zf">正方教务</string>
+    <string name="edu_sync_backup_qidi">启迪教务</string>
+    <string name="edu_sync_backup_level">%1$s · %2$s</string>
+    <string name="edu_sync_backup_bind">绑定账号</string>
+    <string name="edu_sync_backup_edit">编辑</string>
+    <string name="edu_sync_backup_check">检查课表变动</string>
+    <string name="edu_sync_backup_apply_batch">确认应用本批变更</string>
+    <string name="edu_sync_backup_batch_help">已选择 %1$d / %2$d 项冲突决策，提交时同时合入本批无冲突的字段。</string>
+    <string name="edu_sync_backup_select_apply">应用</string>
+    <string name="edu_sync_backup_keep_conflicts">选择保留本地冲突字段</string>
+    <string name="edu_sync_backup_slot">%1$s %2$d–%3$d 节</string>
+    <string name="edu_sync_backup_weeks">第 %1$d–%2$d 周 · %3$s</string>
+    <string name="edu_sync_backup_course_detail">%1$s · %2$s · %3$s\n%4$s · %5$s</string>
+    <string name="edu_sync_backup_open_details">展开变更详情</string>
+    <string name="edu_sync_backup_close_details">收起变更详情</string>
+</resources>

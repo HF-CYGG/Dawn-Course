@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_motion_sending">↑ 加密发送中</string>
+    <string name="transfer_motion_receiving">↓ 加密接收中</string>
+    <string name="transfer_motion_percent">%1$d%%</string>
+    <string name="transfer_motion_receipt_title">接收端实时回执</string>
+    <string name="transfer_motion_step_sent">已传输</string>
+    <string name="transfer_motion_step_received">已接收</string>
+    <string name="transfer_motion_step_verified">已校验</string>
+    <string name="transfer_motion_step_locked">待解锁</string>
+    <string name="transfer_motion_step_imported">已导入</string>
+    <string name="transfer_motion_step_rejected">已拒绝</string>
+    <string name="transfer_motion_qr_brightness_hint">建议适度调高屏幕亮度以便扫描</string>
+    <string name="transfer_motion_qr_pause">暂停当前帧</string>
+    <string name="transfer_motion_qr_resume">继续循环</string>
+    <string name="transfer_motion_qr_next_frame">下一帧</string>
+    <string name="transfer_motion_qr_matrix_title">离线帧收齐位图</string>
+    <string name="transfer_motion_qr_matrix_count">%1$d / %2$d</string>
+</resources>

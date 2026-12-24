@@ -1,0 +1,10 @@
+<resources>
+    <string name="dawn_tool_back">返回</string>
+    <string name="dawn_step_progress">第 %1$d 步，共 %2$d 步</string>
+    <string name="dawn_step_number">%1$d</string>
+    <string name="dawn_step_complete">已完成</string>
+    <string name="dawn_step_decrease">减少</string>
+    <string name="dawn_step_increase">增加</string>
+    <string name="dawn_diff_before">原值</string>
+    <string name="dawn_diff_after">新值</string>
+</resources>

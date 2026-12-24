@@ -14,4 +14,5 @@ class ReminderSchedulerImmediateWorkTest {
         assertEquals("DailyReminderImmediateReconcile", ReminderScheduler.IMMEDIATE_WORK_NAME)
         assertEquals(ExistingWorkPolicy.APPEND_OR_REPLACE, ReminderScheduler.IMMEDIATE_WORK_POLICY)
     }
+
 }

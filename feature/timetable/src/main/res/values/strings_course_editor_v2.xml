@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="course_editor_auto_color">随课名自动配色</string>
+    <string name="course_editor_time_conflict">课程时间重叠</string>
+    <string name="course_editor_grid_cell">%1$s · 第 %2$d 节</string>
+    <string name="course_editor_grid_range">%1$s · 第 %2$d–%3$d 节</string>
+    <string name="course_editor_grid_duration">共 %1$d 节</string>
+    <string name="course_editor_return_to_edit">返回修改</string>
+    <string name="course_editor_save_anyway">仍然保存</string>
+    <string name="course_editor_edit_title">编辑课程</string>
+    <string name="course_editor_choose_semester_first">请先在设置中选择当前学期，才能保存课程</string>
+    <string name="course_editor_slot">时间段</string>
+    <string name="course_editor_slot_number">时间段 %1$d</string>
+    <string name="course_editor_remove_slot">移除此时间段</string>
+    <string name="course_editor_add_slot">添加上课时间</string>
+    <string name="course_editor_location">上课地点</string>
+    <string name="course_editor_location_example">例如：教三 101</string>
+    <string name="course_editor_teacher">授课教师</string>
+    <string name="course_editor_optional">选填</string>
+    <string name="course_editor_basic_info">基本信息</string>
+    <string name="course_editor_name">课程名称</string>
+    <string name="course_editor_name_example">例如：高等数学</string>
+    <string name="course_editor_time">上课时间</string>
+    <string name="course_editor_weeks">上课周次</string>
+    <string name="course_editor_color">课程颜色</string>
+    <string name="course_editor_original_time_blocked">不能调整为原时间</string>
+    <string name="course_editor_no_weeks">未选择周次</string>
+    <string name="course_editor_week_summary_separator">"、"</string>
+</resources>

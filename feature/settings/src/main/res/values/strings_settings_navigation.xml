@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_navigation_app_name" translatable="false">Dawn Course</string>
+    <string name="settings_navigation_timetable_group">课表与外观</string>
+    <string name="settings_navigation_appearance">外观与显示</string>
+    <string name="settings_navigation_sync">同步与备份</string>
+    <string name="settings_navigation_manage">管理</string>
+    <string name="settings_navigation_update_available">有更新</string>
+    <string name="settings_navigation_project_group">项目</string>
+    <string name="settings_navigation_calendar_target_changed">课表、学期或原规则已变化，请返回后重新打开。</string>
+</resources>

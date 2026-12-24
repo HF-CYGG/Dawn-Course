@@ -1,0 +1,22 @@
+<resources>
+    <string name="sync_home_provider_zf">Zhengfang</string>
+    <string name="sync_home_provider_qidi">Qidi</string>
+    <string name="sync_home_webdav_unconfigured">Not configured</string>
+    <string name="sync_home_webdav_checking">Checking connection</string>
+    <string name="sync_home_webdav_connected">Connected</string>
+    <string name="sync_home_webdav_disconnected">Disconnected</string>
+    <string name="sync_home_webdav_success">%1$s · %2$s</string>
+    <string name="sync_home_webdav_today">Today %1$s</string>
+    <string name="sync_home_calendar">Export calendar (ICS)</string>
+    <string name="sync_home_calendar_details">Export the current term to a system calendar file</string>
+    <string name="sync_home_edu_manual">L0 · Manual import</string>
+    <string name="sync_home_edu_linked">L1 · %1$s · Visible import preview</string>
+    <string name="sync_home_edu_pending">%1$d changes</string>
+    <string name="sync_home_edu_unbound">No school account linked</string>
+    <string name="sync_home_edu_edit">Edit</string>
+    <string name="sync_home_data">Data</string>
+    <string name="sync_home_cloud">Cloud</string>
+    <string name="sync_home_local">Local</string>
+    <string name="sync_home_edu">School</string>
+    <string name="sync_home_edu_account">School account</string>
+</resources>

@@ -2,6 +2,9 @@ package com.dawncourse.core.domain.repository
 
 import com.dawncourse.core.domain.model.AppFontStyle
 import com.dawncourse.core.domain.model.AppSettings
+import com.dawncourse.core.domain.model.WallpaperBlurEffect
+import com.dawncourse.core.domain.model.WallpaperFraming
+import com.dawncourse.core.domain.model.WallpaperTextMode
 import com.dawncourse.core.domain.model.WebDavAutoSyncIntervalUnit
 import com.dawncourse.core.domain.model.WebDavAutoSyncMode
 import kotlinx.coroutines.flow.Flow
@@ -51,7 +54,7 @@ interface SettingsRepository {
     suspend fun setDynamicColor(enabled: Boolean)
     
     /**
-     * 设置自定义壁纸 URI
+     * 设置自定义壁纸 URI。URI 改变时在同一事务中将取景位置重置为居中。
      *
      * @param uri 壁纸文件的 URI 字符串，传入 null 则清除壁纸
      */
@@ -167,6 +170,23 @@ interface SettingsRepository {
      */
     suspend fun setWallpaperMode(mode: com.dawncourse.core.domain.model.WallpaperMode)
 
+    /** 设置壁纸相对于原铺放尺寸的缩放倍率，范围为 0.5–2.5。 */
+    suspend fun setWallpaperScale(scale: Float)
+
+    /**
+     * 当前壁纸 URI 与 [expectedUri] 相符时，原子保存 [framing] 的缩放倍率和两轴位置。
+     *
+     * 非有限输入使用默认值，其他越界值限幅。壁纸已更换或清除时返回 false，
+     * 写入成功时返回 true。存储错误沿用仓储的异常语义。
+     */
+    suspend fun setWallpaperFraming(expectedUri: String, framing: WallpaperFraming): Boolean
+
+    /** 保存已加载壁纸时的课表文字颜色偏好。 */
+    suspend fun setWallpaperTextMode(mode: WallpaperTextMode)
+
+    /** 设置壁纸启用模糊时的效果。 */
+    suspend fun setWallpaperBlurEffect(effect: WallpaperBlurEffect)
+
     /**
      * 设置应用主题模式
      *
@@ -184,14 +204,14 @@ interface SettingsRepository {
     /**
      * 设置背景模糊半径
      *
-     * @param blur 半径 (dp)
+     * @param blur 半径（0–100 dp，0 为关闭）
      */
     suspend fun setBackgroundBlur(blur: Float)
 
     /**
      * 设置背景亮度
      *
-     * @param brightness 亮度 (0.0 - 1.0)
+     * @param brightness 亮度倍率（0.0–1.5，1.0 为原亮度）
      */
     suspend fun setBackgroundBrightness(brightness: Float)
 
@@ -286,6 +306,9 @@ interface SettingsRepository {
      */
     suspend fun setWebDavAutoSyncIntervalUnit(unit: WebDavAutoSyncIntervalUnit)
 
+    /** 设置自动备份是否仅在 Wi-Fi 下运行。 */
+    suspend fun setWebDavAutoSyncWifiOnly(wifiOnly: Boolean)
+
     /**
      * 设置忽略的更新版本号
      *
@@ -299,6 +322,12 @@ interface SettingsRepository {
      * @param url 网页地址
      */
     suspend fun setLastImportUrl(url: String)
+
+    /** 为编辑表单读取已落盘的简称，读取失败继续传播，以免把失败当作已清空。 */
+    suspend fun getCourseShortName(courseId: Long): String?
+
+    /** 保存指定课程的显示简称。传入空白或 null 时恢复显示原名。 */
+    suspend fun setCourseShortName(courseId: Long, shortName: String?)
 
     /**
      * 设置模糊处理后的壁纸 URI
