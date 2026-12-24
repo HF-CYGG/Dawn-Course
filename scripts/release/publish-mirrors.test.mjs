@@ -12,11 +12,16 @@ import {
   buildReleaseManifest,
   detectApkAbi,
   ensureMirrorTag,
+  fetchOfficialRelease,
   hashFileSha256,
+  officialReleaseText,
+  parseCliArgs,
   prepareReleaseArtifacts,
+  requireReleaseTag,
   syncLegacyManifest,
   uploadToCnb,
   uploadToGitCode,
+  verifyAllOfficialAssets,
   verifyOfficialReleaseArtifacts,
   verifyPublicApkUrl
 } from "./publish-mirrors.mjs";
@@ -187,6 +192,128 @@ test("规范 Release 同时要求官方资产摘要与三包 checksums.sha256 �
   assert.throws(() => verifyOfficialReleaseArtifacts(release, dir, tag), /列表或 checksums.sha256/);
 });
 
+test("所有附件按原名和摘要验证，允许空附件并拒绝重复或路径名称", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dawn-rel-assets-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tag = "release/notes-1";
+  const fixtures = [
+    writeReleaseFixture(dir, "说明.md", "正文"),
+    writeReleaseFixture(dir, "archive.custom", Buffer.from([0, 1, 2])),
+    writeReleaseFixture(dir, "empty.txt", "")
+  ];
+  const release = { tag_name: tag, draft: false, published_at: "now", name: null, body: null, assets: fixtures.map((x) => x.asset) };
+  assert.deepEqual(verifyAllOfficialAssets(release, dir, tag), fixtures.map((x) => x.item));
+  assert.deepEqual(verifyAllOfficialAssets({ ...release, assets: [] }, dir, tag), []);
+  assert.throws(() => verifyAllOfficialAssets({ ...release, assets: [fixtures[0].asset, fixtures[0].asset] }, dir, tag), /重复/);
+  assert.throws(() => verifyAllOfficialAssets({ ...release, assets: [{ ...fixtures[0].asset, name: "../escape" }] }, dir, tag), /文件名无效/);
+  assert.throws(() => verifyAllOfficialAssets({ ...release, assets: [{ ...fixtures[0].asset, digest: null }] }, dir, tag), /有效 SHA-256/);
+  assert.deepEqual(officialReleaseText(release, tag), { title: tag, body: "" });
+  assert.deepEqual(officialReleaseText({ name: "", body: "原文\r\n" }, tag), { title: "", body: "原文\r\n" });
+});
+
+test("GitHub 按 Release ID 完整分页并按资产 ID 下载任意后缀", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dawn-rel-fetch-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const oldRepo = process.env.GITHUB_REPOSITORY;
+  process.env.GITHUB_REPOSITORY = "HF-CYGG/Dawn-Course";
+  t.after(() => { if (oldRepo === undefined) delete process.env.GITHUB_REPOSITORY; else process.env.GITHUB_REPOSITORY = oldRepo; });
+  const crypto = await import("node:crypto");
+  const contents = Buffer.from("原始附件");
+  const digest = `sha256:${crypto.createHash("sha256").update(contents).digest("hex")}`;
+  const assets = Array.from({ length: 101 }, (_, i) => ({ id: i + 1, name: `file-${i}.custom`, state: "uploaded", size: contents.length, digest }));
+  const release = { id: 19, tag_name: "release/1", draft: false, published_at: "now", name: null, body: null, prerelease: false };
+  const base = "https://api.github.com/repos/HF-CYGG/Dawn-Course";
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    const url = String(input);
+    requests.push(url);
+    assert.equal(options.headers.Authorization, "Bearer fixture");
+    if (url === `${base}/releases/tags/release%2F1`) return Response.json(release);
+    if (url === `${base}/releases/19/assets?per_page=100&page=1`) {
+      return Response.json(assets.slice(0, 99), { headers: { link: '<https://api.github.com/repositories/123/releases/19/assets?per_page=100&page=2>; rel="next"' } });
+    }
+    if (url === `${base}/releases/19/assets?per_page=100&page=2`) return Response.json(assets.slice(99));
+    assert.match(url, /\/releases\/assets\/\d+$/);
+    assert.equal(options.headers.Accept, "application/octet-stream");
+    return new Response(contents);
+  });
+  const releaseJsonPath = path.join(dir, "release.json");
+  const inputDir = path.join(dir, "files");
+  await fetchOfficialRelease({ tag: release.tag_name, inputDir, releaseJsonPath, token: "fixture" });
+  assert.equal(JSON.parse(fs.readFileSync(releaseJsonPath, "utf8")).assets.length, 101);
+  assert.equal(JSON.parse(fs.readFileSync(releaseJsonPath, "utf8")).name, null);
+  assert.equal(fs.readdirSync(inputDir).length, 101);
+  assert.equal(requests.filter((url) => url.endsWith("page=2")).length, 2);
+  assert.equal(requests.filter((url) => /\/releases\/assets\/\d+$/.test(url)).length, 101);
+});
+
+test("以选项形式安全传递破折号开头标签并兼容原有参数格式", () => {
+  assert.equal(parseCliArgs(["--tag=--notes"])["tag"], "--notes");
+  assert.equal(parseCliArgs(["--tag", "v1.2.3"])["tag"], "v1.2.3");
+  assert.doesNotThrow(() => requireReleaseTag("--notes"));
+});
+
+test("仅稳定自动入口按 GitHub 最新 Release ID 决定镜像 latest", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dawn-rel-latest-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const oldRepo = process.env.GITHUB_REPOSITORY;
+  process.env.GITHUB_REPOSITORY = "HF-CYGG/Dawn-Course";
+  t.after(() => { if (oldRepo === undefined) delete process.env.GITHUB_REPOSITORY; else process.env.GITHUB_REPOSITORY = oldRepo; });
+  const base = "https://api.github.com/repos/HF-CYGG/Dawn-Course";
+  const release = { id: 42, tag_name: "v1.0", draft: false, published_at: "now", name: "标题", body: null, prerelease: false };
+  let latestReply = () => Response.json({ id: 42, draft: false, prerelease: false });
+  let latestCalls = 0;
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url === `${base}/releases/tags/v1.0`) return Response.json(release);
+    if (url === `${base}/releases/42/assets?per_page=100&page=1`) return Response.json([]);
+    if (url === `${base}/releases/latest`) { latestCalls += 1; return latestReply(); }
+    throw new Error("意外请求");
+  });
+  let serial = 0;
+  const run = async (autoLatest) => {
+    const output = path.join(dir, `result-${serial++}.json`);
+    await fetchOfficialRelease({ tag: release.tag_name, inputDir: path.join(dir, `files-${serial}`), releaseJsonPath: output, token: "fixture", autoLatest });
+    return JSON.parse(fs.readFileSync(output, "utf8")).mirror_update_latest;
+  };
+  assert.equal(await run(true), true);
+  latestReply = () => Response.json({ id: 43, draft: false, prerelease: false });
+  assert.equal(await run(true), false);
+  latestReply = () => new Response(null, { status: 404 });
+  assert.equal(await run(true), false);
+  latestReply = () => new Response(null, { status: 500 });
+  await assert.rejects(run(true), /HTTP 500/);
+  assert.equal(await run(false), false);
+  release.prerelease = true;
+  assert.equal(await run(true), false);
+  assert.equal(latestCalls, 4);
+});
+
+test("CNB 同名附件字节冲突时不上传，已验证的其他附件仍保留", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dawn-rel-conflict-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const good = writeReleaseFixture(dir, "readme.md", "正确内容").item;
+  const bad = writeReleaseFixture(dir, "data.bin", "目标内容").item;
+  const api = "https://api.cnb.cool/local/example/-";
+  const tag = "v1.0";
+  const commit = "a".repeat(40);
+  const release = { tag_name: tag, id: "one", name: "标题", body: "", assets: [{ name: good.fileName }, { name: bad.fileName }] };
+  let uploads = 0;
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url === `${api}/git/tags/${tag}`) return Response.json({ name: tag, commit: { sha: commit } });
+    if (url === `${api}/releases/tags/${tag}`) return Response.json(release);
+    if (url.includes("asset-upload-url")) { uploads += 1; return new Response(null, { status: 500 }); }
+    if (url.endsWith("/readme.md")) return new Response("正确内容");
+    if (url.endsWith("/data.bin")) return new Response("历史内容");
+    throw new Error("意外请求");
+  });
+  const links = await uploadToCnb({ repo: "local/example", token: "fixture", tag, commit, title: "标题", body: "", artifacts: [good, bad] });
+  assert.equal(links.size, 1);
+  assert.ok(links.has(good.fileName));
+  assert.equal(uploads, 0);
+});
+
 test("CNB 完成同源确认后验活公开附件，外站确认地址不会收到令牌", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dawn-rel-cnb-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -221,7 +348,7 @@ test("CNB 完成同源确认后验活公开附件，外站确认地址不会收�
     }
     if (url === `${release}/asset-upload-url`) {
       assert.equal(options.method, "POST");
-      assert.deepEqual(JSON.parse(options.body), { asset_name: item.fileName, size: bytes.length, overwrite: true });
+      assert.deepEqual(JSON.parse(options.body), { asset_name: item.fileName, size: bytes.length, overwrite: false });
       return Response.json({ upload_url: uploadUrl, verify_url: confirmation }, { status: 201 });
     }
     if (url === uploadUrl) {
@@ -229,7 +356,9 @@ test("CNB 完成同源确认后验活公开附件，外站确认地址不会收�
       assert.equal(options.method, "PUT");
       assert.equal(options.redirect, "error");
       assert.equal(new Headers(options.headers).has("authorization"), false);
-      assert.deepEqual(options.body, bytes);
+      const chunks = [];
+      for await (const chunk of options.body) chunks.push(chunk);
+      assert.deepEqual(Buffer.concat(chunks), bytes);
       return new Response(null, { status: 200 });
     }
     if (url === confirmationUrl) {
@@ -245,7 +374,7 @@ test("CNB 完成同源确认后验活公开附件，外站确认地址不会收�
   });
 
   const params = { repo: "local/example", token: "fixture", tag, commit, title: "发布标题", body: "第一行\n第二行", artifacts: [{ ...item, abi: "universal" }] };
-  assert.deepEqual(await uploadToCnb(params), new Map([["universal", downloadUrl]]));
+  assert.deepEqual(await uploadToCnb(params), new Map([[item.fileName, downloadUrl]]));
   assert.deepEqual(writes, ["put", "confirm"]);
 
   writes.length = 0;
@@ -310,7 +439,9 @@ test("GitCode 先校验 Tag，使用官方上传下载接口并复用已验活�
       assert.equal(options.method, "PUT");
       assert.equal(headers.get("x-obs-callback"), "fixture");
       assert.equal(headers.has("authorization"), false);
-      assert.deepEqual(options.body, bytes);
+      const chunks = [];
+      for await (const chunk of options.body) chunks.push(chunk);
+      assert.deepEqual(Buffer.concat(chunks), bytes);
       uploads += 1;
       return new Response(null, { status: 200 });
     }
@@ -326,8 +457,8 @@ test("GitCode 先校验 Tag，使用官方上传下载接口并复用已验活�
   await assert.rejects(uploadToGitCode(params), /未指向 GitHub 正式发布提交/);
   assert.equal(creates, 0);
   mirrorCommit = commit;
-  assert.deepEqual(await uploadToGitCode(params), new Map([["universal", downloadUrl]]));
-  assert.deepEqual(await uploadToGitCode(params), new Map([["universal", downloadUrl]]));
+  assert.deepEqual(await uploadToGitCode(params), new Map([[item.fileName, downloadUrl]]));
+  assert.deepEqual(await uploadToGitCode(params), new Map([[item.fileName, downloadUrl]]));
   assert.equal(creates, 1);
   assert.equal(uploads, 1);
   releaseBody = "不同的说明";
@@ -343,12 +474,20 @@ test("补同步作业仅使用已发布 Release 的原始 APK", () => {
   const mirrorWorkflow = fs.readFileSync(new URL("../../.github/workflows/android-release-mirrors.yml", import.meta.url), "utf8");
   assert.match(mirrorWorkflow, /release:\s+types: \[published\]/);
   assert.match(mirrorWorkflow, /workflow_dispatch:\s+inputs:\s+tag:/);
-  assert.match(mirrorWorkflow, /gh api "repos\/\$GITHUB_REPOSITORY\/releases\/tags\/\$TAG"/);
+  assert.match(mirrorWorkflow, /--fetch-release-json "\$release_json"/);
   assert.match(mirrorWorkflow, /select\(\.tag_name == \$tag and \.draft == false and \.published_at != null\)/);
-  assert.match(mirrorWorkflow, /gh release download "\$TAG" --repo "\$GITHUB_REPOSITORY"/);
-  assert.match(mirrorWorkflow, /--pattern 'Dawn\.Course\.apk'/);
+  assert.doesNotMatch(mirrorWorkflow, /gh release download|--pattern/);
   assert.doesNotMatch(mirrorWorkflow, /actions\/download-artifact/);
   assert.match(mirrorWorkflow, /github\.ref == 'refs\/heads\/main' && github\.ref_protected/);
+  assert.match(mirrorWorkflow, /\(github\.event\.repository\.default_branch == 'main' \|\| github\.event_name == 'schedule'\)/);
+  assert.match(mirrorWorkflow, /github\.event_name == 'schedule' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && inputs\.tag != ''/);
+  assert.match(mirrorWorkflow, /github\.workflow_ref == 'HF-CYGG\/Dawn-Course\/\.github\/workflows\/android-release-reconcile\.yml@refs\/heads\/main'/);
+  assert.equal((mirrorWorkflow.match(/--tag="\$TAG"/g) ?? []).length, 2);
+  assert.match(mirrorWorkflow, /group: android-release-mirrors-\$\{\{ inputs\.tag \|\| github\.event\.release\.tag_name \}\}\s+cancel-in-progress: false\s+queue: max/);
+  assert.match(mirrorWorkflow, /AUTO_LATEST: \$\{\{ \(github\.event_name == 'release' \|\| github\.event_name == 'schedule'\)/);
+  assert.match(mirrorWorkflow, /--auto-latest="\$AUTO_LATEST"/);
+  const mirrorScript = fs.readFileSync(new URL("./publish-mirrors.mjs", import.meta.url), "utf8");
+  assert.match(mirrorScript, /updateLatest: writeLegacy \|\| release\.mirror_update_latest === true/);
   assert.match(mirrorWorkflow, /if \[\[ ! "\$commit" =~ \^\[a-f0-9\]\{40\}\$ \]\]/);
   assert.match(mirrorWorkflow, /TRUSTED_COMMIT: \$\{\{ steps\.trusted\.outputs\.commit \}\}/);
   assert.match(mirrorWorkflow, /gh api -H 'Accept: application\/vnd\.github\.raw\+json' \\\s+"repos\/HF-CYGG\/Dawn-Course\/contents\/scripts\/release\/publish-mirrors\.mjs\?ref=\$TRUSTED_COMMIT" \\\s+> scripts\/release\/publish-mirrors\.mjs/);
