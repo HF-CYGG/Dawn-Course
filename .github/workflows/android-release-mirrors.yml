@@ -73,12 +73,16 @@ jobs:
           fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout release helpers
-        uses: actions/checkout@v4
-        with:
-          # 按上一阶段解析的受保护 main 提交加载工具，发布标签只作为源数据。
-          ref: ${{ steps.trusted.outputs.commit }}
-          persist-credentials: false
+      - name: Download trusted release helper
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRUSTED_COMMIT: ${{ steps.trusted.outputs.commit }}
+        run: |
+          # 只从已验证的受保护 main 提交获取单个脚本，避免检出历史子模块。
+          mkdir -p scripts/release
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/HF-CYGG/Dawn-Course/contents/scripts/release/publish-mirrors.mjs?ref=$TRUSTED_COMMIT" \
+            > scripts/release/publish-mirrors.mjs
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
