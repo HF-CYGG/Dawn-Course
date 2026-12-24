@@ -16,12 +16,11 @@ class AndroidCiSdkPackageContractTest {
             .filter { line -> line.contains("sdkmanager") && line.contains("platforms;android") }
             .toList()
 
-        // 并行 job（build / test / lint / release-smoke）各自安装一次；数量随 job 拆分变化，
-        // 这里只锁定“每个安装点都用同一个正确的平台包与渠道”，不锁定 job 数。
-        assertEquals(
-            workflow.lineSequence().count { line -> line.contains("runs-on: ubuntu-latest") },
-            installLines.size
-        )
+        // 并行 Gradle job（build / test / lint / release-smoke）各自保障一次；
+        // 用 ./gradlew 调用数排除无 SDK/Gradle 的轻量 changes job，仍严格锁定每个安装点的包名与渠道。
+        val gradleJobCount = workflow.lineSequence().count { line -> line.contains("./gradlew") }
+        assertTrue(installLines.size >= 4)
+        assertEquals(gradleJobCount, installLines.size)
         assertTrue(installLines.all { line -> line.contains("platforms;android-37.2") })
         assertTrue(installLines.all { line -> line.contains("--channel=3") })
         assertFalse(workflow.contains("Debug available SDK platforms"))

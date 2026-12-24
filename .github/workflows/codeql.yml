@@ -2,7 +2,7 @@
 # 说明：
 # 1. 按语言精准门控：未修改 Kotlin/Java 时跳过 java-kotlin，未修改 JS/TS 时跳过 javascript-typescript；
 # 2. 仅编译源码（跳过 DEX/资源/APK 打包），保留 --no-build-cache 确保 CodeQL 完整追踪 kotlinc/javac；
-# 3. 复用 android-sdk-p37.2-v2 缓存，消除重复下载。
+# 3. 直接复用 runner 预装的 platforms/android-37.2 与 build-tools/36.0.0，跳过 setup-android 与重复缓存。
 
 name: "CodeQL"
 
@@ -107,23 +107,19 @@ jobs:
           cache-read-only: true
           gradle-home-cache-excludes: caches/build-cache-1
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-
-      - name: Cache Android SDK
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37.2
-          key: android-sdk-p37.2-v2
-
       - name: Ensure Android SDK platform and build-tools
         run: |
-          if [ ! -d "$ANDROID_SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$ANDROID_SDK_ROOT/build-tools/36.0.0" ]; then
-            sdkmanager --channel=3 "platforms;android-37.2" "build-tools;36.0.0"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          sdkmanager_bin="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -f "$SDK_ROOT/licenses/android-sdk-preview-license" ]; then
+            yes | "$sdkmanager_bin" --licenses >/dev/null || true
+          fi
+          if [ ! -d "$SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+            "$sdkmanager_bin" --channel=3 "platforms;android-37.2" "build-tools;36.0.0"
           else
-            echo "Android SDK platform 37.2 与 build-tools 36.0.0 已命中缓存/预装，跳过安装。"
+            echo "Android SDK platform 37.2 与 build-tools 36.0.0 已预装就绪，跳过下载。"
           fi
 
       - name: Initialize CodeQL

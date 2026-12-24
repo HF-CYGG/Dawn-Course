@@ -28,9 +28,10 @@ concurrency:
   cancel-in-progress: true
 
 # 1. changes job 基于 git diff 在几秒内判定变更面，能不跑的绝不启动 JDK/Gradle；
-# 2. main 负责维护权威 Gradle 依赖/transforms 缓存，PR 只读复用，消除 4 份重复上传与冷启动；
-# 3. 跨 job 共享 ~/.gradle/caches/build-cache-1；仅缓存 platforms/android-37.2（及 release 的 NDK），
-#    不再缓存镜像预装只读的 build-tools/36.0.0，彻底消除 tar exit code 2 失败重下。
+# 2. build 作为唯一权威写入者维护 Gradle 依赖/transforms 缓存，其余 job 只读复用，消除 4 份重复上传；
+# 3. build / test / lint / release-smoke 各自保存带前缀的 gradle-build-cache-v2 并按优先顺序跨 job 回退；
+# 4. 直接复用 runner 预装的 platforms/android-37.2 与 build-tools/36.0.0，跳过 setup-android 重复下载，
+#    仅对未预装的 ndk/27.2.12479018 单独缓存。
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -130,11 +131,11 @@ jobs:
       with:
         java-version: '17'
         distribution: 'temurin'
-    # main 分支负责写入权威依赖/transforms 缓存，PR 只读复用避免重复上传与配额抖动。
+    # build 作为全流程唯一权威写入者维护依赖/transforms 缓存，其余 job 只读复用。
     - uses: gradle/actions/setup-gradle@v4
       if: needs.changes.outputs.android_build == 'true'
       with:
-        cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+        cache-read-only: false
         gradle-home-cache-excludes: caches/build-cache-1
     - name: Cache Gradle Build Cache
       if: needs.changes.outputs.android_build == 'true'
@@ -143,25 +144,22 @@ jobs:
         path: ~/.gradle/caches/build-cache-1
         key: gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-debug-${{ github.sha }}
         restore-keys: |
-          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-
+          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-debug-
           gradle-build-cache-v2-${{ runner.os }}-
-    - uses: android-actions/setup-android@v3
-      if: needs.changes.outputs.android_build == 'true'
-      with:
-        packages: platform-tools
-    - name: Cache Android SDK
-      if: needs.changes.outputs.android_build == 'true'
-      uses: actions/cache@v4
-      with:
-        path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37.2
-        key: android-sdk-p37.2-v2
     - name: Ensure Android SDK platform and build-tools
       if: needs.changes.outputs.android_build == 'true'
       run: |
-        if [ ! -d "$ANDROID_SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$ANDROID_SDK_ROOT/build-tools/36.0.0" ]; then
-          sdkmanager --channel=3 "platforms;android-37.2" "build-tools;36.0.0"
+        SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+        echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+        echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+        sdkmanager_bin="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+        if [ ! -f "$SDK_ROOT/licenses/android-sdk-preview-license" ]; then
+          yes | "$sdkmanager_bin" --licenses >/dev/null || true
+        fi
+        if [ ! -d "$SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+          "$sdkmanager_bin" --channel=3 "platforms;android-37.2" "build-tools;36.0.0"
         else
-          echo "Android SDK platform 37.2 与 build-tools 36.0.0 已命中缓存/预装，跳过安装。"
+          echo "Android SDK platform 37.2 与 build-tools 36.0.0 已预装就绪，跳过下载。"
         fi
     - run: chmod +x gradlew
       if: needs.changes.outputs.android_build == 'true'
@@ -200,34 +198,32 @@ jobs:
     - uses: gradle/actions/setup-gradle@v4
       if: needs.changes.outputs.android_build == 'true'
       with:
-        cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+        cache-read-only: true
         gradle-home-cache-excludes: caches/build-cache-1
-    - name: Restore Gradle Build Cache
-      if: needs.changes.outputs.android_build == 'true'
-      uses: actions/cache/restore@v4
-      with:
-        path: ~/.gradle/caches/build-cache-1
-        key: gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-debug-${{ github.sha }}
-        restore-keys: |
-          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-
-          gradle-build-cache-v2-${{ runner.os }}-
-    - uses: android-actions/setup-android@v3
-      if: needs.changes.outputs.android_build == 'true'
-      with:
-        packages: platform-tools
-    - name: Cache Android SDK
+    - name: Cache Gradle Build Cache
       if: needs.changes.outputs.android_build == 'true'
       uses: actions/cache@v4
       with:
-        path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37.2
-        key: android-sdk-p37.2-v2
+        path: ~/.gradle/caches/build-cache-1
+        key: gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-test-${{ github.sha }}
+        restore-keys: |
+          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-test-
+          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-debug-
+          gradle-build-cache-v2-${{ runner.os }}-
     - name: Ensure Android SDK platform and build-tools
       if: needs.changes.outputs.android_build == 'true'
       run: |
-        if [ ! -d "$ANDROID_SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$ANDROID_SDK_ROOT/build-tools/36.0.0" ]; then
-          sdkmanager --channel=3 "platforms;android-37.2" "build-tools;36.0.0"
+        SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+        echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+        echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+        sdkmanager_bin="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+        if [ ! -f "$SDK_ROOT/licenses/android-sdk-preview-license" ]; then
+          yes | "$sdkmanager_bin" --licenses >/dev/null || true
+        fi
+        if [ ! -d "$SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+          "$sdkmanager_bin" --channel=3 "platforms;android-37.2" "build-tools;36.0.0"
         else
-          echo "Android SDK platform 37.2 与 build-tools 36.0.0 已命中缓存/预装，跳过安装。"
+          echo "Android SDK platform 37.2 与 build-tools 36.0.0 已预装就绪，跳过下载。"
         fi
     - run: chmod +x gradlew
       if: needs.changes.outputs.android_build == 'true'
@@ -250,9 +246,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     needs: changes
-    if: >-
-      (github.event_name == 'pull_request' || needs.changes.outputs.is_merge_push != 'true') &&
-      needs.changes.outputs.android_prod == 'true'
+    if: needs.changes.outputs.android_prod == 'true'
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-java@v4
@@ -261,30 +255,30 @@ jobs:
         distribution: 'temurin'
     - uses: gradle/actions/setup-gradle@v4
       with:
-        cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+        cache-read-only: true
         gradle-home-cache-excludes: caches/build-cache-1
-    - name: Restore Gradle Build Cache
-      uses: actions/cache/restore@v4
-      with:
-        path: ~/.gradle/caches/build-cache-1
-        key: gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-debug-${{ github.sha }}
-        restore-keys: |
-          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-
-          gradle-build-cache-v2-${{ runner.os }}-
-    - uses: android-actions/setup-android@v3
-      with:
-        packages: platform-tools
-    - name: Cache Android SDK
+    - name: Cache Gradle Build Cache
       uses: actions/cache@v4
       with:
-        path: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37.2
-        key: android-sdk-p37.2-v2
+        path: ~/.gradle/caches/build-cache-1
+        key: gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-lint-${{ github.sha }}
+        restore-keys: |
+          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-lint-
+          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-debug-
+          gradle-build-cache-v2-${{ runner.os }}-
     - name: Ensure Android SDK platform and build-tools
       run: |
-        if [ ! -d "$ANDROID_SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$ANDROID_SDK_ROOT/build-tools/36.0.0" ]; then
-          sdkmanager --channel=3 "platforms;android-37.2" "build-tools;36.0.0"
+        SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+        echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+        echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+        sdkmanager_bin="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+        if [ ! -f "$SDK_ROOT/licenses/android-sdk-preview-license" ]; then
+          yes | "$sdkmanager_bin" --licenses >/dev/null || true
+        fi
+        if [ ! -d "$SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+          "$sdkmanager_bin" --channel=3 "platforms;android-37.2" "build-tools;36.0.0"
         else
-          echo "Android SDK platform 37.2 与 build-tools 36.0.0 已命中缓存/预装，跳过安装。"
+          echo "Android SDK platform 37.2 与 build-tools 36.0.0 已预装就绪，跳过下载。"
         fi
     - run: chmod +x gradlew
     - name: Lint
@@ -303,9 +297,7 @@ jobs:
     name: Minified release/native gate
     runs-on: ubuntu-latest
     needs: changes
-    if: >-
-      (github.event_name == 'pull_request' || needs.changes.outputs.is_merge_push != 'true') &&
-      needs.changes.outputs.release_gate == 'true'
+    if: needs.changes.outputs.release_gate == 'true'
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-java@v4
@@ -314,7 +306,7 @@ jobs:
         distribution: 'temurin'
     - uses: gradle/actions/setup-gradle@v4
       with:
-        cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+        cache-read-only: true
         gradle-home-cache-excludes: caches/build-cache-1
     - name: Cache Gradle Build Cache
       uses: actions/cache@v4
@@ -322,24 +314,30 @@ jobs:
         path: ~/.gradle/caches/build-cache-1
         key: gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-release-${{ github.sha }}
         restore-keys: |
-          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-
+          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-release-
+          gradle-build-cache-v2-${{ runner.os }}-${{ hashFiles('**/build.gradle.kts', 'gradle/libs.versions.toml', 'gradle.properties') }}-debug-
           gradle-build-cache-v2-${{ runner.os }}-
-    - uses: android-actions/setup-android@v3
-      with:
-        packages: platform-tools
-    - name: Cache Android SDK + NDK
+    - name: Resolve Android SDK root
+      run: |
+        SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+        echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+        echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+    - name: Cache Android NDK
       uses: actions/cache@v4
       with:
-        path: |
-          ${{ env.ANDROID_SDK_ROOT }}/platforms/android-37.2
-          ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
-        key: android-sdk-p37.2-ndk27.2.12479018-v2
+        path: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+        key: android-ndk-27.2.12479018-v1
     - name: Ensure Android SDK platform, build-tools and NDK
       run: |
-        if [ ! -d "$ANDROID_SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$ANDROID_SDK_ROOT/build-tools/36.0.0" ] || [ ! -d "$ANDROID_SDK_ROOT/ndk/27.2.12479018" ]; then
-          sdkmanager --channel=3 "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018"
+        SDK_ROOT="$ANDROID_SDK_ROOT"
+        sdkmanager_bin="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+        if [ ! -f "$SDK_ROOT/licenses/android-sdk-preview-license" ]; then
+          yes | "$sdkmanager_bin" --licenses >/dev/null || true
+        fi
+        if [ ! -d "$SDK_ROOT/platforms/android-37.2" ] || [ ! -d "$SDK_ROOT/build-tools/36.0.0" ] || [ ! -d "$SDK_ROOT/ndk/27.2.12479018" ]; then
+          "$sdkmanager_bin" --channel=3 "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018"
         else
-          echo "Android SDK platform 37.2、build-tools 36.0.0 与 NDK 27.2.12479018 已命中缓存/预装，跳过安装。"
+          echo "Android SDK platform 37.2、build-tools 36.0.0 与 NDK 27.2.12479018 已命中缓存/预装，跳过下载。"
         fi
     - run: chmod +x gradlew
     - name: Build minified releaseSmoke and run APK gates
