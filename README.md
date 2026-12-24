@@ -1,84 +1,138 @@
-# Dawn Course（破晓课程表）
+<div align="center">
 
-> 免费、开源（GPL-3.0）、无广告、本地优先的 Android 课程表应用  
-> 专注离线可用、数据可迁移与长期可维护的现代 Android 工程实践（Kotlin + Compose + Clean Architecture）
+<img src="./docs/readme-preview/dawn-course-logo.svg" alt="Dawn Course" width="128" height="128" />
 
-## 项目定位
+# Dawn Course
 
-破晓课程表（Dawn Course）是一款面向学生日常使用的课程表应用，提供从教务系统导入、课程管理、提醒与个性化显示等核心能力。项目坚持“用户数据主权”与“本地优先”原则：在不强制云账号的前提下，尽可能做到离线可用、可备份、可迁移。
+**破晓课程表 · 免费、开源、无广告、本地优先的 Android 课程表应用**
+
+面向高校学生日常学习、多方式教务导入与离线协作的现代课程表平台
+
+<p align="center"><img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" /> <img src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.2" /> <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose Material 3" /> <img src="https://img.shields.io/badge/Architecture-MVVM%20%2B%20Clean-0EA5E9" alt="MVVM + Clean Architecture" /> <img src="https://img.shields.io/badge/Data-Local--First-10B981" alt="Local-First" /> <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License GPL-3.0" /></a></p>
+
+[界面预览](#界面预览) · [功能概览](#功能概览) · [核心原则](#核心原则) · [快速开始](#快速开始) · [技术栈与版本](#技术栈与版本) · [项目结构](#项目结构) · [脚本体系](#脚本体系) · [开源协议](#开源协议) · [Releases](https://github.com/HF-CYGG/Dawn-Course/releases)
+
+</div>
+
+---
+
+> [!IMPORTANT]
+> **升级提示**：旧版后端服务已停止维护，请旧版本用户尽快升级至 **`v2.0.0.0`**。
+
+破晓课程表（Dawn Course）覆盖“教务导入、日常课表展示、调课提醒、多通道离线互传、多人忙闲比对与排班、本地加密备份与同步”完整使用流程，坚持**用户数据主权**与**本地优先**原则：
+
+- **本地优先与离线可用**：不强制云账号，核心课表、导入、互传、闹钟与忙闲比对均可离线运行，支持本地备份与可选 WebDAV 同步。
+- **多入口教务导入**：内置高校教务目录与通用教务智能识别，同时支持课表文件导入（HTML / XLSX / CSV / ICS / WakeUp）、WakeUp 分享口令与强智 API。
+- **现代视觉与协作工具**：支持自定义壁纸与实时磨砂玻璃浮层、Jetpack Glance 桌面小组件、多通道离线课表互传、多人比对排班与智能课程闹钟。
+
+技术栈：Kotlin、Jetpack Compose（Material 3）、Hilt、Room（SQLCipher）、Navigation Compose、Jetpack Glance、QuickJS、WorkManager。
 
 ## 界面预览
 
-<table>
-  <tr>
-    <th width="50%">图 1：课程表（浅色）</th>
-    <th width="50%">图 2：课程表（深色）</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="./docs/readme-preview/schedule-light.webp" alt="课程表浅色模式" width="235" /></td>
-    <td align="center"><img src="./docs/readme-preview/schedule-dark.webp" alt="课程表深色模式" width="235" /></td>
-  </tr>
-</table>
+### 课表主视图与课程详情
 
 <table>
   <tr>
-    <th width="33.33%">图 3：导入课程</th>
-    <th width="33.33%">图 4：课程详情</th>
-    <th width="33.33%">图 5：添加课程</th>
+    <th width="50%">图 1：周课表与自定义壁纸</th>
+    <th width="50%">图 2：课程详情与快捷操作</th>
   </tr>
   <tr>
-    <td align="center"><img src="./docs/readme-preview/import-course.webp" alt="导入课程页面" width="235" /></td>
-    <td align="center"><img src="./docs/readme-preview/course-detail.webp" alt="课程详情页面" width="235" /></td>
-    <td align="center"><img src="./docs/readme-preview/add-course.webp" alt="添加课程页面" width="235" /></td>
+    <td align="center"><img src="./docs/readme-preview/timetable-week.webp" alt="周课表与自定义壁纸" width="260" /></td>
+    <td align="center"><img src="./docs/readme-preview/course-detail.webp" alt="课程详情与快捷操作" width="260" /></td>
   </tr>
 </table>
+
+### 多方式教务与课表导入
+
+<table>
+  <tr>
+    <th width="33.33%">图 3：选择导入方式</th>
+    <th width="33.33%">图 4：高校教务目录检索</th>
+    <th width="33.33%">图 5：通用教务智能识别</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="./docs/readme-preview/import-methods.webp" alt="选择导入方式" width="235" /></td>
+    <td align="center"><img src="./docs/readme-preview/import-school-picker.webp" alt="高校教务目录检索" width="235" /></td>
+    <td align="center"><img src="./docs/readme-preview/import-generic-edu.webp" alt="通用教务智能识别" width="235" /></td>
+  </tr>
+</table>
+
+### 协作工具、离线互传与设置
+
+<table>
+  <tr>
+    <th width="33.33%">图 6：协作与智能工具</th>
+    <th width="33.33%">图 7：多通道离线课表互传</th>
+    <th width="33.33%">图 8：设置与个性化中心</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="./docs/readme-preview/collaboration-tools.webp" alt="协作与智能工具" width="235" /></td>
+    <td align="center"><img src="./docs/readme-preview/transfer-methods.webp" alt="多通道离线课表互传" width="235" /></td>
+    <td align="center"><img src="./docs/readme-preview/settings.webp" alt="设置与个性化中心" width="235" /></td>
+  </tr>
+</table>
+
+### 桌面小组件
+
+<table>
+  <tr>
+    <th width="100%">图 9：桌面课程小组件（实时进度与明日切换）</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="./docs/readme-preview/desktop-widget.webp" alt="桌面课程小组件" width="520" /></td>
+  </tr>
+</table>
+
+## 功能概览
+
+### 课表与个性化展示
+
+- **周视图 / 今日视图**：支持手势左右切周与下拉查看今日课程，切换流畅自然。
+- **课程管理与调课**：支持查看与编辑课程名称、地点、教师、周次及颜色，提供快捷单次调课。
+- **多课表与多学期管理**：支持创建与切换多套课表，独立维护学期与作息时间表。
+- **自定义壁纸与磨砂玻璃**：支持自定义背景壁纸、高斯模糊、亮度调节及实时对齐的磨砂玻璃浮层。
+- **Material You 主题**：支持 Material 3 动态取色、浅色/深色与跟随系统外观。
+- **桌面小组件（Jetpack Glance）**：提供进行中课程进度条、一键切换“看明日”与半透明自适应卡片风格。
+
+### 智能导入与教务同步
+
+- **高校教务网页导入**：内置高校教务目录，支持首字母索引、校名/别名/网址检索与最近使用记录。
+- **通用教务智能识别**：自动检测当前页面教务类型与解析方式，兼容新正方、强智、青果、树维等主流系统。
+- **多种外部导入入口**：支持课表文件导入（HTML、XLSX、UTF-8 CSV、ICS、WakeUp 导出）、WakeUp 分享口令与强智 API 导入。
+- **教务同步中心**：集中展示同步状态、课表变更记录与更新审核。
+- **内置解析脚本体系**：本地内置多套教务提取与 HTML 解析脚本，不依赖外部解析服务即可完成导入。
+
+### 协作与智能工具
+
+- **课表共享与离线互传**：支持 `.dawnshare` 分享、保存文件、局域网、蓝牙、二维码与 NFC 多种通道，离线即可互传整份课表、指定课程与作息。
+- **多人比对与排班**：离线比对多人共同空闲时段，便于社团、班委或团队高效排班。
+- **组织协作**：按需手动连接并授权后支持组织级课表协作能力。
+- **智能课程闹钟**：根据早课或当日首课自动计算并设置闹钟。
+- **贴心提醒与维护**：上课提醒、自动静音/免打扰策略与应用内更新检查。
+
+### 数据安全、备份与同步
+
+- **本地加密持久化**：基于 Room 与 SQLCipher 保障本地数据安全，核心能力全程离线可用。
+- **本地备份与还原**：支持导出/导入备份文件，还原前展示清晰预览信息。
+- **WebDAV 同步（可选）**：用于跨设备备份文件上传与下载，支持按需或自动同步策略。
 
 ## 核心原则
 
 本项目严格遵循以下原则：
 
-1. **永久免费 & 开源**：遵循 GPL-3.0 协议。
+1. **永久免费 & 开源**：遵循 GPL-3.0 协议，代码透明可审查。
 2. **零干扰**：无广告、无会员强绑定、无非必要推送。
 3. **本地优先**：核心功能离线可用，不强制依赖云端服务。
-4. **可迁移**：提供多种导入方式，并支持备份与还原能力。
+4. **可迁移**：提供多种导入与离线互传方式，支持完整备份与还原。
 5. **可维护**：以可测试性、可替换性、长期维护为第一优先级。
 
-## 主要功能
-
-### 课程与展示
-
-- 周视图 / 日视图课表展示，支持滑动切换
-- 课程信息管理：名称、地点、教师、颜色等
-- 多学期管理与切换
-- 动态壁纸背景：支持高斯模糊与亮度调节
-- Material You（Material 3）动态取色
-- 桌面小组件（Jetpack Glance）：日/周视图组件，适配系统主题
-
-### 智能导入与更新
-
-- 教务系统导入：适配新正方、强智、青果等主流系统（WebView + JS 解析）
-- ICS 文件导入：支持标准日历格式（.ics）
-- 覆盖导入机制：导入时清理旧数据，避免混淆
-- 脚本云同步：导入/自动更新脚本支持从云端拉取，并具备本地缓存与内置 Assets 兜底
-
-### 同步与备份（本地优先）
-
-- 本地备份与还原：支持导出/导入备份文件，并在还原前展示备份预览信息
-- WebDAV 同步（可选）：用于跨设备备份文件上传/下载，支持自动同步策略
-
-### 贴心提醒与维护
-
-- 上课提醒
-- 自动静音/免打扰策略（按设置联动）
-- 应用内更新检查与提示
-
-## 快速开始（开发者）
+## 快速开始
 
 ### 环境要求
 
 - **JDK**：17+
 - **Android Studio**：需支持 AGP 9.x 的版本（建议使用当前最新稳定版）
-- **Android SDK**：API 36（Compile SDK）
+- **Android SDK**：Compile SDK 37（`minSdk 26` / `targetSdk 36`）
 
 ### 构建步骤
 
@@ -100,20 +154,21 @@
 
 ## 技术栈与版本
 
-以下版本信息以仓库默认配置为准；完整依赖以 `gradle/libs.versions.toml` 为最终来源。
+以下版本信息以仓库默认配置为准；完整依赖以 [gradle/libs.versions.toml](./gradle/libs.versions.toml) 为最终来源。
 
-- **语言**：Kotlin 2.2.10
+- **语言**：Kotlin 2.2.10（AGP 9.3.1）
 - **UI**：Jetpack Compose（Material 3，BOM 2026.08.00）
 - **架构**：MVVM + Clean Architecture（App / Domain / Data / UI 分层）
-- **依赖注入**：Hilt 2.59.2
-- **异步**：Coroutines + Flow
-- **数据库**：Room 2.6.1
-- **网络**：Retrofit + OkHttp
-- **图片加载**：Coil
-- **导航**：Navigation Compose
+- **依赖注入**：Hilt 2.60.1
+- **异步**：Coroutines 1.10.2 + Flow
+- **数据库与安全**：Room 2.8.4 + SQLCipher 4.18.0 + DataStore 1.2.1
+- **网络**：Retrofit 2.11.0 + OkHttp 5.5.0
+- **图片加载**：Coil 2.7.0
+- **导航**：Navigation Compose 2.10.0
 - **小组件**：Jetpack Glance 1.1.1
-- **脚本引擎**：QuickJS
-- **后台任务**：WorkManager
+- **扫码与离线传输**：CameraX 1.6.2 + ZXing 3.5.4
+- **脚本引擎**：QuickJS 3.2.3
+- **后台任务**：WorkManager 2.11.2
 
 ## 项目结构
 
@@ -125,8 +180,20 @@ DawnCourse/
 ├── core/               # 核心层
 │   ├── data/           # 数据层：Repository 实现 / DB / DataStore / Sync
 │   ├── domain/         # 领域层：UseCase / Model（纯 Kotlin，可测试）
-│   └── ui/             # 通用 UI：主题 / 组件
-└── feature/            # 功能层：导入/课表/设置/小组件/更新等（相互解耦）
+│   └── ui/             # 通用 UI：设计系统 / 主题 / 共享组件
+├── feature/            # 功能层（相互解耦）
+│   ├── timetable/      # 周课表 / 今日课表 / 课程详情与调课
+│   ├── import/         # 教务网页 / 文件 / WakeUp / 强智 API 导入
+│   ├── widget/         # Jetpack Glance 桌面小组件
+│   ├── settings/       # 设置 / 外观 / 多课表管理 / 备份与同步
+│   ├── transfer/       # 离线课表共享与多通道互传
+│   ├── availability/   # 多人忙闲比对与排班
+│   ├── alarm/          # 智能课程闹钟与提醒
+│   ├── edusync/        # 教务同步中心与变更审核
+│   ├── organization/   # 组织协作能力
+│   └── update/         # 应用内更新检查
+├── benchmark/          # 性能基准测试
+└── baselineprofile/    # 启动与渲染基线配置文件
 ```
 
 服务端不属于本仓库，独立维护在
@@ -138,174 +205,20 @@ DawnCourse/
 ### 分层依赖（强制）
 
 - UI → ViewModel → UseCase → Repository → DataSource
-- feature 模块之间不直接依赖
+- `feature` 模块之间不直接依赖
 - UI 不直接访问 DAO
 - ViewModel 不持有 Android Context
 
-## 脚本体系（导入相关）
+## 脚本体系
 
-导入与自动更新依赖一组可独立演进的 JavaScript 脚本，用于 WebView 交互与 HTML 提取/解析：
+课表导入与教务同步依赖客户端内置的 JavaScript 交互与解析脚本，由 QuickJS 与 WebView 协同执行：
 
-- 内置脚本（兜底）：`app/src/main/assets/js/`（WebView 交互）与 `feature/import/src/main/assets/parsers/`（HTML 解析器：`common_parser_utils.js` / `zhengfang.js` / `qiangzhi.js` / `kingosoft.js`）
-- 云端脚本（可更新）：独立 `DawnCourse-server` 仓库中的 `html/scripts/js/`
-- 获取策略：云端 → 本地缓存 → Assets 兜底（保证离线可用与可控升级）
+- **WebView 交互与提取脚本**：`app/src/main/assets/js/` 与 `feature/import/src/main/assets/school-catalog/`
+- **教务 HTML 解析器**：`feature/import/src/main/assets/parsers/`（包含 `common_parser_utils.js`、`zhengfang.js`、`qiangzhi.js`、`kingosoft.js` 等）
 
-> ⚠️ 修改内置解析器脚本后，**务必同步更新云端同名脚本**（或提升其版本号触发客户端重新拉取）。
-> 否则已缓存旧云端脚本的设备会继续用旧版本覆盖修好的内置兜底。
+如需贡献新的教务系统适配脚本，请参考：
 
-如需贡献新的教务系统脚本，请参考：
-
-- [教务系统解析脚本开发指南](parser_contribution_guide.md)
-
-## LLM 兜底解析服务（可选）
-
-当动态脚本解析失败时，可部署 LLM 兜底解析服务提升导入成功率。该服务由 nginx 反代，端口默认 10000。
-
-### 运行方式
-
-```bash
-git clone https://github.com/HF-CYGG/DawnCourse-server.git
-cd DawnCourse-server
-docker-compose up -d --build
-```
-
-### 配置方式（环境变量）
-
-在独立服务端仓库的 `docker-compose.yml` 中配置以下环境变量即可切换模型与策略（解析默认复用模型 1）：
-
-- 模型 1（低成本总结 + 解析）
-  - LLM_SUMMARY_PROVIDER / LLM_SUMMARY_API_KEY / LLM_SUMMARY_MODEL / LLM_SUMMARY_BASE_URL
-- 模型 2（高成本脚本修复）
-  - LLM_SCRIPT_PROVIDER / LLM_SCRIPT_API_KEY / LLM_SCRIPT_MODEL / LLM_SCRIPT_BASE_URL
-- 模型深度适配与扩展
-  - LLM_MODEL_ALIAS_JSON：模型名称别名映射表（JSON格式，例如 `{"glm5 5.1":"glm-5-1"}`）
-  - LLM_SUMMARY_API_STYLE / LLM_SCRIPT_API_STYLE：强制指定 API 风格（chat 或 responses）
-  - LLM_SUMMARY_REQUEST_EXTRA_JSON / LLM_SCRIPT_REQUEST_EXTRA_JSON：额外请求体参数扩展（如 response_format）
-- 用量与费用统计
-  - LLM_USAGE_ENABLED：是否开启用量统计（默认 true）
-  - LLM_SUMMARY_USAGE_URL / LLM_SCRIPT_USAGE_URL：自定义 Token 用量查询接口
-  - LLM_SUMMARY_COST_URL / LLM_SCRIPT_COST_URL：自定义费用查询接口
-- 队列策略
-  - MIN_QUEUE_SIZE：触发脚本修复的最小提交数
-  - MERGE_WINDOW_MS：合并窗口（毫秒）
-  - REPROCESS_WINDOW_MS：脚本更新后 24 小时内的二次提交处理窗口
-- Redis（内置）
-  - REDIS_URL：默认 redis://redis:6379
-- 限流与签名
-  - RATE_LIMIT_PER_MIN / RATE_LIMIT_SCHOOL_PER_MIN
-  - SCRIPT_SIGN_KEY：脚本签名密钥（可选，HMAC）
-  - SCRIPT_SIGN_PRIVATE_KEY：脚本签名私钥（可选，RSA）
-- 指标与统计
-  - SCHOOL_METRICS_FILE：学校维度统计输出 TXT 文件路径
-  - METRICS_FLUSH_MS：学校统计写盘间隔（毫秒）
-- 持久化与升级兼容
-  - SCRIPT_OUTPUT_DIR：脚本与元数据输出目录（建议挂载为持久化卷）
-  - LEGACY_SCRIPT_OUTPUT_DIRS：老版本脚本目录列表（逗号分隔），用于升级时回退读取与自动迁移
-
-### 支持的模型名称（示例）
-
-以下为当前服务端已适配的模型名称形态（仅列出常见示例）。各平台实际可用模型以官方文档为准；如果你习惯使用非标准写法，可用 `LLM_MODEL_ALIAS_JSON` 做别名映射。
-
-- OpenAI（provider: gpt / openai）
-  - GPT-5 系列（自动使用 Responses API）：`gpt-5`、`gpt-5.1`、`gpt-5.2`、`gpt-5.3`、`gpt-5.4`
-  - Codex 系列（自动使用 Responses API）：`gpt-5.2-codex`、`gpt-5.3-codex`
-  - 小模型（支持 mini/nano）：`gpt-5-mini`、`gpt-5-nano`、`gpt-4o-mini`
-  - 其他：`gpt-4o`
-- Gemini（provider: gemini）
-  - Flash/Pro：`gemini-1.5-flash`、`gemini-1.5-pro`、`gemini-2.0-flash`、`gemini-2.5-flash`、`gemini-2.5-pro`
-- 智谱 GLM（provider: glm）
-  - GLM-5/GLM-4 示例：`glm-5`、`glm-5-1`、`glm-4`
-- DeepSeek（provider: deepseek）
-  - 示例：`deepseek-chat`
-- 通义千问 Qwen（provider: qwen）
-  - DashScope 兼容模式常见示例：`qwen-turbo`、`qwen-plus`、`qwen-max`、`qwen-long`
-
-说明：
-- 服务端会对常见的“紧凑写法”做标准化，例如 `gpt5.2codex` 会被标准化为 `gpt-5.2-codex`，`gpt5mini` 会被标准化为 `gpt-5-mini`。
-- Gemini 请求会将 system prompt 以 `systemInstruction` 传入（与 user 内容分离），以匹配官方推荐结构。
-
-### 容器持久化与升级兼容
-
-- 建议将 `SCRIPT_OUTPUT_DIR` 挂载为持久化卷，保证容器重启或升级后脚本与 meta 不丢失
-- 若旧版本脚本目录不在默认路径，请设置 `LEGACY_SCRIPT_OUTPUT_DIRS`，升级后首次访问会自动迁移到新目录
-- 脚本 meta 缺失时服务端会基于脚本内容自动补写，避免客户端验签因升级丢失数据而失败
-
-### Prometheus 指标
-
-- 接口：`/metrics`
-- 示例字段：
-  - `dawncourse_parse_success_total`
-  - `dawncourse_school_parse_success_total{schoolId="xxx"}`
-
-### 监控面板
-
-- 地址：`/admin/`
-- 初始账号与密码：服务端启动时随机生成并打印到日志
-- 登录后可查看学校维度统计、解析成功率、失败记录与费用信息
-
-### 脚本签名与客户端验签
-
-- 服务端会在脚本写入时生成 `*.meta.json`，包含 `sha256`、`signature`、`alg` 与版本号。
-- 可通过 `/api/v1/script_meta?scriptName=xxx.js` 查询脚本签名元信息。
-- 客户端在拉取脚本时会同时拉取 `*.meta.json`，校验 `sha256` 与签名。
-- RSA 验签公钥需配置在 `core/data/build.gradle.kts`：
-  - `buildConfigField("String", "SCRIPT_VERIFY_PUBLIC_KEY", "\"你的 PEM 公钥\"")`
-
-### 配置示例
-
-**示例 1：DeepSeek（解析 + 总结） + GPT（脚本修复）**
-
-```yaml
-LLM_SUMMARY_PROVIDER: deepseek
-LLM_SUMMARY_API_KEY: "your-deepseek-key"
-LLM_SUMMARY_MODEL: deepseek-chat
-LLM_SCRIPT_PROVIDER: gpt
-LLM_SCRIPT_API_KEY: "your-openai-key"
-LLM_SCRIPT_MODEL: gpt-4o
-```
-
-**示例 2：通义千问（解析 + 总结） + GLM（脚本修复）**
-
-```yaml
-LLM_SUMMARY_PROVIDER: qwen
-LLM_SUMMARY_API_KEY: "your-qwen-key"
-LLM_SUMMARY_MODEL: qwen-plus
-LLM_SCRIPT_PROVIDER: glm
-LLM_SCRIPT_API_KEY: "your-glm-key"
-LLM_SCRIPT_MODEL: glm-4
-```
-
-**示例 3：Gemini（解析 + 总结 + 脚本修复）**
-
-```yaml
-LLM_SUMMARY_PROVIDER: gemini
-LLM_SUMMARY_API_KEY: "your-gemini-key"
-LLM_SUMMARY_MODEL: gemini-1.5-flash
-LLM_SCRIPT_PROVIDER: gemini
-LLM_SCRIPT_API_KEY: "your-gemini-key"
-LLM_SCRIPT_MODEL: gemini-1.5-pro
-```
-
-**示例 4：模型别名与扩展参数配置**
-
-```yaml
-# 自动推断 provider，通过别名映射非标准模型名
-LLM_SUMMARY_MODEL: "gpt5.2codex"
-LLM_MODEL_ALIAS_JSON: '{"gpt5.2codex": "gpt-5.2-codex", "glm5 5.1": "glm-5-1"}'
-# 强制指定 API 风格并注入专属参数
-LLM_SUMMARY_API_STYLE: responses
-LLM_SUMMARY_REQUEST_EXTRA_JSON: '{"response_format": {"type": "json_object"}}'
-# 自定义用量统计接口（覆盖默认）
-LLM_SUMMARY_USAGE_URL: "https://api.example.com/v1/usage?start_date={start_date}&end_date={end_date}"
-```
-
-### 官方文档参考
-
-- DeepSeek API 文档：https://platform.deepseek.com/api-docs
-- 通义千问（DashScope）文档：https://help.aliyun.com/document_detail/2400391.html
-- 智谱 GLM 文档：https://open.bigmodel.cn/dev/api
-- Gemini 文档：https://ai.google.dev/gemini-api/docs
-- OpenAI 文档：https://platform.openai.com/docs
+- [教务系统解析脚本开发指南](./parser_contribution_guide.md)
 
 ## 常见问题（FAQ）
 
@@ -313,6 +226,8 @@ LLM_SUMMARY_USAGE_URL: "https://api.example.com/v1/usage?start_date={start_date}
   因为课程数据属于用户个人数据资产，应当离线可用、可迁移、可备份，并尽量避免强绑定云账号。
 - **WebDAV 是必须的吗？**  
   不是。WebDAV 同步是可选能力，用于跨设备备份文件的上传/下载，不影响核心功能离线使用。
+- **离线互传、忙闲比对和智能闹钟需要联网吗？**  
+  不需要。课表互传、多人忙闲比对与智能课程闹钟均可离线使用；仅在您手动连接组织协作或打开教务同步页时才会访问网络。
 
 ## 贡献指南
 
@@ -320,11 +235,12 @@ LLM_SUMMARY_USAGE_URL: "https://api.example.com/v1/usage?start_date={start_date}
 
 - 反馈 Bug：请提交 Issue，并尽量附带复现步骤、设备信息与日志
 - 功能建议：请提交 Issue 说明使用场景与期望行为
+- 安全问题：请参阅 [SECURITY.md](./SECURITY.md)
 - 代码规范：
   - 保持代码整洁，通过必要的构建与静态检查
-  - 关键逻辑请添加中文注释
-  - 遵守模块边界与依赖方向
+  - 关键逻辑请添加中文注释（参见 [docs/CODE_COMMENT_RULES.md](./docs/CODE_COMMENT_RULES.md)）
+  - 遵守 UI 设计规范（参见 [docs/DESIGN_RULES.md](./docs/DESIGN_RULES.md)）与模块分层依赖方向
 
 ## 开源协议
 
-本项目采用 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源协议。
+本项目采用 [GNU General Public License v3.0 (GPL-3.0)](./LICENSE) 开源协议。

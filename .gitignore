@@ -75,6 +75,10 @@ java_pid*.hprof
 /docs/*
 !/docs/DESIGN_RULES.md
 !/docs/CODE_COMMENT_RULES.md
+!/docs/readme-preview/
+/docs/readme-preview/*
+!/docs/readme-preview/*.webp
+!/docs/readme-preview/*.svg
 /docs/releases/
 /ios-app
 /classCrawl-main
