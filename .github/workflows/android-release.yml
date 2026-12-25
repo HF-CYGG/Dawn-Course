@@ -318,7 +318,8 @@ jobs:
       commit: ${{ needs.release.outputs.commit }}
       rollout_percent: ${{ inputs.rollout_percent || '100' }}
       auto_activate: ${{ (github.event_name == 'push' || inputs.auto_activate == true) && 'true' || 'false' }}
-      sync_legacy: true
+      # 旧后端自建运维台已停止维护，关闭自动同步以避免无效 APP_RELEASE_SYNC_URL 阻断镜像流程。
+      sync_legacy: false
     secrets:
       CNB_REPO: ${{ secrets.CNB_REPO }}
       CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
