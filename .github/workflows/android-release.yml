@@ -239,16 +239,25 @@ jobs:
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          NOTES_FILE="docs/releases/release_${TAG}.md"
-          if [ -f "$NOTES_FILE" ]; then
-            cp "$NOTES_FILE" dist-release/release-notes.md
+          APP_NOTES_FILE="docs/releases/release_${TAG}.md"
+          FULL_NOTES_FILE="docs/releases/release_${TAG}_full.md"
+          # 双新闻稿约定：全量版用于主仓/镜像仓 Release 页面，简短版用于应用内更新公告（version.json）。
+          if [ -f "$FULL_NOTES_FILE" ]; then
+            cp "$FULL_NOTES_FILE" dist-release/release-notes-full.md
+          elif [ -f "$APP_NOTES_FILE" ]; then
+            cp "$APP_NOTES_FILE" dist-release/release-notes-full.md
           else
             PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || echo "")
             if [ -n "$PREV_TAG" ]; then
-              git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" > dist-release/release-notes.md
+              git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" > dist-release/release-notes-full.md
             else
-              echo "Dawn Course ${TAG} 正式发布" > dist-release/release-notes.md
+              echo "Dawn Course ${TAG} 正式发布" > dist-release/release-notes-full.md
             fi
+          fi
+          if [ -f "$APP_NOTES_FILE" ]; then
+            cp "$APP_NOTES_FILE" dist-release/release-notes-app.md
+          else
+            cp dist-release/release-notes-full.md dist-release/release-notes-app.md
           fi
 
       - name: Publish official GitHub Release
@@ -256,7 +265,7 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "Dawn Course ${{ steps.meta.outputs.tag }}"
-          body_path: dist-release/release-notes.md
+          body_path: dist-release/release-notes-full.md
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           overwrite_files: false
           fail_on_unmatched_files: true
@@ -286,7 +295,7 @@ jobs:
             --version-name "$TAG" \
             --channel "$RELEASE_CHANNEL" \
             --update-type "$UPDATE_TYPE" \
-            --notes-file dist-release/release-notes.md \
+            --notes-file dist-release/release-notes-app.md \
             --min-supported-version-code "$MIN_SUPPORTED_VERSION_CODE"
 
       - name: Attach verified version.json to GitHub Release
