@@ -51,6 +51,7 @@ jobs:
       github.repository == 'HF-CYGG/Dawn-Course' && github.event.repository.default_branch == 'main' &&
       (github.event_name == 'push' || (github.ref == 'refs/heads/main' && github.ref_protected))
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: write
     outputs:
@@ -104,7 +105,7 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
 
       - name: Cache Android NDK
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
           key: android-ndk-27.2.12479018-v1
@@ -165,15 +166,10 @@ jobs:
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "Resolved release: tag=${TAG}, versionCode=${VERSION_CODE}, versionName=${VERSION_NAME}, channel=${CHANNEL}"
 
-      - name: Run release-script & update module gates
-        run: |
-          chmod +x gradlew
-          node --test scripts/release/publish-mirrors.test.mjs
-          ./gradlew :feature:update:testDebugUnitTest :app:releaseSmoke -Pdawn.releaseSmoke=true \
-            --build-cache --max-workers=4 \
-            -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+      - name: Run release-script unit tests
+        run: node --test scripts/release/publish-mirrors.test.mjs
 
-      - name: Build signed universal + ABI split Release APKs
+      - name: Build signed universal + ABI split Release APKs & run gates
         env:
           DAWN_KEYSTORE_BASE64: ${{ secrets.DAWN_KEYSTORE_BASE64 }}
           DAWN_KEYSTORE_PASSWORD: ${{ secrets.DAWN_KEYSTORE_PASSWORD }}
@@ -193,9 +189,13 @@ jobs:
           printf "%s" "$DAWN_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_TMP"
           export DAWN_KEYSTORE_FILE="$KEYSTORE_TMP"
 
-          ./gradlew :app:clean :app:assembleRelease -Pdawn.abiSplits=true \
-            --build-cache --max-workers=4 \
-            -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+          # 仅清理 APK 输出目录而非 :app:clean，合并单测、Profile 源码门禁与分 ABI 正式构建为单次 R8。
+          chmod +x gradlew
+          rm -rf app/build/outputs/apk/release dist-release
+          ./gradlew :feature:update:testDebugUnitTest :app:verifyGeneratedBaselineProfileSource :app:assembleRelease -Pdawn.abiSplits=true \
+            --build-cache --configuration-cache --configuration-cache-problems=warn --max-workers=4 \
+            -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+            -Dkotlin.daemon.jvmargs="-Xmx3g -XX:+UseParallelGC"
 
       - name: Prepare official APKs, verify signatures & write checksums
         run: |
@@ -212,21 +212,52 @@ jobs:
         env:
           TAG: ${{ steps.meta.outputs.tag }}
 
+      - name: Verify official APK baseline profile, size budget & 16 KB alignment
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os, sys, zipfile
+          tag = os.environ["TAG"]
+          for abi in ("arm64-v8a", "armeabi-v7a", "universal"):
+              apk_path = f"dist-release/DawnCourse-{tag}-{abi}.apk"
+              with zipfile.ZipFile(apk_path) as zf:
+                  for entry in ("assets/dexopt/baseline.prof", "assets/dexopt/baseline.profm"):
+                      info = zf.getinfo(entry)
+                      if info.file_size <= 0:
+                          sys.exit(f"{apk_path} 缺少非空 {entry}")
+              print(f"Baseline profile OK: {apk_path}")
+          PY
+          pwsh -NoProfile -File scripts/qa/verify-apk-size-budget.ps1 \
+            -ApkPath "dist-release/DawnCourse-${TAG}-universal.apk" \
+            -BaselineManifestPath scripts/qa/release-smoke-size-baseline.json
+          pwsh -NoProfile -File scripts/qa/verify-native-page-size.ps1 \
+            -ApkPath "dist-release/DawnCourse-${TAG}-universal.apk"
+
       - name: Resolve release notes
         id: notes
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          NOTES_FILE="docs/releases/release_${TAG}.md"
-          if [ -f "$NOTES_FILE" ]; then
-            cp "$NOTES_FILE" dist-release/release-notes.md
+          APP_NOTES_FILE="docs/releases/release_${TAG}.md"
+          FULL_NOTES_FILE="docs/releases/release_${TAG}_full.md"
+          # 双新闻稿约定：全量版用于主仓/镜像仓 Release 页面，简短版用于应用内更新公告（version.json）。
+          if [ -f "$FULL_NOTES_FILE" ]; then
+            cp "$FULL_NOTES_FILE" dist-release/release-notes-full.md
+          elif [ -f "$APP_NOTES_FILE" ]; then
+            cp "$APP_NOTES_FILE" dist-release/release-notes-full.md
           else
             PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || echo "")
             if [ -n "$PREV_TAG" ]; then
-              git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" > dist-release/release-notes.md
+              git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" > dist-release/release-notes-full.md
             else
-              echo "Dawn Course ${TAG} 正式发布" > dist-release/release-notes.md
+              echo "Dawn Course ${TAG} 正式发布" > dist-release/release-notes-full.md
             fi
+          fi
+          if [ -f "$APP_NOTES_FILE" ]; then
+            cp "$APP_NOTES_FILE" dist-release/release-notes-app.md
+          else
+            cp dist-release/release-notes-full.md dist-release/release-notes-app.md
           fi
 
       - name: Publish official GitHub Release
@@ -234,7 +265,7 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "Dawn Course ${{ steps.meta.outputs.tag }}"
-          body_path: dist-release/release-notes.md
+          body_path: dist-release/release-notes-full.md
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           overwrite_files: false
           fail_on_unmatched_files: true
@@ -264,7 +295,7 @@ jobs:
             --version-name "$TAG" \
             --channel "$RELEASE_CHANNEL" \
             --update-type "$UPDATE_TYPE" \
-            --notes-file dist-release/release-notes.md \
+            --notes-file dist-release/release-notes-app.md \
             --min-supported-version-code "$MIN_SUPPORTED_VERSION_CODE"
 
       - name: Attach verified version.json to GitHub Release
@@ -287,7 +318,8 @@ jobs:
       commit: ${{ needs.release.outputs.commit }}
       rollout_percent: ${{ inputs.rollout_percent || '100' }}
       auto_activate: ${{ (github.event_name == 'push' || inputs.auto_activate == true) && 'true' || 'false' }}
-      sync_legacy: true
+      # 旧后端自建运维台已停止维护，关闭自动同步以避免无效 APP_RELEASE_SYNC_URL 阻断镜像流程。
+      sync_legacy: false
     secrets:
       CNB_REPO: ${{ secrets.CNB_REPO }}
       CNB_TOKEN: ${{ secrets.CNB_TOKEN }}

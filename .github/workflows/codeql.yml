@@ -40,6 +40,7 @@ permissions:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       java_kotlin: ${{ steps.detect.outputs.java_kotlin }}
       js_ts: ${{ steps.detect.outputs.js_ts }}
@@ -90,6 +91,7 @@ jobs:
        !contains(github.event.head_commit.message, 'Merge pull request')) &&
       needs.changes.outputs.java_kotlin == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -135,7 +137,7 @@ jobs:
         run: >-
           ./gradlew :app:compileDebugKotlin :app:compileDebugJavaWithJavac :feature:organization:compileDebugKotlin
           --no-build-cache --configuration-cache --configuration-cache-problems=warn --max-workers=4
-          -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+          -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx3g -XX:+UseParallelGC"
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
@@ -151,6 +153,7 @@ jobs:
        !contains(github.event.head_commit.message, 'Merge pull request')) &&
       needs.changes.outputs.js_ts == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
