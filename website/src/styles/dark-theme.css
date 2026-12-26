@@ -1,0 +1,802 @@
+/* 全站暗色主题设计系统（html[data-site-theme="dark"]）
+ * 纯中性零色度黑白灰体系：黑曜石 #09090a -> 炭黑 #111113 -> 石墨 #18181b -> 柔灰 #232327
+ * 主控采用高对比反白（#f4f4f5 底 + #0a0a0c 字），去除一切深蓝底色与弥散彩光。
+ * 切换动效严格限定在 html.is-theme-vt 作用域，绝不干扰跨文档页面转场。
+ */
+
+/* ==================== 按钮圆心扩散 View Transition ==================== */
+html.is-theme-vt::view-transition-old(root) {
+  animation: none;
+  z-index: 1;
+}
+
+html.is-theme-vt::view-transition-new(root) {
+  animation: dc-theme-ripple 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  z-index: 2;
+}
+
+@keyframes dc-theme-ripple {
+  from {
+    clip-path: circle(0px at var(--vt-x, 90%) var(--vt-y, 32px));
+  }
+  to {
+    clip-path: circle(var(--vt-r, 160vmax) at var(--vt-x, 90%) var(--vt-y, 32px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.is-theme-vt::view-transition-new(root) {
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* ==================== 全局纯中性黑白灰令牌 ==================== */
+html[data-site-theme="dark"] {
+  --dc-page: #09090a;
+  --dc-card: #111113;
+  --dc-block: #18181b;
+  --dc-inset: #232327;
+
+  --dc-ink: #f5f5f7;
+  --dc-ink-muted: #a1a1aa;
+  --dc-ink-subtle: #71717a;
+  --dc-hairline: rgb(255 255 255 / 0.10);
+
+  /* 反白高对比主控色：白底纯黑字（>16:1），克制高级 */
+  --dc-primary: #f4f4f5;
+  --dc-primary-strong: #ffffff;
+  --dc-on-primary: #0a0a0c;
+
+  --dc-success-bg: rgb(255 255 255 / 0.10);
+  --dc-success-ink: #f4f4f5;
+  --dc-warn-bg: rgb(255 255 255 / 0.08);
+  --dc-warn-ink: #d4d4d8;
+
+  --dc-glass-bg: rgb(15 15 18 / 0.78);
+  --dc-glass-bg-strong: rgb(16 16 19 / 0.94);
+  --dc-glass-ink: #f5f5f7;
+  --dc-glass-edge-top: rgb(255 255 255 / 0.14);
+  --dc-glass-edge-bottom: rgb(0 0 0 / 0.42);
+  --dc-glass-shadow: 0 14px 36px rgb(0 0 0 / 0.56);
+}
+
+/* 顶部阅读进度条与主按钮微光泽（暗色黑白银） */
+html[data-site-theme="dark"] .dc-scroll-progress {
+  background: linear-gradient(90deg, #52525b 0%, #d4d4d8 60%, #ffffff 100%);
+}
+
+html[data-site-theme="dark"] .dc-btn--primary::before {
+  background: linear-gradient(110deg, transparent 22%, rgb(0 0 0 / 0.08) 48%, transparent 72%);
+}
+
+/* 分段控件统一纯中性底槽与反白黑字选中态 */
+html[data-site-theme="dark"] .dc-seg {
+  background: #1b1b1f;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+html[data-site-theme="dark"] .dc-seg__btn {
+  color: #a1a1aa;
+}
+
+html[data-site-theme="dark"] .dc-seg__btn:hover {
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-seg__btn[aria-pressed="true"],
+html[data-site-theme="dark"] .dc-seg__btn[aria-selected="true"] {
+  color: var(--dc-on-primary);
+}
+
+/* ==================== 顶栏聚合底色桥与分裂三胶囊 ==================== */
+html[data-site-theme="dark"] .dc-topbar {
+  --tb-ink: #f5f5f7;
+  --tb-bg: rgb(14 14 17 / 0.84);
+  --tb-edge: rgb(255 255 255 / 0.12);
+  --tb-shadow: 0 12px 32px rgb(0 0 0 / 0.56);
+}
+
+html[data-site-theme="dark"] .dc-nav-pill__indicator {
+  background: rgb(255 255 255 / 0.12);
+}
+
+html[data-site-theme="dark"] .dc-nav-pill a.is-active {
+  color: #ffffff;
+}
+
+html[data-site-theme="dark"] .dc-nav-pill a:hover,
+html[data-site-theme="dark"] .dc-nav-icon:hover,
+html[data-site-theme="dark"] .dc-btn--ghost:hover,
+html[data-site-theme="dark"] .dc-mobile-nav__links a:hover,
+html[data-site-theme="dark"] .dc-mobile-nav__links a:active {
+  background: rgb(255 255 255 / 0.09);
+}
+
+html[data-site-theme="dark"] .dc-mobile-nav {
+  background: rgb(15 15 18 / 0.90);
+  color: #f5f5f7;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 18px 40px rgb(0 0 0 / 0.56);
+}
+
+html[data-site-theme="dark"] .dc-icon-btn {
+  background: #1d1d21;
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-icon-btn:hover {
+  background: #2c2c31;
+}
+
+html[data-site-theme="dark"] .dc-section--tint {
+  background: linear-gradient(180deg, #0b0b0d 0%, #0f0f12 100%);
+}
+
+html[data-site-theme="dark"] .dc-hero::after {
+  background: linear-gradient(180deg, transparent 0%, rgb(11 11 13 / 0.42) 56%, var(--dc-card) 100%);
+}
+
+/* 首屏星夜组件在全站暗色下统一转为纯中性黑白灰 */
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-hero__folio {
+  color: #d4d4d8;
+  text-shadow: 0 2px 14px rgb(0 0 0 / 0.72);
+}
+
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-folio-phase {
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-hero__note-strip {
+  background: rgb(16 16 19 / 0.80);
+  color: #f5f5f7;
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.14),
+    0 14px 32px rgb(0 0 0 / 0.48);
+}
+
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-hero__note-strip.is-life-side {
+  background: rgb(26 26 30 / 0.88);
+}
+
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-note-accent {
+  background: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-note-course {
+  color: #a1a1aa;
+}
+
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-note-badge,
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-hero__note-strip.is-life-side .dc-note-badge {
+  background: rgb(255 255 255 / 0.12);
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-hero__cta {
+  background: #f4f4f5;
+  color: #0a0a0c;
+}
+
+html[data-site-theme="dark"] .dc-hero[data-phase="night"] .dc-hero__cta:hover {
+  background: #ffffff;
+}
+
+/* 卡片表面微白聚光灯 */
+html[data-site-theme="dark"] .dc-studio-card::after,
+html[data-site-theme="dark"] .dc-hero__note-strip::after,
+html[data-site-theme="dark"] .dc-flip-tile::after,
+html[data-site-theme="dark"] .dc-faq-item::after {
+  background: radial-gradient(
+    circle 190px at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgb(255 255 255 / 0.07) 0%,
+    transparent 70%
+  );
+}
+
+/* ==================== 精密滑轨暗色适配 ==================== */
+html[data-site-theme="dark"] .dc-precision-rail__track::before {
+  background: rgb(255 255 255 / 0.14);
+}
+
+html[data-site-theme="dark"] .dc-precision-rail__ticks {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgb(255 255 255 / 0.20) 0 1px,
+    transparent 1px calc(100% / 12)
+  );
+}
+
+html[data-site-theme="dark"] .dc-precision-rail__fill {
+  background: linear-gradient(90deg, #a1a1aa 0%, #f4f4f5 100%);
+}
+
+html[data-site-theme="dark"] .dc-precision-range::-webkit-slider-thumb {
+  background: #141417;
+  border-color: #f4f4f5;
+  box-shadow: 0 3px 12px rgb(0 0 0 / 0.55);
+}
+
+html[data-site-theme="dark"] .dc-precision-range::-moz-range-thumb {
+  background: #141417;
+  border-color: #f4f4f5;
+  box-shadow: 0 3px 12px rgb(0 0 0 / 0.55);
+}
+
+/* ==================== 第一章 · 晨间仪表台与调课台（黑曜石 × 精密灰阶） ==================== */
+html[data-site-theme="dark"] #timetable {
+  background:
+    radial-gradient(ellipse 70% 42% at 50% 0%, rgb(255 255 255 / 0.03), transparent 72%),
+    #0c0c0e;
+}
+
+html[data-site-theme="dark"] #timetable .dc-studio-card {
+  background: #141417;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    inset 0 0 0 1px rgb(255 255 255 / 0.06),
+    0 20px 48px rgb(0 0 0 / 0.42);
+}
+
+html[data-site-theme="dark"] .dc-alarm-value {
+  color: #fafafa;
+}
+
+html[data-site-theme="dark"] .dc-alarm-bubble {
+  background: #1e1e22;
+  color: #d4d4d8;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+html[data-site-theme="dark"] .dc-morning-timeline {
+  background: #1b1b1f;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+}
+
+html[data-site-theme="dark"] .dc-tl-wash {
+  background: #2c2c31;
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-tl-eat {
+  background: #3b3b42;
+  color: #ffffff;
+}
+
+html[data-site-theme="dark"] .dc-tl-walk {
+  background: #222226;
+  color: #d4d4d8;
+}
+
+html[data-site-theme="dark"] .dc-tl-goal {
+  color: #ffffff;
+}
+
+html[data-site-theme="dark"] .dc-flip-front {
+  background: #17171a;
+  color: #a1a1aa;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+}
+
+html[data-site-theme="dark"] .dc-flip-day.is-armed .dc-flip-front {
+  background: #232328;
+  color: #f4f4f5;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    inset 0 0 0 1px rgb(255 255 255 / 0.08),
+    0 6px 16px rgb(0 0 0 / 0.34);
+}
+
+html[data-site-theme="dark"] .dc-bell-dot {
+  background: #f4f4f5;
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.16);
+}
+
+html[data-site-theme="dark"] .dc-transfer-stage--studio {
+  background: radial-gradient(ellipse at 50% 42%, #242429 0%, #0b0b0d 84%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+
+html[data-site-theme="dark"] .dc-flip-back {
+  background: #101012;
+  color: #71717a;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+html[data-site-theme="dark"] .dc-flip-stamp {
+  color: #d4d4d8;
+  border-color: rgb(255 255 255 / 0.28);
+}
+
+html[data-site-theme="dark"] .dc-widget-shell {
+  background: #16161a;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+
+html[data-site-theme="dark"] .dc-drag-board--studio {
+  background:
+    linear-gradient(rgb(255 255 255 / 0.04) 1px, transparent 1px) 0 0 / 100% 28px,
+    linear-gradient(90deg, rgb(255 255 255 / 0.04) 1px, transparent 1px) 0 0 / 33.333% 100%,
+    #0f0f12;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+html[data-site-theme="dark"] .dc-drag-slot {
+  background: rgb(255 255 255 / 0.03);
+  border-color: rgb(255 255 255 / 0.14);
+  color: #71717a;
+}
+
+html[data-site-theme="dark"] .dc-drag-course {
+  background: #1e1e22;
+  color: #f4f4f5;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+html[data-site-theme="dark"] .dc-drag-course.is-lab {
+  background: #2c2c32;
+  color: #ffffff;
+  box-shadow:
+    inset 3px 0 0 #f4f4f5,
+    inset 0 0 0 1px rgb(255 255 255 / 0.14);
+}
+
+html[data-site-theme="dark"] .dc-drag-course.is-other {
+  background: #19191d;
+  color: #d4d4d8;
+}
+
+/* ==================== 第二章 · 双卡六面板与四形态 Flip 引擎 ==================== */
+html[data-site-theme="dark"] #import {
+  background: #09090b;
+}
+
+html[data-site-theme="dark"] .dc-import-left,
+html[data-site-theme="dark"] .dc-parser-engine {
+  background: #131316;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    inset 0 0 0 1px rgb(255 255 255 / 0.06),
+    0 20px 48px rgb(0 0 0 / 0.42);
+}
+
+html[data-site-theme="dark"] .dc-import-left[data-mode="directory"],
+html[data-site-theme="dark"] .dc-import-left[data-mode="file"],
+html[data-site-theme="dark"] .dc-import-left[data-mode="wakeup"],
+html[data-site-theme="dark"] .dc-import-left[data-mode="qiangzhi"],
+html[data-site-theme="dark"] .dc-import-left[data-mode="generic"],
+html[data-site-theme="dark"] .dc-import-left[data-mode="review"] {
+  --imp-accent: #f4f4f5;
+  --imp-accent-soft: rgb(255 255 255 / 0.10);
+  --imp-aura: rgb(255 255 255 / 0.05);
+}
+
+html[data-site-theme="dark"] .dc-school-btn.is-active {
+  background: #222227;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+
+html[data-site-theme="dark"] .dc-school-btn:not(.is-active):hover {
+  background: #1a1a1f;
+}
+
+html[data-site-theme="dark"] .dc-school-avatar {
+  background: #26262b;
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-school-tag {
+  background: #232328;
+  color: #d4d4d8;
+}
+
+html[data-site-theme="dark"] .dc-format-card {
+  background: #18181c;
+  color: #e4e4e7;
+}
+
+html[data-site-theme="dark"] .dc-format-card:hover {
+  background: #222227;
+}
+
+html[data-site-theme="dark"] .dc-format-card.is-active {
+  background: #2c2c32;
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.42);
+}
+
+html[data-site-theme="dark"] .dc-format-card__ext {
+  color: #d4d4d8;
+}
+
+html[data-site-theme="dark"] .dc-dropzone-mock {
+  border-color: rgb(255 255 255 / 0.22);
+  background: #17171a;
+}
+
+html[data-site-theme="dark"] .dc-dropzone-mock:hover,
+html[data-site-theme="dark"] .dc-dropzone-mock.is-pulse {
+  border-color: rgb(255 255 255 / 0.48);
+  background: #202024;
+}
+
+html[data-site-theme="dark"] .dc-dropzone-mock strong {
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-wakeup-box {
+  background: #19191d;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+html[data-site-theme="dark"] .dc-wakeup-code {
+  background: #0d0d10;
+  color: #e4e4e7;
+}
+
+html[data-site-theme="dark"] .dc-check-item {
+  background: #18181c;
+  color: var(--dc-ink-muted);
+}
+
+html[data-site-theme="dark"] .dc-check-item.is-done {
+  background: #25252b;
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-check-dot {
+  background: #303036;
+}
+
+html[data-site-theme="dark"] .dc-api-step {
+  background: #18181c;
+}
+
+html[data-site-theme="dark"] .dc-api-step.is-done {
+  background: #222227;
+}
+
+html[data-site-theme="dark"] .dc-api-step.is-running {
+  background: #2c2c32;
+}
+
+html[data-site-theme="dark"] .dc-api-node {
+  background: #2d2d34;
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-api-ms {
+  background: rgb(255 255 255 / 0.09);
+  color: #e4e4e7;
+}
+
+html[data-site-theme="dark"] .dc-imp-note {
+  background: #18181c;
+  color: var(--dc-ink-muted);
+}
+
+html[data-site-theme="dark"] .dc-engine-chip {
+  background: #18181c;
+  color: #d4d4d8;
+}
+
+html[data-site-theme="dark"] .dc-engine-chip.is-active {
+  background: #f4f4f5;
+  color: #0a0a0c;
+  box-shadow: none;
+}
+
+html[data-site-theme="dark"] .dc-code-sig {
+  background: #0b0b0d;
+  color: #e4e4e7;
+}
+
+html[data-site-theme="dark"] .dc-meter-track {
+  background: #242429;
+}
+
+html[data-site-theme="dark"] .dc-meter-fill {
+  background: linear-gradient(90deg, #a1a1aa 0%, #f4f4f5 100%);
+}
+
+html[data-site-theme="dark"] .dc-rstat.is-conflict { background: #2c2c32; color: #ffffff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.24); }
+html[data-site-theme="dark"] .dc-rstat.is-added    { background: #222227; color: #f4f4f5; }
+html[data-site-theme="dark"] .dc-rstat.is-updated  { background: #1d1d21; color: #e4e4e7; }
+html[data-site-theme="dark"] .dc-rstat.is-same     { background: #17171a; color: #a1a1aa; }
+html[data-site-theme="dark"] .dc-rstat span        { color: #a1a1aa; }
+
+html[data-site-theme="dark"] .dc-review-progress {
+  background: #18181c;
+}
+
+html[data-site-theme="dark"] .dc-review-bar {
+  background: #27272c;
+}
+
+html[data-site-theme="dark"] .dc-review-bar > span {
+  background: linear-gradient(90deg, #a1a1aa 0%, #ffffff 100%);
+}
+
+html[data-site-theme="dark"] .dc-bulk-btn {
+  background: #1d1d21;
+  color: #e4e4e7;
+}
+
+html[data-site-theme="dark"] .dc-bulk-btn:hover {
+  background: #29292e;
+}
+
+html[data-site-theme="dark"] .dc-bulk-btn.is-active {
+  background: #f4f4f5;
+  color: #0a0a0c;
+  box-shadow: none;
+}
+
+/* 第二章右侧舞台暗色适配 */
+html[data-site-theme="dark"] .dc-layout-pill,
+html[data-site-theme="dark"] .dc-parser-engine[data-layout="stream"] .dc-layout-pill,
+html[data-site-theme="dark"] .dc-parser-engine[data-layout="inspector"] .dc-layout-pill,
+html[data-site-theme="dark"] .dc-parser-engine[data-layout="diff"] .dc-layout-pill {
+  background: rgb(255 255 255 / 0.10);
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-scan-beam {
+  background: linear-gradient(180deg, transparent 0%, rgb(255 255 255 / 0.08) 60%, rgb(255 255 255 / 0.28) 100%);
+  border-bottom-color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-import-phase {
+  background: #222227;
+  color: #d4d4d8;
+}
+
+html[data-site-theme="dark"] .dc-import-phase.is-done {
+  background: #f4f4f5;
+  color: #0a0a0c;
+}
+
+html[data-site-theme="dark"] .dc-src-chip {
+  background: #1d1d21;
+  color: #d4d4d8;
+}
+
+html[data-site-theme="dark"] .dc-dom-bar {
+  background: #0b0b0d;
+  color: #d4d4d8;
+}
+
+html[data-site-theme="dark"] .dc-dom-node.is-hit {
+  background: #f4f4f5;
+  color: #0a0a0c;
+}
+
+html[data-site-theme="dark"] .dc-flip-board-wrap {
+  background: #0c0c0e;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+}
+
+html[data-site-theme="dark"] .dc-flip-board[data-layout="grid"] {
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent calc(20% - 4px),
+    rgb(255 255 255 / 0.03) calc(20% - 4px),
+    rgb(255 255 255 / 0.03) calc(20% + 4px)
+  );
+}
+
+html[data-site-theme="dark"] .dc-flip-tile {
+  color: #f4f4f5;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+
+html[data-site-theme="dark"] .dc-flip-tile[data-tone="blue"]   { --tile-accent: #f4f4f5; background: #1a1a1f; }
+html[data-site-theme="dark"] .dc-flip-tile[data-tone="peach"]  { --tile-accent: #d4d4d8; background: #1e1e23; }
+html[data-site-theme="dark"] .dc-flip-tile[data-tone="green"]  { --tile-accent: #a1a1aa; background: #17171b; }
+html[data-site-theme="dark"] .dc-flip-tile[data-tone="lilac"]  { --tile-accent: #e4e4e7; background: #1c1c21; }
+html[data-site-theme="dark"] .dc-flip-tile[data-tone="yellow"] { --tile-accent: #c4c4cc; background: #19191d; }
+html[data-site-theme="dark"] .dc-flip-tile[data-tone="teal"]   { --tile-accent: #8f8f99; background: #16161a; }
+
+html[data-site-theme="dark"] .dc-flip-tile[data-state="conflict"] { background: #26262b; --tile-accent: #ffffff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.24); }
+html[data-site-theme="dark"] .dc-flip-tile[data-state="added"]    { background: #1e1e23; --tile-accent: #d4d4d8; }
+html[data-site-theme="dark"] .dc-flip-tile[data-state="updated"]  { background: #19191d; --tile-accent: #a1a1aa; }
+html[data-site-theme="dark"] .dc-flip-tile[data-state="same"]     { background: #141417; --tile-accent: #52525b; }
+
+html[data-site-theme="dark"] .dc-flip-tile[data-state="conflict"] .dc-ft-status { background: #f4f4f5; color: #0a0a0c; }
+html[data-site-theme="dark"] .dc-flip-tile[data-state="added"] .dc-ft-status    { background: rgb(255 255 255 / 0.14); color: #f4f4f5; }
+html[data-site-theme="dark"] .dc-flip-tile[data-state="updated"] .dc-ft-status  { background: rgb(255 255 255 / 0.10); color: #e4e4e7; }
+html[data-site-theme="dark"] .dc-flip-tile[data-state="same"] .dc-ft-status     { background: rgb(255 255 255 / 0.06); color: #a1a1aa; }
+
+html[data-site-theme="dark"] .dc-ft-slot,
+html[data-site-theme="dark"] .dc-ft-room {
+  color: #a1a1aa;
+}
+
+html[data-site-theme="dark"] .dc-ft-raw {
+  background: rgb(0 0 0 / 0.42);
+  color: #e4e4e7;
+}
+
+html[data-site-theme="dark"] .dc-ft-meta {
+  background: rgb(255 255 255 / 0.10);
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-flip-board[data-layout="inspector"] .dc-ft-meta {
+  background: rgb(255 255 255 / 0.14);
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-diff-chip {
+  background: rgb(255 255 255 / 0.08);
+  color: #d4d4d8;
+}
+
+html[data-site-theme="dark"] .dc-diff-chip.is-chosen {
+  background: #f4f4f5;
+  color: #0a0a0c;
+}
+
+html[data-site-theme="dark"] .dc-resolve-btn,
+html[data-site-theme="dark"] .dc-resolve-btn.is-remote {
+  background: #f4f4f5;
+  color: #0a0a0c;
+}
+
+html[data-site-theme="dark"] .dc-resolve-btn:hover,
+html[data-site-theme="dark"] .dc-resolve-btn.is-remote:hover {
+  background: #ffffff;
+}
+
+/* ==================== 第三章 · 互传与多人忙闲 ==================== */
+html[data-site-theme="dark"] #craft {
+  background: #111113;
+}
+
+html[data-site-theme="dark"] #craft .dc-studio-card {
+  background: #151519;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    inset 0 0 0 1px rgb(255 255 255 / 0.06),
+    0 18px 42px rgb(0 0 0 / 0.42);
+}
+
+html[data-site-theme="dark"] .dc-person-chip {
+  background: #222227;
+  color: #e4e4e7;
+}
+
+html[data-site-theme="dark"] .dc-person-chip[aria-pressed="true"] {
+  background: #f4f4f5;
+  color: #0a0a0c;
+}
+
+html[data-site-theme="dark"] .dc-avail-cell {
+  background: #1d1d21;
+  color: #a1a1aa;
+}
+
+html[data-site-theme="dark"] .dc-avail-cell.is-free {
+  background: #f4f4f5;
+  color: #0a0a0c;
+  box-shadow: none;
+}
+
+html[data-site-theme="dark"] .dc-avail-count {
+  color: #fafafa;
+}
+
+/* ==================== 第四章 · 工作室画廊与承诺条带 ==================== */
+html[data-site-theme="dark"] .dc-gallery-studio {
+  background:
+    radial-gradient(ellipse 68% 40% at 50% 0%, rgb(255 255 255 / 0.03), transparent 72%),
+    #0b0b0d;
+}
+
+html[data-site-theme="dark"] .dc-gallery-scene,
+html[data-site-theme="dark"] .dc-gallery-scene[data-tone="blue"],
+html[data-site-theme="dark"] .dc-gallery-scene[data-tone="sand"],
+html[data-site-theme="dark"] .dc-gallery-scene[data-tone="green"],
+html[data-site-theme="dark"] .dc-gallery-scene[data-tone="lilac"],
+html[data-site-theme="dark"] .dc-gallery-scene[data-tone="indigo"],
+html[data-site-theme="dark"] .dc-gallery-scene[data-tone="peach"] {
+  background: #1a1a1e;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+
+html[data-site-theme="dark"] .dc-fan-detail {
+  background: rgb(20 20 24 / 0.90);
+  color: #f5f5f7;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    0 20px 50px rgb(0 0 0 / 0.56);
+}
+
+html[data-site-theme="dark"] .dc-fan-idx {
+  color: #a1a1aa;
+}
+
+html[data-site-theme="dark"] .dc-stage-arrow {
+  background: rgb(22 22 26 / 0.86);
+  color: #f5f5f7;
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.14),
+    0 10px 26px rgb(0 0 0 / 0.52);
+}
+
+html[data-site-theme="dark"] .dc-stage-arrow:hover {
+  background: rgb(36 36 41 / 0.94);
+}
+
+html[data-site-theme="dark"] .dc-gallery-progress {
+  background: rgb(255 255 255 / 0.10);
+}
+
+html[data-site-theme="dark"] .dc-gallery-progress > span {
+  background: linear-gradient(90deg, #a1a1aa 0%, #ffffff 100%);
+}
+
+html[data-site-theme="dark"] .dc-promise-ico {
+  background: #1a1a1e;
+  color: #f4f4f5;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+
+/* ==================== 第五章 · FAQ 与终幕下载区 ==================== */
+html[data-site-theme="dark"] #faq {
+  background: #111113;
+}
+
+html[data-site-theme="dark"] .dc-acc-trigger:hover {
+  color: #ffffff;
+}
+
+html[data-site-theme="dark"] .dc-download {
+  background: #070709;
+}
+
+html[data-site-theme="dark"] .dc-download::after {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.05) 0%, transparent 100%);
+}
+
+html[data-site-theme="dark"] .dc-download::before {
+  background: linear-gradient(180deg, rgb(7 7 9 / 0.84) 0%, rgb(9 9 11 / 0.94) 60%, rgb(14 14 16 / 0.98) 100%);
+}
+
+html[data-site-theme="dark"] .dc-download.is-art-ready::before {
+  background:
+    linear-gradient(180deg, rgb(7 7 9 / 0.68) 0%, rgb(9 9 11 / 0.84) 62%, rgb(12 12 14 / 0.92) 100%),
+    var(--dl-night-art, none) center 42% / cover no-repeat;
+}
+
+html[data-site-theme="dark"] .dc-pkg-list {
+  background: rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+html[data-site-theme="dark"] .dc-pkg:hover {
+  background: rgb(255 255 255 / 0.07);
+}
+
+html[data-site-theme="dark"] .dc-pkg.is-rec {
+  background: rgb(255 255 255 / 0.10);
+}
+
+html[data-site-theme="dark"] .dc-pkg.is-rec:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+html[data-site-theme="dark"] .dc-pkg__rec-dot {
+  color: #f4f4f5;
+}
+
+html[data-site-theme="dark"] .dc-pkg__meta {
+  color: #a1a1aa;
+}
+
+/* 源码仓库卡片：深色主题保持黑白灰 */
+html[data-site-theme="dark"] .dc-repo-card { background: rgb(255 255 255 / .04); color: #f4f4f5; }
+html[data-site-theme="dark"] .dc-repo-card:hover { background: rgb(255 255 255 / .07); }
+html[data-site-theme="dark"] .dc-repo-card.is-primary { background: rgb(255 255 255 / .10); }
+html[data-site-theme="dark"] .dc-repo-body em, html[data-site-theme="dark"] .dc-repo-sub { color: #a1a1aa; }

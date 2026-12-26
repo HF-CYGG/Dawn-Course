@@ -1,0 +1,468 @@
+/* 全局排版、三态按压分流与无障碍护栏 */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+  background: var(--dc-page);
+}
+
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+
+body {
+  margin: 0;
+  color: var(--dc-ink);
+  background: var(--dc-page);
+  font-family: var(--dc-font-body);
+  font-size: var(--dc-text-body);
+  line-height: 1.65;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+img,
+svg {
+  max-width: 100%;
+}
+
+.dc-wrap {
+  width: min(calc(100% - 2 * var(--dc-gutter)), var(--dc-max-w));
+  margin-inline: auto;
+}
+
+.dc-symbols {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dc-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.dc-skip {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 120;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 18px;
+  border-radius: var(--dc-r-full);
+  background: var(--dc-ink);
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+  transform: translateY(-200%);
+  transition: transform 180ms var(--dc-ease-out);
+}
+
+.dc-skip:focus {
+  transform: translateY(0);
+}
+
+/* 键盘焦点环：仅按键导航可见，触屏点击不出现 */
+:where(a, button, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--dc-accent-blue);
+  outline-offset: 3px;
+}
+
+/* 等宽数字：时间、周次、统计与安装包大小 */
+.dc-tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 章节大标题（统一字重 700/800 与紧字距） */
+.dc-h2 {
+  margin: 0;
+  font-family: var(--dc-font-display);
+  font-size: var(--dc-text-heading);
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.028em;
+  color: inherit;
+}
+
+.dc-body {
+  margin: 0;
+  font-size: var(--dc-text-body);
+  line-height: 1.72;
+  color: var(--dc-ink-muted);
+  max-width: 60ch;
+}
+
+.dc-sm {
+  font-size: var(--dc-text-sm);
+  line-height: 1.6;
+  color: var(--dc-ink-muted);
+}
+
+/* 顶部星光滚动进度条（纯 GPU scaleX） */
+.dc-scroll-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 90;
+  width: 100%;
+  height: 3px;
+  background: linear-gradient(90deg, #3b82f6 0%, #f5b942 52%, #e86b8d 100%);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  pointer-events: none;
+  opacity: 0.92;
+}
+
+/* 三态按压反馈分流（对齐 DESIGN_RULES.md §4.1） */
+/* 1. Ink：卡片与列表行仅叠加状态层，绝不按压缩放 */
+.dc-press-ink {
+  position: relative;
+  transition: background-color 180ms var(--dc-ease-out);
+}
+.dc-press-ink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--dc-ease-out);
+}
+@media (hover: hover) {
+  .dc-press-ink:hover::after {
+    opacity: 0.04;
+  }
+}
+.dc-press-ink:active::after {
+  opacity: 0.1;
+}
+
+/* 2. Tint：常规按钮柔和明度过渡 */
+.dc-press-tint {
+  transition: background-color 220ms var(--dc-ease-out), color 220ms var(--dc-ease-out);
+}
+
+/* 3. Elastic：顶栏胶囊与主 CTA 弹簧微弹 */
+.dc-press-elastic {
+  transition: transform 320ms var(--dc-ease-spring), background-color 180ms var(--dc-ease-out);
+}
+.dc-press-elastic:active {
+  transform: scale(0.95);
+}
+
+/* 通用按钮（最小触控热区 >= 48px） */
+.dc-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: var(--dc-r-full);
+  font-size: var(--dc-text-sm);
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.dc-btn--primary {
+  background: var(--dc-primary);
+  color: var(--dc-on-primary);
+}
+.dc-btn--primary:hover {
+  background: var(--dc-primary-strong);
+}
+
+/* 主按钮悬停微光泽扫过 */
+.dc-btn--primary::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 22%, rgb(255 255 255 / 0.24) 48%, transparent 72%);
+  transform: translateX(-115%);
+  transition: transform 520ms var(--dc-ease-out);
+  pointer-events: none;
+}
+.dc-btn--primary:hover::before {
+  transform: translateX(115%);
+}
+
+.dc-btn--surface {
+  background: var(--dc-card);
+  color: var(--dc-ink);
+}
+.dc-btn--surface:hover {
+  background: var(--dc-inset);
+}
+
+.dc-btn--ghost {
+  background: transparent;
+  color: inherit;
+}
+.dc-btn--ghost:hover {
+  background: rgb(17 31 54 / 0.08);
+}
+
+.dc-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dc-r-full);
+  background: var(--dc-inset);
+  color: var(--dc-ink);
+  cursor: pointer;
+  transition: transform 280ms var(--dc-ease-spring), background-color 180ms var(--dc-ease-out);
+}
+.dc-icon-btn:hover {
+  background: #d5dce7;
+}
+.dc-icon-btn:active {
+  transform: scale(0.93);
+}
+.dc-icon-btn[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+  transform: none;
+}
+
+/* Odometer 滚轮数字 */
+.dc-odo {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+.dc-odo__col {
+  display: inline-block;
+  height: 1.05em;
+  overflow: hidden;
+  position: relative;
+  vertical-align: bottom;
+}
+.dc-odo__strip {
+  display: flex;
+  flex-direction: column;
+  transform: translateY(calc(var(--odo-d, 0) * -1.05em));
+  transition: transform 320ms var(--dc-ease-spring);
+  will-change: transform;
+}
+.dc-odo__strip > span {
+  display: block;
+  height: 1.05em;
+  line-height: 1.05em;
+  text-align: center;
+}
+.dc-odo__sep {
+  display: inline-block;
+  height: 1.05em;
+  line-height: 1.05em;
+}
+
+/* 弹簧分段控制器（Travel）：所有切换共用，单滑块底托追踪当前激活项 */
+.dc-seg {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--dc-r-full);
+  background: var(--dc-inset);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.dc-seg::-webkit-scrollbar {
+  display: none;
+}
+/* 横向溢出时提示左右仍可滑动，避免文字硬截断 */
+.dc-seg.has-scroll-right {
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 26px), transparent 100%);
+}
+.dc-seg.has-scroll-left {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 26px, #000 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 26px, #000 100%);
+}
+.dc-seg.has-scroll-left.has-scroll-right {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 22px, #000 calc(100% - 22px), transparent 100%);
+}
+.dc-seg__thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: var(--dc-r-full);
+  background: var(--dc-primary);
+  transform: translateX(var(--seg-x, 4px));
+  width: var(--seg-w, 0px);
+  transition:
+    transform 380ms var(--dc-ease-spring),
+    width 380ms var(--dc-ease-spring),
+    opacity 180ms var(--dc-ease-out);
+  pointer-events: none;
+  z-index: 0;
+}
+.dc-seg__btn {
+  position: relative;
+  z-index: 1;
+  min-height: 42px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--dc-r-full);
+  background: transparent;
+  color: var(--dc-ink-muted);
+  font-size: var(--dc-text-sm);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 200ms var(--dc-ease-out);
+}
+@media (max-width: 1120px) {
+  .dc-seg__btn {
+    padding: 0 12px;
+  }
+}
+@media (max-width: 640px) {
+  .dc-seg__btn {
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 0.8125rem;
+  }
+}
+@media (pointer: coarse) {
+  .dc-seg__btn {
+    min-height: 46px;
+  }
+}
+.dc-seg__btn:hover {
+  color: var(--dc-ink);
+}
+.dc-seg__btn[aria-pressed="true"],
+.dc-seg__btn[aria-selected="true"] {
+  color: var(--dc-on-primary);
+}
+
+/* 通用 0.5px 细线 */
+.dc-hairline-t {
+  border-top: 0.5px solid var(--dc-hairline);
+}
+.dc-hairline-b {
+  border-bottom: 0.5px solid var(--dc-hairline);
+}
+
+/* 减弱动态效果全局护栏 */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .dc-odo__strip,
+  .dc-seg__thumb,
+  .dc-btn--primary::before,
+  .dc-press-elastic,
+  .dc-press-tint,
+  .dc-press-ink::after,
+  .dc-icon-btn {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .dc-scroll-progress {
+    transition: none;
+  }
+  .dc-page-veil {
+    display: none !important;
+  }
+}
+
+/* ==================== 跨文档页面无缝转场 ==================== */
+@view-transition {
+  navigation: auto;
+}
+
+@keyframes dc-page-out {
+  from { opacity: 1; transform: scale(1); filter: blur(0); }
+  to { opacity: 0; transform: scale(0.985); filter: blur(3px); }
+}
+
+@keyframes dc-page-in {
+  from { opacity: 0; transform: scale(1.015); filter: blur(3px); }
+  to { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+
+::view-transition-old(root) {
+  animation: dc-page-out 340ms cubic-bezier(0.32, 0, 0.2, 1) both;
+}
+
+::view-transition-new(root) {
+  animation: dc-page-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 120ms;
+    filter: none;
+    transform: none;
+  }
+}
+
+/* 不支持原生跨文档 VT 时的柔焦幕布兜底 */
+.dc-page-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--dc-page);
+  opacity: 1;
+  pointer-events: none;
+  transition: opacity 240ms var(--dc-ease-out);
+}
+
+.dc-page-veil.is-ready {
+  opacity: 0;
+}
+
+.dc-page-veil.is-leaving {
+  opacity: 1;
+  pointer-events: auto;
+}

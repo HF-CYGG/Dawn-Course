@@ -91,3 +91,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+
+# 官网构建产物（由 GitHub Pages 工作流现场构建，不入库）
+website/dist/

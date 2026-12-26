@@ -10,11 +10,13 @@
 
 <p align="center"><img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" /> <img src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.2" /> <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose Material 3" /> <img src="https://img.shields.io/badge/Architecture-MVVM%20%2B%20Clean-0EA5E9" alt="MVVM + Clean Architecture" /> <img src="https://img.shields.io/badge/Data-Local--First-10B981" alt="Local-First" /> <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License GPL-3.0" /></a></p>
 
-[界面预览](#界面预览) · [功能概览](#功能概览) · [核心原则](#核心原则) · [快速开始](#快速开始) · [技术栈与版本](#技术栈与版本) · [项目结构](#项目结构) · [脚本体系](#脚本体系) · [开源协议](#开源协议) · [Releases](https://github.com/HF-CYGG/Dawn-Course/releases)
+[界面预览](#界面预览) · [官网](https://hf-cygg.github.io/Dawn-Course/) · [功能概览](#功能概览) · [核心原则](#核心原则) · [快速开始](#快速开始) · [技术栈与版本](#技术栈与版本) · [项目结构](#项目结构) · [脚本体系](#脚本体系) · [开源协议](#开源协议) · [Releases](https://github.com/HF-CYGG/Dawn-Course/releases)
 
 </div>
 
 ---
+
+> **官网**：<https://hf-cygg.github.io/Dawn-Course/>（源码位于 [`website/`](./website)，部署与排障见 [`website/DEPLOYMENT.md`](./website/DEPLOYMENT.md)）
 
 > [!IMPORTANT]
 > **升级提示**：旧版后端服务已停止维护，请旧版本用户尽快升级至 **`v2.0.0.0`**。

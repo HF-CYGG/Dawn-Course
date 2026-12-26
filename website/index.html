@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="破晓课程表是一款免费开源、无广告的 Android 大学课表。导入教务课表、安排课程提醒、和朋友对比空闲时间。">
+  <meta name="theme-color" content="#d4ecff">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:site_name" content="破晓课程表">
+  <meta property="og:title" content="破晓课程表 · 从破晓到星夜">
+  <meta property="og:description" content="一张属于你的大学课表，给生活留一格。免费开源的 Android 课表，核心功能离线可用。">
+  <meta property="og:image" content="./art/morning.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>破晓课程表 Dawn Course · 从破晓到星夜</title>
+  <link rel="icon" href="./logo.svg" type="image/svg+xml">
+  <link rel="preload" as="image" href="./art/morning.webp">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@700;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap">
+</head>
+<body>
+  <a class="dc-skip" href="#main">跳到主要内容</a>
+  <div class="dc-scroll-progress" id="dc-scroll-progress" aria-hidden="true"></div>
+
+  <!-- 复用矢量图标表 -->
+  <svg class="dc-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="dc-icon-android" viewBox="0 0 24 24">
+      <path fill="currentColor" d="M7.1 7.7 5.4 4.8a.48.48 0 0 1 .83-.48l1.7 2.95a9.6 9.6 0 0 1 8.14 0l1.7-2.95a.48.48 0 1 1 .83.48l-1.68 2.9A10.1 10.1 0 0 1 22 16H2a10.1 10.1 0 0 1 5.1-8.3ZM7.5 13.4a.85.85 0 1 0 0-1.7.85.85 0 0 0 0 1.7Zm9 0a.85.85 0 1 0 0-1.7.85.85 0 0 0 0 1.7Z"/>
+    </symbol>
+    <symbol id="dc-icon-github" viewBox="0 0 24 24">
+      <path fill="currentColor" d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.76-.24.76-.54v-2.08c-3.12.68-3.78-1.33-3.78-1.33-.5-1.29-1.24-1.63-1.24-1.63-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.15 1.72 1.15 1 1.72 2.63 1.22 3.27.93.1-.73.39-1.22.7-1.5-2.49-.29-5.1-1.25-5.1-5.54 0-1.22.44-2.22 1.15-3.01-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0C16.96 5.13 17.9 5.43 17.9 5.43c.6 1.54.22 2.68.11 2.96.71.79 1.15 1.79 1.15 3.01 0 4.3-2.62 5.25-5.12 5.53.4.35.76 1.03.76 2.08v3.08c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .8Z"/>
+    </symbol>
+    <symbol id="dc-icon-sun" viewBox="0 0 24 24">
+      <path d="M12 2.5v2m0 15v2m9.5-9.5h-2m-15 0h-2m16.22-6.72-1.42 1.42M6.7 17.3l-1.42 1.42m13.44 0L17.3 17.3M6.7 6.7 5.28 5.28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="12" cy="12" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    </symbol>
+    <symbol id="dc-icon-moon" viewBox="0 0 24 24">
+      <path d="M20.9 15.2a8.8 8.8 0 0 1-12-12.1A9 9 0 1 0 20.9 15.2Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="dc-icon-left" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="dc-icon-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="dc-icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="dc-icon-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="dc-icon-download" viewBox="0 0 24 24"><path d="M12 3v11m-4-4 4 4 4-4M4.5 16v4h15v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="dc-icon-sound-off" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="dc-icon-sound-on" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M15.5 8.5a5 5 0 0 1 0 7m3-9.5a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <!-- 顶栏浮岛：首屏顶部居中汇聚为一体胶囊，下拉时以严格 52px 等高底色桥连续丝滑分裂为三段浮岛 -->
+  <header class="dc-topbar" id="dc-topbar">
+    <div class="dc-topbar__dock" id="dc-topbar-dock">
+      <div class="dc-topbar__bridge" id="dc-topbar-bridge" aria-hidden="true"></div>
+      <a class="dc-brand" href="#home" aria-label="破晓课程表回到顶部">
+        <img src="./logo.svg" width="36" height="36" alt="">
+        <span class="dc-brand__text">
+          <strong>破晓课程表</strong>
+          <small>Dawn Course</small>
+        </span>
+      </a>
+
+      <nav class="dc-nav-pill" id="dc-nav-pill" aria-label="主要导航">
+        <a href="#timetable">互动课表</a>
+        <a href="#import">智能导入</a>
+        <a href="#craft">风景与互传</a>
+        <a href="#gallery">画廊</a>
+        <a href="#faq">问答</a>
+      </nav>
+
+      <div class="dc-topbar__right">
+        <button class="dc-nav-icon" id="dc-sound-toggle" type="button" aria-pressed="false" aria-label="开启交互音效" title="开启交互音效">
+          <svg width="20" height="20" aria-hidden="true"><use id="dc-sound-icon" href="#dc-icon-sound-off"></use></svg>
+        </button>
+        <button class="dc-nav-icon" id="dc-theme-toggle" type="button" aria-label="切换深色主题" title="切换深色主题">
+          <svg width="20" height="20" aria-hidden="true"><use id="dc-theme-icon" href="#dc-icon-moon"></use></svg>
+        </button>
+        <a class="dc-nav-icon" href="https://github.com/HF-CYGG/Dawn-Course" aria-label="GitHub 开源仓库 · 求个 Star" title="GitHub 开源仓库 · 求个 Star">
+          <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-github"></use></svg>
+        </a>
+        <button class="dc-nav-icon dc-mobile-menu-btn" id="dc-mobile-menu-btn" type="button" aria-expanded="false" aria-controls="dc-mobile-nav" aria-label="打开章节导航" title="章节导航">
+          <span class="dc-burger" aria-hidden="true"><i></i><i></i><i></i></span>
+        </button>
+        <a class="dc-btn dc-btn--primary dc-press-elastic dc-nav-cta" href="#download" data-magnetic>下载</a>
+      </div>
+    </div>
+    <nav class="dc-mobile-nav dc-glass" id="dc-mobile-nav" aria-label="移动端章节导航" hidden>
+      <div class="dc-mobile-nav__links">
+        <a href="#timetable">互动课表</a>
+        <a href="#import">智能导入</a>
+        <a href="#craft">风景与互传</a>
+        <a href="#gallery">画廊</a>
+        <a href="#faq">问答</a>
+      </div>
+      <div class="dc-mobile-nav__foot">
+        <a class="dc-mobile-nav__gh" href="https://github.com/HF-CYGG/Dawn-Course">
+          <svg width="18" height="18" aria-hidden="true"><use href="#dc-icon-github"></use></svg>
+          <span>GitHub · 求个 Star ⭐</span>
+        </a>
+        <a class="dc-btn dc-btn--primary dc-press-elastic dc-mobile-nav__cta" href="#download">立即下载</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <!-- 序幕 · 2.5D 多层景深首屏 -->
+    <section class="dc-hero" id="home" data-phase="morning" aria-labelledby="dc-hero-title">
+      <div class="dc-hero__layers" aria-hidden="true">
+        <div class="dc-hero__sky" data-sky="night"></div>
+        <div class="dc-hero__sky" data-sky="sunset"></div>
+        <div class="dc-hero__sky" data-sky="noon"></div>
+        <div class="dc-hero__sky" data-sky="morning" data-ready style="background-image:url('./art/morning.webp')"></div>
+      </div>
+      <div class="dc-hero__veil" aria-hidden="true"></div>
+      <canvas class="dc-hero__canvas" id="dc-hero-canvas" aria-hidden="true"></canvas>
+      <div class="dc-hero__near" aria-hidden="true" style="background-image:url('./art/hero-near.webp')"></div>
+
+      <div class="dc-hero__stage">
+        <div class="dc-hero__copy">
+          <!-- 刊头邮戳眉题：去胶囊、去呼吸圆点，保持书刊/手账排版克制感 -->
+          <div class="dc-hero__eyebrow dc-hero__folio">
+            <span class="dc-folio-stamp dc-tnum">WK·08</span>
+            <span class="dc-folio-meta">2026 秋 · ANDROID 开源课表</span>
+            <span class="dc-folio-rule" aria-hidden="true"></span>
+            <button type="button" class="dc-hero__phase-chip dc-folio-phase" id="dc-hero-phase-chip" data-pointer-label="切换时空" aria-label="点击循环切换校园时段">
+              <span id="dc-hero-phase-chip-text">清晨微风</span>
+              <svg class="dc-folio-swap" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M13 6.5A5.2 5.2 0 0 0 3.7 4.4M3 9.5a5.2 5.2 0 0 0 9.3 2.1M3.2 2.2v2.6h2.6M12.8 13.8v-2.6h-2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+
+          <h1 class="dc-hero__title" id="dc-hero-title" aria-label="从破晓到星夜，给生活留一格。">
+            <span class="dc-hero__line-1" aria-hidden="true">
+              <span class="dc-hero-glyph">从</span><span class="dc-hero-glyph">破</span><span class="dc-hero-glyph">晓</span><span class="dc-hero-glyph">到</span><span class="dc-hero-glyph">星</span><span class="dc-hero-glyph">夜</span><span class="dc-hero-glyph dc-hero-glyph--punc">，</span>
+              <button type="button" class="dc-hero__celestial" id="dc-hero-celestial-doodle" data-celestial="sun" data-pointer-label="昼夜切换" aria-label="在清晨与星夜之间切换">
+                <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                  <g class="is-sun">
+                    <circle cx="32" cy="32" r="11" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="rgb(255 215 102 / 0.32)"/>
+                    <path d="M32 10c-.3 3.2.2 5.4 0 8M32 46c.2 2.8-.2 5.3 0 8M10 32c3-.2 5.2.3 8 0M46 32c2.8.3 5.3-.2 8 0M16.5 16.5c2.2 2.1 3.7 3.8 5.6 5.6M42 42c1.9 2.1 3.6 3.5 5.6 5.6M47.5 16.5c-2.2 2-3.7 3.9-5.6 5.6M22 42c-2.1 2-3.6 3.5-5.6 5.6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                  </g>
+                  <g class="is-moon">
+                    <path d="M39.5 14.5c-7.8 2.2-13.5 9.4-13.5 18 0 10.2 8.3 18.5 18.5 18.5 3.6 0 7-1 9.8-2.8-3.6 5.3-9.7 8.8-16.6 8.8-11 0-20-9-20-20 0-9.6 6.8-17.6 15.8-19.6 2-.4 4-.5 6 .1Z" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="rgb(255 224 140 / 0.28)"/>
+                  </g>
+                  <path class="is-sparkle" d="M51 11l1.2 3.3 3.3 1.2-3.3 1.2L51 20l-1.2-3.3-3.3-1.2 3.3-1.2L51 11Z" fill="currentColor"/>
+                  <path class="is-sparkle is-sparkle--sm" d="M12 45l.9 2.4 2.4.9-2.4.9L12 51.6l-.9-2.4-2.4-.9 2.4-.9L12 45Z" fill="currentColor"/>
+                </svg>
+              </button>
+            </span>
+            <span class="dc-hero__line-2 dc-hero__accent" aria-hidden="true">
+              <span class="dc-hero-glyph">给</span><span class="dc-hero-glyph">生</span><span class="dc-hero-glyph">活</span><span class="dc-hero__slot-word" id="dc-hero-slot-word" data-pointer-label="留给生活">
+                <svg class="dc-slot-wash" viewBox="0 0 260 92" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M10 56c36-10 92-16 146-12 34 3 68 4 92 0-12 18-48 31-106 32-54 1-106-3-132-20Z" fill="currentColor"/>
+                </svg>
+                <span class="dc-slot-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                <span class="dc-slot-text"><span class="dc-hero-glyph">留</span><span class="dc-hero-glyph">一</span><span class="dc-hero-glyph">格</span></span>
+                <svg class="dc-slot-underline" viewBox="0 0 240 24" preserveAspectRatio="none" aria-hidden="true">
+                  <path class="dc-ul-main" d="M4 13c48-9 116-12 230-3" fill="none" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/>
+                  <path class="dc-ul-echo" d="M18 20c54-5 112-6 196-1" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.62"/>
+                </svg>
+                <span class="dc-hero__margin-note" aria-hidden="true">
+                  <svg viewBox="0 0 58 34" fill="none">
+                    <path d="M5 29c11-16 25-21 44-18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4"/>
+                    <path d="M42 5l8 6-9 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <em id="dc-hero-margin-text">这一格不排课</em>
+                </span>
+              </span><span class="dc-hero-glyph dc-hero__period">。</span>
+            </span>
+          </h1>
+
+          <p class="dc-hero__lede">从早八闹钟到傍晚和朋友碰面，把一周排得清清楚楚，核心功能离线可用。</p>
+
+          <!-- 新组件 2：互动「此刻日程便签」纸片卡（点击翻面看留白一格） -->
+          <button type="button" class="dc-hero__note-strip" id="dc-hero-note-card" data-pointer-label="翻面看留白" aria-pressed="false">
+            <span class="dc-note-tape" aria-hidden="true"></span>
+            <span class="dc-note-accent" aria-hidden="true"></span>
+            <span class="dc-note-body">
+              <span class="dc-note-face dc-note-face--front">
+                <strong class="dc-tnum" id="dc-note-time">08:00 · 1-2 节</strong>
+                <span class="dc-note-course" id="dc-note-course">高等数学 · 主楼东 204</span>
+              </span>
+              <span class="dc-note-face dc-note-face--back">
+                <strong id="dc-note-life-title">空白一格 · 留给自己</strong>
+                <span class="dc-note-course" id="dc-note-life-desc">去买一杯热豆浆，慢慢走进教室</span>
+              </span>
+            </span>
+            <span class="dc-note-badge dc-tnum" id="dc-note-badge">10 分钟后</span>
+          </button>
+
+          <div class="dc-hero__actions">
+            <a class="dc-btn dc-hero__cta dc-press-elastic" href="#download" data-magnetic data-pointer-label="下载 APK">
+              <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-android"></use></svg>
+              <span>下载 Android 版</span>
+            </a>
+            <span class="dc-hero__hint">向下滚动，或拨动下方星轨</span>
+            <svg class="dc-hero__plane-doodle" viewBox="0 0 116 38" fill="none" aria-hidden="true">
+              <path class="dc-plane-trail" d="M3 29c24 8 49-18 76-15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="4 5"/>
+              <path class="dc-plane-body" d="m82 14 29-9-13 24-5-10-11-5Zm11 5 18-14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+        </div>
+
+        <figure class="dc-hero__device-wrap" data-pointer-label="实时课表" aria-label="破晓课程表第 8 周周课表实时预览">
+          <div class="dc-hero__device-tilt" id="dc-hero-phone">
+            <span class="dc-hero__device-glare" aria-hidden="true"></span>
+          </div>
+        </figure>
+      </div>
+
+      <!-- 底部弧形太阳/月亮星轨时间仪（Liquid Glass） -->
+      <div class="dc-orbit-dock dc-glass" id="dc-orbit-dock">
+        <div class="dc-orbit__readout">
+          <span class="dc-orbit__badge" aria-hidden="true">
+            <svg width="22" height="22"><use id="dc-orbit-icon" href="#dc-icon-sun"></use></svg>
+          </span>
+          <div>
+            <div class="dc-orbit__time dc-tnum" id="dc-orbit-time">07:50</div>
+            <label class="dc-orbit__label" id="dc-orbit-label" for="dc-orbit-range">清晨 · 早八之前，再给早餐十分钟</label>
+          </div>
+        </div>
+
+        <div class="dc-orbit__center">
+          <div class="dc-orbit__arc-wrap">
+            <div class="dc-orbit__bars" id="dc-orbit-bars" aria-hidden="true"></div>
+            <input class="dc-orbit__range" id="dc-orbit-range" data-pointer-label="拨动星轨" type="range" min="330" max="1320" step="5" value="470" aria-valuetext="07:50，清晨">
+          </div>
+          <div class="dc-orbit__stops" aria-label="快捷时段">
+            <button type="button" data-orbit-minute="360" aria-pressed="false">破晓</button>
+            <button type="button" data-orbit-minute="470" aria-pressed="true">清晨</button>
+            <button type="button" data-orbit-minute="750" aria-pressed="false">午后</button>
+            <button type="button" data-orbit-minute="1070" aria-pressed="false">日落</button>
+            <button type="button" data-orbit-minute="1260" aria-pressed="false">星夜</button>
+          </div>
+        </div>
+
+        <button type="button" class="dc-orbit__pixel-btn dc-press-elastic" id="dc-open-pixel" data-pointer-label="像素彩蛋" title="打开昼夜像素校园">
+          像素校园
+        </button>
+      </div>
+    </section>
+
+    <!-- 第一章 · Sticky 课表舞台 & 物理游乐场 -->
+    <section class="dc-section dc-section--surface" id="timetable" aria-labelledby="dc-s1-title">
+      <div class="dc-wrap">
+        <div class="dc-section-head" data-reveal>
+          <h2 class="dc-h2" id="dc-s1-title">醒来正好，临时调课随手挪。</h2>
+          <p class="dc-body">按当天早课智能定闹钟；下午的实验临时改期，抓起来拖进周四空格，只改本周一次。</p>
+        </div>
+
+        <div class="dc-stage-grid">
+          <div class="dc-stage-cards">
+            <!-- 早八智能闹钟卡（精密游标 + 倒计时弹性时间带 + 3D 翻牌） -->
+            <div class="dc-card dc-studio-card" data-reveal>
+              <div class="dc-alarm-head">
+                <h3 style="margin:0;font-size:1.12rem;font-weight:800;">智能早课闹钟</h3>
+                <div class="dc-seg" id="dc-alarm-seg" role="group" aria-label="闹钟模式">
+                  <button type="button" class="dc-seg__btn" data-alarm-mode="early" aria-pressed="true">早课</button>
+                  <button type="button" class="dc-seg__btn" data-alarm-mode="first" aria-pressed="false">当天首课</button>
+                </div>
+              </div>
+              <div class="dc-alarm-time-row">
+                <div class="dc-alarm-value dc-tnum" id="dc-alarm-value">07:30</div>
+                <span class="dc-alarm-bubble" id="dc-alarm-bubble">提前 30 分钟 · 留出吃早餐的余量</span>
+              </div>
+
+              <!-- 早八倒计时可视化弹性时间带 -->
+              <div class="dc-morning-timeline" id="dc-morning-timeline" aria-label="早八准备时间分配">
+                <span class="dc-tl-seg dc-tl-wash" id="dc-tl-wash">洗漱</span>
+                <span class="dc-tl-seg dc-tl-eat" id="dc-tl-eat">早餐</span>
+                <span class="dc-tl-seg dc-tl-walk" id="dc-tl-walk">出门</span>
+                <span class="dc-tl-goal dc-tnum">08:00</span>
+              </div>
+
+              <!-- 精密 2px Hairline 刻度游标 -->
+              <div class="dc-precision-rail">
+                <div class="dc-precision-rail__head">
+                  <label for="dc-alarm-lead">提前唤醒</label>
+                  <span class="dc-tnum" id="dc-alarm-lead-val">30 min</span>
+                </div>
+                <div class="dc-precision-rail__track">
+                  <div class="dc-precision-rail__ticks" aria-hidden="true"></div>
+                  <div class="dc-precision-rail__fill" id="dc-alarm-rail-fill"></div>
+                  <input class="dc-precision-range" id="dc-alarm-lead" type="range" min="0" max="120" step="5" value="30">
+                </div>
+              </div>
+
+              <div class="dc-flip-days" id="dc-flip-days" aria-label="未来 7 天闹钟跳过开关"></div>
+              <p class="dc-sm" style="margin:14px 0 0;">点任意有闹钟的日期，翻牌跳过这一天。桌面小组件也能直接看今天和明天。</p>
+              <div class="dc-widget-shell">
+                <div class="dc-widget-mini" id="dc-widget-mini"></div>
+              </div>
+            </div>
+
+            <!-- 磁性弹性连线调课台 -->
+            <div class="dc-card dc-studio-card" data-reveal>
+              <div class="dc-alarm-head" style="margin-bottom:8px;">
+                <h3 style="margin:0;font-size:1.12rem;font-weight:800;">拖拽调课游乐场</h3>
+                <button type="button" class="dc-btn dc-btn--surface dc-press-elastic" id="dc-gravity-trigger">放假模式</button>
+              </div>
+              <p class="dc-sm" id="dc-drag-status" style="margin:0;">抓起「大学物理实验」拖向周四空格，或直接点击移动。</p>
+              <div class="dc-drag-board dc-drag-board--studio" id="dc-drag-board" aria-label="可拖拽周课表片段">
+                <svg class="dc-drag-wire-svg" aria-hidden="true">
+                  <circle id="dc-drag-origin-dot" r="5" cx="0" cy="0"></circle>
+                  <path id="dc-drag-wire" d=""></path>
+                </svg>
+                <div class="dc-drag-col">
+                  <div class="dc-drag-col-head">周三 · 上午</div>
+                  <div class="dc-drag-course"><strong>高等数学</strong><span>08:00–09:40</span></div>
+                  <div class="dc-drag-course is-other"><strong>工程力学</strong><span>10:00–11:40</span></div>
+                </div>
+                <div class="dc-drag-col">
+                  <div class="dc-drag-col-head">周三 · 14:00</div>
+                  <div class="dc-drag-slot" id="dc-slot-wed">
+                    <div class="dc-drag-course is-lab" id="dc-drag-lab" role="button" tabindex="0" aria-label="拖动或点击将大学物理实验调到周四">
+                      <strong>大学物理实验</strong>
+                      <span>理科楼 301</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="dc-drag-col">
+                  <div class="dc-drag-col-head">周四 · 14:00</div>
+                  <div class="dc-drag-slot" id="dc-slot-thu"><span class="dc-slot-empty">拖到这里<br>周四 14:00</span></div>
+                </div>
+              </div>
+              <div class="dc-drag-foot">
+                <span class="dc-sm">右侧手机同步更新本周调课状态</span>
+                <button type="button" class="dc-btn dc-btn--surface dc-press-elastic dc-pop-action" id="dc-drag-undo" aria-hidden="true">撤销调课</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="dc-stage-phone">
+            <div class="dc-stage-phone__frame" id="dc-stage-phone"></div>
+            <p class="dc-sm" style="margin:0;text-align:center;">可直接点击手机里的课程块、切换周次或打开今日视图</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第二章 · FLIP 魔术导入 -->
+    <section class="dc-section dc-section--tint" id="import" aria-labelledby="dc-s2-title">
+      <div class="dc-wrap">
+        <div class="dc-section-head" data-reveal>
+          <h2 class="dc-h2" id="dc-s2-title">开学了，课表一秒归位。</h2>
+          <p class="dc-body">从高校教务目录、课表文件或 WakeUp 搬家，散落的课程自动对齐进整周网格，冲突差异清晰标出。</p>
+        </div>
+
+        <div class="dc-seg" id="dc-import-seg" role="group" aria-label="导入方式" style="margin-bottom:24px;"></div>
+
+        <div class="dc-import-grid">
+          <div class="dc-card dc-import-left" id="dc-import-left-card" data-mode="directory" data-reveal>
+            <div class="dc-import-left__head">
+              <h3 id="dc-import-title" class="dc-swap-text">从学校目录出发</h3>
+              <span class="dc-import-badge dc-swap-text" id="dc-import-badge">内置目录</span>
+            </div>
+            <p class="dc-sm dc-swap-text dc-import-left__copy" id="dc-import-copy"></p>
+
+            <div class="dc-import-deck" id="dc-import-deck">
+              <div class="dc-imp-panel is-active" data-panel-id="directory" aria-hidden="false">
+                <label class="dc-sr-only" for="dc-school-search">搜索示例学校</label>
+                <input class="dc-school-search dc-imp-stagger" id="dc-school-search" type="search" placeholder="输入校名或别名，如「泰科」「CUG」" autocomplete="off">
+                <ul class="dc-school-list dc-imp-stagger" id="dc-school-list"></ul>
+              </div>
+              <div class="dc-imp-panel" data-panel-id="file" aria-hidden="true"></div>
+              <div class="dc-imp-panel" data-panel-id="wakeup" aria-hidden="true"></div>
+              <div class="dc-imp-panel" data-panel-id="qiangzhi" aria-hidden="true"></div>
+              <div class="dc-imp-panel" data-panel-id="generic" aria-hidden="true"></div>
+              <div class="dc-imp-panel" data-panel-id="review" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <div class="dc-flip-stage dc-parser-engine" id="dc-flip-stage" data-mode="directory" data-layout="grid" data-reveal>
+            <div class="dc-scan-beam" aria-hidden="true"></div>
+            <div class="dc-flip-stage__head">
+              <div>
+                <div class="dc-flip-title-row">
+                  <strong id="dc-flip-source" class="dc-swap-text" style="font-size:0.96rem;">学校目录 · 合成示例</strong>
+                  <span class="dc-layout-pill dc-swap-text" id="dc-layout-pill">周课表网格</span>
+                </div>
+                <div class="dc-parser-stats">
+                  <span class="dc-import-phase" id="dc-import-phase">已磁吸归位</span>
+                  <span class="dc-sm">已识别 <b id="dc-import-count" class="dc-tnum">6</b> 门</span>
+                  <span class="dc-sm dc-tnum" id="dc-import-conflicts">冲突 0</span>
+                </div>
+              </div>
+              <button type="button" class="dc-btn dc-btn--surface dc-press-elastic" id="dc-flip-toggle">重新激光解析</button>
+            </div>
+            <div class="dc-source-strip" id="dc-source-strip" aria-hidden="true"></div>
+
+            <div class="dc-collapsible-bar is-open" id="dc-coord-bar" aria-hidden="false">
+              <div class="dc-collapsible-bar__inner">
+                <div class="dc-coord-head" id="dc-coord-head">
+                  <span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="dc-collapsible-bar" id="dc-dom-bar-wrap" aria-hidden="true">
+              <div class="dc-collapsible-bar__inner">
+                <div class="dc-dom-bar" id="dc-dom-bar"></div>
+              </div>
+            </div>
+
+            <div class="dc-flip-board-wrap" id="dc-flip-board-wrap">
+              <div class="dc-flip-board" id="dc-flip-board" data-layout="grid" aria-live="polite"></div>
+            </div>
+            <p class="dc-sm" style="margin:0;">网页演示仅使用本地合成课表，不连接学校也不接收真实账号。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第三章 · 旅行风景盒 × 5 通道物理互传 × 多人忙闲 -->
+    <section class="dc-section dc-section--surface" id="craft" aria-labelledby="dc-s3-title">
+      <div class="dc-wrap dc-craft-stack">
+        <div class="dc-section-head" style="margin-bottom:0;" data-reveal>
+          <h2 class="dc-h2" id="dc-s3-title">换一套风景，约一段共同空闲。</h2>
+          <p class="dc-body">六幅原创校园壁纸随心切换；离线五通道把课表递给朋友，叠在一起就知道几点有空。</p>
+        </div>
+
+        <!-- 旅行风景明信片舞台（图 4 重塑：3D 叠牌 × 弧线飞入换装 × 双缓冲交叉溶变） -->
+        <div class="dc-theme-box dc-theme-box--studio" id="dc-theme-box" data-wall="sakura" data-surface="light" data-reveal>
+          <div class="dc-theme-backdrop" aria-hidden="true">
+            <div class="dc-bg-slot is-active" id="dc-bg-slot-a">
+              <img class="dc-bg-sharp" src="./art/thumbs/sakura.webp" alt="">
+              <img class="dc-bg-blur" src="./art/blur/sakura.webp" alt="">
+            </div>
+            <div class="dc-bg-slot" id="dc-bg-slot-b">
+              <img class="dc-bg-sharp" src="./art/thumbs/sakura.webp" alt="">
+              <img class="dc-bg-blur" src="./art/blur/sakura.webp" alt="">
+            </div>
+            <div class="dc-theme-veil"></div>
+          </div>
+          <canvas class="dc-theme-canvas" id="dc-theme-canvas" aria-hidden="true"></canvas>
+
+          <div class="dc-theme-controls">
+            <div class="dc-theme-deck-stage">
+              <button type="button" class="dc-deck-edge-btn is-prev" id="dc-theme-prev" aria-label="上一张校园风景">
+                <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-left"></use></svg>
+              </button>
+              <div class="dc-theme-deck" id="dc-theme-deck" data-pointer-label="拖牌换装" role="region" aria-label="可拖拽切换的四季校园明信片叠牌"></div>
+              <button type="button" class="dc-deck-edge-btn is-next" id="dc-theme-next" aria-label="下一张校园风景">
+                <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-right"></use></svg>
+              </button>
+            </div>
+
+            <div class="dc-theme-caption-bar">
+              <strong class="dc-swap-text" id="dc-postcard-title">樱时</strong>
+              <span class="dc-swap-text" id="dc-postcard-cap">春风掠过红砖路，落花停在节次旁</span>
+            </div>
+
+            <div class="dc-theme-strip" id="dc-theme-thumbs" role="group" aria-label="选择校园壁纸"></div>
+
+            <div class="dc-theme-dock">
+              <div class="dc-precision-rail dc-theme-rail">
+                <div class="dc-precision-rail__head">
+                  <label for="dc-theme-blur-range">背景柔焦</label>
+                  <span class="dc-tnum" id="dc-theme-blur-val">35%</span>
+                </div>
+                <div class="dc-precision-rail__track">
+                  <div class="dc-precision-rail__fill" id="dc-theme-blur-fill" style="width:35%;"></div>
+                  <input class="dc-precision-range" id="dc-theme-blur-range" type="range" min="0" max="100" value="35">
+                </div>
+              </div>
+              <div class="dc-seg dc-theme-mode-seg" id="dc-theme-mode-seg" role="group" aria-label="主题氛围模式">
+                <button type="button" class="dc-seg__btn" data-tmode="auto" aria-pressed="true">跟随风景</button>
+                <button type="button" class="dc-seg__btn" data-tmode="light" aria-pressed="false">浅色</button>
+                <button type="button" class="dc-seg__btn" data-tmode="dark" aria-pressed="false">深色</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="dc-theme-phone-stage">
+            <div class="dc-theme-portal-ring" id="dc-theme-portal-ring" aria-hidden="true"></div>
+            <div class="dc-theme-phone" id="dc-theme-phone"></div>
+            <span class="dc-theme-drop-hint" id="dc-theme-drop-hint" aria-hidden="true">松手换上这套风景</span>
+          </div>
+        </div>
+
+        <!-- 互传（图 3：高精玻璃双机 + Canvas 五通道特效）+ 多人忙闲（叠层标尺） -->
+        <div class="dc-duo-grid">
+          <div class="dc-card dc-studio-card" data-reveal>
+            <div class="dc-alarm-head" style="margin-bottom:10px;">
+              <h3 style="margin:0;font-size:1.18rem;font-weight:800;">五通道离线互传</h3>
+              <label class="dc-redact-toggle">
+                <input type="checkbox" id="dc-tx-privacy">
+                <span>隐私脱敏</span>
+              </label>
+            </div>
+            <div class="dc-seg" id="dc-tx-seg" role="group" aria-label="互传方式"></div>
+            <div class="dc-transfer-stage dc-transfer-stage--studio" id="dc-tx-stage" data-channel="nfc" aria-hidden="true">
+              <canvas class="dc-tx-canvas" id="dc-tx-canvas"></canvas>
+              <div class="dc-glass-phone dc-glass-phone--src">
+                <span class="dc-gp-notch"></span>
+                <span class="dc-gp-status"><span>09:20</span><span>5G</span></span>
+                <div class="dc-gp-grid">
+                  <i class="is-b"></i><i class="is-p"></i><i class="is-g"></i><i class="is-l"></i><i class="is-y"></i><i class="is-t"></i>
+                </div>
+                <div class="dc-gp-meta"><span>陈老师</span><span>备注讲义</span></div>
+                <div class="dc-gp-qr"></div>
+              </div>
+              <div class="dc-tx-center-fx">
+                <div class="dc-tx-ticket-card">
+                  <strong>.dawnshare</strong>
+                  <span>12 门课程</span>
+                  <span class="dc-tx-secret">含教师备注</span>
+                </div>
+                <span class="dc-tx-qr-step" id="dc-tx-qr-step">1 / 3</span>
+              </div>
+              <div class="dc-glass-phone dc-glass-phone--dst">
+                <span class="dc-gp-notch"></span>
+                <span class="dc-gp-status"><span>09:20</span><span>5G</span></span>
+                <div class="dc-gp-grid">
+                  <i class="is-b"></i><i class="is-p"></i><i class="is-g"></i><i class="is-l"></i><i class="is-y"></i><i class="is-t"></i>
+                </div>
+                <div class="dc-gp-scan-frame"><i class="dc-gp-laser"></i></div>
+                <div class="dc-gp-done-badge">✓</div>
+              </div>
+            </div>
+            <strong id="dc-tx-title" class="dc-swap-text" style="display:block;font-size:1rem;"></strong>
+            <p class="dc-sm dc-swap-text" id="dc-tx-desc" style="margin:6px 0 14px;"></p>
+            <button type="button" class="dc-btn dc-btn--primary dc-press-elastic" id="dc-tx-btn">模拟碰一碰</button>
+          </div>
+
+          <div class="dc-card dc-studio-card" data-reveal>
+            <h3 style="margin:0 0 6px;font-size:1.18rem;font-weight:800;">多人忙闲比对</h3>
+            <p class="dc-sm" style="margin:0;">点选要约的同学，忙碌色带叠放后自动亮出共同空闲黄金时段。</p>
+            <div class="dc-people-row" id="dc-people-row" role="group" aria-label="参与比对的成员"></div>
+            <div class="dc-avail-stacks" id="dc-avail-stacks" aria-hidden="true"></div>
+            <div class="dc-avail-grid" id="dc-avail-grid"></div>
+            <div class="dc-avail-summary">
+              <div>
+                <span class="dc-avail-count dc-tnum" id="dc-avail-count">90</span>
+                <span class="dc-sm"> 分钟共同空闲</span>
+              </div>
+              <span class="dc-sm" id="dc-avail-tip"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第四章 · 三形态变形工作室画廊（图 5 · 借鉴 plusxbt 弧形扇面 + 悬浮详情卡 + 透视长廊 + 陈列墙） -->
+    <section class="dc-section dc-gallery-studio" id="gallery" aria-labelledby="dc-s4-title">
+      <div class="dc-wrap">
+        <div class="dc-section-head" data-reveal>
+          <h2 class="dc-h2" id="dc-s4-title">翻一翻，课表的每一面。</h2>
+          <p class="dc-body">22 个来自 Android 生产端的真实界面。拨动扇面、切换陈列形态，或点开切换深浅主题实时检视。</p>
+        </div>
+
+        <div class="dc-gallery-bar">
+          <div class="dc-seg" id="dc-gallery-filters" role="group" aria-label="界面分类"></div>
+          <div class="dc-gallery-right-tools">
+            <div class="dc-seg" id="dc-gallery-layouts" role="group" aria-label="展示形态">
+              <button type="button" class="dc-seg__btn" data-layout="fan" aria-pressed="true">扇面</button>
+              <button type="button" class="dc-seg__btn" data-layout="rail" aria-pressed="false">长廊</button>
+              <button type="button" class="dc-seg__btn" data-layout="grid" aria-pressed="false">陈列墙</button>
+            </div>
+            <div class="dc-gallery-arrows">
+              <button type="button" class="dc-icon-btn" id="dc-gallery-prev" aria-label="上一个画面"><svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-left"></use></svg></button>
+              <button type="button" class="dc-icon-btn" id="dc-gallery-next" aria-label="下一个画面"><svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-right"></use></svg></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="dc-gallery-stage" id="dc-gallery-stage" data-layout="fan">
+          <button type="button" class="dc-stage-arrow is-prev" id="dc-gallery-stage-prev" aria-label="上一个画面">
+            <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-left"></use></svg>
+          </button>
+          <div class="dc-gallery-viewport">
+            <ul class="dc-gallery-track" id="dc-gallery-track" data-pointer-label="点击检视" aria-label="课表界面演示"></ul>
+          </div>
+          <aside class="dc-fan-detail dc-glass" id="dc-fan-detail" aria-live="polite">
+            <span class="dc-fan-idx dc-tnum" id="dc-fan-idx">01 / 05</span>
+            <h3 class="dc-swap-text" id="dc-fan-title">周课表</h3>
+            <p class="dc-sm dc-swap-text" id="dc-fan-cap">一眼看清整周的课程和教室。</p>
+            <button type="button" class="dc-btn dc-btn--primary dc-press-elastic" id="dc-fan-open">放大互动 ↗</button>
+          </aside>
+          <button type="button" class="dc-stage-arrow is-next" id="dc-gallery-stage-next" aria-label="下一个画面">
+            <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-right"></use></svg>
+          </button>
+        </div>
+
+        <div class="dc-gallery-progress" aria-hidden="true">
+          <span id="dc-gallery-progress-fill"></span>
+        </div>
+
+        <div class="dc-privacy-strip dc-privacy-strip--studio" data-reveal>
+          <div class="dc-promise-item">
+            <span class="dc-promise-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m9 9-3 3 3 3m6-6 3 3-3 3m-4 2 2-8"/></svg></span>
+            <div><strong>永久免费开源</strong><span class="dc-sm">GPL-3.0 协议，零广告、零会员、不强绑云账号。</span></div>
+          </div>
+          <div class="dc-promise-item">
+            <span class="dc-promise-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4.5 6.5v5c0 4.8 3.4 7.7 7.5 9.5 4.1-1.8 7.5-4.7 7.5-9.5v-5L12 3Z"/><path d="m8.8 12.2 2.2 2.2 4.2-4.4"/></svg></span>
+            <div><strong>离线本地优先</strong><span class="dc-sm">看课表、响闹钟、比忙闲，断网照常工作。</span></div>
+          </div>
+          <div class="dc-promise-item">
+            <span class="dc-promise-ico" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h12m0 0-3-3m3 3-3 3M20 17H8m0 0 3-3m-3 3 3 3"/></svg></span>
+            <div><strong>数据由你保管</strong><span class="dc-sm">支持本地导出备份，也可按需对接自建 WebDAV。</span></div>
+          </div>
+          <a class="dc-btn dc-btn--primary dc-press-elastic" href="#download" data-magnetic>立即获取</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第五章 · FAQ 平滑手风琴 -->
+    <section class="dc-section dc-section--surface" id="faq" aria-labelledby="dc-faq-title">
+      <div class="dc-wrap dc-faq-grid">
+        <div data-reveal>
+          <h2 class="dc-h2" id="dc-faq-title">常见问题</h2>
+          <p class="dc-body" style="margin-top:12px;">下载前最关心的五个问题，都在这里。</p>
+        </div>
+        <div class="dc-accordion" id="dc-accordion" data-reveal></div>
+      </div>
+    </section>
+
+    <!-- 终幕 · 星夜全出血下载区 -->
+    <section class="dc-download" id="download" aria-labelledby="dc-dl-title">
+      <div class="dc-wrap">
+        <div class="dc-download__top" data-reveal>
+          <div>
+            <h2 class="dc-download__title" id="dc-dl-title">明天，<br>课表见。</h2>
+            <p class="dc-body" id="dc-version-meta" style="color:#dce6f7;margin-top:14px;">破晓课程表 v2.0.0.0 · Android 8.0+</p>
+            <a class="dc-btn dc-btn--primary dc-press-elastic dc-dl-direct" id="dc-dl-direct" href="https://gitcode.com/yyh163/Dawn-Course/releases/download/v2.0.0.0/DawnCourse-v2.0.0.0-arm64-v8a.apk" data-magnetic>
+              <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-android"></use></svg>
+              <span>国内直链下载 · ARM64</span>
+            </a>
+          </div>
+          <a class="dc-download__qr" href="https://github.com/HF-CYGG/Dawn-Course/releases/latest">
+            <img src="./download-qr.svg" width="124" height="124" loading="lazy" alt="扫码打开 GitHub 发行页">
+            <span>扫码打开 GitHub 发行页</span>
+          </a>
+        </div>
+
+        <div class="dc-pkg-list" id="dc-pkg-list" data-reveal></div>
+
+        <div class="dc-download__links">
+          <span style="color:#ffe2a8;font-size:0.875rem;">覆盖升级前，请先导出本地备份。</span>
+          <a href="https://github.com/HF-CYGG/Dawn-Course/releases/tag/v2.0.0.0">版本说明</a>
+          <a href="https://github.com/HF-CYGG/Dawn-Course/releases/latest">最新版本</a>
+          <a href="https://github.com/HF-CYGG/Dawn-Course/releases/download/v2.0.0.0/checksums.sha256">SHA256 校验</a>
+        </div>
+
+        <div class="dc-repo-block" data-reveal>
+          <h3 class="dc-repo-title">源码仓库</h3>
+          <p class="dc-repo-sub">喜欢的话，去 GitHub 给个 Star 吧 ⭐</p>
+          <div class="dc-repo-grid" id="dc-repo-grid"></div>
+        </div>
+
+        <footer class="dc-footer">
+          <a class="dc-brand" href="#home" style="color:#f4f8ff;">
+            <img src="./logo.svg" width="34" height="34" alt="">
+            <span class="dc-brand__text"><strong>破晓课程表</strong><small>Dawn Course</small></span>
+          </a>
+          <div class="dc-footer__links">
+            <button type="button" id="dc-footer-pixel">像素校园彩蛋</button>
+            <button type="button" id="dc-footer-gravity">放假重力课表</button>
+            <a href="https://github.com/HF-CYGG/Dawn-Course" target="_blank" rel="noopener noreferrer">开源代码</a>
+            <a href="https://gitcode.com/yyh163/Dawn-Course" target="_blank" rel="noopener noreferrer">GitCode 镜像</a>
+            <a href="https://cnb.cool/HF-CYGG/Dawn-Course" target="_blank" rel="noopener noreferrer">CNB 镜像</a>
+            <a href="https://github.com/HF-CYGG/Dawn-Course/issues">问题反馈</a>
+            <a href="https://github.com/HF-CYGG/Dawn-Course/blob/main/LICENSE">GPL-3.0</a>
+            <a href="./404.html">404 预览</a>
+          </div>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <!-- 画廊全屏工作室检视器（图 2 重塑：空间共享放大 × 双栏玻璃检视台） -->
+  <dialog class="dc-dialog dc-preview-studio" id="dc-preview-dialog" data-surface="light" data-tone="blue" aria-labelledby="dc-preview-title">
+    <div class="dc-preview-shell" id="dc-preview-shell">
+      <div class="dc-preview-stage" id="dc-preview-stage" data-tone="blue">
+        <div class="dc-preview-reticle" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <button type="button" class="dc-preview-edge-btn is-prev" id="dc-preview-prev" aria-label="上一个画面">
+          <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-left"></use></svg>
+        </button>
+        <div class="dc-preview-device" id="dc-preview-host"></div>
+        <button type="button" class="dc-preview-edge-btn is-next" id="dc-preview-next" aria-label="下一个画面">
+          <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-right"></use></svg>
+        </button>
+      </div>
+
+      <aside class="dc-preview-sidebar">
+        <div class="dc-preview-side-head dc-pv-stagger">
+          <div class="dc-preview-meta">
+            <span class="dc-preview-cat" id="dc-preview-cat">课表</span>
+            <span class="dc-preview-count dc-tnum" id="dc-preview-count">01 / 05</span>
+          </div>
+          <button type="button" class="dc-icon-btn dc-preview-close" id="dc-preview-close" aria-label="关闭预览">
+            <svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-close"></use></svg>
+          </button>
+        </div>
+
+        <div class="dc-preview-copy dc-pv-stagger">
+          <h2 id="dc-preview-title" class="dc-swap-text">界面预览</h2>
+          <p class="dc-sm dc-swap-text" id="dc-preview-caption"></p>
+        </div>
+
+        <div class="dc-preview-live-tip dc-pv-stagger">
+          <span class="dc-live-dot" aria-hidden="true"></span>
+          <span>可交互演示 · 直接点击屏幕内按钮或课程体验</span>
+        </div>
+
+        <div class="dc-preview-control-group dc-pv-stagger">
+          <span class="dc-preview-label">外观主题对比</span>
+          <div class="dc-seg dc-preview-theme-seg" id="dc-preview-theme-seg" role="group" aria-label="切换预览深浅主题">
+            <button type="button" class="dc-seg__btn" data-pv-theme="light" aria-pressed="true">浅色</button>
+            <button type="button" class="dc-seg__btn" data-pv-theme="dark" aria-pressed="false">深色</button>
+          </div>
+        </div>
+
+        <div class="dc-preview-control-group dc-pv-stagger">
+          <span class="dc-preview-label">当前分类画面</span>
+          <div class="dc-preview-pills" id="dc-preview-pills" role="group" aria-label="快速跳转当前分类画面"></div>
+        </div>
+
+        <div class="dc-preview-kbd dc-pv-stagger" aria-hidden="true">
+          <span><kbd>←</kbd><kbd>→</kbd> 切换画面</span>
+          <span><kbd>Esc</kbd> 归位关闭</span>
+        </div>
+      </aside>
+    </div>
+  </dialog>
+
+  <!-- Bayer 4×4 抖动昼夜像素校园彩蛋 -->
+  <dialog class="dc-dialog dc-pixel-dialog" id="dc-pixel-dialog" aria-labelledby="dc-pixel-title">
+    <div class="dc-dialog__head">
+      <h2 id="dc-pixel-title">像素校园 · 昼夜微缩</h2>
+      <form method="dialog" style="margin:0;">
+        <button type="submit" class="dc-icon-btn" aria-label="关闭像素校园"><svg width="20" height="20" aria-hidden="true"><use href="#dc-icon-close"></use></svg></button>
+      </form>
+    </div>
+    <canvas class="dc-pixel-canvas" id="dc-pixel-canvas" width="160" height="100" aria-label="可点击窗户开关灯、点击夜空放烟花的像素校园"></canvas>
+    <div class="dc-pixel-controls">
+      <label class="dc-sm" id="dc-pixel-label" for="dc-pixel-hour" style="color:#dbe6fa;">21:00 · 点夜空放烟花，点窗户开关灯</label>
+      <input type="range" id="dc-pixel-hour" min="0" max="23.9" step="0.1" value="21">
+      <div class="dc-pixel-controls__foot">
+        <span style="font-size:0.78rem;color:#b8cae8;">Bayer 4×4 实时抖动着色</span>
+        <button type="button" class="dc-btn dc-btn--surface dc-press-elastic" id="dc-pixel-lit-all">一键全亮 / 熄灯</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <script>
+    /* NOTE: GitHub Pages 会在任意深度的未知路径返回本页；用 <base> 把相对资源固定到站点根（项目站为 /仓库名/，自定义域名为 /） */
+    (function () {
+      if (location.protocol === 'file:') return;
+      var seg = /\.github\.io$/.test(location.hostname) ? location.pathname.split('/')[1] : '';
+      var base = document.createElement('base');
+      base.href = '/' + (seg ? seg + '/' : '');
+      document.head.appendChild(base);
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#7cb9ee">
+  <title>这节课，似乎走错教室了 · 破晓课程表</title>
+  <link rel="icon" href="./logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@500;700;900&family=Plus+Jakarta+Sans:wght@700;800&display=swap">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #5da6e3; font-family: "Plus Jakarta Sans", "Noto Sans SC", system-ui, "PingFang SC", sans-serif; }
+
+    .nf-stage {
+      --px: 0;
+      --py: 0;
+      position: relative;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      isolation: isolate;
+      display: grid;
+      place-items: center;
+      color: #fff;
+    }
+
+    /* z-scene：晴空云海与远景红砖钟楼 */
+    .nf-scene {
+      position: absolute;
+      inset: -24px;
+      z-index: 0;
+      background: #5ca5e2 url("./art/404-scene.webp") center / cover no-repeat;
+      transform: translate3d(calc(var(--px) * -14px), calc(var(--py) * -10px), 0) scale(1.06);
+      transition: transform 180ms linear;
+      will-change: transform;
+    }
+
+    /* z-title：巨型 404 夹在远景云海与前景红砖拱廊之间（Z-Sandwich 纵深） */
+    .nf-code-wrap {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      justify-items: center;
+      text-align: center;
+      padding: 0 24px;
+      transform: translate3d(calc(var(--px) * 6px), calc(var(--py) * 4px), 0);
+      transition: transform 160ms linear;
+    }
+
+    .nf-code {
+      margin: 0;
+      font-size: clamp(6.4rem, 23vw, 20rem);
+      font-weight: 800;
+      line-height: 0.86;
+      letter-spacing: -0.055em;
+      font-variant-numeric: tabular-nums;
+      color: rgba(255, 255, 255, 0.92);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 28%, rgba(212, 236, 255, 0.62) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      user-select: none;
+      filter: drop-shadow(0 16px 36px rgba(15, 42, 84, 0.24));
+    }
+
+    .nf-copy {
+      margin: 14px 0 22px;
+      padding: 10px 22px;
+      max-width: min(90vw, 440px);
+      border-radius: 999px;
+      background: rgba(14, 34, 68, 0.42);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      font-size: clamp(0.95rem, 1.5vw, 1.15rem);
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      color: #f8fbff;
+      line-height: 1.45;
+      text-wrap: balance;
+    }
+
+    @media (max-width: 520px) {
+      .nf-copy {
+        border-radius: 20px;
+        padding: 10px 18px;
+      }
+      .nf-code-wrap {
+        padding: 0 16px;
+      }
+    }
+
+    .nf-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      position: relative;
+      z-index: 4;
+    }
+
+    .nf-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 50px;
+      padding: 0 26px;
+      border-radius: 999px;
+      background: #0f2950;
+      color: #fff;
+      font-size: 0.95rem;
+      font-weight: 700;
+      text-decoration: none;
+      box-shadow: 0 12px 30px rgba(15, 41, 80, 0.34);
+      transition: transform 280ms cubic-bezier(0.25, 1.38, 0.45, 1), background-color 180ms ease;
+    }
+
+    .nf-btn:hover {
+      background: #173d78;
+      transform: translateY(-2px);
+    }
+
+    .nf-btn:active {
+      transform: scale(0.95);
+    }
+
+    .nf-btn:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: 4px;
+    }
+
+    /* Canvas 光尘与飞鸟 */
+    .nf-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    /* z-near：前景红砖校园拱廊与藤蔓（反向 2.3x 视差） */
+    .nf-near {
+      position: absolute;
+      inset: -28px;
+      z-index: 3;
+      pointer-events: none;
+      background: url("./art/404-near.webp") center / cover no-repeat;
+      transform: translate3d(calc(var(--px) * 32px), calc(var(--py) * 20px), 0) scale(1.07);
+      transition: transform 150ms linear;
+      will-change: transform;
+    }
+
+    .nf-brand {
+      position: absolute;
+      top: calc(18px + env(safe-area-inset-top, 0px));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(14, 34, 68, 0.3);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #fff;
+      text-decoration: none;
+      font-size: 0.88rem;
+      font-weight: 700;
+    }
+
+    .nf-brand img {
+      width: 24px;
+      height: 24px;
+    }
+
+    @view-transition { navigation: auto; }
+    @keyframes nf-page-out {
+      from { opacity: 1; transform: scale(1); filter: blur(0); }
+      to { opacity: 0; transform: scale(0.985); filter: blur(3px); }
+    }
+    @keyframes nf-page-in {
+      from { opacity: 0; transform: scale(1.015); filter: blur(3px); }
+      to { opacity: 1; transform: scale(1); filter: blur(0); }
+    }
+    ::view-transition-old(root) { animation: nf-page-out 320ms cubic-bezier(0.32, 0, 0.2, 1) both; }
+    ::view-transition-new(root) { animation: nf-page-in 400ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+    /* 电影镜头入场序列：云海定焦 → 404 浮现 → 拱廊合拢 → 按钮落位 */
+    @keyframes nf-scene-enter {
+      from { transform: scale(1.13); opacity: 0.72; }
+      to { transform: scale(1.06); opacity: 1; }
+    }
+    @keyframes nf-code-enter {
+      from { opacity: 0; transform: translateY(28px) scale(0.94); filter: blur(8px); }
+      to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+    }
+    @keyframes nf-near-enter {
+      from { opacity: 0; transform: scale(1.16); }
+      to { opacity: 1; transform: scale(1.07); }
+    }
+    @keyframes nf-pill-enter {
+      from { opacity: 0; transform: translateY(16px) scale(0.95); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .nf-stage:not(.is-settled) .nf-scene { animation: nf-scene-enter 900ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .nf-stage:not(.is-settled) .nf-code { animation: nf-code-enter 720ms 100ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .nf-stage:not(.is-settled) .nf-near { animation: nf-near-enter 860ms 60ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .nf-stage:not(.is-settled) .nf-copy { animation: nf-pill-enter 560ms 260ms cubic-bezier(0.25, 1.38, 0.45, 1) both; }
+    .nf-stage:not(.is-settled) .nf-actions { animation: nf-pill-enter 560ms 360ms cubic-bezier(0.25, 1.38, 0.45, 1) both; }
+
+    .dc-page-veil {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      background: #7cb9ee;
+      opacity: 1;
+      pointer-events: none;
+      transition: opacity 240ms ease;
+    }
+    .dc-page-veil.is-ready { opacity: 0; }
+    .dc-page-veil.is-leaving { opacity: 1; pointer-events: auto; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .nf-scene, .nf-code-wrap, .nf-near, .nf-code, .nf-copy, .nf-actions {
+        transform: none !important;
+        transition: none !important;
+        animation: none !important;
+      }
+      .dc-page-veil { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="nf-stage" id="nf-stage">
+    <div class="nf-scene" aria-hidden="true"></div>
+    <canvas class="nf-canvas" id="nf-canvas" aria-hidden="true"></canvas>
+
+    <a class="nf-brand" id="nf-brand" href="./#home">
+      <img src="./logo.svg" width="24" height="24" alt="">
+      <span>破晓课程表</span>
+    </a>
+
+    <div class="nf-code-wrap">
+      <h1 class="nf-code" aria-label="404 页面未找到">404</h1>
+      <p class="nf-copy">这节课，似乎走错教室了。先回校园门口看看吧。</p>
+      <div class="nf-actions">
+        <a class="nf-btn" id="nf-home" href="./#home">回到校园门口</a>
+        <noscript><a class="nf-btn" href="./index.html#home" style="background:#fff;color:#0f2950;">打开本地首页</a></noscript>
+      </div>
+    </div>
+
+    <div class="nf-near" aria-hidden="true"></div>
+  </main>
+
+  <script type="module" src="/src/not-found.ts"></script>
+</body>
+</html>

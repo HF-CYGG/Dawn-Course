@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 16 76 76">
+  <title>破晓课程表</title>
+  <defs>
+    <linearGradient id="base" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fff7e9"/><stop offset=".48" stop-color="#f7f8fc"/><stop offset="1" stop-color="#dceaf9"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#ffffff"/><stop offset=".54" stop-color="#dce7f1"/><stop offset="1" stop-color="#ebcf85"/>
+    </linearGradient>
+  </defs>
+  <style>
+    /* 九宫格在启动时依次归位，减少动态效果时直接呈现静态标志。 */
+    @media (prefers-reduced-motion: no-preference) {
+      .tile { transform-box: fill-box; transform-origin: center; animation: settle .46s cubic-bezier(.2,.8,.32,1.4) both; }
+      .second { animation-delay: .045s; }
+      .third { animation-delay: .09s; }
+      @keyframes settle { from { opacity: .64; transform: scale(.73); } to { opacity: 1; transform: scale(1); } }
+    }
+  </style>
+  <rect x="18" y="20" width="72" height="71" rx="17" fill="#163254" opacity=".11"/>
+  <rect x="18.7" y="18.3" width="70.6" height="70.6" rx="16.5" fill="url(#base)" stroke="url(#edge)" stroke-width="1.3"/>
+  <path class="tile" fill="#252b38" d="M34.8 25.6h3.8a3.6 3.6 0 0 1 3.6 3.6v9.4a3.6 3.6 0 0 1-3.6 3.6h-9.4a3.6 3.6 0 0 1-3.6-3.6v-3.8a9.2 9.2 0 0 1 9.2-9.2Z"/>
+  <rect class="tile second" x="45.7" y="25.6" width="16.6" height="16.6" rx="3.6" fill="#3367eb"/>
+  <path class="tile third" fill="#e8eef7" stroke="#d1dce9" stroke-width=".65" d="M69.4 25.6h3.8a9.2 9.2 0 0 1 9.2 9.2v3.8a3.6 3.6 0 0 1-3.6 3.6h-9.4a3.6 3.6 0 0 1-3.6-3.6v-9.4a3.6 3.6 0 0 1 3.6-3.6Z"/>
+  <rect class="tile second" x="25.6" y="45.7" width="16.6" height="16.6" rx="3.6" fill="#4cb4e6"/>
+  <rect class="tile third" x="45.7" y="45.7" width="16.6" height="16.6" rx="3.6" fill="#ffffff" stroke="#dde3ee" stroke-width=".65"/>
+  <rect class="tile second" x="65.8" y="45.7" width="16.6" height="16.6" rx="3.6" fill="#f0bc2e"/>
+  <path class="tile third" fill="#e8eef7" stroke="#d1dce9" stroke-width=".65" d="M29.2 65.8h9.4a3.6 3.6 0 0 1 3.6 3.6v9.4a3.6 3.6 0 0 1-3.6 3.6h-3.8a9.2 9.2 0 0 1-9.2-9.2v-3.8a3.6 3.6 0 0 1 3.6-3.6Z"/>
+  <rect class="tile second" x="45.7" y="65.8" width="16.6" height="16.6" rx="3.6" fill="#e86629"/>
+  <path class="tile" fill="#dc362f" d="M69.4 65.8h9.4a3.6 3.6 0 0 1 3.6 3.6v3.8a9.2 9.2 0 0 1-9.2 9.2h-3.8a3.6 3.6 0 0 1-3.6-3.6v-9.4a3.6 3.6 0 0 1 3.6-3.6Z"/>
+</svg>
