@@ -1,0 +1,90 @@
+/* Liquid Glass 分层材质系统
+ * 红线（DESIGN_RULES.md §2）：
+ * 1. 仅用于浮于内容之上的瞬态控制层（顶栏浮岛、星轨时间仪、画廊分段栏、检视器顶栏），绝不覆盖主内容区。
+ * 2. 禁止玻璃叠玻璃。
+ * 3. 检测 prefers-reduced-transparency: reduce 时立即切换为高不透明度实色表面 + 0.5px 细线。
+ */
+
+.dc-glass {
+  position: relative;
+  color: var(--dc-glass-ink);
+  background: var(--dc-glass-bg);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow:
+    inset 0 1px 0 var(--dc-glass-edge-top),
+    inset 0 -1px 0 var(--dc-glass-edge-bottom),
+    inset 1px 0 0 rgb(255 255 255 / 0.34),
+    var(--dc-glass-shadow);
+  isolation: isolate;
+}
+
+/* 仅桌面精细指针开启柔和的镜面高光追踪 */
+.dc-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    240px circle at var(--gx, 50%) var(--gy, 0%),
+    rgb(255 255 255 / 0.34),
+    transparent 68%
+  );
+  opacity: var(--go, 0);
+  transition: opacity 240ms var(--dc-ease-out);
+  z-index: 0;
+}
+
+.dc-glass > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* 深色/星夜模式玻璃自适应（纯中性炭黑玻璃） */
+.dc-glass--dark {
+  --dc-glass-bg: rgb(15 15 18 / 0.72);
+  --dc-glass-bg-strong: rgb(16 16 19 / 0.92);
+  --dc-glass-ink: #f5f5f7;
+  --dc-glass-edge-top: rgb(255 255 255 / 0.18);
+  --dc-glass-edge-bottom: rgb(0 0 0 / 0.36);
+  --dc-glass-shadow: 0 14px 36px rgb(0 0 0 / 0.48);
+}
+
+.dc-glass--dark::before {
+  background: radial-gradient(
+    260px circle at var(--gx, 50%) var(--gy, 0%),
+    rgb(255 255 255 / 0.16),
+    transparent 70%
+  );
+}
+
+/* 增强边缘折光色环（SVG 位移滤镜可选增强，保持极低开销） */
+.dc-glass-sheen {
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+/* 降低透明度辅助功能回退为实色 Floating Chrome */
+@media (prefers-reduced-transparency: reduce) {
+  .dc-glass,
+  .dc-glass--dark {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--dc-glass-bg-strong);
+    box-shadow:
+      0 0 0 0.5px var(--dc-hairline),
+      0 8px 24px rgb(16 32 58 / 0.12);
+  }
+  .dc-glass::before {
+    display: none;
+  }
+}
+
+/* 浏览器不支持 backdrop-filter 时的优雅回退 */
+@supports not (backdrop-filter: blur(1px)) {
+  .dc-glass,
+  .dc-glass--dark {
+    background: var(--dc-glass-bg-strong);
+  }
+}

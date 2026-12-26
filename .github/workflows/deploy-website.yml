@@ -1,0 +1,83 @@
+name: Website · Deploy
+
+# 文件说明：破晓课程表官网（website/）的独立 GitHub Pages 部署流水线。
+# 与 Android CI / Release / CodeQL 完全独立：独立触发路径、独立 concurrency、独立缓存与产物。
+# - push 到 main 且仅当 website/** 或本文件变化时构建并部署；
+# - pull_request 仅做构建校验（不部署、不取得 Pages 权限）；
+# - workflow_dispatch 可手动部署，但非 main 分支会被 if 条件拒绝。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/deploy-website.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/deploy-website.yml'
+  workflow_dispatch:
+
+# 默认最小权限；仅 deploy Job 额外申请 pages / id-token。
+permissions:
+  contents: read
+
+# 独立于 Android 的并发组：不取消正在进行的部署，仅让排队中的旧运行被最新运行替换，
+# 避免过时提交覆盖较新的站点版本。
+concurrency:
+  group: dawn-course-website
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: website
+
+jobs:
+  build:
+    name: Build website
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: 安装依赖（严格按锁文件）
+        run: npm ci
+
+      - name: 类型检查并构建
+        run: npm run build
+
+      # 仅 main 的 push / 手动触发才会上传 Pages 产物，且只上传 website/dist。
+      - name: 配置 Pages
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
+
+      - name: 上传 Pages 产物
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: website/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 部署
+        id: deployment
+        uses: actions/deploy-pages@v4

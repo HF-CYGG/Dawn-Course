@@ -1,0 +1,80 @@
+/* 破晓课程表官网统一设计令牌（对齐 docs/DESIGN_RULES.md 四层明度与超椭圆圆角契约） */
+
+:root {
+  /* 四层明度 Surface —— 浅色默认（禁止纯白 #FFFFFF 作为底画布） */
+  --dc-page: #eef1f5;
+  --dc-card: #f9fafc;
+  --dc-block: #eef1f5;
+  --dc-inset: #e3e7ee;
+
+  /* 正文、次级文本与分隔线（满足 WCAG AA >= 4.5:1 对比度） */
+  --dc-ink: #111f36;
+  --dc-ink-muted: #465770;
+  --dc-ink-subtle: #5d6d84;
+  --dc-hairline: rgb(17 31 54 / 0.14);
+
+  /* 品牌主色与语义色 */
+  --dc-primary: #214e9e;
+  --dc-primary-strong: #173a7a;
+  --dc-on-primary: #ffffff;
+  --dc-accent-blue: #2e5bff;
+  --dc-accent-warm: #c96f2d;
+  --dc-accent-sun: #f5b942;
+  --dc-accent-sakura: #d96b90;
+  --dc-accent-forest: #2e7d63;
+  --dc-success-bg: #d3f2e7;
+  --dc-success-ink: #135247;
+  --dc-warn-bg: #ffebc7;
+  --dc-warn-ink: #5d3b00;
+  --dc-danger: #ab303d;
+
+  /* 动态章节氛围底色（随滚动/主题平稳呼吸） */
+  --dc-tint-sky: #e7f0fb;
+  --dc-tint-morning: #f0f5fc;
+  --dc-tint-night-bg: #0f172a;
+  --dc-tint-night-card: #1b2438;
+  --dc-tint-night-block: #253048;
+  --dc-tint-night-inset: #303d59;
+  --dc-tint-night-ink: #f4f7fc;
+  --dc-tint-night-muted: #bcc8dd;
+  --dc-tint-night-line: rgb(244 247 252 / 0.14);
+
+  /* 字体栈：正文维持 2 套无衬线字体；首屏艺术标题与手写批注独立令牌，数值用 tnum */
+  --dc-font-display: "Plus Jakarta Sans", "Noto Sans SC", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --dc-font-body: "Noto Sans SC", "Plus Jakarta Sans", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --dc-font-hero-serif: "Noto Serif SC", "Source Han Serif SC", "Source Han Serif CN", "Songti SC", "STZhongsong", "STSong", Georgia, serif;
+  --dc-font-hand: "Ma Shan Zheng", "Caveat", "STKaiti", "Kaiti SC", "KaiTi", "STXingkai", cursive;
+
+  /* 正文 3 级字号体系（首屏 H1 与顶栏品牌字标不计入正文限制） */
+  --dc-text-heading: clamp(1.9rem, 3.6vw, 3.25rem);
+  --dc-text-body: 1rem;
+  --dc-text-sm: 0.875rem;
+
+  /* 连续圆角 Token（与 DawnCorner 梯度一致） */
+  --dc-r-xs: 6px;
+  --dc-r-sm: 10px;
+  --dc-r-md: 16px;
+  --dc-r-lg: 20px;
+  --dc-r-xl: 24px;
+  --dc-r-group: 26px;
+  --dc-r-xxl: 28px;
+  --dc-r-dialog: 34px;
+  --dc-r-full: 9999px;
+
+  /* 物理缓动曲线（对齐 FlClash 弹簧响应节奏） */
+  --dc-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dc-ease-spring: cubic-bezier(0.25, 1.38, 0.45, 1);
+  --dc-ease-snap: cubic-bezier(0.2, 0.9, 0.25, 1);
+
+  /* 页面横向留白与内容最大宽 */
+  --dc-gutter: clamp(18px, 5vw, 84px);
+  --dc-max-w: 1280px;
+
+  /* 浮动玻璃层表面（默认浅色） */
+  --dc-glass-bg: rgb(250 252 255 / 0.62);
+  --dc-glass-bg-strong: rgb(250 252 255 / 0.82);
+  --dc-glass-ink: #0f213d;
+  --dc-glass-edge-top: rgb(255 255 255 / 0.78);
+  --dc-glass-edge-bottom: rgb(17 31 54 / 0.08);
+  --dc-glass-shadow: 0 12px 34px rgb(16 32 58 / 0.14);
+}
