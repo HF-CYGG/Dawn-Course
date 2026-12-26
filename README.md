@@ -16,7 +16,7 @@
 
 ---
 
-> **官网**：<https://hf-cygg.github.io/Dawn-Course/>（源码位于 [`website/`](./website)，部署与排障见 [`website/DEPLOYMENT.md`](./website/DEPLOYMENT.md)）
+> **官网**：<https://hf-cygg.github.io/Dawn-Course/>
 
 > [!IMPORTANT]
 > **升级提示**：旧版后端服务已停止维护，请旧版本用户尽快升级至 **`v2.0.0.0`**。
