@@ -34,7 +34,7 @@ buildscript {
             force("io.netty:netty-handler:4.2.17.Final")
             force("io.netty:netty-codec:4.2.17.Final")
             force("io.netty:netty-common:4.2.17.Final")
-            force("io.netty:netty-codec-http:4.2.17.Final")
+            force("io.netty:netty-codec-http:4.2.22.Final")
             force("io.netty:netty-transport-native-epoll:4.2.17.Final")
             force("io.netty:netty-transport-native-unix-common:4.2.17.Final")
             
