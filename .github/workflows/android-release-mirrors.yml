@@ -57,6 +57,7 @@ jobs:
        (github.event_name == 'push' && github.ref == format('refs/tags/{0}', inputs.tag) &&
         startsWith(github.workflow_ref, 'HF-CYGG/Dawn-Course/.github/workflows/android-release.yml@refs/tags/')))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: android-release-mirrors-${{ inputs.tag || github.event.release.tag_name }}
       cancel-in-progress: false
@@ -99,13 +100,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-
-      - name: Install APK verification tool
-        run: sdkmanager "build-tools;36.0.0"
+      - name: Ensure Android build-tools (apksigner)
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          if [ ! -x "$SDK_ROOT/build-tools/36.0.0/apksigner" ]; then
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          else
+            echo "Android build-tools 36.0.0 (apksigner) 已预装就绪，跳过下载。"
+          fi
 
       - name: Fetch official GitHub Release and all original assets
         id: official

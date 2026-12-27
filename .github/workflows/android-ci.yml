@@ -35,6 +35,7 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       android_build: ${{ steps.detect.outputs.android_build }}
       android_prod: ${{ steps.detect.outputs.android_prod }}
@@ -119,6 +120,7 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: changes
     steps:
     - name: Skip notice
@@ -168,10 +170,11 @@ jobs:
       run: >-
         ./gradlew assembleDebug
         --build-cache --configuration-cache --configuration-cache-problems=warn --max-workers=4
-        -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+        -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx3g -XX:+UseParallelGC"
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: changes
     if: >-
       (github.event_name == 'pull_request' || needs.changes.outputs.is_merge_push != 'true') &&
@@ -232,7 +235,7 @@ jobs:
       run: >-
         ./gradlew testDebugUnitTest
         --build-cache --configuration-cache --configuration-cache-problems=warn --max-workers=4
-        -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+        -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx3g -XX:+UseParallelGC"
     - name: School directory and static timetable replay
       if: needs.changes.outputs.android_build == 'true' || needs.changes.outputs.js_tools == 'true'
       run: node --test feature/import/tools/school-directory.test.cjs
@@ -245,6 +248,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: changes
     if: needs.changes.outputs.android_prod == 'true'
     steps:
@@ -285,7 +289,7 @@ jobs:
       run: >-
         ./gradlew lintDebug
         --build-cache --configuration-cache --configuration-cache-problems=warn --max-workers=4
-        -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+        -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx3g -XX:+UseParallelGC"
     - name: Upload Lint Reports
       if: always()
       uses: actions/upload-artifact@v4
@@ -296,6 +300,7 @@ jobs:
   release-smoke:
     name: Minified release/native gate
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: changes
     if: needs.changes.outputs.release_gate == 'true'
     steps:
@@ -344,7 +349,7 @@ jobs:
       run: >-
         ./gradlew :app:releaseSmoke -Pdawn.releaseSmoke=true
         --build-cache --configuration-cache --configuration-cache-problems=warn --max-workers=4
-        -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx2g"
+        -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" -Dkotlin.daemon.jvmargs="-Xmx3g -XX:+UseParallelGC"
     - name: Upload releaseSmoke APK
       if: always()
       uses: actions/upload-artifact@v4
